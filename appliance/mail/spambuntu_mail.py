@@ -620,9 +620,10 @@ def sections_overlay():
 
 
 @contextlib.contextmanager
-def lock(path: str = "/run/lock/spambuntu-config.lock"):
-    """Une seule application de configuration à la fois (messagerie et sections)."""
-    with open(path, "w", encoding="utf-8") as fh:
+def lock(path: str = "/run/spambuntu-config.lock"):
+    """Une seule application de configuration à la fois (messagerie et sections). Dans /run, réservé à root : /run/lock est ouvert à
+    tous les comptes, qui pourraient y bloquer le verrou, et n'existe pas encore pendant une installation par l'ISO."""
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600), "w") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         yield
 

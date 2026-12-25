@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Vraie machine virtuelle : le système de base des bancs, un noyau Ubuntu, le vrai systemd, cloud-init et AppArmor. Installe Spambuntu
+# avec les commandes de l'ISO, démarre sous QEMU (KVM si possible, sinon émulation), exécute vm_essai.sh au démarrage et rend son
+# compte rendu par la console série. Complète bench.sh, dont le systemctl est simulé. À lancer en root.
+#
+#   tools/bench/vm.sh gateway [--boots 2]     passerelle ; --boots : nombre de démarrages successifs
+#   tools/bench/vm.sh sandbox                 worker (sans image de détonation)
+set -euo pipefail
+BASE="${BENCH_BASE:-/srv/bench}"; REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ROLE="${1:?gateway ou sandbox}"; BOOTS=1; [ "${2:-}" != --boots ] || BOOTS="$3"
+W="$BASE/vm/$ROLE"; R="$W/racine"
+[ "$(id -u)" -eq 0 ] || { echo "à lancer en root" >&2; exit 1; }
+[ -d "$BASE/base" ] || { echo "système de base absent : lancez « bench.sh base »" >&2; exit 1; }
+in_root() {   # comme « curtin in-target » : /proc, /sys et /dev montés, dans un espace de montage à part qui disparaît ensuite
+    unshare --mount --pid --fork bash -c 'root="$1"; shift; mount --make-rprivate /; mount -t proc proc "$root/proc"; mount -t sysfs -o ro sysfs "$root/sys"
+        mount --rbind /dev "$root/dev"; mount -t tmpfs tmpfs "$root/run"; exec chroot "$root" env -i "$@"' in_root "${R:?}" \
+        PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive http_proxy="${http_proxy:-}" "$@"
+}
+
+if [ ! -f "$BASE/vm/modele/pret" ]; then            # système de base complété, une seule fois
+    M="$BASE/vm/modele"; mkdir -p "$M"; [ -d "$M/racine" ] || cp -a "$BASE/base" "$M/racine"
+    R="$M/racine"
+    cp -L /etc/resolv.conf "$R/etc/resolv.conf"
+    in_root apt-get update -q >/dev/null
+    in_root apt-get install -y -q --no-install-recommends systemd-sysv dbus udev kmod netplan.io cloud-init openssh-server systemd-resolved \
+        systemd-timesyncd apparmor cron nftables >/dev/null
+    KERNEL="$(in_root apt-cache depends linux-image-generic | awk '/Depends: linux-image-[0-9]/ {print $2; exit}')"
+    mkdir -p "$M/noyau"
+    in_root sh -c "cd /tmp && apt-get download -q $KERNEL ${KERNEL/image/modules}" >/dev/null 2>&1
+    for deb in "$R"/tmp/linux-*.deb; do dpkg -x "$deb" "$M/noyau"; done; rm -f "$R"/tmp/linux-*.deb
+    cp "$M"/noyau/boot/vmlinuz-* "$M/vmlinuz"; mkdir -p "$R/lib/modules"; cp -a "$M"/noyau/lib/modules/* "$R/lib/modules/" 2>/dev/null || cp -a "$M"/noyau/usr/lib/modules/* "$R/lib/modules/"
+    in_root depmod "${KERNEL#linux-image-}"
+    in_root apt-get clean
+    touch "$M/pret"
+fi
+R="$W/racine"; rm -rf "${W:?}"; mkdir -p "$W"; cp -a "$BASE/vm/modele/racine" "$R"
+rm -f "$R/usr/sbin/policy-rc.d" "$R/etc/resolv.conf"; ln -s ../run/systemd/resolve/stub-resolv.conf "$R/etc/resolv.conf"
+echo "vm-$ROLE" > "$R/etc/hostname"; printf '127.0.0.1 localhost\n127.0.1.1 vm-%s.exemple.test vm-%s\n' "$ROLE" "$ROLE" > "$R/etc/hosts"
+echo '/dev/vda / ext4 defaults 0 1' > "$R/etc/fstab"
+mkdir -p "$R/etc/netplan" "$R/etc/cloud/cloud.cfg.d"
+printf 'network:\n  version: 2\n  ethernets:\n    tout:\n      match: {name: "e*"}\n      dhcp4: true\n' > "$R/etc/netplan/50-vm.yaml"; chmod 600 "$R/etc/netplan/50-vm.yaml"
+printf 'datasource_list: [None]\nnetwork: {config: disabled}\n' > "$R/etc/cloud/cloud.cfg.d/99-vm.cfg"
+: > "$R/etc/machine-id"
+mkdir -p "$R/root/spambuntu-install" "$R/bench/inbox"; cp -a "$REPO/appliance/." "$R/root/spambuntu-install/"; cp "$REPO/VERSION" "$R/root/spambuntu-install/VERSION"
+find "$R/root/spambuntu-install" -name __pycache__ -prune -exec rm -rf {} +
+cp "$REPO"/tools/bench/*.py "$REPO"/tools/bench/*.json "$REPO/tools/bench/vm_essai.sh" "$R/bench/"; chmod -R a+rX "$R/bench"; chmod 1777 "$R/bench/inbox"
+echo "== Installation (comme l'ISO)"
+if [ "$ROLE" = sandbox ]; then in_root SKIP_PACKAGES=1 bash /root/spambuntu-install/install.sh --no-start --role sandbox
+else in_root SKIP_PACKAGES=1 SPAMBUNTU_PASSWORD_FILE=/root/spambuntu-console-password.txt bash /root/spambuntu-install/install.sh --no-start; fi
+rm -rf "$R/root/spambuntu-install"
+cat > "$R/etc/systemd/system/vm-essai.service" <<UNIT
+[Unit]
+Description=Essai de la machine virtuelle
+After=multi-user.target
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /bench/vm_essai.sh $ROLE
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/ttyS0
+TimeoutStartSec=2400
+[Install]
+WantedBy=graphical.target
+UNIT
+in_root systemctl enable vm-essai.service 2>/dev/null; in_root systemctl set-default graphical.target 2>/dev/null
+truncate -s 8G "$W/disque.img"; mkfs.ext4 -q -F -d "$R" "$W/disque.img"; rm -rf "${R:?}"
+accel=tcg,thread=multi; cpu=max; [ ! -w /dev/kvm ] || { accel=kvm; cpu=host; }
+code=0
+for i in $(seq "$BOOTS"); do
+    echo "== Démarrage $i ($accel)"
+    timeout 2700 qemu-system-x86_64 -accel "$accel" -cpu "$cpu" -smp 2 -m "${VM_MEM:-2560}" -kernel "$BASE/vm/modele/vmlinuz" -append "root=/dev/vda rw console=ttyS0 systemd.show_status=0 quiet net.ifnames=1" \
+        -drive "file=$W/disque.img,format=raw,if=virtio" -nic user,model=virtio-net-pci -nographic -no-reboot < /dev/null > "$W/serie-$i.log" 2>&1 || true
+    sed -n '/^=== DEBUT/,/^=== FIN/p' "$W/serie-$i.log" | tr -d '\r'
+    grep -q '^=== FIN 0' "$W/serie-$i.log" || code=1
+done
+exit "$code"

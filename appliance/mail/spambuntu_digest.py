@@ -42,7 +42,7 @@ import spambuntu_tokens as tokens  # noqa: E402
 
 WEBUI_CONF = Path("/etc/spambuntu/webui.json")
 STATE_FILE = Path("/var/lib/spambuntu/mail/digest-state.json")        # 0.3.0 : messages déjà signalés
-LOCK_FILE = Path("/run/lock/spambuntu-digest.lock")
+LOCK_FILE = Path("/run/spambuntu-digest.lock")
 TOKEN_TTL = 3 * 86400                                                  # anciens liens
 RETRY = 3600                                                           # un envoi en échec est retenté pendant une heure
 MAX_RECIPIENTS = 20000
