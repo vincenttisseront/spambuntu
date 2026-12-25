@@ -353,6 +353,7 @@ class Progress:
             self._flush()
 
     def finish(self, state: str, message: str) -> None:
+        os.sync()                               # une coupure de courant après « terminée » ne doit plus rien perdre
         self.data.update(
             state=state,
             message=message,
@@ -936,6 +937,7 @@ def apply_update(cfg: Config, requested: str | None = None, from_request: bool =
                 raise UpdateError(f"La version {target} est déjà active")
             shutil.rmtree(final)
         os.rename(top, final)
+        os.sync()                               # sinon une coupure de courant laisse « current » sur des fichiers encore vides
         if old_dir:
             set_link(cfg.previous_link, os.path.relpath(old_dir, cfg.opt_dir))
         set_link(cfg.current_link, f"releases/{target}")

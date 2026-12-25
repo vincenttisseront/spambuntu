@@ -300,6 +300,15 @@ def test_rollback_when_health_check_fails(env):
     assert any("rollback=1" in h for h in env.hook_log())
 
 
+def test_files_are_on_disk_before_the_switch_and_before_the_end(env, monkeypatch):
+    """Coupure de courant : ext4 garde le lien « current » mais pas des données encore en mémoire (fichiers vides)."""
+    seen = []
+    monkeypatch.setattr(upd.os, "sync", lambda: seen.append((env.current(), (env.opt / "releases/0.2.0/VERSION").is_file(), env.status()["state"])))
+    env.publish("0.2.0")
+    assert env.apply() == 0
+    assert seen == [("0.1.0", True, "running"), ("0.2.0", True, "running")]
+
+
 def test_rollback_restores_previous_link(env):
     env.publish("0.2.0")
     assert env.apply() == 0
