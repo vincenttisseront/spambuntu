@@ -410,6 +410,16 @@ def test_invalid_request_is_rejected(env, payload):
     assert env.status()["state"] == "failed"
 
 
+def test_the_console_cannot_ask_for_a_prerelease_on_the_stable_channel(env):
+    env.publish("0.2.0-rc.1", prerelease=True)
+    request = env.state / "user/apply-request.json"
+    request.parent.mkdir(parents=True)
+    for channel, version in (("stable", "0.1.0"), ("beta", "0.2.0-rc.1")):
+        request.write_text('{"version": "0.2.0-rc.1"}')
+        upd.apply_update(env.cfg(channel=channel), from_request=True)
+        assert env.current() == version, env.status()["message"]
+
+
 def test_request_file_symlink_is_not_followed(env):
     secret = env.tmp / "secret.json"
     secret.write_text(json.dumps({"version": "0.2.0"}))

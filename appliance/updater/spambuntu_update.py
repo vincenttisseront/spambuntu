@@ -956,6 +956,8 @@ def apply_update(cfg: Config, requested: str | None = None, from_request: bool =
         release = find_latest(cfg, requested)
         if not release:
             raise UpdateError(f"Version {requested} introuvable" if requested else "Aucune version publiée")
+        if from_request and cfg.source == "releases" and cfg.channel == "stable" and release["prerelease"]:
+            raise UpdateError("Cette préversion n'est pas proposée sur le canal « stable »")      # le canal se choisit avec un ticket d'administrateur
         target = release["version"]
         p.data["to"] = target
         if not is_newer(cfg, release, current) and not force:
