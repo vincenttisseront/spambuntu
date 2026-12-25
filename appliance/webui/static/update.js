@@ -120,7 +120,7 @@
       $("nodes").replaceChildren(...nodes.map((n) => {
         const li = node("li"), body = node("div");
         body.append(node("strong", n.name || "worker"), node("p", `Version ${n.version}`, "muted small"));
-        if (n.message) body.append(node("p", n.message, "small"));
+        if (n.message) body.append(node("p", n.message.replace(/[^.]$/, "$&."), "small"));
         li.append(body, node("span", n.state, `pill ${n.level}`));
         return li;
       }));
