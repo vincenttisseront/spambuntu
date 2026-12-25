@@ -426,10 +426,10 @@ def sandbox_worker(runner=run) -> list:
         return []
     out = []
     for w in workers:
-        silent = time.time() - w["last_seen"]
+        silent, late = time.time() - w["last_seen"], w.get("update") == "failed"
         out.append({"key": f"worker:{w['id']}", "name": "Worker du sandbox", "target": str(w["name"])[:60], "ms": 0, "at": int(time.time()),
-                    "state": "ok" if silent < 300 else "error",
-                    "detail": "Actif" if silent < 300 else (f"Muet depuis {int(silent // 60)} minutes" if w["last_seen"] else "Jamais vu")})
+                    "state": ("warn" if late else "ok") if silent < 300 else "error",
+                    "detail": f"Mise à jour en échec : {str(w.get('update_message', ''))[:160]}" if late and silent < 300 else "Actif" if silent < 300 else (f"Muet depuis {int(silent // 60)} minutes" if w["last_seen"] else "Jamais vu")})
     return out
 
 

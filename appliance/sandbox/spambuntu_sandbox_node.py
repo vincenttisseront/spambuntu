@@ -79,6 +79,10 @@ class Paths:
     @property
     def pin(self) -> Path: return self.conf_dir / "image.pin"
     @property
+    def relay_key(self) -> Path: return self.conf_dir / "relay.pub"
+    @property
+    def update_state(self) -> Path: return self.p(str(worker.UPDATE_STATE))
+    @property
     def pubkey(self) -> Path: return self.etc / "update-pubkey.pem"
     @property
     def version_file(self) -> Path: return self.p("/opt/spambuntu/current/VERSION")
@@ -164,6 +168,13 @@ def run_checks(paths: Paths | None = None) -> list[Check]:
         try:
             data = json.loads(paths.worker_conf.read_text(encoding="utf-8"))
             out.append(Check("pairing", "ok", f"Ce nœud est appairé à la passerelle {data.get('gateway', '')}."))
+            told = worker.update_state(paths.update_state)
+            if not paths.relay_key.is_file():
+                out.append(Check("update", "warn", "Ce worker ne peut pas suivre la version de la passerelle : il a été appairé avant cette fonction.", "Appairer de nouveau ce worker."))
+            elif told["state"] == "failed":
+                out.append(Check("update", "warn", f"Mise à jour vers la version {told['version']} en échec : {told['message']}", "sudo spambuntu-update node --now"))
+            else:
+                out.append(Check("update", "ok", "Ce worker suit la version de la passerelle."))
         except (OSError, ValueError):
             out.append(Check("pairing", "error", "Le fichier d'appairage est illisible.", "Relancer l'appairage."))
     else:
@@ -393,12 +404,16 @@ def pair(gateway: str, code: str, name: str = "", ssh_from=(), allow=(), paths: 
             trusted.write_bytes(ca)
             label = re.sub(r"[^\w.-]", "", name or socket.gethostname())[:60] or "worker"
             answer = worker.Gateway(address, port, trusted, None, None).call("/v1/pair", {"code": secret, "csr": pki.new_request(key).decode("ascii"), "name": label}, 30)
-            cert = str(answer.get("cert", "")).encode("ascii", "replace")
+            cert, relay = str(answer.get("cert", "")).encode("ascii", "replace"), str(answer.get("relay", "")).encode("ascii", "replace")
             if b"BEGIN CERTIFICATE" not in cert:
                 raise NodeError("Réponse d'appairage invalide")
             _write(paths.conf_dir / "worker.key", key.read_bytes(), 0o640)
         _write(paths.conf_dir / "worker.crt", cert, 0o644)
         _write(paths.conf_dir / "gateway-ca.crt", ca, 0o644)
+        if relay.startswith(b"-----BEGIN PUBLIC KEY-----") and len(relay) < 1000:
+            _write(paths.relay_key, relay, 0o644)                          # clé qui signera les versions transmises par cette passerelle
+        else:
+            paths.relay_key.unlink(missing_ok=True)
         _write(paths.worker_conf, json.dumps({"gateway": host, "address": address, "port": port, "name": label, "worker": answer.get("worker")}, ensure_ascii=False).encode(), 0o640)
     except (NodeError, worker.WorkerError, ssl.SSLError) as exc:
         if previous:
@@ -412,7 +427,7 @@ def pair(gateway: str, code: str, name: str = "", ssh_from=(), allow=(), paths: 
 
 def unpair(paths: Paths | None = None) -> None:
     paths = paths or Paths()
-    for name in ("worker.json", "worker.key", "worker.crt", "gateway-ca.crt"):
+    for name in ("worker.json", "worker.key", "worker.crt", "gateway-ca.crt", "relay.pub"):
         with contextlib.suppress(FileNotFoundError):
             (paths.conf_dir / name).unlink()
 

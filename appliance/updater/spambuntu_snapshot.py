@@ -31,7 +31,7 @@ CONFIG = ("etc/spambuntu/mail.json", "etc/spambuntu/conf.d")   # remis seulement
 BACKUPS = "var/lib/spambuntu/backups"
 KEEP = 3
 # Jamais arrêtées ni relancées ici : la mise à jour tourne dans l'une d'elles, et le moteur relance lui-même la console.
-SPARED = re.compile(r"spambuntu-(update-.*|webui\.service)")
+SPARED = re.compile(r"spambuntu-(update-.*|sandbox-update\..*|webui\.service)")
 
 
 def files(root: Path, patterns) -> list:

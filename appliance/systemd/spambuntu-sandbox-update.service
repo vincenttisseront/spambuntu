@@ -1,0 +1,12 @@
+[Unit]
+Description=Spambuntu - sandbox : met ce worker à la version de sa passerelle
+After=network-online.target spambuntu-sandbox-firewall.service
+Wants=network-online.target
+ConditionPathExists=/etc/spambuntu/sandbox/worker.json
+
+[Service]
+# Root, comme toute mise à jour. N'installe qu'une archive signée par root sur la passerelle (clé reçue à l'appairage).
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-update node
+# Attente d'une analyse (15 min), hooks, contrôle de santé et retour arrière éventuel.
+TimeoutStartSec=90min

@@ -7,6 +7,7 @@ prolonge son bail ; s'il meurt, le bail expire et la passerelle confie l'analyse
 """
 from __future__ import annotations
 
+import contextlib
 import http.client
 import io
 import json
@@ -29,6 +30,8 @@ import spambuntu_sandbox_vmm as vmm  # noqa: E402
 CONF = Path("/etc/spambuntu/sandbox/worker.json")
 KEY, CERT, CA = (CONF.parent / n for n in ("worker.key", "worker.crt", "gateway-ca.crt"))
 VERSION_FILE = HERE.parent / "VERSION"
+UPDATE_STATE = Path("/var/lib/spambuntu/update/node.json")           # écrit par root (spambuntu-update node) : état de la mise à jour de ce worker
+DRAIN = 20 * 60                                                      # une mise à jour annoncée depuis plus longtemps a été interrompue
 SERVER_NAME = "passerelle.sandbox.spambuntu.internal"               # nom fixe du certificat de la passerelle (son adresse peut changer)
 MAX_SAMPLE = 100 * 1024 * 1024
 AGENT_FILES = ("agent.py", "observe.py", "deob.py", "office_uno.py", "jsemu.js")
@@ -108,9 +111,9 @@ class Gateway:
         if cert:
             self.context.load_cert_chain(str(cert), str(key))
 
-    def request(self, method: str, path: str, body=None, timeout: float = 60, limit: int = 1 << 20) -> tuple:
-        """(code, corps). Lève WorkerError si la passerelle est injoignable, Refused si elle refuse l'accès."""
-        data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+    @contextlib.contextmanager
+    def exchange(self, method: str, path: str, data: bytes | None, timeout: float):
+        """Réponse HTTP ouverte. Toute coupure, avant ou pendant la lecture, devient WorkerError."""
         try:
             raw = socket.create_connection((self.host, self.port), timeout=min(timeout, 15))
             with self.context.wrap_socket(raw, server_hostname=SERVER_NAME) as sock:
@@ -118,15 +121,37 @@ class Gateway:
                 conn = http.client.HTTPConnection(self.host, self.port)
                 conn.sock = sock
                 conn.request(method, path, data, {"Content-Type": "application/json"} if data else {})
-                response = conn.getresponse()
-                content = response.read(limit + 1)
+                yield conn.getresponse()
         except (OSError, http.client.HTTPException) as exc:
             raise WorkerError(f"Passerelle injoignable ({type(exc).__name__}: {str(exc)[:160]})") from None
+
+    def request(self, method: str, path: str, body=None, timeout: float = 60, limit: int = 1 << 20) -> tuple:
+        """(code, corps). Lève WorkerError si la passerelle est injoignable, Refused si elle refuse l'accès."""
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+        with self.exchange(method, path, data, timeout) as response:
+            content = response.read(limit + 1)
         if len(content) > limit:
             raise WorkerError("Réponse de la passerelle trop longue")
         if response.status in (401, 403):
             raise Refused(_message(content) or "accès refusé")
         return response.status, content
+
+    def receive(self, path: str, out, size: int, timeout: float = 60, total: float = 1800) -> None:
+        """Écrit dans `out` (fichier ouvert) un contenu dont la taille est connue. WorkerError : coupure ou refus passager, à réessayer.
+        ValueError : la passerelle annonce une autre taille ; rien n'est lu."""
+        limit, done = time.monotonic() + total, 0
+        with self.exchange("GET", path, None, timeout) as response:
+            if response.status != 200:
+                message = _message(response.read(4096)) or f"Réponse {response.status} de la passerelle"
+                raise (Refused if response.status in (401, 403) else WorkerError)(message)
+            if response.getheader("Content-Length") != str(size):
+                raise ValueError(f"taille annoncée : {str(response.getheader('Content-Length'))[:20]} octets au lieu de {size}")
+            while done < size:
+                chunk = response.read(min(1 << 16, size - done))
+                if not chunk or time.monotonic() > limit:
+                    raise WorkerError(f"Téléchargement interrompu ({done} octets sur {size})")
+                out.write(chunk)
+                done += len(chunk)
 
     def call(self, path: str, body: dict, timeout: float = 60) -> dict:
         code, content = self.request("POST", path, body, timeout)
@@ -154,9 +179,24 @@ def _message(content: bytes) -> str:
 
 def version() -> str:
     try:
-        return VERSION_FILE.read_text(encoding="utf-8").strip()[:30]
+        return VERSION_FILE.read_text(encoding="utf-8").strip()[:60]
     except OSError:
         return "?"
+
+
+def update_state(path: Path | None = None) -> dict:
+    """Où en est la mise à jour de ce worker, d'après le programme qui s'en charge."""
+    try:
+        data = json.loads((path or UPDATE_STATE).read_text(encoding="utf-8"))
+        return {"state": str(data["state"]), "version": str(data["version"])[:60], "message": str(data["message"])[:600], "at": int(data["at"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"state": "", "version": "", "message": "", "at": 0}
+
+
+def updating() -> bool:
+    """Une mise à jour va remplacer ce programme : ne plus prendre de travail."""
+    state = update_state()
+    return state["state"] == "updating" and 0 <= time.time() - state["at"] < DRAIN
 
 
 def capabilities(ask=vmm.ask) -> dict:
@@ -164,8 +204,8 @@ def capabilities(ask=vmm.ask) -> dict:
     try:
         state, _ = ask({"op": "status"})
     except vmm.VmError as exc:
-        return {"version": version(), "engine": "", "image": "", "slots": 1, "memory_mb": 0, "error": str(exc)[:200]}
-    return {"version": version(), "engine": state.get("engine", ""), "image": state.get("image", ""), "slots": state.get("slots", 1),
+        return {"version": version(), "update": update_state(), "engine": "", "image": "", "slots": 1, "memory_mb": 0, "error": str(exc)[:200]}
+    return {"version": version(), "update": update_state(), "engine": state.get("engine", ""), "image": state.get("image", ""), "slots": state.get("slots", 1),
             "memory_mb": state.get("memory_mb", 0), "error": str(state.get("error", ""))[:200]}
 
 
@@ -193,8 +233,8 @@ class Heartbeat:
 def work_once(gateway: Gateway, ask=vmm.ask, detonator=detonate) -> bool:
     """Demande une tâche et la traite. False s'il n'y avait rien à faire. Lève WorkerError si la passerelle ne répond pas."""
     caps = capabilities(ask)
-    if not caps["engine"]:
-        gateway.call("/v1/hello", caps, timeout=20)                 # signale la panne à la console, sans prendre de travail
+    if not caps["engine"] or updating():
+        gateway.call("/v1/hello", caps, timeout=20)                 # signale la panne ou la mise à jour à la console, sans prendre de travail
         return False
     task = gateway.call("/v1/lease", caps, timeout=60)
     if not task:

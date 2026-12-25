@@ -24,18 +24,24 @@
   <h2>{{ w.name }} {% if w.revoked %}<span class="pill off">Révoqué</span>{% elif not w.online %}<span class="pill error">Ne répond pas</span>{% elif not w.info.engine %}<span class="pill error">Ne peut pas analyser</span>{% elif w.busy %}<span class="pill warn">Analyse en cours</span>{% else %}<span class="pill ok">Disponible</span>{% endif %}</h2>
   {% if w.info.error and not w.revoked %}<div class="banner error" role="alert"><strong>Ce worker signale un problème.</strong> {{ w.info.error }}</div>{% endif %}
   {% if w.info.engine == 'qemu-tcg' and not w.revoked %}<div class="banner warning" role="status">Ce worker fonctionne en émulation logicielle : ses analyses sont quatre à dix fois plus lentes. Pour l'accélérer, éteignez sa VM et exposez la virtualisation matérielle dans VMware (<code>vhv.enable = TRUE</code>).</div>{% endif %}
+  {% if not w.revoked and w.update == 'failed' %}<div class="banner error" role="alert"><strong>Ce worker n'a pas pu passer à la version {{ version }}.</strong> {{ w.update_message }}{% if w.updated_at %} <span class="muted small">{{ w.updated_at | timestamp }}</span>{% endif %}</div>
+  {% elif not w.revoked and w.update in ('pending', 'updating') %}<div class="banner{{ '' if follow or w.update == 'updating' else ' warning' }}" role="status"><strong>{{ 'Passage à la version ' ~ version ~ ' en cours.' if w.update == 'updating' else 'La passerelle est en version ' ~ version ~ '.' }}</strong> {% if w.update_message %}{{ w.update_message }}.{% elif w.update == 'pending' and follow %}Ce worker la prendra de lui-même dans les deux minutes.{% elif w.update == 'pending' %}Ce worker attend votre demande.{% endif %}</div>{% endif %}
   <dl class="facts">
     <dt>Dernière activité</dt><dd>{{ w.last_seen | timestamp if w.last_seen else 'jamais' }}</dd>
     <dt>Adresse</dt><dd>{{ w.address }}</dd>
     {% if w.info.engine %}<dt>Moteur</dt><dd>{{ engines.get(w.info.engine, w.info.engine) }}</dd>{% endif %}
     {% if w.info.image %}<dt>Image de détonation</dt><dd>{{ w.info.image }}</dd>{% endif %}
     {% if w.info.slots %}<dt>Capacité</dt><dd>{{ w.info.slots }} analyse(s) à la fois, {{ w.info.memory_mb }} Mo chacune</dd>{% endif %}
-    {% if w.info.version %}<dt>Version</dt><dd>{{ w.info.version }}</dd>{% endif %}
+    {% if w.version %}<dt>Version</dt><dd class="wk-version">{{ w.version }}{% if not w.revoked %}
+      {% if w.update == 'current' %}<span class="pill ok">À jour</span>{% elif w.update == 'updating' %}<span class="pill warn">Mise à jour en cours</span>{% elif w.update == 'failed' %}<span class="pill error">Échec de la mise à jour</span>{% elif w.update == 'pending' %}<span class="pill warn">Pas à jour</span>{% endif %}{% endif %}</dd>{% endif %}
     <dt>Analyses rendues</dt><dd>{{ w.done }}</dd>
     <dt>Appairé le</dt><dd>{{ w.created | timestamp }}</dd>
     {% if w.revoked %}<dt>Révoqué le</dt><dd>{{ w.revoked | timestamp }}</dd>{% endif %}
   </dl>
   {% if can('config.write') %}
+  {% if not w.revoked and (w.update == 'failed' or w.update == 'pending' and not follow) %}
+  <form method="post" action="{{ url_for('sandbox_worker_action', ident=w.id, action='mettre-a-jour') }}">{{ f.csrf() }}<button type="submit">{{ icon('refresh') }}{{ 'Réessayer la mise à jour' if w.update == 'failed' else 'Mettre à jour ce worker' }}</button></form>
+  {% endif %}
   {% if w.revoked %}
   <form method="post" action="{{ url_for('sandbox_worker_action', ident=w.id, action='retirer') }}">{{ f.csrf() }}<button type="submit">{{ icon('trash') }}Retirer de la liste</button></form>
   {% else %}

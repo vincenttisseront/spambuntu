@@ -28,6 +28,13 @@ if [ -z "${DESTDIR:-}" ] && [ -f "$NEW/$pkgfile" ]; then
     for pkg in "${packages[@]}"; do
         dpkg -s "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
     done
+    if [ "${#missing[@]}" -gt 0 ] && [ "$pkgfile" = packages-sandbox.txt ]; then
+        # Le pare-feu du worker n'ouvre que la passerelle : apt n'aboutirait pas, après de longues minutes.
+        echo "Erreur : cette version demande des paquets Ubuntu absents de ce worker, qui n'a pas accès à Internet : ${missing[*]}." \
+             "Sur une machine Ubuntu 24.04 connectée, lancez « apt-get download » avec leurs dépendances, copiez les fichiers .deb sur le" \
+             "worker par SSH, puis « sudo apt install ./*.deb ». La mise à jour reprendra d'elle-même. Rien n'a été modifié." >&2
+        exit 1
+    fi
     if [ "${#missing[@]}" -gt 0 ]; then
         echo "Installation des paquets manquants : ${missing[*]}"
         DEBIAN_FRONTEND=noninteractive apt-get update -q

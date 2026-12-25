@@ -19,6 +19,7 @@
     <div class="grid">
       {{ f.number('detonate_seconds', 'Durée d\'observation', cfg.detonate_seconds, 30, 300, unit='secondes', hint='Quatre fois plus si le worker n\'a pas la virtualisation matérielle.') }}
     </div>
+    {{ f.toggle('workers_follow', 'Les workers suivent la version de la passerelle', cfg.workers_follow, 'Après une mise à jour de la passerelle, chaque worker prend la même version dans les deux minutes, une fois son analyse finie. Sinon, un bouton le demande dans l\'onglet Workers.') }}
     {{ f.toggle('archive_passwords', 'Essayer les mots de passe cités dans le message', cfg.archive_passwords, 'Pour ouvrir une archive protégée dont le mot de passe figure dans le texte du message (« mot de passe : 1234 »). Il est effacé dès la fin de l\'analyse.') }}
     {{ f.toggle('ai_summary', 'Faire résumer les rapports par l\'IA', cfg.ai_summary, 'Le rapport est envoyé au serveur Ollama sans nom de fichier ni donnée personnelle. L\'avis ne peut qu\'ajouter du risque.' ~ (' L\'analyse IA est désactivée pour l\'instant : ce réglage restera sans effet.' if ai_mode == 'off' else '')) }}
   </div>

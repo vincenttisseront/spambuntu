@@ -139,7 +139,7 @@ def start(name):
     cwd = (u.get("WorkingDirectory") or ["/"])[-1].lstrip("-")
     for pre in u.get("ExecStartPre", []):
         r = subprocess.run(expand(pre, env), env=env, cwd=cwd, stdout=log(name), stderr=log(name), preexec_fn=None if pre.startswith(("+", "!")) else demote(u))
-        if r.returncode and not pre.startswith("-"):
+        if r.returncode and "-" not in re.match(r"[-+!@:]*", pre)[0]:
             return r.returncode
     kind = (u.get("Type") or ["simple"])[-1]
     if kind == "oneshot":

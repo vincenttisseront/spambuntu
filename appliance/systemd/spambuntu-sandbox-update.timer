@@ -1,0 +1,11 @@
+[Unit]
+Description=Spambuntu - sandbox : demande toutes les deux minutes la version de la passerelle
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=2min
+RandomizedDelaySec=15s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

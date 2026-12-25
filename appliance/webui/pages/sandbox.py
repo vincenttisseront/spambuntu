@@ -82,7 +82,7 @@ def parse_settings(form) -> dict:
     for key in sb.LIMITS:
         text = (form.get(key) or "").strip()
         raw[key] = int(text) if re.fullmatch(r"-?\d{1,6}", text) else text
-    for key in ("outbound", "detonation", "archive_passwords", "ai_summary"):
+    for key in ("outbound", "detonation", "workers_follow", "archive_passwords", "ai_summary"):
         raw[key] = form_bool(form, key)
     for key in ("eligible_types", "detonate_types"):
         raw[key] = form.getlist(key)
@@ -251,7 +251,7 @@ def register(app, kit):
     def workers_page(code=None):
         result = tool("workers")
         host = re.sub(r":\d+$", "", request.host) if not request.host.startswith("[") else request.host.split("]")[0] + "]"
-        return kit.no_store(render_template("sandbox_workers.html", tabs=tabs(), tab="workers", workers=result.get("workers", []), pairing=result.get("pairing"), code=code, gateway=host,
+        return kit.no_store(render_template("sandbox_workers.html", tabs=tabs(), tab="workers", workers=result.get("workers", []), version=result.get("version", ""), follow=result.get("follow", True), pairing=result.get("pairing"), code=code, gateway=host,
                                             error=None if result.get("ok") else result.get("error", "Le sandbox ne répond pas"), cfg=kit.load("sandbox"), engines=reports.ENGINES, **common))
 
     @app.get("/sandbox/workers")
@@ -272,13 +272,13 @@ def register(app, kit):
     @app.post("/sandbox/workers/<int:ident>/<action>")
     @kit.require("config.write")
     def sandbox_worker_action(ident, action):
-        command = {"revoquer": "revoke", "retirer": "forget"}.get(action)
+        command = {"revoquer": "revoke", "retirer": "forget", "mettre-a-jour": "update-worker"}.get(action)
         if command is None:
             abort(404)
         if command == "revoke" and request.form.get("confirm") != "on":
             kit.flash("error", "Cochez la case de confirmation pour révoquer ce worker")
             return redirect(url_for("sandbox_workers"))
-        result = tool(command, ident)
+        result = tool(command, ident, *(["--actor", kit.actor()] if command == "update-worker" else []))
         if result.get("ok"):
             kit.audit(f"sandbox.{command}", worker=ident)
         kit.flash("success" if result.get("ok") else "error", result.get("message") or result.get("error") or "Échec")

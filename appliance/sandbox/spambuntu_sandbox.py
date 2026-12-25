@@ -64,6 +64,7 @@ DEFAULTS = {
     "hold_keep": "suspicious",          # verdict à partir duquel un message retenu reste en quarantaine
     "report_days": 90,
     "sample_days": 7,
+    "workers_follow": True,             # les workers passent d'eux-mêmes à la version de la passerelle
     "ai_summary": True,                 # résumé du rapport par l'IA (si l'analyse IA est configurée)
 }
 CHOICES = {"mode": MODES, "hold": ("deliver", "hold"), "hold_expired": ("deliver", "keep"), "hold_keep": ("suspicious", "malicious")}
@@ -74,7 +75,7 @@ LABELS = {"outbound": "Courrier sortant", "max_file_mb": "Taille maximale d'une 
           "max_expand_mb": "Taille décompressée", "suspicious_at": "Seuil « suspect »", "malicious_at": "Seuil « malveillant »", "cache_ttl_hours": "Durée du cache",
           "detonate_seconds": "Durée d'observation", "hold_minutes": "Durée de rétention", "report_days": "Conservation des rapports", "sample_days": "Conservation des fichiers",
           "mode": "Mode", "hold": "Rétention", "hold_expired": "Sans verdict à temps", "hold_keep": "Verdict qui garde le message", "eligible_types": "Types analysés",
-          "detonate_types": "Types envoyés au worker", "detonation": "Détonation", "archive_passwords": "Mots de passe des archives", "ai_summary": "Résumé par l'IA"}
+          "detonate_types": "Types envoyés au worker", "detonation": "Détonation", "archive_passwords": "Mots de passe des archives", "ai_summary": "Résumé par l'IA", "workers_follow": "Version des workers"}
 
 SYMBOLS = {
     "malicious": "SPAMBUNTU_SANDBOX_MALICIOUS",

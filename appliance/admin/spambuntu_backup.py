@@ -89,14 +89,14 @@ PLACES = (
     ("portal", "/var/lib/spambuntu/portal", r"lists\.json"),
     ("dkim", "/var/lib/spambuntu/dkim", r"[A-Za-z0-9._/-]+"),
     ("sandbox", "/etc/spambuntu-sandbox", r"[A-Za-z0-9._/-]+"),
-    ("sandbox", "/etc/spambuntu", r"sandbox/[A-Za-z0-9._/-]+"),
+    ("sandbox", "/etc/spambuntu", r"sandbox/[A-Za-z0-9._/-]+|secrets/relay\.pem"),
     ("sandbox", "/var/lib/spambuntu/sandbox-gw", r"workers\.json"),
     ("system", "/etc/spambuntu", r"webui\.env|update\.conf|secrets/backup_ed25519(\.pub)?"),
 )
 # Pas un fichier : extrait de la base du sandbox, et remis dedans, par spambuntu-sandboxctl qui abandonne root (ce répertoire appartient à un
 # service, root n'y lit ni n'y écrit rien lui-même).
 WORKERS, WORKERS_TOOL = "/var/lib/spambuntu/sandbox-gw/workers.json", "usr/local/sbin/spambuntu-sandboxctl"
-SANDBOX_CA = "/etc/spambuntu-sandbox/pki/ca.crt"
+SANDBOX_CA, RELAY_KEY = "/etc/spambuntu-sandbox/pki/ca.crt", "/etc/spambuntu/secrets/relay.pem"
 UPDATE_CONF, WEBUI_ENV = "/etc/spambuntu/update.conf", "/etc/spambuntu/webui.env"
 # Réglages d'update.conf que le moteur de mise à jour suit en root (programmes, chemins, clé de confiance) : une sauvegarde, même envoyée par
 # un administrateur de la console, ne les choisit pas. Admis : la valeur déjà en place sur cette machine, ou celle de l'installation.
@@ -371,6 +371,10 @@ def check_sandbox(files: dict) -> None:
                 for name, data in parts.items():
                     (Path(tmp) / name).write_bytes(data)
                 pki.verify(Path(tmp))
+        if RELAY_KEY in files:                                          # sans elle, les workers refuseraient les versions de la passerelle restaurée
+            with tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "relay.pem").write_bytes(files[RELAY_KEY][0])
+                pki.verify_relay(Path(tmp) / "relay.pem")
     except (store.StoreError, pki.PkiError) as exc:
         raise BackupError(str(exc)) from None
 

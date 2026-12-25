@@ -81,6 +81,15 @@ def verify(directory: Path = DIRECTORY) -> None:
         raise PkiError("L'autorité des workers est incomplète ou incohérente") from None
 
 
+def verify_relay(key: Path) -> None:
+    """Clé qui signe les versions transmises aux workers, venue d'une sauvegarde."""
+    try:
+        if b"ED25519" not in _openssl("pkey", "-in", str(key), "-passin", "pass:", "-noout", "-text"):
+            raise PkiError
+    except PkiError:
+        raise PkiError("La clé qui signe les versions transmises aux workers est illisible") from None
+
+
 def sign(public_key: bytes, subject: str, extensions: str, directory: Path = DIRECTORY) -> bytes:
     """Certificat (PEM) pour une clé publique ; sujet et extensions choisis ici, jamais par le demandeur."""
     with tempfile.TemporaryDirectory() as tmp:

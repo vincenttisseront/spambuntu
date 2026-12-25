@@ -321,7 +321,7 @@ def test_oversized_and_malformed_requests(server, store, authority, tmp_path):
         s.sendall(b"GET / HTTP/1.0\r\n\r\n")
         assert client.call("/v1/hello", {**CAPS, "engine": "pirate\n", "slots": -5, "version": "x" * 500, "autre": 1}) == {}
     info = store.workers()[0]["info"]
-    assert info["engine"] == "" and info["slots"] == 0 and len(info["version"]) == 30 and store.alive() == 0
+    assert info["engine"] == "" and info["slots"] == 0 and len(info["version"]) == 60 and store.alive() == 0
 
 
 def test_the_port_only_opens_when_detonation_is_enabled(store, authority, tmp_path, monkeypatch):

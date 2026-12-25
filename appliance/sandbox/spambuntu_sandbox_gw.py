@@ -8,12 +8,17 @@ Il n'écoute que si la détonation est activée. Les workers viennent chercher l
   avec certificat   POST /v1/lease     {état du worker} -> tâche {id, lease, sha256, name, kind, timeout…} ou 204
                     POST /v1/hello     {état du worker} : signale une panne sans demander de travail
                     GET  /v1/sample    ?task=&lease= : contenu de l'échantillon confié
+                    GET  /v1/update    version de la passerelle, déclaration signée par root, et « install » : ce worker doit-il s'y mettre ?
+                    GET  /v1/update/bundle ?sha256= : l'archive de cette version
                     POST /v1/extend    {task, lease} : le worker travaille toujours
                     POST /v1/report    {task, lease, report}
                     POST /v1/fail      {task, lease, reason, final}
 
 Tout ce que dit un worker est contrôlé : il peut avoir été compromis par ce qu'il analyse. Il n'accède qu'à l'échantillon
 qu'on lui a confié, et son rapport repasse par le même contrôle strict que celui de la microVM.
+
+La version transmise aux workers est préparée et signée par root (`spambuntu-update relay`) : ce service, exposé au réseau, la
+distribue sans pouvoir ni la modifier ni en fabriquer une autre.
 """
 from __future__ import annotations
 
@@ -42,6 +47,9 @@ MAX_REPORT_BODY = reports.MAX_REPORT * 2 + reports.MAX_PREVIEW * 2      # JSON �
 MAX_SMALL_BODY = 16 * 1024
 POLL = 20                               # secondes d'attente d'une tâche avant de répondre « rien à faire »
 MAX_CONNECTIONS = 64
+RELAY = Path("/var/lib/spambuntu/update/relay")                     # écrit par root, lu ici
+UPDATE_STATUS = RELAY.parent / "status.json"                          # mise à jour de la passerelle elle-même
+UPDATE_STATES = ("", "current", "pending", "updating", "failed")
 
 
 def clean_info(raw: dict) -> dict:
@@ -53,9 +61,36 @@ def clean_info(raw: dict) -> dict:
     def number(key, high):
         value = raw.get(key, 0)
         return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= high else 0
-    engine = text("engine", 20)
-    return {"version": text("version", 30), "engine": engine if engine in reports.ENGINES else "", "image": text("image", 40),
+    engine, told = text("engine", 20), raw.get("update")
+    update = {}
+    if isinstance(told, dict):
+        said = {k: told[k] if isinstance(told.get(k), str) else "" for k in ("state", "version", "message")}
+        at = told.get("at")
+        update = {"state": said["state"] if said["state"] in UPDATE_STATES else "", "version": re.sub(r"[^0-9A-Za-z.+-]", "", said["version"])[:60],
+                  "message": re.sub(r"[\x00-\x1f\x7f]", " ", said["message"])[:600], "at": at if type(at) is int and 0 <= at < 1 << 40 else 0}
+    return {"version": re.sub(r"[^0-9A-Za-z.+?-]", "", text("version", 60)), "update": update, "engine": engine if engine in reports.ENGINES else "", "image": text("image", 40),
             "slots": number("slots", 64), "memory_mb": number("memory_mb", 1 << 20), "error": text("error", 200)}
+
+
+def relay(folder: Path) -> dict | None:
+    """Version à transmettre : {"statement", "signature", "file", "version", "sha256", "size"}, ou None. Écrite par root."""
+    try:
+        data = json.loads((folder / "relay.json").read_text(encoding="utf-8"))
+        said = json.loads(data["statement"])
+        if not re.fullmatch(r"[0-9a-f]{24}\.tar\.gz", data["file"]):
+            return None
+        return {"statement": data["statement"], "signature": data["signature"], "file": data["file"], "version": said["version"], "sha256": said["sha256"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def on_trial(path: Path) -> bool:
+    """La passerelle est-elle en train d'essayer une version ? Elle peut encore y renoncer : les workers attendent."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data["state"] == "running" and time.time() - path.stat().st_mtime < 900
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -112,27 +147,45 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             if url.path == "/v1/ca":
                 return self.reply(200, {"ca": self.server.ca, "time": int(time.time())})
-            if url.path != "/v1/sample":
+            if url.path not in ("/v1/sample", "/v1/update", "/v1/update/bundle"):
                 return self.reply(404, {"error": "Inconnu"})
             worker = self.worker()
             if worker is None:
                 return None
             query = urllib.parse.parse_qs(url.query)
-            path = self.store.leased_sample(worker["id"], _integer(query.get("task", [""])[0]), query.get("lease", [""])[0])
-            with open(path, "rb") as fh:
-                size = os.fstat(fh.fileno()).st_size
-                self.send_response(200)
-                self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Content-Length", str(size))
-                self.send_header("Connection", "close")
-                self.end_headers()
-                while chunk := fh.read(1 << 16):
-                    self.wfile.write(chunk)
-            return None
+            if url.path == "/v1/update":
+                return self.on_update(worker)
+            if url.path == "/v1/update/bundle":
+                found = relay(self.server.relay)
+                if found is None or query.get("sha256", [""])[0] != found["sha256"]:
+                    raise storage.StoreError("Cette version n'est plus celle de la passerelle")
+                return self.send_file(self.server.relay / found["file"])
+            return self.send_file(self.store.leased_sample(worker["id"], _integer(query.get("task", [""])[0]), query.get("lease", [""])[0]))
         except storage.StoreError as exc:
             return self.reply(409, {"error": str(exc)})
         except FileNotFoundError:
-            return self.reply(410, {"error": "Échantillon absent"})
+            return self.reply(410, {"error": "Fichier absent"})
+
+    def send_file(self, path: Path) -> None:
+        with open(path, "rb") as fh:
+            size = os.fstat(fh.fileno()).st_size
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(size))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            while chunk := fh.read(1 << 16):
+                self.wfile.write(chunk)
+
+    def on_update(self, worker: dict):
+        """Version de la passerelle, et ce qu'elle voit de ce worker : c'est ce qui prouve, après une mise à jour, qu'il lui parle vraiment."""
+        found = relay(self.server.relay)
+        if found is None:
+            return self.reply(204)
+        asked = self.store.requested_update(worker["id"], found["version"])
+        follow = sb.load_config()["workers_follow"]
+        return self.reply(200, {"statement": found["statement"], "signature": found["signature"], "install": bool(follow or asked) and not on_trial(self.server.trial),
+                                "requested": asked, "worker": self.store.worker_status(worker["id"])})
 
     def do_POST(self):
         try:
@@ -163,7 +216,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise storage.StoreError(str(exc)) from None
         worker = self.store.add_worker(name, pki.fingerprint(cert), self.client_address[0])
         print(f"worker {worker} ({name}) appairé depuis {self.client_address[0]}", flush=True)
-        return self.reply(200, {"cert": cert.decode("ascii"), "worker": worker})
+        key = self.server.pki / "relay.pub"                                    # clé qui signe les versions transmises aux workers
+        return self.reply(200, {"cert": cert.decode("ascii"), "worker": worker, "relay": key.read_text(encoding="ascii") if key.is_file() else ""})
 
     # ------------------------------------------------------------------ travail
 
@@ -221,8 +275,9 @@ class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, bind=BIND, store: storage.Store | None = None, directory: Path = pki.DIRECTORY):
+    def __init__(self, bind=BIND, store: storage.Store | None = None, directory: Path = pki.DIRECTORY, relayed: Path = RELAY, trial: Path = UPDATE_STATUS):
         self.store, self.pki, self.stopping = store or storage.Store(), Path(directory), threading.Event()
+        self.relay, self.trial = Path(relayed), Path(trial)
         self.ca = (self.pki / "ca.crt").read_text(encoding="ascii")
         self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
