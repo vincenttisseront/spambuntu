@@ -117,13 +117,23 @@ local hold_id = rspamd_config:register_symbol({
           task:insert_result("SPAMBUNTU_RULE", 0.0, unpack(new))
         end
         task:insert_result("SPAMBUNTU_SANDBOX_HOLD", 0.0, action == "add header" and "marquer" or "livrer")
-        if action == "add header" then                                        -- le marquage demandé par les règles survit à la rétention
-          task:set_milter_reply({ add_headers = { ["X-Spam"] = "Yes" }, remove_headers = { ["X-Spam"] = 0 } })
-        end
-        task:get_mempool():set_variable(HELD, action)                         -- lu par spambuntu-linkd : le message doit être préparé comme s'il était livré
-        task:set_pre_result({ action = "quarantine", message = "analyse en cours", module = "spambuntu_sandbox", priority = 50 })
+        task:get_mempool():set_variable(HELD, action)
       end,
     })
+  end,
+})
+
+-- La mise en attente elle-même vient tout à la fin, après l'écriture des en-têtes : le message garde ceux d'un message livré
+-- (il n'est pas marqué X-Spam s'il est finalement libéré) et les filtres suivants le préparent comme tel.
+rspamd_config:register_symbol({
+  name = "SPAMBUNTU_SANDBOX_ATTENTE",
+  type = "idempotent",
+  priority = 10,
+  flags = "nostat,explicit_disable,ignore_passthrough",
+  callback = function(task)
+    if task:get_mempool():get_variable(HELD) then
+      task:set_pre_result({ action = "quarantine", message = "analyse en cours", module = "spambuntu_sandbox", priority = 50 })
+    end
   end,
 })
 

@@ -233,18 +233,27 @@ def _confine(vm: Vm, uid: int, gid: int, groups: list, drop: bool, cpu_seconds: 
     return run
 
 
-def _finished(disk) -> bool:
-    """Un emplacement complet porte-t-il la marque de fin ? (en-tête seulement : rien d'autre n'est interprété ici)"""
+def _progress(disk) -> int:
+    """0 : l'agent n'a rien écrit ; 1 : analyse en cours ; 2 : rapport final (en-têtes seulement : rien d'autre n'est interprété ici)."""
+    heads = []
     for offset in (0, reports.SLOT):
         disk.seek(offset)
-        head = reports.read_header(disk.read(reports.HEADER.size))
-        if head and head[3]:
-            return True
-    return False
+        heads.append(reports.read_header(disk.read(reports.HEADER.size)))
+    return 2 if any(h and h[3] for h in heads) else 1 if any(heads) else 0
 
 
-def run_vm(engine, image: Path, payload: bytes, timeout: int, conf: dict, vm_dir: Path = VM_DIR, user: str = VM_USER, stop=None) -> dict:
-    """Lance une microVM sur `payload` ; renvoie {"engine", "end": fin|délai|arrêt, "seconds", "console", "disk"}."""
+def run_vm(*args, tries: int = 3, **kwargs) -> dict:
+    """Lance une microVM (voir _run_once). Un démarrage manqué, avant que l'échantillon ait pu agir, est retenté."""
+    for left in reversed(range(tries)):
+        result = _run_once(*args, **kwargs)
+        if result.pop("booted") or not left or result["end"] == "annulé":
+            return result
+        print(f"microVM non démarrée ({result['end']}, code {result['status']}) : nouvel essai", file=sys.stderr, flush=True)
+    return result
+
+
+def _run_once(engine, image: Path, payload: bytes, timeout: int, conf: dict, vm_dir: Path = VM_DIR, user: str = VM_USER, stop=None) -> dict:
+    """Lance une microVM sur `payload` ; renvoie {"engine", "end": fin|délai|arrêt|annulé, "status", "seconds", "console", "disk", "booted"}."""
     account = pwd.getpwnam(user)
     uid, gid = account.pw_uid, account.pw_gid
     groups = [grp.getgrnam("kvm").gr_gid] if KVM.exists() and any(g.gr_name == "kvm" for g in grp.getgrall()) else []
@@ -255,7 +264,8 @@ def run_vm(engine, image: Path, payload: bytes, timeout: int, conf: dict, vm_dir
     directory.mkdir(mode=0o711)
     started, end, tail = time.time(), "arrêt", bytearray()
     slow = TCG_FACTOR if engine.name == "qemu-tcg" else 1
-    hard = timeout + 25 * slow                                      # démarrage du noyau et dernier rapport compris
+    boot, hard = 30 * slow, timeout + 25 * slow                     # démarrage du noyau ; analyse et dernier rapport compris
+    booted = 0
     try:
         vm = Vm(directory, image, conf, ident)
         with open(vm.input, "wb") as fh:
@@ -279,24 +289,27 @@ def run_vm(engine, image: Path, payload: bytes, timeout: int, conf: dict, vm_dir
         try:
             with open(vm.report, "rb", buffering=0) as disk:
                 while True:
-                    if proc.poll() is not None:
-                        end = "fin" if _finished(disk) else "arrêt"
+                    ended, elapsed = proc.poll() is not None, time.time() - started
+                    booted = max(booted, _progress(disk))
+                    if ended or booted == 2:
+                        end = "fin" if booted == 2 else "arrêt"
                         break
-                    if _finished(disk):
-                        end = "fin"
+                    if stop is not None and stop.is_set():
+                        end = "annulé"
                         break
-                    if time.time() - started > hard or (stop is not None and stop.is_set()):
+                    if elapsed > hard or (not booted and elapsed > boot):
                         end = "délai"
                         break
                     time.sleep(0.25)
         finally:
+            status = proc.poll()                                    # None : toujours en marche, donc arrêté par nous
             with contextlib.suppress(OSError):
                 os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
             reader.join(2)
         with open(vm.report, "rb") as disk:
             content = disk.read(reports.REPORT_DISK)
-        return {"engine": engine.name, "end": end, "seconds": round(time.time() - started, 1), "console": bytes(tail).decode("utf-8", "replace")[-4000:], "disk": content}
+        return {"engine": engine.name, "end": end, "status": status, "seconds": round(time.time() - started, 1), "console": bytes(tail).decode("utf-8", "replace")[-4000:], "disk": content, "booted": booted > 0}
     finally:
         shutil.rmtree(directory, ignore_errors=True)
 

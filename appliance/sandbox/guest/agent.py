@@ -1128,8 +1128,8 @@ def main() -> int:
     signal.alarm(max(5, int(job["timeout"])))
     os.nice(-10)
     try:
+        agent.report.flush()                    # signale au lanceur que la microVM a démarré
         agent.setup()
-        agent.report.flush()
         threading.Thread(target=beat, daemon=True).start()
         agent.analyze(f"{BASE}/echantillon", job["name"])
     except TimeoutError:

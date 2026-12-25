@@ -86,7 +86,7 @@ def detonate(sample: bytes, task: dict, ask=vmm.ask) -> dict:
         guest = reports.clean(raw)
     except reports.ReportError as exc:
         last = [line for line in answer.get("console", "").splitlines() if line.strip()][-3:]
-        print(f"rapport refusé : {exc} ; fin : {answer.get('end')} ; console : {' | '.join(last)[:400]}", file=sys.stderr)
+        print(f"rapport refusé : {exc} ; fin : {answer.get('end')} (code {answer.get('status')}) ; console : {' | '.join(last)[:400]}", file=sys.stderr)
         raise
     if guest["sample"]["sha256"] != task["sha256"]:
         raise reports.ReportError("le rapport porte sur un autre échantillon")
@@ -133,7 +133,7 @@ class Gateway:
         if code == 204:
             return {}
         if code != 200:
-            raise WorkerError(f"Réponse {code} de la passerelle : {_message(content)}")
+            raise WorkerError(_message(content) or f"Réponse {code} de la passerelle")
         try:
             data = json.loads(content)
             if not isinstance(data, dict):

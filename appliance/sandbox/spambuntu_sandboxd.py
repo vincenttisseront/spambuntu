@@ -103,6 +103,8 @@ def handle(raw: bytes, queue_id: str = "", cache: sb.VerdictCache | None = None,
         verdict = sb.verdict_for(r["score"], cfg)
         if VERDICT_RANK[verdict] > VERDICT_RANK.get(r["verdict"], 0):
             r["verdict"], r["symbols"] = verdict, sb.symbols_for(verdict)
+    if second["pending"] and r["verdict"] == "clean":
+        r["symbols"] = []                               # « rien d'anormal » serait prématuré : la détonation n'est pas finie
     if r["mode"] != "off" and r["verdict"] != "none":
         took = int((time.time() - started) * 1000)
         audit({"t": int(started), "queue_id": queue_id[:40], "mode": r["mode"], "verdict": r["verdict"], "score": r["score"],
