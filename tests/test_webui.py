@@ -223,6 +223,13 @@ def test_console_imports_in_a_clean_release_layout(tmp_path):
     assert out.returncode == 0, out.stderr
 
 
+def test_pages_of_a_session_are_never_cached(auth):
+    auth.app.config["QUARANTINE_RUNNER"] = auth.app.config["STATS_RUNNER"] = lambda args: {"ok": False, "error": "essai"}
+    for path in ("/", "/quarantaine", "/journal", "/regles", "/messagerie"):
+        assert auth.client.get(path).headers.get("Cache-Control") == "no-store", path
+    assert "no-store" not in auth.client.get("/static/style.css").headers.get("Cache-Control", "")
+
+
 # ------------------------------------------------------------------ taille des requêtes
 
 def test_a_stranger_cannot_send_large_requests(auth):

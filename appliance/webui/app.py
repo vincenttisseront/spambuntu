@@ -221,6 +221,8 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
         )
         if request.path.startswith("/api/") or request.path in ("/login", "/healthz"):
             response.headers["Cache-Control"] = "no-store"
+        elif kit.account():                                  # courrier, réglages : rien ne reste dans le navigateur après la déconnexion
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     @app.template_filter("action_label")
