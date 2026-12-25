@@ -42,6 +42,7 @@ import shlex
 import shutil
 import signal
 import ssl
+import stat
 import subprocess
 import sys
 import tarfile
@@ -62,6 +63,7 @@ API_SECONDS = 60                            # durée totale d'une réponse de l'
 BAD_ANSWER = (KeyError, TypeError, ValueError, AttributeError, OverflowError)       # réponse JSON valide, mais pas du type attendu
 UNSEEN = re.compile(r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")   # commandes, sens d'écriture inversé, UTF-16 isolé
 MAX_API_BYTES = 16 * 1024**2
+MAX_CHECK_BYTES = 1024**2                   # check.json : cinquante modifications ou des notes, bornées
 SOURCES = ("releases", "branch")
 REQUIRED = ("install.sh", "updater/spambuntu_update.py", "hooks/pre-update.sh", "hooks/post-update.sh")
 RELAY_KEY = "secrets/relay.pem"             # sous config_dir, root seul : signe la version transmise aux autres machines
@@ -132,6 +134,16 @@ def read_json(path: Path, default=None):
             return json.load(fh)
     except (OSError, ValueError):
         return default
+
+
+def read_console_file(path: Path, limit: int, max_age: float = 0) -> bytes:
+    """Fichier déposé par la console, lu aussi par root : ordinaire et borné. Un lien, un tube ou un périphérique mis à sa place est refusé
+    au lieu de bloquer le lecteur."""
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as fh:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size > limit or (max_age and time.time() - st.st_mtime > max_age):
+            raise ValueError("fichier refusé")
+        return fh.read(limit)
 
 
 def write_json_atomic(path: Path, obj, mode: int = 0o644) -> None:
@@ -619,7 +631,10 @@ def is_newer(cfg: Config, latest, current: str) -> bool:
 
 def read_check(cfg: Config) -> dict:
     """Dernier résultat de recherche, avec la disponibilité recalculée par rapport à la version installée et à la source choisie."""
-    data = read_json(cfg.user_dir / "check.json", None)
+    try:
+        data = json.loads(read_console_file(cfg.user_dir / "check.json", MAX_CHECK_BYTES))
+    except (OSError, ValueError, RecursionError):
+        data = None
     current = current_version(cfg)
     if not isinstance(data, dict):
         return {"checked_at": None, "current": current, "latest": None, "update_available": False, "error": None}
@@ -871,6 +886,7 @@ def prune_releases(cfg: Config, p: Progress) -> None:
 def acquire_lock(cfg: Config):
     cfg.state_dir.mkdir(parents=True, exist_ok=True)
     fh = open(cfg.state_dir / "apply.lock", "a+")
+    os.fchmod(fh.fileno(), 0o600)               # flock accepte un fichier ouvert en lecture : la console pourrait garder le verrou
     try:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -888,15 +904,10 @@ def read_request(cfg: Config) -> str:
     """Lit (et consomme) la demande déposée par la console web. Seule une version SemVer stricte est acceptée."""
     path = cfg.user_dir / "apply-request.json"
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(fd, "r", encoding="utf-8") as fh:
-            if time.time() - os.fstat(fh.fileno()).st_mtime > REQUEST_MAX_AGE:
-                raise ValueError("demande périmée")
-            data = json.loads(fh.read(1024))
-        version = normalize(str(data["version"]))
+        version = normalize(str(json.loads(read_console_file(path, 1024, REQUEST_MAX_AGE))["version"]))
         version_key(version)
         return version
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         raise UpdateError("Demande de mise à jour absente ou invalide") from None
     finally:
         with contextlib.suppress(OSError):

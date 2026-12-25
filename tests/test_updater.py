@@ -423,6 +423,22 @@ def test_request_file_symlink_is_not_followed(env):
 
 # ------------------------------------------------------------------ concurrence et état
 
+def test_files_of_the_console_never_block_root(env):
+    """Répertoire inscriptible par la console : un tube y bloquerait la mise à jour (verrou tenu) et la supervision, qui lit check.json."""
+    cfg = env.cfg()
+    cfg.user_dir.mkdir(parents=True)
+    os.mkfifo(cfg.user_dir / "apply-request.json")
+    os.mkfifo(cfg.user_dir / "check.json")
+    r = subprocess.run([sys.executable, upd.__file__, "--conf", str(env.conf), "apply", "--from-request"], timeout=20, capture_output=True, text=True)
+    assert r.returncode == 1 and "absente ou invalide" in r.stdout
+    assert subprocess.run([sys.executable, upd.__file__, "--conf", str(env.conf), "status"], timeout=20, capture_output=True).returncode == 0
+    for target in ("/dev/zero", str(env.conf)):
+        (cfg.user_dir / "check.json").unlink()
+        (cfg.user_dir / "check.json").symlink_to(target)
+        assert upd.read_check(cfg)["latest"] is None
+    assert (env.state / "apply.lock").stat().st_mode & 0o777 == 0o600
+
+
 def test_concurrent_apply_is_refused(env):
     env.publish("0.2.0")
     lock = upd.acquire_lock(env.cfg())
