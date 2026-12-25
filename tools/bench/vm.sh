@@ -46,6 +46,9 @@ find "$R/root/spambuntu-install" -name __pycache__ -prune -exec rm -rf {} +
 cp "$REPO"/tools/bench/*.py "$REPO"/tools/bench/*.json "$REPO/tools/bench/vm_essai.sh" "$R/bench/"; chmod -R a+rX "$R/bench"; chmod 1777 "$R/bench/inbox"
 echo "== Installation (comme l'ISO)"
 if [ "$ROLE" = sandbox ]; then in_root SKIP_PACKAGES=1 bash /root/spambuntu-install/install.sh --no-start --role sandbox
+    # Pare-feu posé comme après un appairage : on vérifie qu'il est chargé avant le réseau.
+    in_root python3 -c 'import sys; sys.path[:0] = ["/opt/spambuntu/current/sandbox", "/opt/spambuntu/current/common"]
+import spambuntu_sandbox_node as n; n.apply_firewall(n.render_firewall("10.0.2.2"), load=False)'
 else in_root SKIP_PACKAGES=1 SPAMBUNTU_PASSWORD_FILE=/root/spambuntu-console-password.txt bash /root/spambuntu-install/install.sh --no-start; fi
 rm -rf "$R/root/spambuntu-install"
 cat > "$R/etc/systemd/system/vm-essai.service" <<UNIT

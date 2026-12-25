@@ -8,7 +8,9 @@ systemd-analyze 2>/dev/null | head -1
 echo "-- cycles et unités sautées"
 journalctl -b --no-pager -o cat | grep -i "ordering cycle\|to break ordering\|Job .* deleted" && ko "cycle de démarrage"
 echo "-- unités en échec"
-systemctl --failed --no-legend --plain | grep . && ko "unités en échec"
+# L'attente du réseau d'Ubuntu dépasse son délai sous émulation : sans rapport avec Spambuntu.
+failed() { systemctl --failed --no-legend --plain | grep -v systemd-networkd-wait-online; }
+failed && ko "unités en échec"
 echo "-- services attendus"
 while read -r unit; do
     state="$(systemctl is-active "$unit")"; echo "$state $unit"
@@ -19,6 +21,12 @@ done < <(awk '$1 == "role" { r = $2 } $1 == "enable" && r == want { print $2 }' 
 echo "-- refus AppArmor et durcissement"
 journalctl -b --no-pager -o cat -k | grep 'apparmor="DENIED"' | sed 's/.*operation=/operation=/' | sort | uniq -c | head -20
 journalctl -b --no-pager -o short -p err -u 'spambuntu*' | tail -20
+if [ "$ROLE" = sandbox ]; then
+    echo "-- pare-feu"; nft list ruleset | grep -c "policy drop" || ko "pare-feu absent"
+    when() { systemctl show -p "$2" --value "$1"; }
+    pf="$(when spambuntu-sandbox-firewall.service ActiveEnterTimestampMonotonic)"; net="$(when systemd-networkd.service ExecMainStartTimestampMonotonic)"
+    echo "pare-feu à $((pf / 1000)) ms, réseau à $((net / 1000)) ms"; [ "$pf" -gt 0 ] && [ "$pf" -lt "$net" ] || ko "réseau ouvert avant le pare-feu"
+fi
 if [ "$ROLE" = gateway ]; then
     echo "-- table de cloisonnement"; nft list table inet spambuntu_local 2>&1 | grep -c "skuid" || ko "cloisonnement absent"
     # Services simulés du banc (DNS, serveur final, LLM), puis les mêmes recettes que dans un banc.
@@ -39,7 +47,7 @@ if [ "$ROLE" = gateway ]; then
     done
     sleep 20
     for essai in recette parcours; do echo "-- $essai"; python3 "$essai.py" > "/bench/$essai.log" 2>&1 || ko "$essai"; tail -14 "/bench/$essai.log"; done
-    echo "-- unités en échec après la recette"; systemctl --failed --no-legend --plain | grep . && ko "unités en échec après la recette"
+    echo "-- unités en échec après la recette"; failed && ko "unités en échec après la recette"
     journalctl -b --no-pager -o short -p warning -u 'spambuntu*' -u rspamd -u postfix -u clamav-daemon | tail -15 | cut -c1-240
     journalctl -b --no-pager -o cat -k | grep 'apparmor="DENIED"' | sed 's/.*operation=/operation=/' | sort | uniq -c | head
     systemctl list-timers --no-legend 'spambuntu*' | awk '{print $NF}' | tr '\n' ' '; echo
