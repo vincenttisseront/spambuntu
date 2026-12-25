@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% set verdict = 'error' if a.state == 'échec' else a.verdict %}
+{% set ended = a.state in ('fini', 'échec') %}
+{% block title %}{{ a.name }} · Sandbox · Spambuntu{% endblock %}
+{% block content %}
+<h1>Rapport du sandbox</h1>
+<a class="btn back" href="{{ url_for('sandbox_page') }}">{{ icon('arrow-left') }}Retour aux analyses</a>
+
+<header class="detail-head {{ 'risk-high' if verdict == 'malicious' }}">
+  <div>
+    <h2 class="detail-title">{{ a.name }}</h2>
+    <p class="muted">{{ KINDS.get(a.kind, a.kind) }} · {{ a.size | size }} · {{ SOURCES[a.source] }}{% if a.actor %} par {{ a.actor }}{% endif %} le {{ a.created | timestamp }}</p>
+  </div>
+  {% if ended %}<span class="pill big {{ LEVELS[verdict] }}">{{ icon('biohazard' if verdict == 'malicious' else 'alert' if verdict == 'suspicious' else 'check' if verdict == 'clean' else 'x') }}{{ VERDICT_LABELS[verdict] }}{% if a.score is not none %} · {{ a.score }}/100{% endif %}</span>
+  {% else %}<span class="pill big off">{{ icon('timer') }}{{ STATES[a.state] }}</span>{% endif %}
+</header>
+
+{% if not ended %}
+<div class="banner" role="status">{% if a.state == 'attente' and not detonation %}<strong>La détonation est désactivée :</strong> ce fichier ne sera analysé qu'une fois activée dans les réglages.{% elif a.state == 'attente' %}<strong>Ce fichier attend un worker libre.</strong>{% if a.error %} Dernier essai : {{ a.error }}.{% endif %}{% else %}<strong>Le fichier est ouvert dans une machine isolée.</strong> Une analyse prend d'une à dix minutes.{% endif %} <a href="{{ url_for('sandbox_report', ident=a.id) }}">Actualiser</a></div>
+{% elif a.state == 'échec' %}
+<div class="banner error" role="alert"><strong>L'analyse n'a pas abouti.</strong> {{ a.error }}. Vous pouvez la relancer.</div>
+{% endif %}
+
+<div class="detail">
+  <div class="detail-main">
+  {% if r %}
+    {% for n in r.notes %}<div class="notice">{{ icon('alert') }}<p>{{ n }}</p></div>{% endfor %}
+    {% if a.ai %}
+    <section class="card">
+      <h2>{{ icon('ai') }}Résumé par l'IA</h2>
+      <p class="sandbox-summary">{{ a.ai.summary }}</p>
+      {% if a.ai.evidence %}<ul class="plain-list">{% for e in a.ai.evidence %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+      <p class="muted small">Avis : <strong class="text-strong">{{ opinions[a.ai.opinion] }}</strong>, confiance {{ (a.ai.confidence * 100) | round | int }} %{% if threats.get(a.ai.threat) %} · {{ threats[a.ai.threat] }}{% endif %} · modèle {{ a.ai.model }}.
+        {% if a.ai.shadow %}Mode fantôme : sans effet sur le score.{% elif a.ai.points %}Cet avis ajoute {{ a.ai.points }} points au score.{% else %}Cet avis ne change pas le score.{% endif %} Un modèle peut se tromper : les faits observés sont ci-dessous.</p>
+    </section>
+    {% endif %}
+
+    <section class="card">
+      <h2>Comportements observés <span class="muted small">({{ r.behaviors | length }})</span></h2>
+      {% if r.behaviors %}
+      <ul class="behaviors">
+      {% for b in r.behaviors %}
+        <li><span class="score {{ 'high' if b.points >= 80 else 'mid' if b.points >= 50 else 'low' if b.points >= 25 else 'none' }}" title="Gravité sur 100">{{ b.points }}</span>
+          <div><strong>{{ b.title }}</strong>
+            {% if b.attack %}<span class="attack">{% for t in b.attack %}<a class="pill fam" href="https://attack.mitre.org/techniques/{{ t | replace('.', '/') }}/" rel="noreferrer noopener" target="_blank" title="Technique MITRE ATT&amp;CK {{ t }} (nouvel onglet)">{{ t }}</a>{% endfor %}</span>{% endif %}
+            {% for e in b.evidence[:3] %}<p class="mono small evidence">{{ defang(e) }}</p>{% endfor %}
+            {% if b.evidence | length > 3 %}<details><summary class="small">{{ b.evidence | length - 3 }} autre(s) preuve(s)</summary>{% for e in b.evidence[3:] %}<p class="mono small evidence">{{ defang(e) }}</p>{% endfor %}</details>{% endif %}
+          </div></li>
+      {% endfor %}
+      </ul>
+      {% else %}<p>Aucun comportement anormal observé. Ce n'est pas une garantie : un fichier peut rester inactif s'il ne reconnaît pas son environnement.</p>{% endif %}
+    </section>
+
+    {% if a.has_preview %}
+    <section class="card">
+      <h2>Aperçu de la première page</h2>
+      <img class="sandbox-preview" src="{{ url_for('sandbox_preview', ident=a.id) }}" alt="Première page du document, telle que le sandbox l'affiche" loading="lazy">
+    </section>
+    {% endif %}
+
+    {% if timeline %}
+    <section class="card">
+      <h2>Chronologie</h2>
+      <ol class="timeline">
+      {% for e in timeline[:40] %}<li class="{{ e.level }}"><span class="num small">{{ seconds(e.t) }}</span>{{ icon(e.kind) }}<div>{{ e.text }}{% if e.detail %}<p class="mono small evidence">{{ e.detail }}</p>{% endif %}</div></li>{% endfor %}
+      </ol>
+      {% if timeline | length > 40 %}<details><summary>{{ timeline | length - 40 }} événements suivants</summary><ol class="timeline">
+      {% for e in timeline[40:] %}<li class="{{ e.level }}"><span class="num small">{{ seconds(e.t) }}</span>{{ icon(e.kind) }}<div>{{ e.text }}{% if e.detail %}<p class="mono small evidence">{{ e.detail }}</p>{% endif %}</div></li>{% endfor %}</ol></details>{% endif %}
+    </section>
+    {% endif %}
+
+    {% if tree %}
+    <section class="card">
+      <h2>Programmes et commandes</h2>
+      <ul class="proc-tree">{% for p in tree %}<li class="depth-{{ p.depth }}"><code>{{ defang(p.cmd) }}</code>{% if p.simulated %} <span class="pill off">non lancée</span>{% elif not p.ok %} <span class="pill off">échec</span>{% endif %}</li>{% endfor %}</ul>
+    </section>
+    {% endif %}
+
+    {% if r.network %}
+    <section class="card">
+      <h2>Réseau</h2>
+      <p class="muted small">Rien n'est sorti de la machine isolée : un faux réseau a répondu à ces demandes. Les adresses sont neutralisées.</p>
+      <div class="scroll"><table class="rules"><thead><tr><th>Protocole</th><th>Destination</th><th>Port</th><th>Détail</th></tr></thead><tbody>
+      {% for n in r.network %}<tr><td><span class="pill fam">{{ {'simulated': 'simulé'}.get(n.proto, n.proto | upper) }}</span></td><td class="mono small wrap">{{ n.host or n.ip }}</td><td class="num small">{{ n.port or '' }}</td><td class="mono small wrap">{{ defang(n.detail) }}</td></tr>{% endfor %}
+      </tbody></table></div>
+    </section>
+    {% endif %}
+
+    {% if r.files %}
+    <section class="card">
+      <h2>Fichiers touchés</h2>
+      <div class="scroll"><table class="rules"><thead><tr><th>Action</th><th>Chemin</th><th class="r">Taille</th></tr></thead><tbody>
+      {% for x in r.files %}<tr><td><span class="pill {{ 'risk-high' if x.op == 'encrypted' else 'fam' }}">{{ ops[x.op] }}</span></td><td class="mono small wrap">{{ x.path }}{% if x.sha256 %}<br><span class="muted">{{ x.sha256 }}</span>{% endif %}</td><td class="r num small">{{ x.size | size if x.size else '' }}</td></tr>{% endfor %}
+      </tbody></table></div>
+    </section>
+    {% endif %}
+
+    {% if r.members %}
+    <section class="card">
+      <h2>Contenu du fichier</h2>
+      <div class="scroll"><table class="rules"><thead><tr><th>Fichier</th><th>Type</th><th>Analyse</th><th class="r">Taille</th></tr></thead><tbody>
+      {% for m in r.members %}<tr><td class="mono small wrap">{{ m.path }}</td><td class="small">{{ KINDS.get(m.kind, m.kind) }}</td><td class="small">{{ m.scenario }}</td><td class="r num small">{{ m.size | size }}</td></tr>{% endfor %}
+      </tbody></table></div>
+    </section>
+    {% endif %}
+
+    {% if r.code %}
+    <section class="card">
+      <h2>Code extrait</h2>
+      {% for c in r.code %}<details{% if loop.first %} open{% endif %}><summary>{{ c.title }} <span class="muted small">{{ c.language }}</span></summary><pre class="preview">{{ defang(c.text) }}</pre></details>{% endfor %}
+    </section>
+    {% endif %}
+
+    <section class="card">
+      <h2>Indicateurs</h2>
+      {% for key, label, _ in indicators if r.indicators[key] %}<h3>{{ label }}</h3><ul class="links">{% for v in r.indicators[key] %}<li class="mono small">{{ defang(v) }}</li>{% endfor %}</ul>{% endfor %}
+      <div class="actions"><a class="btn" href="{{ url_for('sandbox_indicators', ident=a.id, fmt='json') }}">{{ icon('download') }}Exporter en JSON</a><a class="btn" href="{{ url_for('sandbox_indicators', ident=a.id, fmt='csv') }}">{{ icon('download') }}Exporter en CSV</a></div>
+    </section>
+  {% elif ended %}<section class="card empty">Aucun rapport pour cette analyse.</section>
+  {% else %}<section class="card empty">{{ icon('timer') }}<p>Le rapport s'affichera ici à la fin de l'analyse.</p></section>{% endif %}
+  </div>
+
+  <aside class="detail-aside">
+    <section class="card">
+      <h2>Analyse</h2>
+      <dl class="facts stacked">
+        <dt>État</dt><dd>{{ STATES[a.state] }}</dd>
+        {% if a.duration_ms %}<dt>Durée</dt><dd>{{ seconds(a.duration_ms) }}</dd>{% endif %}
+        {% if a.engine %}<dt>Moteur</dt><dd>{{ engines.get(a.engine, a.engine) }}</dd>{% endif %}
+        {% if a.worker_name %}<dt>Worker</dt><dd>{{ a.worker_name }}</dd>{% endif %}
+        {% if a.image %}<dt>Image</dt><dd>{{ a.image }}</dd>{% endif %}
+        {% if r and r.scenarios %}<dt>Méthode</dt><dd>{{ r.scenarios | join(' ; ') }}</dd>{% endif %}
+        <dt>SHA-256</dt><dd>{{ a.sha256 }}</dd>
+      </dl>
+      {% if ended and can('quarantine.act') %}
+      <form method="post" action="{{ url_for('sandbox_rerun', ident=a.id) }}">{{ f.csrf() }}
+        <button type="submit" class="wide"{% if not a.has_sample %} disabled{% endif %}>{{ icon('refresh') }}Relancer l'analyse</button></form>
+      {% if not a.has_sample %}<p class="muted small">Le fichier n'est plus conservé : déposez-le de nouveau pour le relancer.</p>{% endif %}
+      {% endif %}
+    </section>
+    {% if a.links %}
+    <section class="card">
+      <h2>Messages liés <span class="muted small">({{ a.links | length }})</span></h2>
+      {% for m in a.links %}
+      <div class="linked-mail">
+        <span class="pill {{ MESSAGE_STATES[m.state][0] }}">{{ MESSAGE_STATES[m.state][1] }}</span>
+        <p><strong>{{ m.sender or '(expéditeur vide)' }}</strong> → {{ m.rcpts | join(', ') }}</p>
+        <p class="muted small">{{ m.created | timestamp }}{% if m.reason %} · {{ m.reason }}{% endif %}</p>
+        <p class="small">{% if m.state in ('gardé', 'quarantaine', 'retenu') %}<a href="{{ url_for('quarantine_detail', queue_id=m.qid) }}">Ouvrir dans la quarantaine</a> · {% endif %}<a href="{{ url_for('journal_trace', id=m.qid) }}">Parcours</a></p>
+      </div>
+      {% endfor %}
+    </section>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

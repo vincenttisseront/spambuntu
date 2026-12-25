@@ -89,8 +89,8 @@ class Report:
         if text:
             self.append("code", {"title": text_of(title, 200), "language": language, "text": text_of(text, 6000)}, 12)
 
-    def process(self, pid: int, ppid: int, cmd: str, t: int, ok: bool = True) -> None:
-        self.append("processes", {"pid": pid, "ppid": ppid, "cmd": text_of(cmd, 1000), "t": t, "ok": ok}, 300)
+    def process(self, pid: int, ppid: int, cmd: str, t: int, ok: bool = True, simulated: bool = False) -> None:
+        self.append("processes", {"pid": pid, "ppid": ppid, "cmd": text_of(cmd, 1000), "t": t, "ok": ok, "simulated": simulated}, 300)
 
     def file(self, path: str, op: str, size: int = 0, sha256: str = "", t: int | None = None) -> None:
         self.append("files", {"path": text_of(path, 500), "op": op, "size": size, "sha256": sha256, "t": self.now() if t is None else t}, 300)
@@ -661,7 +661,7 @@ class Agent:
         for e in log:
             kind = e["kind"]
             if kind == "exec":
-                r.process(1000 + len(r.data["processes"]), 0, e["cmd"], began)
+                r.process(1000 + len(r.data["processes"]), 0, e["cmd"], began, simulated=True)
                 r.behavior("script_runs_command" if mode != "pdf" else "pdf_launch", f"{e['cmd'][:300]} ({e['how']})", member)
                 if e["downloaded"]:
                     r.behavior("download_exec", e["cmd"], member)
@@ -960,7 +960,7 @@ class Agent:
         link = parse_lnk(data)
         cmd = " ".join(v for v in (link.get("target") or link.get("relative", ""), link.get("arguments", "")) if v)
         r.code("Cible du raccourci", "texte", "\n".join(f"{k} : {v}" for k, v in link.items()))
-        r.process(1, 0, cmd, r.now())
+        r.process(1, 0, cmd, r.now(), simulated=True)
         if re.search(r"\b(cmd|powershell|pwsh|mshta|wscript|cscript|rundll32|regsvr32|certutil|conhost|forfiles|msiexec|curl|ssh)(\.exe)?\b", cmd, re.I):
             r.behavior("lnk_command", cmd, member)
         self.command(cmd, member)

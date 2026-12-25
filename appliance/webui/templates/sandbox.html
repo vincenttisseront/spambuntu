@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import pagination %}
+{% block title %}Sandbox · Spambuntu{% endblock %}
+{% block content %}
+<h1>Sandbox</h1>
+{{ f.tabs(tabs, tab) }}
+{% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+{% if not error and cfg.mode == 'off' %}
+<div class="banner" role="status"><strong>Le sandbox est désactivé.</strong> Les pièces jointes ne sont pas analysées. {% if can('config.read') %}<a href="{{ url_for('sandbox_settings') }}">Ouvrir les réglages</a>{% endif %}</div>
+{% elif not error and not cfg.detonation %}
+<div class="banner" role="status"><strong>Seule l'analyse statique est active.</strong> Pour ouvrir les pièces jointes dans une machine isolée, activez la détonation et appairez un worker. {% if can('config.read') %}<a href="{{ url_for('sandbox_settings') }}">Ouvrir les réglages</a>{% endif %}</div>
+{% elif not error and not alive %}
+<div class="banner warning" role="alert"><strong>Aucun worker ne répond.</strong> Les fichiers attendent dans la file ; {{ 'les messages sont retenus jusqu\'au terme du délai' if cfg.hold == 'hold' and cfg.hold_expired == 'keep' and cfg.mode == 'enforce' else 'le courrier est livré sans attendre' }}. {% if can('config.read') %}<a href="{{ url_for('sandbox_workers') }}">Voir les workers</a>{% endif %}</div>
+{% endif %}
+
+<section class="tiles">
+  <div class="tile risk-high"><span class="tile-icon">{{ icon('biohazard') }}</span><div><strong>{{ counts.malicious or 0 }}</strong><span class="label">Malveillants</span></div></div>
+  <div class="tile cat-quarantined"><span class="tile-icon">{{ icon('alert') }}</span><div><strong>{{ counts.suspicious or 0 }}</strong><span class="label">Suspects</span></div></div>
+  <div class="tile cat-delivered"><span class="tile-icon">{{ icon('shield-check') }}</span><div><strong>{{ counts.clean or 0 }}</strong><span class="label">Rien d'anormal</span></div></div>
+  <div class="tile"><span class="tile-icon">{{ icon('timer') }}</span><div><strong>{{ counts.active or 0 }}</strong><span class="label">En attente ou en cours</span></div></div>
+  <div class="tile"><span class="tile-icon">{{ icon('inbox') }}</span><div><strong>{{ counts.held or 0 }}</strong><span class="label">Messages retenus</span></div></div>
+</section>
+{% if counts.late %}<div class="notice">{{ icon('mail-warning') }}<p><strong>{{ counts.late }} message(s) livré(s) avant le verdict de leur pièce jointe</strong>, jugée dangereuse ensuite. Ouvrez l'analyse pour voir leurs destinataires.</p></div>{% endif %}
+
+<form method="get" action="{{ url_for('sandbox_page') }}" class="filters card">
+  <div class="filter-main">
+    <label class="search">{{ icon('search') }}<input type="search" name="q" value="{{ params().get('q', '') }}" maxlength="100" placeholder="Fichier, empreinte, expéditeur, identifiant" aria-label="Recherche"></label>
+    <select name="verdict" aria-label="Verdict">{% for key, name in verdicts %}<option value="{{ key }}"{% if key == params().get('verdict', '') %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+    <select name="jours" aria-label="Période">{% for key, name in periods %}<option value="{{ key }}"{% if key == params().get('jours', '30') %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+    <button type="submit" class="primary">{{ icon('filter') }}Filtrer</button>
+    {% if has_filters %}<a class="btn" href="{{ url_for('sandbox_page') }}">{{ icon('x') }}Réinitialiser</a>{% endif %}
+  </div>
+</form>
+
+{% if rows %}
+<section class="card tablecard"><div class="scroll">
+<table class="list">
+  <thead><tr><th>Verdict</th><th>Date</th><th>Fichier</th><th>Ce qui a été observé</th><th>Score</th><th class="col-to">Message</th></tr></thead>
+  <tbody>
+  {% for a in rows %}
+  {% set verdict = 'error' if a.state == 'échec' else a.verdict %}
+  <tr class="{{ 'risk-high' if verdict == 'malicious' else 'suspect' if verdict == 'suspicious' }}">
+    <td class="nowrap">{% if a.state in ('fini', 'échec') %}<span class="pill {{ LEVELS[verdict] }}">{{ VERDICT_LABELS[verdict] }}</span>{% else %}<span class="pill off">{{ STATES[a.state] }}</span>{% endif %}</td>
+    <td class="nowrap num">{{ a.created | shortdate }}</td>
+    <td class="trunc subj"><a href="{{ url_for('sandbox_report', ident=a.id) }}" title="{{ a.name }}">{{ a.name }}</a><div class="folder-line">{{ KINDS.get(a.kind, a.kind) }}</div></td>
+    <td class="sandbox-why">{{ a.error if a.state == 'échec' else a.summary or '…' }}</td>
+    <td>{% if a.score is not none %}<span class="score {{ 'high' if verdict == 'malicious' else 'mid' if verdict == 'suspicious' else 'none' }}">{{ a.score }}</span>{% endif %}</td>
+    <td class="trunc col-to">{% if a.links %}{{ a.sender or '(expéditeur vide)' }}<div class="folder-line">{{ MESSAGE_STATES[a.message_state][1] }}{% if a.links > 1 %} · {{ a.links }} messages{% endif %}</div>{% else %}<span class="muted small">{{ SOURCES[a.source] }}</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div></section>
+{{ pagination(pager, url_for('sandbox_page', **params(page=pager.page - 1)), url_for('sandbox_page', **params(page=pager.page + 1))) }}
+{% elif not error %}
+<section class="card empty">{{ icon('box') }}<p>{% if has_filters %}Aucune analyse ne correspond à ces critères.{% else %}Aucune analyse sur cette période. Les pièces jointes reçues apparaîtront ici ; vous pouvez aussi déposer un fichier.{% endif %}</p></section>
+{% endif %}
+
+{% if can('quarantine.act') %}
+<form method="post" action="{{ url_for('sandbox_submit') }}" enctype="multipart/form-data" class="card form">{{ f.csrf() }}
+  <h2>Analyser un fichier</h2>
+  <div class="field"><label for="f-file">Fichier à ouvrir dans le sandbox</label>
+    <input id="f-file" name="file" type="file" required aria-describedby="h-file">
+    <p class="hint-text" id="h-file">{{ cfg.max_file_mb }} Mo au plus. Le fichier est ouvert dans une machine isolée, jamais sur la passerelle. S'il est déjà connu, vous obtenez son rapport.</p></div>
+  <div class="actions"><button type="submit" class="primary">{{ icon('upload') }}Analyser</button></div>
+</form>
+{% endif %}
+{% endblock %}

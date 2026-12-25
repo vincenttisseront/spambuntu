@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}Réglages du sandbox · Spambuntu{% endblock %}
+{% block content %}
+<h1>Sandbox</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<form method="post" action="{{ url_for('sandbox_save') }}" class="card form">{{ f.csrf() }}
+  <h2>Mode</h2>
+  {{ f.select('mode', 'Analyse des pièces jointes', [('off', 'Désactivée'), ('monitor', 'Observation : analyser sans effet sur le courrier'), ('enforce', 'Application : les verdicts servent aux règles')], cfg.mode,
+     'En application, un verdict « malveillant » ou « suspect » déclenche la règle « Logiciel malveillant ou pièce jointe dangereuse ». Commencez par l\'observation pour juger des verdicts sur votre courrier.') }}
+
+  <h2>Détonation</h2>
+  {{ f.toggle('detonation', 'Ouvrir les pièces jointes dans une machine isolée', cfg.detonation, 'Un worker (seconde machine virtuelle, voir l\'onglet Workers) ouvre le fichier dans une microVM jetable et note ce qu\'il fait. La passerelle ouvre alors le port 8444 pour les workers.') }}
+  <div data-show-if="detonation=on">
+    <fieldset class="checks"><legend>Types envoyés au worker</legend>
+      {% for key, label in groups.items() %}{{ f.check('detonate_types', label, key in cfg.detonate_types, key) }}{% endfor %}</fieldset>
+    <div class="grid">
+      {{ f.number('detonate_seconds', 'Durée d\'observation', cfg.detonate_seconds, 30, 300, unit='secondes', hint='Quatre fois plus si le worker n\'a pas la virtualisation matérielle.') }}
+    </div>
+    {{ f.toggle('archive_passwords', 'Essayer les mots de passe cités dans le message', cfg.archive_passwords, 'Pour ouvrir une archive protégée dont le mot de passe figure dans le texte du message (« mot de passe : 1234 »). Il est effacé dès la fin de l\'analyse.') }}
+    {{ f.toggle('ai_summary', 'Faire résumer les rapports par l\'IA', cfg.ai_summary, 'Le rapport est envoyé au serveur Ollama sans nom de fichier ni donnée personnelle. L\'avis ne peut qu\'ajouter du risque.' ~ (' L\'analyse IA est désactivée pour l\'instant : ce réglage restera sans effet.' if ai_mode == 'off' else '')) }}
+  </div>
+
+  <h2>Pendant l'analyse</h2>
+  {% if not quarantine_enabled %}<div class="banner warning" role="status">La quarantaine est désactivée dans la page Messagerie : aucun message ne peut être retenu.</div>{% endif %}
+  {{ f.select('hold', 'Message dont une pièce attend son verdict', [('deliver', 'Livrer tout de suite, alerter si la pièce est dangereuse'), ('hold', 'Retenir jusqu\'au verdict')], cfg.hold,
+     'Seules les pièces jamais vues font attendre : un fichier déjà analysé a son verdict immédiatement. La rétention demande le mode « Application ».') }}
+  <div data-show-if="hold=hold">
+    <div class="grid">{{ f.number('hold_minutes', 'Attente maximale', cfg.hold_minutes, 1, 60, unit='minutes') }}</div>
+    {{ f.select('hold_expired', 'Sans verdict à temps, ou si l\'analyse échoue', [('deliver', 'Livrer le message'), ('keep', 'Garder le message en quarantaine')], cfg.hold_expired, 'Avec « Livrer », un message n\'est pas retenu quand aucun worker ne répond.') }}
+    {{ f.select('hold_keep', 'Garder le message en quarantaine', [('suspicious', 'Si une pièce est suspecte ou malveillante'), ('malicious', 'Seulement si une pièce est malveillante')], cfg.hold_keep) }}
+  </div>
+
+  <h2>Verdict</h2>
+  <div class="grid">
+    {{ f.number('suspicious_at', 'Suspect à partir de', cfg.suspicious_at, 1, 100, unit='sur 100') }}
+    {{ f.number('malicious_at', 'Malveillant à partir de', cfg.malicious_at, 1, 100, unit='sur 100') }}
+  </div>
+  <p class="hint-text">Le score est la gravité du pire comportement, augmentée d'un quart de celle des autres.</p>
+
+  <h2>Conservation</h2>
+  <div class="grid">
+    {{ f.number('report_days', 'Rapports', cfg.report_days, 1, 365, unit='jours', hint='Pendant ce temps, un fichier déjà analysé n\'est pas rejoué.') }}
+    {{ f.number('sample_days', 'Fichiers analysés', cfg.sample_days, 0, 30, unit='jours', hint='Permet de relancer une analyse. 0 : supprimés dès la fin.') }}
+  </div>
+
+  <details class="more"><summary>Analyse statique (sur la passerelle)</summary>
+    <fieldset class="checks"><legend>Types analysés</legend>
+      {% for key, label in groups.items() %}{{ f.check('eligible_types', label, key in cfg.eligible_types, key) }}{% endfor %}</fieldset>
+    <div class="grid">
+      {{ f.number('max_file_mb', 'Taille maximale d\'une pièce', cfg.max_file_mb, 1, 100, unit='Mo', hint='Au-delà, la pièce n\'est ni analysée ni envoyée au worker.') }}
+      {{ f.number('max_parts', 'Pièces analysées par message', cfg.max_parts, 1, 100) }}
+      {{ f.number('max_archive_depth', 'Archives imbriquées', cfg.max_archive_depth, 0, 3, unit='niveaux') }}
+      {{ f.number('max_archive_members', 'Fichiers lus par archive', cfg.max_archive_members, 1, 1000) }}
+      {{ f.number('max_expand_mb', 'Taille décompressée maximale', cfg.max_expand_mb, 1, 500, unit='Mo') }}
+      {{ f.number('cache_ttl_hours', 'Mémoire des verdicts statiques', cfg.cache_ttl_hours, 1, 168, unit='heures') }}
+    </div>
+  </details>
+  {{ f.save() }}
+</form>
+{% endblock %}

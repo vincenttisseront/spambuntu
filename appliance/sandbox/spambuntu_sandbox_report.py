@@ -173,9 +173,9 @@ def _behavior(b):
 
 
 def _process(p):
-    p = _dict(p, "processus", {"pid", "ppid", "cmd", "t", "ok"})
+    p = _dict(p, "processus", {"pid", "ppid", "cmd", "t", "ok", "simulated"})
     return {"pid": _int(p.get("pid"), "pid", 1 << 30), "ppid": _int(p.get("ppid", 0), "ppid", 1 << 30),
-            "cmd": _text(p.get("cmd", ""), "commande", 1000), "t": _int(p.get("t", 0), "instant", DAY_MS), "ok": bool(p.get("ok", True))}
+            "cmd": _text(p.get("cmd", ""), "commande", 1000), "t": _int(p.get("t", 0), "instant", DAY_MS), "ok": p.get("ok", True) is True, "simulated": p.get("simulated") is True}          # simulé : le code voulait le lancer, rien n'a été exécuté
 
 
 def _file(f):
