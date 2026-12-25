@@ -7,6 +7,7 @@ Commandes :
     rollback   revient à la version précédente (root)
     source     affiche ou choisit la source : versions publiées, ou branche du dépôt (root)
     relay      prépare pour les autres machines une copie signée de la version en service (root, passerelle)
+    node       met ce worker à la version de sa passerelle (root, worker ; voir spambuntu_update_node.py)
     status     affiche l'état courant
     version    affiche la version installée
 
@@ -67,6 +68,10 @@ LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 class UpdateError(Exception):
     """Erreur attendue, message lisible destiné à l'administrateur."""
+
+
+class RolledBack(UpdateError):
+    """La nouvelle version a échoué après sa mise en place ; la précédente est de nouveau en service."""
 
 
 # --------------------------------------------------------------------------- versions
@@ -737,7 +742,8 @@ def run_hook(p: Progress, release: Path, name: str, env_extra: dict) -> None:
     for line in (r.stdout + r.stderr).splitlines():
         p.log(f"  {line}")
     if r.returncode != 0:
-        raise UpdateError(f"Le hook {name} a échoué (code {r.returncode})")
+        reasons = [line.partition(":")[2].strip() for line in (r.stdout + "\n" + r.stderr).splitlines() if re.match(r"\s*erreur\s*:", line, re.I)]
+        raise UpdateError(f"Le hook {name} a échoué (code {r.returncode})" + (f" : {reasons[-1][:600]}" if reasons else ""))
 
 
 def backup_config(cfg: Config, old: str, new: str) -> Path:
@@ -850,7 +856,7 @@ def read_request(cfg: Config) -> str:
 
 # --------------------------------------------------------------------------- retour arrière
 
-def rollback_to(cfg: Config, p: Progress, target: Path, restore_previous, failed_dir=None) -> None:
+def rollback_to(cfg: Config, p: Progress, target: Path, restore_previous, failed_dir=None, healthy=wait_healthy) -> None:
     version = (target / "VERSION").read_text().strip()
     p.step("rollback", 95, f"Retour à la version {version}…")
     set_link(cfg.current_link, os.path.relpath(target, cfg.opt_dir))
@@ -866,9 +872,84 @@ def rollback_to(cfg: Config, p: Progress, target: Path, restore_previous, failed
     except UpdateError as exc:
         p.log(f"AVERTISSEMENT : {exc}")
     restart_services(cfg, p, strict=False)
-    wait_healthy(cfg, p, version)
+    healthy(cfg, p, version)
     if failed_dir and failed_dir.exists():
         shutil.rmtree(failed_dir, ignore_errors=True)
+
+
+# --------------------------------------------------------------------------- installation
+
+def check_space(cfg: Config, size: int) -> None:
+    cfg.releases_dir.mkdir(parents=True, exist_ok=True)
+    needed = size * 3 + 200 * 1024 * 1024
+    free = shutil.disk_usage(cfg.releases_dir).free
+    if free < needed:
+        raise UpdateError(f"Espace disque insuffisant ({free // 2**20} Mo libres, {needed // 2**20} Mo requis)")
+
+
+@contextlib.contextmanager
+def workspace(cfg: Config, target: str):
+    """(répertoire de téléchargement, répertoire d'extraction pas encore créé), effacés à la fin quoi qu'il arrive."""
+    work, staging = cfg.state_dir / "download", cfg.releases_dir / f".staging-{target}-{os.getpid()}"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    try:
+        yield work, staging
+    finally:
+        for path in (staging, work):
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def explain(exc: BaseException) -> str:
+    return str(exc) if isinstance(exc, UpdateError) else f"{type(exc).__name__} : {exc}"
+
+
+def install_tree(cfg: Config, p: Progress, top: Path, target: str, healthy=wait_healthy, older: bool = False) -> None:
+    """Installe une version déjà vérifiée et extraite dans `top` : sauvegarde, hooks, bascule, redémarrage, contrôle de santé. Commun à la
+    passerelle et aux workers. RolledBack si elle a échoué après la bascule (version précédente remise) ; toute autre erreur : rien n'a changé.
+    `older` : version plus ancienne que celle en place, acceptée ; ses fichiers système sont remis tels qu'elle les avait laissés."""
+    current, old_dir, prev_before = current_version(cfg), current_dir(cfg), previous_dir(cfg)
+    min_from = read_manifest(top, target).get("min_from_version")
+    if min_from and not older and version_key(current) < version_key(str(min_from)):
+        raise UpdateError(f"Cette version exige d'abord la version {min_from} (installée : {current})")
+
+    p.step("backup", 72, "Sauvegarde de la configuration…")
+    p.log(f"Sauvegarde : {backup_config(cfg, current, target)}")
+    env = {"SPAMBUNTU_FROM": current, "SPAMBUNTU_TO": target, "SPAMBUNTU_NEW_DIR": str(top),
+           "SPAMBUNTU_OLD_DIR": str(old_dir or ""), "SPAMBUNTU_ROLLBACK": "1" if older else ""}
+    run_hook(p, top, "pre-update.sh", env)
+
+    p.step("install", 78, "Installation de la nouvelle version…")
+    final, swapped = cfg.releases_dir / target, False
+    try:
+        if final.exists():
+            if old_dir and final.resolve() == old_dir:
+                raise UpdateError(f"La version {target} est déjà active")
+            shutil.rmtree(final)
+        os.rename(top, final)
+        if old_dir:
+            set_link(cfg.previous_link, os.path.relpath(old_dir, cfg.opt_dir))
+        set_link(cfg.current_link, f"releases/{target}")
+        swapped = True
+
+        env["SPAMBUNTU_NEW_DIR"] = str(final)
+        p.step("migrate", 84, "Migrations et mise à jour des unités système…")
+        run_hook(p, final, "post-update.sh", env)
+        p.step("restart", 90, "Redémarrage des services…")
+        restart_services(cfg, p)
+        p.step("health", 94, "Contrôle de santé…")
+        healthy(cfg, p, target)
+        prune_releases(cfg, p)
+    except Exception as exc:  # noqa: BLE001 - toute erreur doit déclencher le retour arrière
+        if not (swapped and old_dir):
+            raise
+        message = explain(exc)
+        p.log(f"ERREUR : {message}")
+        try:
+            rollback_to(cfg, p, old_dir, prev_before, failed_dir=final, healthy=healthy)
+        except Exception as rb_exc:  # noqa: BLE001
+            raise UpdateError(f"Échec ({message}) puis échec du retour arrière ({rb_exc}) : intervention manuelle requise") from None
+        raise RolledBack(f"Échec de la mise à jour ({message}). Retour automatique à la version {current}.") from None
 
 
 # --------------------------------------------------------------------------- commandes
@@ -877,11 +958,7 @@ def apply_update(cfg: Config, requested: str | None = None, from_request: bool =
     require_root(cfg)
     lock = acquire_lock(cfg)
     current = current_version(cfg)
-    old_dir = current_dir(cfg)
-    prev_before = previous_dir(cfg)
     p = Progress(cfg, "update", current, requested or "?")
-    staging = final = None
-    swapped = False
     try:
         if from_request:
             requested = read_request(cfg)
@@ -901,67 +978,19 @@ def apply_update(cfg: Config, requested: str | None = None, from_request: bool =
         p.step("preflight", 5, f"Préparation de la mise à jour {current} → {target}…")
         if cfg.source == "releases" and not cfg.pubkey.is_file():
             raise UpdateError(f"Clé publique de signature absente ({cfg.pubkey}) : mise à jour refusée")
-        cfg.releases_dir.mkdir(parents=True, exist_ok=True)
-        needed = release["size"] * 3 + 200 * 1024 * 1024
-        free = shutil.disk_usage(cfg.releases_dir).free
-        if free < needed:
-            raise UpdateError(f"Espace disque insuffisant ({free // 2**20} Mo libres, {needed // 2**20} Mo requis)")
-
-        dl = cfg.state_dir / "download"
-        shutil.rmtree(dl, ignore_errors=True)
-        dl.mkdir(parents=True)
-        staging = cfg.releases_dir / f".staging-{target}-{os.getpid()}"
-        top = (fetch_branch if cfg.source == "branch" else fetch_release)(cfg, p, release, dl, staging)
-        manifest = read_manifest(top, target)
-        min_from = manifest.get("min_from_version")
-        if min_from and version_key(current) < version_key(str(min_from)):
-            raise UpdateError(f"Cette version exige d'abord la version {min_from} (installée : {current})")
-
-        p.step("backup", 72, "Sauvegarde de la configuration…")
-        p.log(f"Sauvegarde : {backup_config(cfg, current, target)}")
-        env = {"SPAMBUNTU_FROM": current, "SPAMBUNTU_TO": target, "SPAMBUNTU_NEW_DIR": str(top),
-               "SPAMBUNTU_OLD_DIR": str(old_dir or ""), "SPAMBUNTU_ROLLBACK": ""}
-        run_hook(p, top, "pre-update.sh", env)
-
-        p.step("install", 78, "Installation de la nouvelle version…")
-        final = cfg.releases_dir / target
-        if final.exists():
-            if old_dir and final.resolve() == old_dir:
-                raise UpdateError(f"La version {target} est déjà active")
-            shutil.rmtree(final)
-        os.rename(top, final)
-        if old_dir:
-            set_link(cfg.previous_link, os.path.relpath(old_dir, cfg.opt_dir))
-        set_link(cfg.current_link, f"releases/{target}")
-        swapped = True
-
-        env["SPAMBUNTU_NEW_DIR"] = str(final)
-        p.step("migrate", 84, "Migrations et mise à jour des unités système…")
-        run_hook(p, final, "post-update.sh", env)
-        p.step("restart", 90, "Redémarrage des services…")
-        restart_services(cfg, p)
-        p.step("health", 94, "Contrôle de santé…")
-        wait_healthy(cfg, p, target)
-
-        prune_releases(cfg, p)
+        check_space(cfg, release["size"])
+        with workspace(cfg, target) as (work, staging):
+            install_tree(cfg, p, (fetch_branch if cfg.source == "branch" else fetch_release)(cfg, p, release, work, staging), target)
         p.finish("success", f"Mise à jour vers la version {target} terminée")
         return 0
-    except Exception as exc:  # noqa: BLE001 - toute erreur doit déclencher le retour arrière
-        message = str(exc) if isinstance(exc, UpdateError) else f"{type(exc).__name__} : {exc}"
-        p.log(f"ERREUR : {message}")
-        if swapped and old_dir:
-            try:
-                rollback_to(cfg, p, old_dir, prev_before, failed_dir=final)
-                p.finish("rolled_back", f"Échec de la mise à jour ({message}). Retour automatique à la version {current}.")
-            except Exception as rb_exc:  # noqa: BLE001
-                p.finish("failed", f"Échec ({message}) puis échec du retour arrière ({rb_exc}) : intervention manuelle requise")
-        else:
-            p.finish("failed", message)
+    except RolledBack as exc:
+        p.finish("rolled_back", str(exc))
+        return 1
+    except Exception as exc:  # noqa: BLE001
+        p.log(f"ERREUR : {explain(exc)}")
+        p.finish("failed", explain(exc))
         return 1
     finally:
-        for path in (staging, cfg.state_dir / "download"):
-            if path:
-                shutil.rmtree(path, ignore_errors=True)
         lock.close()
 
 
@@ -1162,6 +1191,9 @@ def main(argv=None) -> int:
     o.add_argument("--channel", choices=("stable", "beta"), help="versions finales, ou aussi les préversions")
     sub.add_parser("source-request", help=argparse.SUPPRESS)         # demande de la console, sur l'entrée standard
     sub.add_parser("relay", help="préparer la version en service pour les workers (root, passerelle)")
+    n = sub.add_parser("node", help="mettre ce worker à la version de sa passerelle (root, worker)")
+    n.add_argument("--now", action="store_true", help="réessayer sans attendre une version qui vient d'échouer")
+    n.add_argument("--probe", action="store_true", help="vérifier seulement que cette version sait demander une mise à jour")
     s = sub.add_parser("status", help="afficher l'état")
     s.add_argument("--json", action="store_true")
     sub.add_parser("version", help="afficher la version installée")
@@ -1219,6 +1251,12 @@ def main(argv=None) -> int:
         elif args.cmd == "relay":
             require_root(cfg)
             print(json.dumps(publish_relay(cfg), ensure_ascii=False))
+        elif args.cmd == "node":
+            require_root(cfg)
+            sys.modules.setdefault("spambuntu_update", sys.modules[__name__])        # lancé comme programme : le module ci-dessous doit retrouver celui-ci
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import spambuntu_update_node as node
+            return node.probe(cfg) if args.probe else node.run(cfg, now=args.now)
     except UpdateError as exc:
         print(f"Erreur : {exc}", file=sys.stderr)
         return 1
