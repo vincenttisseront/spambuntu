@@ -433,12 +433,38 @@ def test_a_mute_worker_is_undone_once_the_gateway_is_back(scene):
     assert scene.run() == 0 and scene.current() == "1.0.0"
 
 
-def test_an_installation_cut_by_a_power_loss_is_undone_then_retried(scene):
+def cut_installation(scene) -> None:
     scene.put("1.1.0")
     release(scene.cfg.releases_dir / "1.1.0", "1.1.0")
     upd.set_link(scene.cfg.previous_link, "releases/1.0.0")
     upd.set_link(scene.cfg.current_link, "releases/1.1.0")
     node.Node(scene.cfg, scene.client).save(state="updating", version="1.1.0", message="Installation en cours")
+
+
+@pytest.mark.parametrize("trouble", ["muette", "sans clé"])
+def test_a_cut_installation_is_undone_even_if_the_gateway_cannot_help(scene, trouble):
+    cut_installation(scene)
+    if trouble == "muette":
+        scene.halt()
+    else:
+        (scene.folder / "relay.pub").unlink()
+    assert scene.run() == 1 and scene.current() == "1.0.0" and "interrompue" in scene.state()["message"]
+
+
+def test_a_rollback_cut_by_a_power_loss_is_finished(scene):
+    """Le lien est déjà revenu, pas les fichiers système (pare-feu compris) : la passerelle n'est peut-être plus joignable."""
+    scene.put("1.1.0")
+    node.Node(scene.cfg, scene.client).save(state="updating", version="1.1.0", message="Installation en cours")
+    upd.Progress(scene.cfg, "node", "1.0.0", "1.1.0").step("rollback", 95, "x")
+    status = scene.cfg.state_dir / "status.json"
+    status.write_text(json.dumps({**json.loads(status.read_text()), "pid": 1}))
+    scene.halt()
+    assert scene.run() == 1 and scene.current() == "1.0.0" and "interrompue" in scene.state()["message"] and scene.state()["version"] == "1.1.0"
+    assert (scene.tmp / "hooks.log").read_text().splitlines() == ["post from= to=1.0.0 rollback=1"]
+
+
+def test_an_installation_cut_by_a_power_loss_is_undone_then_retried(scene):
+    cut_installation(scene)
     assert scene.run() == 1 and scene.current() == "1.0.0" and "interrompue" in scene.state()["message"]
     assert scene.run(now=True) == 0 and scene.current() == "1.1.0"
 

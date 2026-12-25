@@ -138,14 +138,16 @@ class Node:
 
     def run(self, now: bool = False) -> int:
         current = upd.current_version(self.cfg)
+        tried, cut = self.state["version"], (upd.read_status(self.cfg) or {}).get("incomplete")
+        if self.state["state"] == "updating" and (tried == current or cut):       # machine arrêtée après la bascule : hooks peut-être incomplets
+            # Avant de demander quoi que ce soit : c'est peut-être cette installation incomplète qui empêche de joindre la passerelle.
+            return self.go_back(tried, f"L'installation de la version {upd.version_label(tried)} a été interrompue", None if tried == current else upd.current_dir(self.cfg))
         try:
             offer = self.ask()
         except Untrusted as exc:
             self.save(state="failed", version=exc.version, message=str(exc))
             print(str(exc), file=sys.stderr)
             return 1
-        if self.state["state"] == "updating" and self.state["version"] == current:       # machine arrêtée en pleine installation : hooks peut-être incomplets
-            return self.go_back(current, f"L'installation de la version {upd.version_label(current)} a été interrompue")
         if offer is None:
             return 0
         self.save(serial=offer.serial, pairing=self.pairing)
@@ -313,15 +315,16 @@ class Node:
             return 0
         return self.go_back(current, f"La passerelle est revenue, mais n'a aucun contact avec ce worker en version {upd.version_label(current)}")
 
-    def go_back(self, current: str, message: str) -> int:
-        previous = upd.previous_dir(self.cfg)
+    def go_back(self, current: str, message: str, back_in_place: Path | None = None) -> int:
+        """Quitte la version `current`. `back_in_place` : version où le lien est déjà revenu, dont il reste à remettre les fichiers système."""
+        previous = back_in_place or upd.previous_dir(self.cfg)
         if not previous:
             self.failed(current, message)
             return 1
         back = (previous / "VERSION").read_text(encoding="utf-8").strip()
         p = upd.Progress(self.cfg, "node", current, back)
         try:
-            upd.rollback_to(self.cfg, p, previous, None, failed_dir=upd.current_dir(self.cfg), healthy=self.healthy)
+            upd.rollback_to(self.cfg, p, previous, None, failed_dir=None if back_in_place else upd.current_dir(self.cfg), healthy=self.healthy)
             p.finish("rolled_back", f"{message}. Retour automatique à la version {upd.version_label(back)}.")
             self.failed(current, f"{message}. Retour automatique à la version {upd.version_label(back)}.")
         except Exception as exc:  # noqa: BLE001
