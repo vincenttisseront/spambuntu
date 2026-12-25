@@ -130,9 +130,9 @@ Dans les deux cas, l'installation se déroule ainsi :
 Seul un administrateur change la source, et le programme root vérifie sa session. L'adresse du dépôt se change uniquement en root, dans
 `/etc/spambuntu/update.conf`.
 
-### Appliance installée avant la 0.4.0
+### Appliance déjà installée (0.4.0-rc.1 ou plus ancienne)
 
-Ces versions ne connaissent que les releases signées. Pour suivre une branche sans refaire d'ISO, lancez une fois sur la machine :
+Ces versions ne connaissent que les releases signées. Pour suivre une branche sans refaire d'ISO, lancez une fois sur la passerelle :
 
 ```bash
 cd "$(mktemp -d)"

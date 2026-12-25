@@ -55,7 +55,7 @@ utilisateurs et une console où tout se règle.
   aux administrateurs. Les versions publiées et signées restent le réglage par défaut.
 - Les **workers du sandbox** suivent la version de la passerelle : ils la reçoivent par leur canal chiffré, sans accès à internet.
 - `tools/publier.ps1` publie une version signée depuis Windows, sans GitHub Actions.
-- Une appliance plus ancienne passe à cette version sans ISO : voir « Appliance installée avant la 0.4.0 » dans le README.
+- Une appliance plus ancienne passe à cette version sans ISO : voir « Appliance déjà installée » dans le README.
 
 ### Messagerie et administration
 - **Connexion SMTP** : profils, filtre d'entrée, limites, liste grise, contrebande SMTP neutralisée, routage avec secours, relais
