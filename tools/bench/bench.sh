@@ -29,6 +29,7 @@ die() { echo "Erreur : $*" >&2; exit 1; }
 name_ok() { [[ "${1:-}" =~ ^[a-z0-9-]{1,24}$ ]] || die "nom de banc invalide"; }
 pid_of() { cat "$BASE/run/$1/pid" 2>/dev/null; }
 alive() { local p; p="$(pid_of "$1")" && [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
+running() { local d c=0; for d in "$BASE"/run/*/; do if [ -d "$d" ] && alive "$(basename "$d")"; then c=$((c + 1)); fi; done; echo "$c"; }
 inside() { local n="$1"; shift; nsenter -t "$(pid_of "$n")" -m -n -p -u -i -r -w --  env -i PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 TERM="${TERM:-dumb}" "$@"; }
 
 base() {
@@ -57,6 +58,13 @@ up() {
     [ "${1:-}" != --role ] || role="$2"
     alive "$n" && die "le banc $n tourne déjà"
     [ -d "$ROOTFS" ] || die "système de base absent : lancez « bench.sh base »"
+    # Au plus BENCH_MAX bancs à la fois (mémoire et processeur de l'hôte) : attend qu'une place se libère.
+    local waited=0
+    while [ "$(running)" -ge "${BENCH_MAX:-5}" ]; do
+        [ "$waited" -lt 1200 ] || die "trop de bancs en cours ($(bash "$0" list | tr '\n' ' '))"
+        [ "$waited" -gt 0 ] || echo "En attente d'une place (${BENCH_MAX:-5} bancs au plus)…" >&2
+        sleep 5; waited=$((waited + 5))
+    done
     local run="$BASE/run/$n"
     rm -rf "$run"; mkdir -p "$run/data"
     # Les couches sont dans un tmpfs du banc : tout disparaît avec lui.
