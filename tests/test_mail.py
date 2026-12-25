@@ -586,3 +586,11 @@ def test_bad_recipient_is_refused(tmp_path):
     for bad in ("a b@x.test", "x@y.test;id", "<x@y.test>", "x"):
         with pytest.raises(quar.QuarantineError):
             quar.act("release", "AAAAAAAAAA1", "digest", QueueRun(), tmp_path / "q.log", recipient=bad)
+
+
+def test_a_command_that_never_answers_is_a_refusal_not_a_crash(monkeypatch):
+    def slow(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+    monkeypatch.setattr(mail.subprocess, "run", slow)
+    result = mail.Applier()._run(["postfix", "check"])
+    assert result.returncode and "postfix check" in result.stderr

@@ -358,7 +358,10 @@ def render(cfg: dict, system_hostname: str = "localhost.localdomain", tls: bool 
 # --------------------------------------------------------------------------- application
 
 def _run(cmd, **kw):
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False, **kw)
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=180, check=False, **kw)
+    except subprocess.TimeoutExpired:                       # machine surchargée : un refus ordinaire, avec retour à l'état d'avant
+        return subprocess.CompletedProcess(cmd, 124, "", f"« {' '.join(cmd)} » n'a pas répondu en 3 minutes")
 
 
 def write_atomic(path: Path, text: str, mode: int = 0o644) -> None:

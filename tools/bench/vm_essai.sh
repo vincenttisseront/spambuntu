@@ -11,7 +11,10 @@ echo "-- unités en échec"
 systemctl --failed --no-legend --plain | grep . && ko "unités en échec"
 echo "-- services attendus"
 while read -r unit; do
-    state="$(systemctl is-active "$unit")"; echo "$state $unit"; [ "$state" = active ] || ko "$unit : $state ($(systemctl show -p Result --value "$unit"))"
+    state="$(systemctl is-active "$unit")"; echo "$state $unit"
+    # Exécution unique terminée, ou service dont la fonction est désactivée : arrêté sans erreur.
+    [ "$state" = inactive ] && [ "$(systemctl show -p Result --value "$unit")" = success ] && continue
+    [ "$state" = active ] || ko "$unit : $state ($(systemctl show -p Result --value "$unit"))"
 done < <(awk '$1 == "role" { r = $2 } $1 == "enable" && r == want { print $2 }' want="$ROLE" /opt/spambuntu/current/manifest.d/*.conf | sort -u)
 echo "-- refus AppArmor et durcissement"
 journalctl -b --no-pager -o cat -k | grep 'apparmor="DENIED"' | sed 's/.*operation=/operation=/' | sort | uniq -c | head -20
