@@ -81,11 +81,21 @@ install_packages() {
         local opts=(-o "Dir::Etc::sourcelist=$list" -o "Dir::Etc::sourceparts=-" -o "APT::Get::List-Cleanup=0" -o "APT::Sandbox::User=root")
         apt-get "${opts[@]}" update -q
         apt-get "${opts[@]}" install -y -q --no-install-recommends "${packages[@]}"
+        install_optional "${opts[@]}"
         rm -f "$list"
     else
         apt-get update -q
         apt-get install -y -q --no-install-recommends "${packages[@]}"
+        install_optional
     fi
+}
+
+install_optional() {   # OPTIONS_APT... : paquets facultatifs, chacun son tour
+    [ "$ROLE" = gateway ] || return 0
+    local pkg
+    while read -r pkg; do
+        apt-get "$@" install -y -q --no-install-recommends "$pkg" || echo "AVERTISSEMENT : paquet facultatif non installé : $pkg" >&2
+    done < <(grep -vE '^\s*(#|$)' "$SRC/packages-optional.txt")
 }
 
 # --- manifestes (manifest.d/*.conf) : comptes, répertoires, commandes, modules Rspamd, services ---

@@ -33,6 +33,12 @@ if [ -z "${DESTDIR:-}" ] && [ -f "$NEW/$pkgfile" ]; then
         DEBIAN_FRONTEND=noninteractive apt-get update -q
         DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${missing[@]}"
     fi
+    if [ "$pkgfile" = packages.txt ] && [ -f "$NEW/packages-optional.txt" ]; then
+        while read -r pkg; do
+            dpkg -s "$pkg" >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "$pkg" ||
+                echo "AVERTISSEMENT : paquet facultatif non installé : $pkg"
+        done < <(grep -vE '^\s*(#|$)' "$NEW/packages-optional.txt")
+    fi
 fi
 
 # Fichiers système de la version en place, pour pouvoir y revenir vraiment (voir updater/spambuntu_snapshot.py)
