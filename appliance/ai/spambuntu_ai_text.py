@@ -14,6 +14,8 @@ import re
 import unicodedata
 import urllib.parse
 
+import spambuntu_message
+
 MAX_PARTS = 60
 MAX_TEXT = 200_000                      # caractères de texte lus au plus, avant la coupe à « max_chars »
 MAX_HOSTS = 40
@@ -319,7 +321,7 @@ def _addresses(msg, name: str) -> list:
 
 def extract(raw: bytes, max_chars: int) -> dict:
     """Extrait du message ce qui sert à l'analyse : en-têtes utiles, texte, liens, pièces jointes, particularités."""
-    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    msg = spambuntu_message.parse(raw, email.policy.default)
     body, plain, attachments, files, hosts, tags, hidden, forms = [], [], [], [], [], [], [], 0
     for index, part in enumerate(msg.walk()):
         if index >= MAX_PARTS:

@@ -15,7 +15,6 @@ Bibliothèque standard uniquement.
 """
 from __future__ import annotations
 
-import email
 import hashlib
 import io
 import json
@@ -441,13 +440,15 @@ def normalize_url(url: str) -> str:
 
 def extract(raw: bytes, cfg: dict) -> dict:
     """{"parts": [{filename, content_type, data, size}], "urls": [...], "truncated": bool}"""
-    msg = email.message_from_bytes(raw)
-    parts, urls, truncated = [], [], False
+    import spambuntu_message                    # ici : ce module est aussi embarqué, seul, dans la microVM
+    msg = spambuntu_message.parse(raw)
+    parts, urls, truncated = [], [], msg.bounded
     limit = cfg["max_file_mb"] * 1024 * 1024
 
     def walk(m, depth=0):
         nonlocal truncated
-        if depth > 6:
+        if depth > 40:
+            truncated = True
             return
         if m.is_multipart():
             for sub in m.get_payload():

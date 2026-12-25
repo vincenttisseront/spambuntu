@@ -673,6 +673,14 @@ def text_parts(root: mime.Part):
             yield part
 
 
+def opened(root: mime.Part, left: int = 5):
+    """Parties du message, y compris celles d'un message joint encodé en base64 ou en quoted-printable (lu à part : il n'est jamais modifié)."""
+    for part in root.walk():
+        yield part
+        if part.ctype == "message/rfc822" and not part.children and left and part.cte in ("base64", "quoted-printable"):
+            yield from opened(mime.parse(part.decoded()), left - 1)
+
+
 def extract(root: mime.Part) -> tuple:
     """(liens, images, pdf) du message. images : [(origine, octets)] à soumettre à la lecture de codes QR."""
     links, images, pdfs, seen = [], [], [], {}
@@ -688,7 +696,7 @@ def extract(root: mime.Part) -> tuple:
             seen[key] = Link(url, raw[:MAX_URL], where, shown)
             links.append(seen[key])
 
-    for part in root.walk():
+    for part in opened(root):
         if part.children:
             continue
         size = part.end - part.body

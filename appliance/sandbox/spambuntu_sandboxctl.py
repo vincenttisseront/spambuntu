@@ -28,7 +28,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # exécuté avec python3 -I
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), str(Path(__file__).resolve().parent.parent / "common")]     # exécuté avec python3 -I
 import spambuntu_sandbox as sb  # noqa: E402
 import spambuntu_sandbox_pki as pki  # noqa: E402
 import spambuntu_sandbox_report as reports  # noqa: E402

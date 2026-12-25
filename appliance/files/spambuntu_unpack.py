@@ -11,7 +11,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import email
-import email.policy
+import email.header
 import html
 import io
 import os
@@ -21,6 +21,7 @@ import shutil
 import signal
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import zipfile
@@ -28,13 +29,16 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import spambuntu_filetypes as ft
-import spambuntu_ole as ole
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "common"))
+import spambuntu_filetypes as ft  # noqa: E402
+import spambuntu_message as msgs  # noqa: E402
+import spambuntu_ole as ole  # noqa: E402
 
 SEVENZIP = "/usr/bin/7z"
 STATE_DIR = os.environ.get("SPAMBUNTU_FILES_STATE", "/var/lib/spambuntu/files")
 WORK_DIR = os.path.join(STATE_DIR, "work")
 MB = 1024 * 1024
+MAX_NESTING = 40                        # niveaux d'un message ; un transfert de transfert en joint en compte vite une dizaine
 
 
 class Exhausted(Exception):
@@ -381,12 +385,12 @@ def _decoded_name(part) -> str:
 
 def read_mail(raw: bytes, max_parts: int = 200) -> tuple:
     """Message -> (pièces [MailPart], texte des corps, tronqué ?). Les messages joints sont parcourus aussi."""
-    message = email.message_from_bytes(raw, policy=email.policy.compat32)
-    parts, texts, truncated = [], [str(message.get("Subject", ""))[:1000]], False
+    message = msgs.parse(raw)
+    parts, texts, truncated = [], [str(message.get("Subject", ""))[:1000]], message.bounded
 
     def walk(node, depth, prefix):
         nonlocal truncated
-        if depth > 8:
+        if depth > MAX_NESTING:
             truncated = True
             return
         kind = node.get_content_type()

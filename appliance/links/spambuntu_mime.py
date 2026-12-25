@@ -16,7 +16,9 @@ import email.parser
 import email.policy
 import re
 
-MAX_DEPTH = 12
+import spambuntu_message as msgs
+
+MAX_DEPTH = 40
 MAX_PARTS = 400
 MAX_HEADER = 256 * 1024
 BLANK_RE = re.compile(rb"\r?\n(?=\r?\n)")
@@ -48,7 +50,7 @@ class Part:
             self.head = email.message.Message()
         self.ctype = self._safe(self.head.get_content_type, "application/octet-stream")
         self.charset = (self._safe(self.head.get_content_charset, "") or "").strip()[:40]
-        self.cte = str(self.head.get("Content-Transfer-Encoding", "") or "").split(";")[0].strip().lower()[:30] or "7bit"
+        self.cte = msgs.transfer_encoding(self.head.get_all("Content-Transfer-Encoding"), raw[self.body:min(end, self.body + 4000)].decode("latin-1")) or "7bit"
         self.disposition = str(self.head.get("Content-Disposition", "") or "").split(";")[0].strip().lower()[:30]
         self.filename = self._filename()
 
