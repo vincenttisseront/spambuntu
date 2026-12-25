@@ -93,7 +93,10 @@ Les limites sont vérifiées par un programme root à chaque action, quel que so
   propres domaines. Les décisions appartiennent aux règles `user_block` et `user_safe` : si vous les désactivez, les listes
   n'ont plus d'effet.
 * **Cloisonnement** : le portail tourne sous son propre compte, ne lit que `/etc/spambuntu-portal` et n'agit que par
-  `spambuntu-portalctl user …`, une commande par action et par destinataire.
+  `spambuntu-portalctl user …`, une commande par action et par destinataire. Sur la machine, il ne peut joindre que le service des
+  liens : ni Redis, ni Rspamd, ni la console, ni le SMTP local (règles nftables, voir *Administration*, « Cloisonnement local »).
+  Limite à connaître : le portail détient la clé des liens signés. S'il était compromis, il pourrait agir au nom de n'importe quel
+  destinataire, dans les limites ci-dessus : jamais sur un message réservé à l'administrateur.
 
 L'onglet **Utilisateurs** montre les listes, les préférences, le dernier résumé et les dernières actions de chacun, et permet
 de les corriger.

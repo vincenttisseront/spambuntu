@@ -83,6 +83,27 @@ recalculer : l'export SIEM garde une copie ailleurs. Conservation : 24 mois par 
 * **Journaux** : jetons et mots de passe masqués.
 * **Machine** : redémarrage, arrêt, fichier de diagnostic (sans secret, mais avec des adresses et des noms de serveurs).
 
+### Cloisonnement local
+
+Redis, Rspamd et les moteurs d'analyse écoutent sur la machine elle-même, sans mot de passe. Le service **Cloisonnement local** (`spambuntu-local`)
+réserve chacun de ces ports aux comptes qui en ont besoin, avec des règles nftables par compte. Les comptes exposés ou qui lisent des contenus
+hostiles (portail, console, antivirus, analyse des fichiers…) n'ouvrent rien d'autre en local, et aucun compte de service ne peut envoyer de courrier
+par le SMTP local.
+
+```bash
+spambuntu-local status     # règles en place ?
+spambuntu-local show       # règles de cette version, lisibles
+systemctl restart spambuntu-local
+```
+
+* Les règles ne concernent que les connexions internes à la machine, dans une table à part (`inet spambuntu_local`) : ni ufw ni vos propres règles ne
+  sont modifiés. `root` n'est jamais limité.
+* `nft flush ruleset` vide aussi cette table : la page Supervision le signale, redémarrez le service. Si vous utilisez `nftables.service`, les règles
+  sont reposées d'elles-mêmes après les vôtres.
+* Si nftables est absent ou refuse les règles, rien n'est bloqué : le courrier passe et Supervision affiche une erreur.
+* Un outil de surveillance installé sur la machine sous son propre compte ne peut pas interroger Redis ni Rspamd : utilisez l'API en lecture.
+* Le compte de l'analyse IA et celui des liens gardent l'accès aux autres ports locaux : un serveur de modèles ou un proxy peut être sur la machine.
+
 ## Alertes
 
 Une alerte par problème, un rappel (24 h), puis le retour à la normale. Un service doit manquer deux minutes de suite, un serveur distant trois. Les problèmes
