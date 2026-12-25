@@ -83,8 +83,10 @@ Les limites sont vérifiées par un programme root à chaque action, quel que so
 | Préférences | langue, fréquence du résumé, désinscription |
 
 * **Accès** : un lien reçu par courriel ouvre une session courte (30 minutes sans activité, 12 heures au plus), limitée à une
-  boîte. La demande de lien donne la même réponse, dans le même délai, que l'adresse existe ou non ; trois liens par heure et
-  par adresse, six demandes par dix minutes et par adresse IP.
+  boîte. La demande de lien donne la même réponse, dans le même délai, que l'adresse existe ou non. Limites : trois liens
+  par heure et par boîte ; six demandes par dix minutes, et trente par heure, depuis une même adresse IP (cent depuis un réseau privé, qui peut
+  cacher un proxy). Les boîtes ni connues de l'annuaire ni déjà servies par un résumé partagent un plafond de 300 liens par heure : inventer
+  des adresses ne prive donc pas les vrais destinataires de leur lien.
 * **Révoquer les accès** rend inutilisables tous les liens envoyés et ferme les sessions. Le contrôle des liens au clic n'est
   pas touché.
 * **Listes personnelles** : elles valent pour les messages adressés à un seul destinataire, quelques secondes après la

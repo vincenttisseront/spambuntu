@@ -40,8 +40,8 @@ def register(app, kit):
             error, status = "Saisissez une adresse de messagerie complète, par exemple marie@exemple.fr", 422
         elif not kit.allow("lien", 6, 600):
             error, status = "Trop de demandes : patientez quelques minutes puis recommencez.", 429
-        else:
-            kit.user("link", address)
+        elif kit.user("link", address, "--client", request.remote_addr or "").get("slow"):
+            error, status = "Trop de demandes : patientez quelques minutes puis recommencez.", 429
         return kit.page("portail_accueil.html", status, closed=False, notice=None, sent=not error, error=error, address=address if error else "")
 
     @app.get("/e/<token>")

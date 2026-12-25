@@ -135,7 +135,7 @@ def test_asking_for_a_link_always_answers_the_same(portal):
         client = portal.browser()
         r = client.post("/lien", data={"csrf_token": form_token(client, "/"), "adresse": address}, **HTTPS)
         pages.append((r.status_code, re.sub(r'value="[0-9a-f]{32}"', "", r.get_data(as_text=True))))
-        assert portal.calls[-1] == ["spambuntu-portalctl", "user", "link", "--recipient", address] and address not in pages[-1][1]
+        assert portal.calls[-1] == ["spambuntu-portalctl", "user", "link", "--recipient", address, "--client", "127.0.0.1"] and address not in pages[-1][1]
     assert pages[0] == pages[1] == pages[2] and pages[0][0] == 200
 
 
@@ -146,6 +146,10 @@ def test_asking_for_a_link_is_limited_and_checked(portal):
     assert [ask(a) for a in ("", "x", "a b@exemple.fr", "--help", "x@exemple.fr;id")] == [422] * 5 and portal.calls == []
     assert [ask(ME) for _ in range(7)] == [200] * 6 + [429]
     assert client.post("/lien", data={"adresse": ME}, **HTTPS).status_code == 403
+    portal.result["link"] = {"ok": True, "slow": True}                                          # limite tenue par le programme root, commune aux processus
+    other = portal.browser()
+    r = other.post("/lien", data={"csrf_token": form_token(other, "/"), "adresse": ME}, environ_overrides={"REMOTE_ADDR": "198.51.100.7"}, **HTTPS)
+    assert r.status_code == 429 and "Trop de demandes" in r.get_data(as_text=True) and portal.calls[-1][-1] == "198.51.100.7"
     (portal.dir / "portal.json").write_text(json.dumps(conf(request_link=False)))
     assert ask(ME) == 403 and "adresse" not in portal.browser().get("/", **HTTPS).get_data(as_text=True).split("<main")[1].split("name=")[-1][:10]
 
@@ -472,6 +476,41 @@ def test_asking_for_a_link_takes_the_same_time_and_says_nothing(cli, monkeypatch
         start = time.monotonic()
         answers.append((cli.cli("user", "link", "--recipient", address), round(time.monotonic() - start, 1)))
     assert answers[0] == answers[1] == answers[2] and answers[0][0] == {"ok": True}
+
+
+def test_a_few_addresses_cannot_keep_everybody_out(cli, tmp_path):
+    """Quelques adresses IP qui inventent des boîtes n'empêchent pas une personne connue de recevoir son lien."""
+    with users.Store(tmp_path / "s.db") as store:
+        for i in range(400):
+            ip = f"203.0.113.{i % 5}" if i % 2 else f"2001:db8:0:{i % 5}::{i:x}"
+            if store.allow_client(ip, 1000):
+                store.allow_link(f"inventee{i}@exemple.fr", 1000)
+        assert store.value("SELECT COUNT(*) FROM links") <= 10 * users.LINKS_PER_LAN
+        for i in range(users.LINKS_UNKNOWN_PER_HOUR):
+            store.allow_link(f"autre{i}@exemple.fr", 1000)
+        assert not store.allow_link("jamais-vue@exemple.fr", 1000)                               # plafond des adresses inventées
+        assert store.allow_link("paul@exemple.fr", 1000, known=True)                             # annuaire
+        store.set_prefs("lea@exemple.fr", "fr", now=900)
+        assert [store.allow_link("lea@exemple.fr", 1000) for _ in range(4)] == [True, True, True, False]      # déjà venue ; trois par heure
+        assert store.allow_link("jamais-vue@exemple.fr", 1000 + 3700)
+
+
+def test_requests_are_counted_by_client(cli, tmp_path):
+    assert users.client_key("8.8.8.8") == ("8.8.8.8", users.LINKS_PER_CLIENT) == users.client_key("::ffff:8.8.8.8")
+    assert users.client_key("2a01:e0a::1")[0] == users.client_key("2a01:e0a::ffff:1")[0] == "2a01:e0a::/64"
+    assert users.client_key("10.1.2.3") == ("10.1.2.3", users.LINKS_PER_LAN) and users.client_key("x' OR 1") == ("?", users.LINKS_PER_LAN)
+    with users.Store(tmp_path / "s.db") as store:
+        assert sum(store.allow_client("8.8.8.8", 1000 + i) for i in range(60)) == users.LINKS_PER_CLIENT
+        assert store.allow_client("8.8.4.4", 1100) and store.allow_client("8.8.8.8", 5000)
+
+
+def test_a_slow_answer_never_depends_on_the_mailbox(cli, monkeypatch):
+    monkeypatch.setattr(ctl, "LINK_DELAY", 0.0)
+    sent = []
+    monkeypatch.setattr(ctl.digest, "send_link", lambda s, a, *r: sent.append(a))
+    monkeypatch.setattr(users, "LINKS_PER_CLIENT", 2)
+    answers = [cli.cli("user", "link", "--recipient", a, "--client", "8.8.8.8") for a in (ME, "x@gmail.com", ME, "x@gmail.com", "inconnu@exemple.fr")]
+    assert answers == [{"ok": True}] * 2 + [{"ok": True, "slow": True}] * 3 and sent == [ME, "x@gmail.com"]
 
 
 def test_report_uses_the_reports_program(cli, tmp_path, monkeypatch):

@@ -7,7 +7,7 @@ Portail, toujours pour UN destinataire (l'adresse vient d'un jeton signé que le
   spambuntu-portalctl user act         --recipient ADRESSE --id ID --action release|approve|block|delete|report|request [--via resume|portail] [--token EMPREINTE]
   spambuntu-portalctl user lists       --recipient ADRESSE [--add safe|block | --remove safe|block] [--entry ADRESSE_OU_DOMAINE]
   spambuntu-portalctl user prefs       --recipient ADRESSE [--lang fr|en] [--freq all|daily|weekly|never]
-  spambuntu-portalctl user link        --recipient ADRESSE      envoie un lien d'accès ; réponse et durée identiques dans tous les cas
+  spambuntu-portalctl user link        --recipient ADRESSE [--client IP]    envoie un lien d'accès ; même réponse et même durée que la boîte existe ou non
 Console :
   spambuntu-portalctl admin requests [--closed]
   spambuntu-portalctl admin decide --number N --verdict accept|refuse --actor NOM [--comment TEXTE] [--confirm-danger]
@@ -114,13 +114,14 @@ def user_command(args) -> dict:
         raise users.UserError("Le portail est fermé par votre administrateur")
     with users.Store() as store:
         if args.what == "link":
-            if settings.portal["request_link"] and settings.portal["public_url"]:
+            slow = not store.allow_client(args.client, now)              # avant tout regard sur la boîte : ce refus-là peut être dit
+            if not slow and settings.portal["request_link"] and settings.portal["public_url"]:
                 try:
                     digest.send_link(settings, args.recipient, store, people, now)
                 except Exception as exc:       # noqa: BLE001 - même réponse quoi qu'il arrive ; la cause va dans le journal
                     print(f"spambuntu-portalctl : lien non envoyé ({type(exc).__name__}: {exc})", file=sys.stderr)
             time.sleep(max(0.0, LINK_DELAY - (time.time() - now)))
-            return {}
+            return {"slow": True} if slow else {}
         if box.rsplit("@", 1)[-1] not in settings.domains:
             raise users.UserError("Cette adresse n'est pas gérée par la passerelle")
         around = {"user": profile(box, settings, store, people)}
@@ -268,6 +269,8 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("--add", choices=users.KINDS, default="")
             p.add_argument("--remove", choices=users.KINDS, default="")
             p.add_argument("--entry", default="")
+        if name == "link":
+            p.add_argument("--client", default="")
         if name == "prefs":
             p.add_argument("--lang", choices=("", "fr", "en"))
             p.add_argument("--freq", choices=("", *users.FREQUENCIES))
