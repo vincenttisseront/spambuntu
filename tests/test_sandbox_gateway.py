@@ -1,4 +1,5 @@
 """Passerelle du sandbox : file, autorité, protocole TLS réel avec un vrai client de worker, verdicts, rétention, IA."""
+import contextlib
 import hashlib
 import json
 import os
@@ -249,6 +250,33 @@ def test_pairing_then_a_complete_analysis(server, store, authority, tmp_path):
     row = store.get(a["id"])
     assert row["state"] == "rapport" and row["engine"] == "qemu-tcg" and store.alive() == 1 and store.workers()[0]["info"]["image"] == CAPS["image"]
     assert store.get_report(a["id"])[0]["behaviors"][0]["id"] == "pdf_launch"
+
+
+@pytest.mark.parametrize("certificate", [False, True])
+def test_one_machine_cannot_keep_the_others_out(server, store, authority, tmp_path, monkeypatch, certificate):
+    """Sans certificat, ou worker compromis : des connexions laissées ouvertes ne privent pas les autres workers du service."""
+    monkeypatch.setattr(gw, "ANONYMOUS", 1)
+    monkeypatch.setattr(gw, "LONGEST", 1)
+    client, _, _, paths = paired(server, store, authority, tmp_path)
+    context = ssl.create_default_context(cafile=str(authority / "ca.crt"))
+    if certificate:
+        context.load_cert_chain(str(paths.conf_dir / "worker.crt"), str(paths.conf_dir / "worker.key"))
+    held = []
+    for _ in range(gw.MAX_PER_HOST):
+        raw = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=5, source_address=("127.0.0.2", 0))
+        held.append(context.wrap_socket(raw, server_hostname=worker.SERVER_NAME))
+        held[-1].sendall(b"POST /v1/hello HTTP/1.1\r\nX: ")
+    with pytest.raises(OSError):                                                                      # la suivante est refusée, pas les autres machines
+        raw = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=5, source_address=("127.0.0.2", 0))
+        context.wrap_socket(raw, server_hostname=worker.SERVER_NAME)
+    assert client.call("/v1/hello", CAPS) == {}
+    limit = time.time() + 5
+    while server.hosts and time.time() < limit:                                                       # au goutte-à-goutte, elles finissent coupées quand même
+        for s in held:
+            with contextlib.suppress(OSError):
+                s.sendall(b"x")
+        time.sleep(0.1)
+    assert not server.hosts
 
 
 def test_a_code_from_another_gateway_sends_nothing(server, store, authority, tmp_path):
