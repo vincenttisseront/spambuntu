@@ -61,6 +61,8 @@ def register(app, kit):
 
     def page(tab, cfg, error=None, status=200, **extra):
         service = app.config["FILED_CLIENT"]("/ping")
+        if tab == "analyse":                                         # aussi quand un réglage refusé réaffiche l'onglet
+            extra["service"] = app.config["FILED_CLIENT"]("/status", timeout=8.0)
         return render_template("pieces_jointes.html", active="files", tab=tab, tabs=[(k, label, url_for("files_page", onglet=k if k != "politique" else None)) for k, label in TABS],
                                cfg=cfg, state=kit.state(SECTION), error=error, service_ok=service.get("status") == "ok", families=files.ft.FAMILIES, groups=GROUPS,
                                actions=list(files.ACTIONS.items()), effects=list(section.VERDICT_EFFECTS.items()), verdicts=VERDICTS, test_max=TEST_MAX_MB, **extra), status
@@ -71,10 +73,7 @@ def register(app, kit):
         tab = request.args.get("onglet", "politique")
         if tab not in dict(TABS):
             abort(404)
-        extra = {}
-        if tab == "analyse":
-            extra["service"] = app.config["FILED_CLIENT"]("/status", timeout=8.0)
-        return page(tab, kit.load(SECTION), **extra)
+        return page(tab, kit.load(SECTION))
 
     def parse(tab, form, cfg):
         """Champs d'un onglet -> réglages modifiés (la validation est faite par la section)."""

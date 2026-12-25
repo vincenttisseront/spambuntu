@@ -360,11 +360,20 @@ def test_defaults_are_valid_and_shared_with_the_engine():
     ({"exceptions": [{"type": "sender", "value": "pas une adresse"}]}, "domaine invalide"), ({"exceptions": [{"type": "autre", "value": "a.fr"}]}, "type"),
     ({"exceptions": [{"type": "sender", "value": "a.fr", "families": ["x"]}]}, "famille"), ({"blocked_hashes": [{"sha256": "123"}]}, "SHA-256"),
     ({"blocked_hashes": [{"sha256": "a" * 64}], "allowed_hashes": [{"sha256": "A" * 64}]}, "à la fois"), ({"timeout_s": 60}, "entre 3 et 20"), ({"static_malicious": "signal"}, "malveillant"),
-    ({"max_depth": "beaucoup"}, "nombre"), ({"enabled": "oui"}, "oui ou non"), ({"exceptions": "x"}, "liste"),
+    ({"service_down_action": "reject"}, "arrêté"), ({"max_depth": "beaucoup"}, "nombre"), ({"enabled": "oui"}, "oui ou non"), ({"exceptions": "x"}, "liste"),
 ])
 def test_attachments_section_refuses_bad_values(raw, message):
     with pytest.raises(config.ConfigError, match=message):
         attachments.validate(raw)
+
+
+def test_rspamd_knows_what_to_do_when_the_service_is_down():
+    """Le service arrêté ne peut pas dire ce qu'il faut faire : le module Lua lit ces deux réglages lui-même."""
+    plan = attachments.render(attachments.validate({"service_down_action": "defer"}), None)
+    assert json.loads(plan.files[attachments.RSPAMD].text) == {"service_down": "defer", "incomplete": "quarantine"}
+    assert plan.files[attachments.RSPAMD].mode == 0o644 and set(plan.files) == set(attachments.MANAGED)
+    lua = (ROOT / "appliance/files/rspamd/spambuntu_files.lua").read_text(encoding="utf-8")
+    assert f'"{attachments.RSPAMD}"' in lua and "conf.service_down" in lua and "conf.incomplete" in lua
 
 
 def test_attachments_section_normalises():
@@ -460,6 +469,15 @@ def console(auth, tmp_path, monkeypatch):  # noqa: F811
     auth.request = lambda name: json.loads((tmp_path / "console" / f"{name}-request.json").read_text())
     auth.html = lambda path: auth.client.get(path).get_data(as_text=True)
     return auth
+
+
+def test_the_analysis_tab_saves_what_happens_when_it_fails(console):
+    html = console.html("/pieces-jointes?onglet=analyse")
+    assert 'name="service_down_action"' in html and 'value="quarantine" selected' in html and 'value="allow" selected' in html
+    limits = {k: files.ATTACHMENTS[k] for k in ("max_depth", "max_files", "max_file_mb", "max_unpacked_mb", "timeout_s", "cache_hours")}
+    console.form("/pieces-jointes/analyse", incomplete_action="tag", service_down_action="defer", **limits)
+    assert (console.request("attachments")["incomplete_action"], console.request("attachments")["service_down_action"]) == ("tag", "defer")
+    assert console.form("/pieces-jointes/analyse", incomplete_action="tag", service_down_action="reject", **limits).status_code == 422
 
 
 @pytest.mark.parametrize("path", [f"/pieces-jointes{q}" for q in ("", "?onglet=noms", "?onglet=exceptions", "?onglet=empreintes", "?onglet=analyse", "?onglet=essai")]
