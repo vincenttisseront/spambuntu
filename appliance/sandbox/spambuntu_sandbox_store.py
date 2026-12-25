@@ -66,24 +66,29 @@ class StoreError(Exception):
     """Opération refusée (message affichable)."""
 
 
-def update_view(info: dict, version: str, now: float | None = None) -> dict:
-    """Où en est un worker par rapport à la version de la passerelle : « current », « pending », « updating » ou « failed »."""
+def update_view(info: dict, version: str, now: float | None = None, follow: bool = True, asked: int = 0, busy: int = 0) -> dict:
+    """Où en est un worker par rapport à la version de la passerelle : « current », « pending », « updating » ou « failed ».
+    `asked` : heure de la dernière demande de la console pour cette version. `update_due` : il la prendra sans qu'on lui demande rien de plus."""
     now, mine = now or time.time(), info.get("version", "")
     told = info.get("update") or {}
     about, at = told.get("version") == version, told.get("at", 0)
-    out = {"version": mine, "update_message": told.get("message", "") if about else "", "updated_at": at}
+    out = {"version": mine, "update_message": told.get("message", "") if about else "", "updated_at": at, "update_due": bool(follow or asked)}
     if about and told["state"] == "updating":
         if now - at < 3600:
             return {**out, "update": "updating"}
         return {**out, "update": "failed", "update_message": "La mise à jour a été interrompue : ce worker réessaiera de lui-même"}
     if mine == version:
         return {**out, "update": "current"}
-    if about and told["state"] == "failed":
+    if about and told["state"] == "failed" and asked <= at:
         return {**out, "update": "failed"}
     if not mine:
         out["update_message"] = "Ce worker ne s'est pas encore connecté"
     elif not told.get("state"):
         out["update_message"] = "Ce worker n'a encore jamais demandé de mise à jour à la passerelle"
+    elif out["update_due"]:
+        out["update_message"] = "Ce worker finit son analyse avant de prendre cette version" if busy else "Ce worker prendra cette version dans les deux minutes"
+    else:
+        out["update_message"] = "Ce worker attend votre demande"
     return {**out, "update": "pending"}
 
 

@@ -749,7 +749,8 @@ def run_hook(p: Progress, release: Path, name: str, env_extra: dict) -> None:
         p.log(f"  {line}")
     if r.returncode != 0:
         reasons = [line.partition(":")[2].strip() for line in (r.stdout + "\n" + r.stderr).splitlines() if re.match(r"\s*erreur\s*:", line, re.I)]
-        raise UpdateError(f"Le hook {name} a échoué (code {r.returncode})" + (f" : {reasons[-1][:600]}" if reasons else ""))
+        p.log(f"Le hook {name} a échoué (code {r.returncode})")
+        raise UpdateError(reasons[-1][:600] if reasons else f"Le hook {name} a échoué (code {r.returncode})")
 
 
 def backup_config(cfg: Config, old: str, new: str) -> Path:

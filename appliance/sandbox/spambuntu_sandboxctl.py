@@ -124,10 +124,10 @@ def run(args, store: storage.Store) -> dict:
     if args.cmd == "rerun":
         return {"id": store.rerun(args.id, args.actor)}
     if args.cmd == "workers":
-        now = time.time()
-        rows = [{**w, "online": not w["revoked"] and w["last_seen"] > now - storage.ALIVE, **storage.update_view(w["info"], version(), now)} for w in store.workers()]
-        return {"workers": rows, "pairing": store.pairing_state(), "ca_ready": (pki.DIRECTORY / "ca.crt").is_file(), "version": version(),
-                "follow": sb.load_config()["workers_follow"]}
+        now, mine, follow = time.time(), version(), sb.load_config()["workers_follow"]
+        rows = [{**w, "online": not w["revoked"] and w["last_seen"] > now - storage.ALIVE,
+                 **storage.update_view(w["info"], mine, now, follow, store.requested_update(w["id"], mine), w["busy"])} for w in store.workers()]
+        return {"workers": rows, "pairing": store.pairing_state(), "ca_ready": (pki.DIRECTORY / "ca.crt").is_file(), "version": mine, "follow": follow}
     if args.cmd == "update-worker":
         store.request_update(args.id, version(), args.actor)
         return {"message": "Mise à jour demandée : ce worker la prendra dans les deux minutes, après son analyse en cours"}

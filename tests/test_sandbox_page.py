@@ -179,13 +179,13 @@ def test_workers_show_their_version_and_what_the_update_became(ui):
     base = {"name": "w", "created": 1, "last_seen": 1798200000, "revoked": 0, "address": "10.0.0.2", "done": 3, "busy": 0, "online": True, "updated_at": 1798200000, "update_message": "",
             "version": "0.4.0-rc.1", "info": {"engine": "kvm", "image": "i", "slots": 1, "memory_mb": 1024, "error": ""}}
     shown = {"current": "À jour", "pending": "Pas à jour", "updating": "Mise à jour en cours", "failed": "Échec de la mise à jour"}
-    for follow in (True, False):
+    for due in (True, False):
         for state, words in shown.items():
-            ui.answers["workers"] = {"ok": True, "pairing": None, "version": "0.4.0-rc.2.dev.20261225191533.gf620152", "follow": follow,
-                                     "workers": [{**base, "id": 1, "update": state, "update_message": EVIL if state == "failed" else ""}]}
+            ui.answers["workers"] = {"ok": True, "pairing": None, "version": "0.4.0-rc.2.dev.20261225191533.gf620152", "follow": due,
+                                     "workers": [{**base, "id": 1, "update": state, "update_due": due, "update_message": EVIL if state == "failed" else ""}]}
             html = text(ui, "/sandbox/workers")
             assert words in html and not any(w in html for k, w in shown.items() if k != state) and "0.4.0-rc.1" in html and EVIL not in html
-            assert ("mettre-a-jour" in html) == (state == "failed" or state == "pending" and not follow)
+            assert ("mettre-a-jour" in html) == (state == "failed" or state == "pending" and not due)
             assert ("0.4.0-rc.2, modification f620152" in html) == (state != "current") and "dev.2026" not in html
     assert ui.client.post("/sandbox/workers/1/mettre-a-jour", data={"csrf_token": ui.token}).status_code == 302
     assert ui.calls[-1][1][:2] == ["update-worker", "1"] and "--actor" in ui.calls[-1][1]

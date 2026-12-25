@@ -424,7 +424,7 @@ def test_missing_packages_are_named_before_any_change(tmp_path):
     (tmp_path / "pre.sh").write_text(script)
     env = {"PATH": f"{tmp_path}/bin:{os.environ['PATH']}", "SPAMBUNTU_NEW_DIR": str(new)}
     r = subprocess.run(["bash", str(tmp_path / "pre.sh")], env=env, capture_output=True, text=True)
-    assert r.returncode == 1 and "Erreur : " in r.stderr and "qemu-nouveau autre-outil." in r.stderr and "openssl." not in r.stderr and "apt-get download" in r.stderr
+    assert r.returncode == 1 and "Erreur : " in r.stderr and "qemu-nouveau autre-outil." in r.stderr and "openssl." not in r.stderr and "sudo apt install" in r.stderr
     assert not (tmp_path / "apt").exists()                                                                             # aucune tentative réseau
     (new / "packages-sandbox.txt").write_text("openssl\n")
     assert subprocess.run(["bash", str(tmp_path / "pre.sh")], env=env, capture_output=True).returncode == 0
@@ -433,7 +433,7 @@ def test_missing_packages_are_named_before_any_change(tmp_path):
 def test_the_reason_given_by_a_hook_reaches_the_administrator(scene, tmp_path):
     folder = release(tmp_path / "r", "2.0.0")
     (folder / "hooks/pre-update.sh").write_text("echo 'Erreur : il manque qemu-nouveau' >&2; exit 1\n")
-    with pytest.raises(upd.UpdateError, match=r"pre-update.sh a échoué \(code 1\) : il manque qemu-nouveau"):
+    with pytest.raises(upd.UpdateError, match="^il manque qemu-nouveau"):
         upd.run_hook(upd.Progress(scene.cfg, "x", "1", "2"), folder, "pre-update.sh", {})
 
 
@@ -454,7 +454,12 @@ def test_states_shown_by_the_console():
     assert [see(i) for i in (info("2.0.0", "current", "2.0.0"), info("1.0.0", "updating", "2.0.0"), info("1.0.0", "failed", "2.0.0"), info("1.0.0", "failed", "1.5.0"), info("1.0.0", "current", "1.0.0"),
                              info("1.0.0", "updating", "2.0.0", 100), {}, {"version": "1.0.0"})] == ["current", "updating", "failed", "pending", "pending", "failed", "pending", "pending"]
     assert "ne s'est pas encore connecté" in storage.update_view({}, "2.0.0")["update_message"]
-    assert storage.update_view(info("1.0.0", "failed", "1.5.0"), "2.0.0", now)["update_message"] == ""                  # l'échec d'une version passée ne concerne plus personne
+    view = lambda i, **k: (lambda v: (v["update"], v["update_due"], v["update_message"]))(storage.update_view(i, "2.0.0", now, **k))  # noqa: E731
+    past, failed = info("1.0.0", "failed", "1.5.0"), info("1.0.0", "failed", "2.0.0")
+    assert view(past) == ("pending", True, "Ce worker prendra cette version dans les deux minutes")                      # l'échec d'une version passée ne concerne plus personne
+    assert view(past, busy=1)[2].startswith("Ce worker finit son analyse") and view(past, follow=False) == ("pending", False, "Ce worker attend votre demande")
+    assert view(past, follow=False, asked=9_995)[:2] == ("pending", True)                                             # la demande faite dans la console se voit tout de suite
+    assert view(failed, asked=9_980) == ("failed", True, "m") and view(failed, asked=9_995)[0] == "pending"
 
 
 def test_command_line_of_the_console(scene, monkeypatch, capsys):

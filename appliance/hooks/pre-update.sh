@@ -30,9 +30,8 @@ if [ -z "${DESTDIR:-}" ] && [ -f "$NEW/$pkgfile" ]; then
     done
     if [ "${#missing[@]}" -gt 0 ] && [ "$pkgfile" = packages-sandbox.txt ]; then
         # Le pare-feu du worker n'ouvre que la passerelle : apt n'aboutirait pas, après de longues minutes.
-        echo "Erreur : cette version demande des paquets Ubuntu absents de ce worker, qui n'a pas accès à Internet : ${missing[*]}." \
-             "Sur une machine Ubuntu 24.04 connectée, lancez « apt-get download » avec leurs dépendances, copiez les fichiers .deb sur le" \
-             "worker par SSH, puis « sudo apt install ./*.deb ». La mise à jour reprendra d'elle-même. Rien n'a été modifié." >&2
+        echo "Erreur : Paquets Ubuntu absents de ce worker, qui n'a pas accès à Internet : ${missing[*]}. Copiez-y leurs fichiers .deb et ceux" \
+             "de leurs dépendances par SSH, puis lancez « sudo apt install ./*.deb ». La mise à jour reprendra seule ; rien n'a été modifié" >&2
         exit 1
     fi
     if [ "${#missing[@]}" -gt 0 ]; then

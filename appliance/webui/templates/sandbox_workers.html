@@ -26,7 +26,7 @@
   {% if w.info.error and not w.revoked %}<div class="banner error" role="alert"><strong>Ce worker signale un problème.</strong> {{ w.info.error }}</div>{% endif %}
   {% if w.info.engine == 'qemu-tcg' and not w.revoked %}<div class="banner warning" role="status">Ce worker fonctionne en émulation logicielle : ses analyses sont quatre à dix fois plus lentes. Pour l'accélérer, éteignez sa VM et exposez la virtualisation matérielle dans VMware (<code>vhv.enable = TRUE</code>).</div>{% endif %}
   {% if not w.revoked and state == 'failed' %}<div class="banner error" role="alert"><strong>Ce worker n'a pas pu passer à la version {{ gateway_version }}.</strong> {{ w.update_message }}{% if w.updated_at %} <span class="muted small">{{ w.updated_at | timestamp }}</span>{% endif %}</div>
-  {% elif not w.revoked and state in ('pending', 'updating') %}<div class="banner{{ '' if follow or state == 'updating' else ' warning' }}" role="status"><strong>{{ 'Passage à la version ' ~ gateway_version ~ ' en cours.' if state == 'updating' else 'La passerelle est en version ' ~ gateway_version ~ '.' }}</strong> {% if w.update_message %}{{ w.update_message }}.{% elif state == 'pending' and follow %}Ce worker la prendra de lui-même dans les deux minutes.{% elif state == 'pending' %}Ce worker attend votre demande.{% endif %}</div>{% endif %}
+  {% elif not w.revoked and state in ('pending', 'updating') %}<div class="banner{{ '' if w.update_due or state == 'updating' else ' warning' }}" role="status"><strong>{{ 'Passage à la version ' ~ gateway_version ~ ' en cours.' if state == 'updating' else 'La passerelle est en version ' ~ gateway_version ~ '.' }}</strong> {% if w.update_message %}{{ w.update_message }}.{% endif %}</div>{% endif %}
   <dl class="facts">
     <dt>Dernière activité</dt><dd>{{ w.last_seen | timestamp if w.last_seen else 'jamais' }}</dd>
     <dt>Adresse</dt><dd>{{ w.address }}</dd>
@@ -40,7 +40,7 @@
     {% if w.revoked %}<dt>Révoqué le</dt><dd>{{ w.revoked | timestamp }}</dd>{% endif %}
   </dl>
   {% if can('config.write') %}
-  {% if not w.revoked and (state == 'failed' or state == 'pending' and not follow) %}
+  {% if not w.revoked and (state == 'failed' or state == 'pending' and not w.update_due) %}
   <form method="post" action="{{ url_for('sandbox_worker_action', ident=w.id, action='mettre-a-jour') }}">{{ f.csrf() }}<button type="submit">{{ icon('refresh') }}{{ 'Réessayer la mise à jour' if state == 'failed' else 'Mettre à jour ce worker' }}</button></form>
   {% endif %}
   {% if w.revoked %}
