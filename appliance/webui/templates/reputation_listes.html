@@ -8,7 +8,7 @@
 {{ f.tabs(tabs, tab) }}
 {{ f.form_error(error) }}{{ f.config_state(state) }}
 
-<form method="post" action="{{ url_for('reputation_check') }}" class="card form inline-check">
+<form method="post" action="{{ url_for('reputation_check') }}" class="card form sm-inline-check">
   <h2>Diagnostic en direct</h2>{{ f.csrf() }}
 
   <p class="muted">Interroge le point de test de chaque liste active, comme Rspamd le fait pour un message. Une liste qui refuse votre résolveur ne protège pas : elle se tait, sans erreur visible.</p>
@@ -35,7 +35,7 @@
   {% macro result(id) %}{% if found and id in found %}{% set r = found[id] %}<p class="small diag {{ r.level }}"><span class="dot" aria-hidden="true"></span>{{ {'ok': 'Répond', 'warn': 'Attention', 'error': 'Inutilisable'}[r.level] }}{% if r.level != 'ok' %} : {{ r.text }}{% endif %}{% if r.answer %} <code>{{ r.answer|join(' ') }}</code>{% endif %} <span class="muted">{{ r.ms }} ms</span></p>{% endif %}{% endmacro %}
   {% for kind, title in rep.KINDS.items() %}
   <h3 id="k-{{ kind }}">{{ title }}</h3>
-  <div class="check-list" role="group" aria-labelledby="k-{{ kind }}">
+  <div class="sm-check-list" role="group" aria-labelledby="k-{{ kind }}">
     {% for id, l in rep.LISTS.items() if l.kind == kind %}{% set item = cfg.lists[id] %}{% set top = l.scores.values()|max %}
     <div class="list-row">
       <label class="check"><input type="checkbox" name="on-{{ id }}"{% if item.enabled %} checked{% endif %}> <span><strong>{{ l.title }}</strong> <span class="muted small mono">{{ l.zone }}</span></span></label>

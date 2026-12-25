@@ -13,7 +13,7 @@
   {{ f.select('age_mode', 'Domaines récents', [('off', 'Ne pas vérifier'), ('observe', 'Observer : noter l\'âge dans l\'analyse'), ('score', 'Ajouter des points selon l\'âge')], cfg.age.mode) }}
   <div data-show-if="age_mode=observe|score">
     {{ f.toggle('age_links', 'Vérifier aussi les domaines des liens', cfg.age.links) }}
-    <table class="edit-table narrow" aria-label="Paliers d'ancienneté"><thead><tr><th class="n">Moins de (jours)</th><th class="n">Points</th></tr></thead><tbody>
+    <table class="edit-table sm-narrow" aria-label="Paliers d'ancienneté"><thead><tr><th class="n">Moins de (jours)</th><th class="n">Points</th></tr></thead><tbody>
     {% for t in cfg.age.tiers %}<tr><td class="n" data-label="Moins de (jours)">{{ s.cell_input('tier-days', 'Jours', t.days, 'number', min=1, max=3650) }}</td><td class="n" data-label="Points">{{ s.cell_input('tier-points', 'Points', t.points, 'number', min=0, max=20, step=0.5) }}</td></tr>{% endfor %}
     <tr><td class="n" data-label="Moins de (jours)">{{ s.cell_input('tier-days', 'Jours', '', 'number', min=1, max=3650, placeholder='90') }}</td><td class="n" data-label="Points">{{ s.cell_input('tier-points', 'Points', '1', 'number', min=0, max=20, step=0.5) }}</td></tr>
     </tbody></table>

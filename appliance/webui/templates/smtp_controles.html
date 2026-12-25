@@ -11,9 +11,9 @@
 <section class="card">
   <h2>Partir d'un profil</h2>
   <p class="muted">Un profil remplit les contrôles ci-dessous, les limites, le greylisting et la protection contre la récolte d'adresses. Rien ne change avant « Appliquer ». Vos adresses, votre routage et vos exemptions sont conservés.</p>
-  <div class="choices">
+  <div class="sm-choices">
     {% for key, label in smtp.PROFILES.items() %}
-    <a class="choice{{ ' active' if profile == key }}" href="{{ url_for('smtp_page', profil=key) }}"{% if profile == key %} aria-current="true"{% endif %}><strong>{{ label }}</strong>
+    <a class="sm-choice{{ ' active' if profile == key }}" href="{{ url_for('smtp_page', profil=key) }}"{% if profile == key %} aria-current="true"{% endif %}><strong>{{ label }}</strong>
       <span>{{ {'prudent': 'Tout observer, ne rien refuser. À garder une à deux semaines pour voir ce qui serait bloqué.', 'equilibre': 'Refuser ce qui est presque sûrement malveillant, ajouter des points au reste. Convient à la plupart des entreprises.', 'strict': 'Refuser tout serveur mal configuré et différer les inconnus. Des expéditeurs légitimes devront corriger leur serveur.'}[key] }}</span></a>
     {% endfor %}
   </div>
@@ -45,9 +45,9 @@
 
   <h2>Contrôles du serveur d'envoi</h2>
   <p class="muted small">Observer : le contrôle apparaît dans l'analyse du message, sans effet. Ajouter des points : il compte dans le score de spam. Différer : refus temporaire, un vrai serveur réessaie. Refuser : l'expéditeur est prévenu tout de suite. Les réseaux de confiance échappent à ces contrôles.</p>
-  <div class="check-list">
+  <div class="sm-check-list">
   {% for name, (label, modes, symbol) in smtp.CHECKS.items() %}{% set c = cfg.checks[name] %}
-    <div class="check-row">
+    <div class="sm-check-row">
       <div class="what"><strong id="c-{{ name }}">{{ label }}</strong><p class="hint-text" id="ch-{{ name }}">{{ hints[name] }}</p></div>
       <select name="check-{{ name }}" aria-labelledby="c-{{ name }}" aria-describedby="ch-{{ name }}">{% for m in modes %}<option value="{{ m }}"{% if m == c.mode %} selected{% endif %}>{{ smtp.MODES[m] }}</option>{% endfor %}</select>
       <div class="with-unit" data-show-if="check-{{ name }}=score"><input type="number" name="points-{{ name }}" min="0" max="20" step="0.5" value="{{ c.points }}" aria-label="Points, {{ label }}"><span class="unit">points</span></div>

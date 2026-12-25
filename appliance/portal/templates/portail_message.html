@@ -28,10 +28,10 @@
   <h2>{{ t('Que faire de ce message ?') }}</h2>
   {% if m.requested %}<p><strong>{{ t('Demande en attente') }}</strong></p>{% endif %}
   {% if profile.rights.approval %}<p class="muted">{{ t('Chaque libération est d\'abord validée par votre administrateur.') }}</p>{% endif %}
-  <form method="post" action="{{ url_for('message_action') }}" class="choices">
+  <form method="post" action="{{ url_for('message_action') }}" class="dg-choices">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="id" value="{{ m.id }}">
     {% for action, label, effect, cls in effects if action in m.actions %}
-    <div class="choice"><button type="submit" name="action" value="{{ action }}" class="{{ cls }}" aria-describedby="e-{{ action }}">{{ t(label) }}</button><p class="muted small" id="e-{{ action }}">{{ t(effect) }}</p></div>
+    <div class="dg-choice"><button type="submit" name="action" value="{{ action }}" class="{{ cls }}" aria-describedby="e-{{ action }}">{{ t(label) }}</button><p class="muted small" id="e-{{ action }}">{{ t(effect) }}</p></div>
     {% endfor %}
   </form>
 </section>

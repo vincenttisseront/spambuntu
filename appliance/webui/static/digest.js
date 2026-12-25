@@ -35,7 +35,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // L'aperçu est demandé par un formulaire temporaire qui vise le cadre : le formulaire de réglages n'est ni envoyé ni modifié.
   const tools = document.querySelector('[data-preview-tools]');
   const form = document.querySelector('[data-preview-form]');
-  const frame = document.querySelector('.mail-preview');
+  const frame = document.querySelector('.dg-mail-preview');
   if (!tools || !form || !frame) return;
   const show = () => {
     const temp = document.createElement('form');

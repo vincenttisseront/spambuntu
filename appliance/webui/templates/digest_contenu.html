@@ -4,7 +4,7 @@
   <h2>Messages listés</h2>
   <fieldset class="checks">
     <legend>Dossiers inclus</legend>
-    {% if folders %}<div class="check-row">{% for d in folders %}<label class="check"><input type="checkbox" name="folder" value="{{ d.id }}"{% if d.id not in cfg.content.excluded_folders %} checked{% endif %}> {{ d.name }}{% if not d.user_access %} <span class="pill off">réservé</span>{% endif %}</label>{% endfor %}</div>
+    {% if folders %}<div class="dg-check-row">{% for d in folders %}<label class="check"><input type="checkbox" name="folder" value="{{ d.id }}"{% if d.id not in cfg.content.excluded_folders %} checked{% endif %}> {{ d.name }}{% if not d.user_access %} <span class="pill off">réservé</span>{% endif %}</label>{% endfor %}</div>
     {% else %}<p class="muted">Aucune règle ne met en quarantaine.</p>{% endif %}
     <p class="hint-text">Un message décoché n'est jamais annoncé, même par son nombre. Un nouveau dossier est inclus d'office. L'accès d'un dossier se règle dans la <a href="{{ url_for('rules_page') }}">règle de filtrage</a>.</p>
   </fieldset>
@@ -19,7 +19,7 @@
   </div>
   <fieldset class="checks">
     <legend>Informations affichées, en plus de l'expéditeur et de l'objet</legend>
-    <div class="check-row">{% for key, label in columns %}<label class="check"><input type="checkbox" name="column" value="{{ key }}"{% if key in cfg.content.columns %} checked{% endif %}> {{ label }}</label>{% endfor %}</div>
+    <div class="dg-check-row">{% for key, label in columns %}<label class="check"><input type="checkbox" name="column" value="{{ key }}"{% if key in cfg.content.columns %} checked{% endif %}> {{ label }}</label>{% endfor %}</div>
   </fieldset>
   {{ f.toggle('reasons', 'Expliquer pourquoi chaque message est retenu', cfg.content.reasons, "Une phrase courte, sans nom de règle technique.") }}
 

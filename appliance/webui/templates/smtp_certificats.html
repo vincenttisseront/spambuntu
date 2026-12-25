@@ -42,7 +42,7 @@
     <div class="field"><label for="f-cert_file">Certificat et chaîne</label><input id="f-cert_file" type="file" name="cert_file" accept=".pem,.crt,.cer,.txt"><label class="sub" for="f-cert">ou collez-le</label><textarea id="f-cert" name="cert" rows="5" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></div>
     <div class="field"><label for="f-key_file">Clé privée</label><input id="f-key_file" type="file" name="key_file" accept=".pem,.key,.txt" aria-describedby="h-key"><label class="sub" for="f-key">ou collez-la</label><textarea id="f-key" name="key" rows="5" spellcheck="false" placeholder="Contenu du fichier .key"></textarea><p class="hint-text" id="h-key">Sans mot de passe. Elle est rangée hors de portée de la console et n'est jamais réaffichée.</p></div>
   </div>
-  <fieldset class="plain-set"><legend>Utiliser ce certificat pour</legend>
+  <fieldset class="sm-plain-set"><legend>Utiliser ce certificat pour</legend>
     {% set targets = chosen if chosen is defined else cfg.cert_targets %}
     {% for key, label in tls.TARGETS.items() %}{{ f.check('targets', label, key in targets, key) }}{% endfor %}
     <p class="hint-text">Un service décoché revient à un certificat auto-signé. Changer celui de la console coupe la session quelques secondes.</p>

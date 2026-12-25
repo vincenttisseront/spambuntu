@@ -5,7 +5,7 @@
 {% block content %}
 <h1>Administrateurs</h1>
 {{ f.tabs(tabs, tab) }}
-<div class="page-bar"><p class="muted small">Chaque personne a son compte : le journal d'audit dit alors qui a fait quoi.</p>
+<div class="ad-page-bar"><p class="muted small">Chaque personne a son compte : le journal d'audit dit alors qui a fait quoi.</p>
   <a class="btn primary" href="{{ url_for('admin_new') }}">{{ icon('plus') }}Ajouter un compte</a></div>
 <section class="card tablecard"><div class="scroll">
 <table class="list admins">

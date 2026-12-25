@@ -21,11 +21,11 @@
     <section class="card tablecard">
       <h2>Indicateurs</h2>
       <form method="post" action="{{ url_for('threat_campaign_block', cid=c.id) }}" data-bulk>{{ f.csrf() }}
-      <div class="scroll tall"><table class="list">
+      <div class="scroll mn-tall"><table class="list">
         <thead><tr><th class="chk"><input type="checkbox" data-select-all aria-label="Tout sélectionner"></th><th>Type</th><th>Valeur</th><th class="r hide-narrow">Messages</th></tr></thead>
         <tbody>{% for i in c.indicators %}<tr>
           <td class="chk">{% if i.kind in ('sender', 'domain', 'ip') and i.value not in blocked and can('config.write') %}<input type="checkbox" name="indicator" value="{{ i.kind }}:{{ i.value }}" data-row aria-label="Sélectionner {{ i.value }}">{% endif %}</td>
-          <td>{{ kinds[i.kind] }}</td><td class="mono small wrap">{{ i.value }}{% if i.type %} <span class="muted">{{ i.type }}, {{ i.size|size }}</span>{% endif %}{% if i.value in blocked %} <span class="pill ok">Bloqué</span>{% endif %}</td><td class="r hide-narrow">{{ i.count|num }}</td></tr>
+          <td>{{ kinds[i.kind] }}</td><td class="mono small mn-wrap">{{ i.value }}{% if i.type %} <span class="muted">{{ i.type }}, {{ i.size|size }}</span>{% endif %}{% if i.value in blocked %} <span class="pill ok">Bloqué</span>{% endif %}</td><td class="r hide-narrow">{{ i.count|num }}</td></tr>
         {% else %}<tr><td colspan="4" class="muted">Aucun indicateur exploitable.</td></tr>{% endfor %}</tbody>
       </table></div>
       <div class="card-foot">{% if can('config.write') %}<button type="submit" class="danger" data-needs-selection disabled>{{ icon('ban') }}Bloquer la sélection</button><span class="muted small"><span data-selected>0</span> sélectionné(s). Bloquer une adresse IP partagée peut arrêter du courrier légitime.</span>{% endif %}</div>
@@ -34,7 +34,7 @@
 
     <section class="card tablecard">
       <h2>Messages{% if c.n > c.messages|length %} <span class="muted small">(les {{ c.messages|length }} derniers)</span>{% endif %}</h2>
-      <div class="scroll tall"><table class="list">
+      <div class="scroll mn-tall"><table class="list">
         <thead><tr><th>Date</th><th>Expéditeur</th><th class="hide-narrow">Destinataire</th><th>Sort</th></tr></thead>
         <tbody>{% for m in c.messages %}<tr>
           <td class="nowrap num"><a href="{{ url_for('threat_message', ident=m.qid or m.mid) }}">{{ m.ts|shortdate }}</a></td>
@@ -49,7 +49,7 @@
       <h2>En bref</h2>
       <dl class="facts prose"><dt>Destinataires</dt><dd>{{ c.recipients|num }}</dd><dt>Expéditeurs</dt><dd>{{ c.senders|num }}</dd>
         {% for k, n in c.fates.items() if n %}<dt>{{ ch.FATES[k]|capitalize }}</dt><dd>{{ n|num }}</dd>{% endfor %}</dl>
-      {% if c.top_recipients %}<h3>Les plus visés</h3><ul class="plain-list small">{% for who, n in c.top_recipients[:6] %}<li class="row"><span>{{ who }}</span><span class="muted num">{{ n }}</span></li>{% endfor %}</ul>{% endif %}
+      {% if c.top_recipients %}<h3>Les plus visés</h3><ul class="mn-plain-list small">{% for who, n in c.top_recipients[:6] %}<li class="row"><span>{{ who }}</span><span class="muted num">{{ n }}</span></li>{% endfor %}</ul>{% endif %}
     </section>
     {% if can('quarantine.act') %}
     <section class="card">

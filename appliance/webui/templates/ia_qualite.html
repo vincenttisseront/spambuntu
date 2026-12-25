@@ -6,7 +6,7 @@
 {% block content %}
 <h1>Qualité de l'analyse IA</h1>
 {{ f.tabs(tabs, tab) }}
-<div class="page-bar"><nav class="segmented" aria-label="Période">{% for d in ('7', '30', '90') %}<a href="{{ url_for('ai_quality', jours=d) }}" {% if d == days %}class="active" aria-current="page"{% endif %}>{{ d }} jours</a>{% endfor %}</nav></div>
+<div class="mn-page-bar"><nav class="segmented" aria-label="Période">{% for d in ('7', '30', '90') %}<a href="{{ url_for('ai_quality', jours=d) }}" {% if d == days %}class="active" aria-current="page"{% endif %}>{{ d }} jours</a>{% endfor %}</nav></div>
 {% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
 {% if q and not q.verdicts and not q.failed %}<section class="card empty">{{ icon('ai') }}<p>Aucun message analysé sur la période.</p>{% if cfg.mode == 'off' %}<p class="small">L'analyse IA est désactivée. <a href="{{ url_for('ai_page') }}">Ouvrir les réglages</a></p>{% endif %}</section>
 {% elif q %}
@@ -21,7 +21,7 @@
   <section class="card">
     <h2>L'IA et vos décisions</h2>
     {% if judged %}
-    <div class="scroll"><table class="matrix"><thead><tr><td></td><th>Vous : dangereux</th><th>Vous : légitime</th></tr></thead><tbody>
+    <div class="scroll"><table class="mn-matrix"><thead><tr><td></td><th>Vous : dangereux</th><th>Vous : légitime</th></tr></thead><tbody>
       <tr><th>IA : dangereux</th><td><strong>{{ a.tp|num }}</strong>bien vus</td><td><strong>{{ a.fp|num }}</strong>fausses alertes</td></tr>
       <tr><th>IA : sans danger</th><td><strong>{{ a.fn|num }}</strong>manqués</td><td><strong>{{ a.tn|num }}</strong>bien laissés</td></tr></tbody></table></div>
     {% else %}<p class="muted">Rien à comparer : aucun message lu par l'IA n'a encore été libéré, supprimé, signalé ou corrigé.</p>{% endif %}
@@ -40,9 +40,9 @@
   <thead><tr><th>Catégorie</th><th class="r">Verdicts</th><th class="r">Confirmés</th><th class="r">Contredits</th></tr></thead>
   <tbody>{% for c in q.categories %}<tr><td>{{ info.CATEGORY_INFO[c.key][2] if c.key in info.CATEGORY_INFO else c.key }}</td><td class="r">{{ c.n|num }}</td><td class="r">{{ c.right|num if c.right else '–' }}</td><td class="r">{{ c.wrong|num if c.wrong else '–' }}</td></tr>{% endfor %}</tbody></table></div></section>
 <div class="cols two">
-  <section class="card"><h2>Modèles utilisés</h2><ul class="plain-list">{% for m in q.models %}<li class="row"><span class="mono">{{ m.name }}</span><span class="muted small">{{ m.n|num }} verdict{{ 's' if m.n > 1 }}{% if m.p50 %}, {{ m.p50|delay }} en médiane{% endif %}</span></li>{% endfor %}</ul></section>
-  <section class="card"><h2>Raison de l'analyse</h2><ul class="plain-list">{% for k, n in q.triggers.items() %}<li class="row"><span>{{ trigger_names.get(k, k) }}</span><span class="muted num">{{ n|num }}</span></li>{% endfor %}</ul>
-    {% if q.errors %}<h3>Échecs</h3><ul class="plain-list">{% for e in q.errors %}<li class="row"><span>{{ e.text|replace('échec IA : ', '') }}</span><span class="muted num">{{ e.n|num }}</span></li>{% endfor %}</ul>{% endif %}</section>
+  <section class="card"><h2>Modèles utilisés</h2><ul class="mn-plain-list">{% for m in q.models %}<li class="row"><span class="mono">{{ m.name }}</span><span class="muted small">{{ m.n|num }} verdict{{ 's' if m.n > 1 }}{% if m.p50 %}, {{ m.p50|delay }} en médiane{% endif %}</span></li>{% endfor %}</ul></section>
+  <section class="card"><h2>Raison de l'analyse</h2><ul class="mn-plain-list">{% for k, n in q.triggers.items() %}<li class="row"><span>{{ trigger_names.get(k, k) }}</span><span class="muted num">{{ n|num }}</span></li>{% endfor %}</ul>
+    {% if q.errors %}<h3>Échecs</h3><ul class="mn-plain-list">{% for e in q.errors %}<li class="row"><span>{{ e.text|replace('échec IA : ', '') }}</span><span class="muted num">{{ e.n|num }}</span></li>{% endfor %}</ul>{% endif %}</section>
 </div>
 {% endif %}
 {% endblock %}

@@ -6,7 +6,7 @@
 {% block content %}
 <h1>Campagnes</h1>
 {{ f.tabs(tabs, tab) }}
-<div class="page-bar">
+<div class="mn-page-bar">
   <nav class="segmented" aria-label="Période">{% for h, name in ((24, '24 heures'), (168, '7 jours'), (720, '30 jours')) %}<a href="{{ url_for('threat_campaigns', periode=periods[h], type=kind or none) }}" {% if h == hours %}class="active" aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
   <form method="get" class="inline-fields compact"><input type="hidden" name="periode" value="{{ periods[hours] }}"><label class="sr-only" for="c-type">Type de menace</label>
     <select id="c-type" name="type"><option value="">Tous les types</option>{% for key, name in labels.items() %}<option value="{{ key }}" {% if key == kind %}selected{% endif %}>{{ name }}</option>{% endfor %}</select><button type="submit">Filtrer</button></form>

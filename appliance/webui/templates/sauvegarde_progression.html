@@ -6,7 +6,7 @@
 {% block content %}
 <h1>Restauration</h1>
 {{ f.tabs(tabs, tab) }}
-<section class="card narrow" role="status">
+<section class="card ad-narrow" role="status">
   <h2>{{ {'queued': 'Restauration demandée', 'running': 'Restauration en cours', 'done': 'Restauration terminée', 'failed': 'Restauration refusée'}.get(r.state, 'Restauration') }}</h2>
   {% if r.state in ('queued', 'running') %}<progress aria-label="Restauration en cours"></progress><p class="muted">{{ r.message }} Cette page se met à jour seule.</p>
   {% else %}{{ f.status_row('ok' if r.state == 'done' else ('error' if r.state == 'failed' else 'off'), r.message, 'Les réglages d\'avant sont gardés dans les copies automatiques.' if r.state == 'done' else '') }}

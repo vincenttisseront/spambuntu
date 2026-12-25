@@ -63,7 +63,7 @@
   <section class="card">
     <h2>Dernières alertes envoyées</h2>
     {% for channel, last in (live.last or {}).items() %}{% if last.error %}<div class="banner error">{{ 'Courriel' if channel == 'mail' else 'Webhook' }} : {{ last.error }} ({{ last.at|timestamp }}). Nouvel essai chaque minute pendant un jour.</div>{% endif %}{% endfor %}
-    <ul class="plain-list">{% for n in (live.sent or [])[:15] %}<li><div>{{ n.title }}<p class="muted small">{{ n.at|timestamp }} · {{ n.channels|join(', ')|replace('mail', 'courriel') }}</p></div></li>{% else %}<li class="muted">Aucune pour le moment.</li>{% endfor %}</ul>
+    <ul class="ad-plain-list">{% for n in (live.sent or [])[:15] %}<li><div>{{ n.title }}<p class="muted small">{{ n.at|timestamp }} · {{ n.channels|join(', ')|replace('mail', 'courriel') }}</p></div></li>{% else %}<li class="muted">Aucune pour le moment.</li>{% endfor %}</ul>
   </section>
 </div>
 </div>

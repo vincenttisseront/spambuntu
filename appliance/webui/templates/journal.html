@@ -37,7 +37,7 @@
 {% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
 {% if not records and not error %}<section class="card empty">Aucun message ne correspond à ces critères.</section>{% endif %}
 {% if records %}
-<div class="page-bar">
+<div class="mn-page-bar">
   <span class="muted small">{{ '500 premiers résultats : affinez la recherche, ou exportez jusqu\'à 20 000 lignes' if capped else pager.total ~ ' message' ~ ('s' if pager.total > 1 else '') }}</span>
   <div class="export-row">
     {% if keep(page=1) and not known %}<details class="popover"><summary class="btn">{{ icon('plus') }}Enregistrer ce filtre</summary><form method="post" action="{{ url_for('journal_filter_save') }}" class="popover-body"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% for k, v in keep(page=1).items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}<label for="filter-name">Nom du filtre</label><input id="filter-name" name="name" maxlength="40" required autocomplete="off"><button type="submit" class="primary">Enregistrer</button></form></details>{% endif %}

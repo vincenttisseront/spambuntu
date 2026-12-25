@@ -4,7 +4,7 @@
 {% block content %}
 <h1>Codes de secours</h1>
 {% if first %}<div class="banner success" role="status">La double authentification est active. Votre application sera demandée à chaque connexion.</div>{% endif %}
-<section class="card narrow">
+<section class="card ad-narrow">
   <h2>Gardez ces codes de secours</h2>
   <p>Chacun remplace une fois le code du téléphone, s'il est perdu ou en panne. <strong>Ils ne seront plus jamais affichés.</strong> Imprimez-les ou rangez-les dans un gestionnaire de mots de passe.{% if not first %} Les anciens codes ne fonctionnent plus.{% endif %}</p>
   <ul class="codes mono">{% for code in codes %}<li>{{ code }}</li>{% endfor %}</ul>

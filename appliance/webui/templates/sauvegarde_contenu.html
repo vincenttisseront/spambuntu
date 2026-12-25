@@ -12,7 +12,7 @@
   <thead><tr><th class="chk"><input type="checkbox" data-select-all aria-label="Tout sélectionner"></th><th>Élément</th><th>Par rapport à l'appliance</th><th>Fichiers</th></tr></thead>
   <tbody>{% for i in b['items'] %}{% set locked = i.error or (i.admin and not can_admin) %}
   <tr><td class="chk"><input type="checkbox" name="items" value="{{ i.id }}" {% if locked %}disabled{% else %}data-row {% if i.state != 'same' %}checked{% endif %}{% endif %} aria-label="Restaurer {{ i.title }}"></td>
-    <td class="wrap"><strong class="strong-link">{{ i.title }}</strong><div class="muted small">{{ i.about }}</div>{% if i.error %}<div class="small text-error">Ne peut pas être restauré : {{ i.error }}</div>{% elif locked %}<div class="small muted">Réservé aux rôles qui gèrent les administrateurs</div>{% endif %}</td>
+    <td class="ad-wrap"><strong class="strong-link">{{ i.title }}</strong><div class="muted small">{{ i.about }}</div>{% if i.error %}<div class="small text-error">Ne peut pas être restauré : {{ i.error }}</div>{% elif locked %}<div class="small muted">Réservé aux rôles qui gèrent les administrateurs</div>{% endif %}</td>
     <td><span class="pill {{ states[i.state][0] }}">{{ states[i.state][1] }}</span></td><td class="num">{{ i.files }}</td></tr>{% endfor %}</tbody>
 </table></div></section>
 <section class="card form">

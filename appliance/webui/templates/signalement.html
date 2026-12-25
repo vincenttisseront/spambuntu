@@ -49,7 +49,7 @@
       {% elif can('quarantine.act') %}
       <form method="post" action="{{ url_for('report_decide', rid=r.id) }}" class="stack decide">{{ f.csrf() }}
         <fieldset><legend>Ce message est</legend>
-          {% for k, name in decisions.items() %}<label class="choice"><input type="radio" name="decision" value="{{ k }}" required> {{ name }}</label>{% endfor %}</fieldset>
+          {% for k, name in decisions.items() %}<label class="mn-choice"><input type="radio" name="decision" value="{{ k }}" required> {{ name }}</label>{% endfor %}</fieldset>
         {% if can('config.write') and r.sender and r.sender != r.reporter %}<div class="field"><label for="f-block">Bloquer aussi</label><select id="f-block" name="block"><option value="">Ne rien bloquer</option><option value="sender">{{ r.sender }}</option><option value="domain">Tout le domaine {{ r.sender.rpartition('@')[2] }}</option></select><p class="hint-text">Sans effet si le message est légitime.</p></div>{% endif %}
         <div class="field"><label for="f-comment">Note interne (facultatif)</label><input id="f-comment" name="comment" maxlength="300" autocomplete="off"></div>
         {% if reply.enabled and reply.possible %}<label class="check"><input type="checkbox" name="reply" checked> Répondre {{ 'aux ' ~ r.count ~ ' personnes' if r.count > 1 else 'à ' ~ r.reporter }}</label>
@@ -59,7 +59,7 @@
       <p class="muted small">Hameçonnage et spam entraînent le filtre à reconnaître ce message ; légitime, à l'accepter.</p>
       {% else %}<p class="muted">Vous n'avez pas le droit de décider.</p>{% endif %}
     </section>
-    <section class="card"><h2>Signalé par</h2><ul class="plain-list">{% for v in r.voices %}<li class="row"><span>{{ v.reporter }}{% if v.origin == 'external' %} <span class="pill warn">Non vérifié</span>{% endif %}</span><span class="muted small nowrap">{{ v.t|shortdate }}</span></li>{% endfor %}</ul></section>
+    <section class="card"><h2>Signalé par</h2><ul class="mn-plain-list">{% for v in r.voices %}<li class="row"><span>{{ v.reporter }}{% if v.origin == 'external' %} <span class="pill warn">Non vérifié</span>{% endif %}</span><span class="muted small nowrap">{{ v.t|shortdate }}</span></li>{% endfor %}</ul></section>
   </aside>
 </div>
 {% endblock %}

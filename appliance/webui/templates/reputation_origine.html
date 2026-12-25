@@ -11,7 +11,7 @@
 
   <p class="muted">Pays où est enregistrée l'adresse IP du serveur d'envoi, pas celui de l'auteur : une entreprise française peut écrire depuis un serveur irlandais ou américain. Préférez quelques points à un rejet.</p>
   {% macro rules(prefix, items, label, placeholder, blank) %}
-  <table class="edit-table narrow" aria-label="{{ label }}"><thead><tr><th>{{ label }}</th><th>Action</th><th class="n">Points</th></tr></thead><tbody>
+  <table class="edit-table sm-narrow" aria-label="{{ label }}"><thead><tr><th>{{ label }}</th><th>Action</th><th class="n">Points</th></tr></thead><tbody>
   {% for r in items %}<tr><td data-label="{{ label }}">{{ s.cell_input(prefix ~ '-value', label, r.value) }}</td><td data-label="Action">{{ s.cell_select(prefix ~ '-mode', 'Action', rep.RULE_MODES.items(), r.mode) }}</td><td class="n" data-label="Points">{{ s.cell_input(prefix ~ '-points', 'Points', r.points, 'number', min=-20, max=20, step=0.5) }}</td></tr>{% endfor %}
   {% for n in range(blank) %}<tr><td data-label="{{ label }}">{{ s.cell_input(prefix ~ '-value', label, placeholder=placeholder) }}</td><td data-label="Action">{{ s.cell_select(prefix ~ '-mode', 'Action', rep.RULE_MODES.items(), 'score') }}</td><td class="n" data-label="Points">{{ s.cell_input(prefix ~ '-points', 'Points', '2', 'number', min=-20, max=20, step=0.5) }}</td></tr>{% endfor %}
   </tbody></table>

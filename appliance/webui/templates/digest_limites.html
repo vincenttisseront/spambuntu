@@ -11,7 +11,7 @@
   <fieldset class="checks">
     <legend>Dossiers libérables</legend>
     {% set mine = folders | selectattr('user_access') | list %}
-    {% if mine %}<div class="check-row">{% for d in mine %}<label class="check"><input type="checkbox" name="releasable" value="{{ d.id }}"{% if d.id not in l.blocked_folders %} checked{% endif %}> {{ d.name }}</label>{% endfor %}</div>
+    {% if mine %}<div class="dg-check-row">{% for d in mine %}<label class="check"><input type="checkbox" name="releasable" value="{{ d.id }}"{% if d.id not in l.blocked_folders %} checked{% endif %}> {{ d.name }}</label>{% endfor %}</div>
     {% else %}<p class="muted">Aucun dossier n'est accessible aux destinataires.</p>{% endif %}
     <p class="hint-text">Seuls les dossiers qu'une règle de filtrage rend accessibles au destinataire apparaissent ici.</p>
   </fieldset>

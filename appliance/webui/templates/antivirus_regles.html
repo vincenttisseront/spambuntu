@@ -14,7 +14,7 @@
   </div>
   {{ f.toggle('enabled', 'Jeu actif', item.enabled) }}
   <div class="field"><label for="f-file">Déposer un fichier .yar</label><input id="f-file" name="file" type="file" accept=".yar,.yara,.txt" aria-describedby="h-file"><p class="hint-text" id="h-file">Facultatif, 256 Ko au plus. Son contenu remplace le texte ci-dessous.</p></div>
-  <div class="field wide-field"><label for="f-source">Règles</label>
+  <div class="field pj-wide-field"><label for="f-source">Règles</label>
     <textarea id="f-source" name="source" class="code" rows="24" spellcheck="false" autocomplete="off" aria-describedby="h-source">{{ item.source }}</textarea>
     <p class="hint-text" id="h-source">Les règles sont compilées et essayées avant d'être enregistrées ; une erreur est signalée avec son numéro de ligne. Modules permis : {{ modules|join(', ') }}. « include » est interdit. Variables disponibles : filename, extension, filetype (« vba » pour le code des macros, « script », « lnk », « pdf-js », « html » pour les contenus décodés).</p></div>
   {{ f.save('Contrôler et enregistrer') }}

@@ -6,10 +6,10 @@
   {{ f.select('mode', 'Destinataires', [('all', 'Toutes les adresses des domaines protégés'), ('selected', 'Certains domaines ou groupes')], r.mode, "Seules les personnes dont des messages sont retenus sont concernées, sauf si l'envoi est réglé sur « Toujours ».") }}
   <div data-show-if="mode=selected" class="indent">
     <fieldset class="checks"><legend>Domaines</legend>
-      {% if domains %}<div class="check-row">{% for d in domains %}<label class="check"><input type="checkbox" name="domain" value="{{ d }}"{% if d in r.domains %} checked{% endif %}> {{ d }}</label>{% endfor %}</div>{% else %}<p class="muted">Aucun domaine protégé : déclarez-les dans la page <a href="{{ url_for('mail_page') }}">Messagerie</a>.</p>{% endif %}
+      {% if domains %}<div class="dg-check-row">{% for d in domains %}<label class="check"><input type="checkbox" name="domain" value="{{ d }}"{% if d in r.domains %} checked{% endif %}> {{ d }}</label>{% endfor %}</div>{% else %}<p class="muted">Aucun domaine protégé : déclarez-les dans la page <a href="{{ url_for('mail_page') }}">Messagerie</a>.</p>{% endif %}
     </fieldset>
     <fieldset class="checks"><legend>Groupes</legend>
-      {% if groups %}<div class="check-row">{% for id, name in groups %}<label class="check"><input type="checkbox" name="group_id" value="{{ id }}"{% if id in r.groups %} checked{% endif %}> {{ name }}</label>{% endfor %}</div>
+      {% if groups %}<div class="dg-check-row">{% for id, name in groups %}<label class="check"><input type="checkbox" name="group_id" value="{{ id }}"{% if id in r.groups %} checked{% endif %}> {{ name }}</label>{% endfor %}</div>
       {% else %}<p class="muted">Aucun groupe connu. Les groupes viennent de l'annuaire.</p>{% for id in r.groups %}<input type="hidden" name="group_id" value="{{ id }}">{% endfor %}{% endif %}
     </fieldset>
   </div>

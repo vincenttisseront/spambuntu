@@ -23,7 +23,7 @@
     </fieldset>
     <fieldset class="checks">
       <legend>Jours</legend>
-      <div class="check-row">{% for d in days %}<label class="check"><input type="checkbox" name="day" value="{{ loop.index0 }}"{% if loop.index0 in cfg.schedule.days %} checked{% endif %}> {{ d }}</label>{% endfor %}</div>
+      <div class="dg-check-row">{% for d in days %}<label class="check"><input type="checkbox" name="day" value="{{ loop.index0 }}"{% if loop.index0 in cfg.schedule.days %} checked{% endif %}> {{ d }}</label>{% endfor %}</div>
     </fieldset>
     {{ f.toggle('skip_holidays', "Ne rien envoyer les jours fériés français", cfg.schedule.skip_holidays, "Les messages sont annoncés à l'envoi suivant.") }}
     <div data-show-if="skip_holidays=on" class="indent">

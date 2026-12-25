@@ -25,9 +25,9 @@
     {% else %}
     {{ f.text('name', 'Nom affiché', v.name) }}
     {{ f.text('email', 'Adresse de messagerie', v.email, type='email') }}
-    <fieldset class="field choices"><legend>Rôle</legend>
+    <fieldset class="field ad-choices"><legend>Rôle</legend>
       {% for id, r in roles.items() %}
-      <label class="choice"><input type="radio" name="role" value="{{ id }}" {% if v.role == id %}checked{% endif %}><span><strong>{{ r.name }}</strong><span class="muted small">{{ r.description or (r.permissions|length ~ ' droits') }}</span></span></label>
+      <label class="ad-choice"><input type="radio" name="role" value="{{ id }}" {% if v.role == id %}checked{% endif %}><span><strong>{{ r.name }}</strong><span class="muted small">{{ r.description or (r.permissions|length ~ ' droits') }}</span></span></label>
       {% endfor %}
     </fieldset>
     {{ f.save('Enregistrer' if target else 'Créer le compte') }}

@@ -11,7 +11,7 @@
   <label class="search">{{ icon('search') }}<input type="search" name="q" value="{{ q }}" maxlength="100" placeholder="Filtrer les lignes" aria-label="Filtrer les lignes"></label>
   <button type="submit" class="primary">Afficher</button></div></form>
 {% if not result.ok %}<div class="banner error" role="alert">{{ result.error }}</div>
-{% elif lines %}<pre class="log tall" tabindex="0" aria-label="Journal de {{ unit }}">{{ lines|join('\n') }}</pre>
+{% elif lines %}<pre class="log ad-tall" tabindex="0" aria-label="Journal de {{ unit }}">{{ lines|join('\n') }}</pre>
 <p class="muted small">{{ lines|length }} ligne(s), source : {{ result.source }}. Les plus récentes sont en bas. Les jetons et mots de passe sont masqués.</p>
 {% else %}<section class="card empty">{{ 'Aucune ligne ne contient ce texte.' if q else 'Ce service n\'a rien écrit récemment.' }}</section>{% endif %}
 {% endblock %}

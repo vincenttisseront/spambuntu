@@ -6,12 +6,12 @@
 <h1>Rôles</h1>
 {{ f.tabs(tabs, tab) }}
 <section class="card tablecard"><div class="scroll">
-<table class="list matrix">
+<table class="list ad-matrix">
   <caption class="sr-only">Droits de chaque rôle</caption>
   <thead><tr><th scope="col">Droit</th>{% for id, r in roles.items() %}<th scope="col">{{ r.name }}<div class="muted small">{{ used.get(id, 0) }} compte(s)</div></th>{% endfor %}</tr></thead>
   <tbody>
   {% for key, label in rights %}
-  <tr><th scope="row">{{ label }}</th>{% for id, r in roles.items() %}<td>{% if key in r.permissions %}<span class="yes">{{ icon('check') }}<span class="sr-only">oui</span></span>{% else %}<span class="no" aria-hidden="true">–</span><span class="sr-only">non</span>{% endif %}</td>{% endfor %}</tr>
+  <tr><th scope="row">{{ label }}</th>{% for id, r in roles.items() %}<td>{% if key in r.permissions %}<span class="ad-yes">{{ icon('check') }}<span class="sr-only">oui</span></span>{% else %}<span class="ad-no" aria-hidden="true">–</span><span class="sr-only">non</span>{% endif %}</td>{% endfor %}</tr>
   {% endfor %}
   </tbody>
   <tfoot><tr><th scope="row"><span class="sr-only">Actions</span></th>{% for id, r in roles.items() %}<td><a class="btn small-btn" href="{{ url_for('roles_page', role=id) }}#role">{{ 'Copier' if r.builtin else 'Modifier' }}</a></td>{% endfor %}</tr></tfoot>

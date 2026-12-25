@@ -6,7 +6,7 @@
 {% block content %}
 <h1>Menaces</h1>
 {{ f.tabs(tabs, tab) }}
-<div class="page-bar">
+<div class="mn-page-bar">
   <nav class="segmented" aria-label="Période">{% for h, name in ((24, '24 heures'), (168, '7 jours'), (720, '30 jours')) %}<a href="{{ url_for('threats_page', periode=periods[h]) }}" {% if h == hours %}class="active" aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
   {% if data %}<span class="muted small">{{ data.analysed|num }} messages analysés sur la période{% if data.since %} · historique depuis {{ data.since|ago }}{% endif %}</span>{% endif %}
 </div>
@@ -33,7 +33,7 @@
 <div class="cols two">
   <section class="card">
     <h2>Personnes les plus visées</h2>
-    {% if people %}<ol class="rank">{% for p in people %}<li>
+    {% if people %}<ol class="mn-rank">{% for p in people %}<li>
       <span class="rank-name"><a href="{{ url_for('journal_page', rcpt=p.rcpt, hours=hours) }}">{{ p.rcpt }}</a>{% if p.vip %} <span class="pill">Dirigeant</span>{% endif %}</span>
       <span class="rank-value">{{ p.n|num }}{% if p.severe %} <span class="muted small">dont {{ p.severe|num }} grave{{ 's' if p.severe > 1 }}</span>{% endif %}</span>{{ ch.bar(p.pct) }}</li>{% endfor %}</ol>
     <p class="muted small">Classement pondéré par la gravité : un logiciel malveillant compte dix fois plus qu'un spam.</p>
@@ -41,23 +41,23 @@
   </section>
   <section class="card">
     <h2>Efficacité des moteurs</h2>
-    {% if engines %}<ol class="rank">{% for e in engines %}<li><span class="rank-name">{{ e.name }}</span>
+    {% if engines %}<ol class="mn-rank">{% for e in engines %}<li><span class="rank-name">{{ e.name }}</span>
       <span class="rank-value">{{ e.detections|num }} <span class="muted small">{% if e.alone %}dont {{ e.alone|num }} vue{{ 's' if e.alone > 1 }} par lui seul{% endif %}{% if e.released %}{{ ' · ' if e.alone }}{{ e.released|num }} libérée{{ 's' if e.released > 1 }}{% endif %}</span></span>{{ ch.bar(e.pct) }}</li>{% endfor %}</ol>
     <p class="muted small">Menaces relevées par chaque moteur. « Libérées » : l'administrateur a jugé le message légitime.</p>
     {% else %}<p class="muted">Aucune détection sur cette période.</p>{% endif %}
   </section>
   <section class="card">
     <h2>Domaines expéditeurs</h2>
-    {% if domains %}<ol class="rank">{% for d in domains %}<li><span class="rank-name"><a href="{{ url_for('journal_page', sender=d.name, hours=hours) }}">{{ d.name }}</a></span><span class="rank-value">{{ d.n|num }}{% if d.severe %} <span class="muted small">dont {{ d.severe|num }} grave{{ 's' if d.severe > 1 }}</span>{% endif %}</span>{{ ch.bar(d.pct) }}</li>{% endfor %}</ol>{% else %}<p class="muted">Rien à montrer.</p>{% endif %}
+    {% if domains %}<ol class="mn-rank">{% for d in domains %}<li><span class="rank-name"><a href="{{ url_for('journal_page', sender=d.name, hours=hours) }}">{{ d.name }}</a></span><span class="rank-value">{{ d.n|num }}{% if d.severe %} <span class="muted small">dont {{ d.severe|num }} grave{{ 's' if d.severe > 1 }}</span>{% endif %}</span>{{ ch.bar(d.pct) }}</li>{% endfor %}</ol>{% else %}<p class="muted">Rien à montrer.</p>{% endif %}
   </section>
   <section class="card">
     <h2>Pays d'envoi</h2>
-    {% if countries %}<ol class="rank">{% for d in countries %}<li><span class="rank-name"><a href="{{ url_for('journal_page', pays=d.name, hours=hours) }}">{{ d.name|country }}</a></span><span class="rank-value">{{ d.n|num }}{% if d.severe %} <span class="muted small">dont {{ d.severe|num }} grave{{ 's' if d.severe > 1 }}</span>{% endif %}</span>{{ ch.bar(d.pct) }}</li>{% endfor %}</ol>
+    {% if countries %}<ol class="mn-rank">{% for d in countries %}<li><span class="rank-name"><a href="{{ url_for('journal_page', pays=d.name, hours=hours) }}">{{ d.name|country }}</a></span><span class="rank-value">{{ d.n|num }}{% if d.severe %} <span class="muted small">dont {{ d.severe|num }} grave{{ 's' if d.severe > 1 }}</span>{% endif %}</span>{{ ch.bar(d.pct) }}</li>{% endfor %}</ol>
     {% else %}<p class="muted">Pays inconnus. La passerelle les obtient par une requête DNS à <code>asn.rspamd.com</code> : vérifiez que ses résolveurs l'autorisent.</p>{% endif %}
   </section>
   <section class="card">
     <h2>Adresses d'expédition</h2>
-    {% if senders %}<ol class="rank">{% for d in senders %}<li><span class="rank-name"><a href="{{ url_for('journal_page', sender=d.name, hours=hours) }}">{{ d.name }}</a></span><span class="rank-value">{{ d.n|num }}</span>{{ ch.bar(d.pct) }}</li>{% endfor %}</ol>{% else %}<p class="muted">Rien à montrer.</p>{% endif %}
+    {% if senders %}<ol class="mn-rank">{% for d in senders %}<li><span class="rank-name"><a href="{{ url_for('journal_page', sender=d.name, hours=hours) }}">{{ d.name }}</a></span><span class="rank-value">{{ d.n|num }}</span>{{ ch.bar(d.pct) }}</li>{% endfor %}</ol>{% else %}<p class="muted">Rien à montrer.</p>{% endif %}
   </section>
   <section class="card">
     <h2>Après la réception</h2>

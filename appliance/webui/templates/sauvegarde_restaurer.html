@@ -20,7 +20,7 @@
 <section class="card">
   <h2>Copies automatiques</h2>
   <p class="muted small">Faites sur l'appliance avant chaque mise à jour et chaque restauration. Lisibles par root seulement, elles n'ont pas de phrase secrète.</p>
-  <ul class="plain-list">{% for b in local.automatic or [] %}<li><div>{{ b.about }}<p class="muted small">{{ b.at|timestamp }} · {{ b.size|size }}</p></div>
+  <ul class="ad-plain-list">{% for b in local.automatic or [] %}<li><div>{{ b.about }}<p class="muted small">{{ b.at|timestamp }} · {{ b.size|size }}</p></div>
     <form method="post" action="{{ url_for('restore_open') }}">{{ f.csrf() }}<input type="hidden" name="name" value="{{ b.name }}"><button type="submit" class="small-btn">Ouvrir</button></form></li>{% else %}<li class="muted">Aucune pour le moment.</li>{% endfor %}</ul>
 </section>
 <section class="card">

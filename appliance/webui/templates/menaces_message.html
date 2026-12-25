@@ -67,7 +67,7 @@
 
     <section class="card">
       <h2>Parcours</h2>
-      <ul class="timeline">
+      <ul class="mn-timeline">
         {% for x in timeline %}<li class="{{ 'late' if x.late }}"><span class="muted num">{{ x.ts|timestamp }}</span><span><strong>{{ x.title }}</strong>{% if x.text %} {{ x.text }}{% endif %}{% if x.code %} <span class="mono small">{{ x.code }}</span>{% endif %}{% if x.late %} <span class="pill risk-high">Après la livraison</span>{% endif %}</span></li>{% endfor %}
       </ul>
     </section>
@@ -75,7 +75,7 @@
   <aside class="detail-aside">
     <section class="card">
       <h2>Message</h2>
-      <dl class="facts stacked">
+      <dl class="facts mn-stacked">
         <dt>Score</dt><dd>{{ '%.1f'|format(m.score) }}</dd>
         {% if m.rule %}<dt>Règle appliquée</dt><dd>{% if can('config.read') %}<a class="rule-link" href="{{ url_for('rule_edit', rule_id=m.rule) }}">{{ m.rule }}</a>{% else %}{{ m.rule }}{% endif %}</dd>{% endif %}
         <dt>Serveur d'envoi</dt><dd>{{ m.ip or '?' }}{% if m.country %} ({{ m.country|country }}){% endif %}</dd>
@@ -83,7 +83,7 @@
         {% if m.qid %}<dt>File Postfix</dt><dd>{{ m.qid }}</dd>{% endif %}
         <dt>Message-ID</dt><dd class="small">{{ m.mid or '(absent)' }}</dd>
       </dl>
-      {% if m.class_scores %}<div class="classbars">{% for name, label in classes %}{% set v = m.class_scores.get(name, 0) %}{% if v %}<div class="classbar narrow"><span class="cb-label">{{ label }}</span><progress class="{{ 'hot' if v >= 80 else ('warm' if v >= 50 else '') }}" max="100" value="{{ v }}">{{ v }}</progress><span class="cb-value">{{ v }}</span></div>{% endif %}{% endfor %}</div>{% endif %}
+      {% if m.class_scores %}<div class="classbars">{% for name, label in classes %}{% set v = m.class_scores.get(name, 0) %}{% if v %}<div class="classbar mn-narrow"><span class="cb-label">{{ label }}</span><progress class="{{ 'hot' if v >= 80 else ('warm' if v >= 50 else '') }}" max="100" value="{{ v }}">{{ v }}</progress><span class="cb-value">{{ v }}</span></div>{% endif %}{% endfor %}</div>{% endif %}
       <div class="stack">
         {% if d.held and can('quarantine.read') %}<a class="btn wide" href="{{ url_for('quarantine_detail', queue_id=m.qid) }}">{{ icon('inbox') }}Décider dans la quarantaine</a>{% endif %}
         {% if can('journal.read') and (m.qid or m.mid) %}<a class="btn wide" href="{{ url_for('journal_trace', id=m.qid or m.mid) }}">{{ icon('journal') }}Détail technique</a>{% endif %}

@@ -30,7 +30,7 @@
 
 {% if cfg.feeds.urls %}
 <section class="card tablecard">
-  <div class="scroll"><table class="list stacked"><thead><tr><th>Liste</th><th>État</th><th>Entrées</th><th class="col-to">Dernière mise à jour</th></tr></thead><tbody>
+  <div class="scroll"><table class="list li-stacked"><thead><tr><th>Liste</th><th>État</th><th>Entrées</th><th class="col-to">Dernière mise à jour</th></tr></thead><tbody>
   {% for feed in service.feeds or [] %}
   <tr><td title="{{ feed.name }}" class="trunc subj full">{{ feed.name }}</td>
     <td>{% if feed.error %}<span class="pill error">En échec</span> <span class="muted small">{{ feed.error }}</span>{% elif feed.fetched %}<span class="pill ok">À jour</span>{% else %}<span class="pill off">En attente</span>{% endif %}</td>

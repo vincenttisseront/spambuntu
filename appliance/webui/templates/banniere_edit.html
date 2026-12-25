@@ -20,9 +20,9 @@
     {{ f.text('title_en', 'Titre en anglais', b.title_en) }}
     {{ f.lines('text_en', 'Texte en anglais', b.text_en, 'Vide : la version française est utilisée.', rows=3) }}
   </details>
-  <fieldset class="plain-set"><legend>Couleurs</legend>
-    <div class="color-row">{% for key, label in colors %}<label class="color-field"><input type="color" name="{{ key }}" value="{{ b[key] }}"><span>{{ label }}</span></label>{% endfor %}</div>
-    <div class="color-row presets" data-presets hidden>{% for key, name in (('danger', 'Danger'), ('warning', 'Attention'), ('info', 'Information'), ('neutral', 'Neutre')) %}<button type="button" class="small-btn" data-colors="{{ levels[key] | join(',') }}">{{ name }}</button>{% endfor %}</div>
+  <fieldset class="li-plain-set"><legend>Couleurs</legend>
+    <div class="li-color-row">{% for key, label in colors %}<label class="color-field"><input type="color" name="{{ key }}" value="{{ b[key] }}"><span>{{ label }}</span></label>{% endfor %}</div>
+    <div class="li-color-row presets" data-presets hidden>{% for key, name in (('danger', 'Danger'), ('warning', 'Attention'), ('info', 'Information'), ('neutral', 'Neutre')) %}<button type="button" class="small-btn" data-colors="{{ levels[key] | join(',') }}">{{ name }}</button>{% endfor %}</div>
   </fieldset>
   {{ f.save('Enregistrer la bannière') }}
 </form>
@@ -34,7 +34,7 @@
     <label class="sr-only" for="p-langue">Langue</label><select id="p-langue" name="langue"><option value="fr"{% if cfg.language == 'fr' %} selected{% endif %}>Français</option><option value="en"{% if cfg.language == 'en' %} selected{% endif %}>Anglais</option><option value="both"{% if cfg.language == 'both' %} selected{% endif %}>Les deux</option></select>
     <button type="submit" class="small-btn">{{ icon('eye') }}Afficher</button>
   </form>
-  <iframe name="apercu" class="mail-preview" sandbox title="Aperçu de la bannière dans un message"{% if not new %} src="{{ url_for('banners_preview', id=b.id) }}"{% endif %}></iframe>
+  <iframe name="apercu" class="li-mail-preview" sandbox title="Aperçu de la bannière dans un message"{% if not new %} src="{{ url_for('banners_preview', id=b.id) }}"{% endif %}></iframe>
   <p class="muted small">Rendu identique à celui des messages livrés, sur fond blanc comme dans la plupart des messageries.</p>
 </section>
 </div>

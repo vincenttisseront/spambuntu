@@ -78,14 +78,14 @@
   function checkbox(label, checked, onchange) {
     var box = el("input", { type: "checkbox", checked: checked });
     box.addEventListener("change", onchange);
-    return { box: box, node: el("label", { "class": "choice" }, [box, el("span", { text: label })]) };
+    return { box: box, node: el("label", { "class": "rg-choice" }, [box, el("span", { text: label })]) };
   }
 
   function choicePicker(row, choices) {
     var input = part(row, "value"), picked = input.value.split(/[,;\s]+/).filter(Boolean), inline = choices.length <= 6;
     var items = [], known = choices.map(function (c) { return c[0]; });
     picked.forEach(function (k) { if (known.indexOf(k) < 0) choices = choices.concat([[k, k, "Autres"]]); });
-    var summary = el("summary"), list = el("div", { "class": inline ? "choices" : "choice-list" }), group = null;
+    var summary = el("summary"), list = el("div", { "class": inline ? "rg-choices" : "choice-list" }), group = null;
     function sync() {
       var on = items.filter(function (i) { return i.box.checked; });
       setValue(row, on.map(function (i) { return i.key; }).join(", "));
@@ -142,7 +142,7 @@
       var days = boxes.filter(function (b) { return b.box.checked; }).map(function (b) { return b.key; });
       setValue(row, days.length ? days.join(",") + " " + (start.value || "00:00") + "-" + (end.value || "00:00") : "");
     }
-    var days = el("div", { "class": "choices" });
+    var days = el("div", { "class": "rg-choices" });
     catalog.days.forEach(function (d) { var b = checkbox(d[0], !!on[d[0]], sync); b.key = d[0]; b.box.setAttribute("aria-label", d[1]); boxes.push(b); days.appendChild(b.node); });
     [start, end].forEach(function (i) { i.addEventListener("change", sync); });
     var out = el("div", { "class": "widget-stack" }, [days, el("div", { "class": "time-range" }, ["de", start, "à", end]),
@@ -162,7 +162,7 @@
       patternRow.hidden = !custom;
       setValue(row, types.length ? types.join(", ") + " ; min " + (count.value || 1) + (custom ? " ; motif " + pattern.value : "") : "");
     }
-    var list = el("div", { "class": "choices column" });
+    var list = el("div", { "class": "rg-choices column" });
     choices.forEach(function (c) { var b = checkbox(c[1], picked.indexOf(c[0]) >= 0, sync); b.key = c[0]; boxes.push(b); list.appendChild(b.node); });
     [count, pattern].forEach(function (i) { i.addEventListener("input", function (event) { event.stopPropagation(); sync(); }); });
     var out = el("div", { "class": "widget-stack" }, [list, patternRow, el("label", { "class": "time-range" }, ["au moins", count, "valeur(s) différente(s)"])]);

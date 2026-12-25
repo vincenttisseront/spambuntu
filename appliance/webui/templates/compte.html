@@ -73,7 +73,7 @@
     </section>
     <section class="card">
       <h2>Mes sessions ouvertes</h2>
-      <ul class="plain-list">
+      <ul class="ad-plain-list">
       {% for s in sessions %}
         <li><div><strong>{{ s.browser }}</strong>{% if s.current %} <span class="pill ok">Cette session</span>{% endif %}<p class="muted small">{{ s.ip }} · ouverte le {{ s.created|timestamp }} · active le {{ s.seen|timestamp }}</p></div>
         {% if not s.current %}<form method="post" action="{{ url_for('account_sessions') }}">{{ f.csrf() }}<input type="hidden" name="id" value="{{ s.id }}"><button type="submit" class="small-btn">Fermer</button></form>{% endif %}</li>

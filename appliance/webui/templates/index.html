@@ -10,7 +10,7 @@
 {% endif %}
 {% if not data %}<div class="banner error" role="alert">Statistiques indisponibles pour le moment. {{ error or '' }}</div>{% endif %}
 
-<div class="page-bar">
+<div class="mn-page-bar">
   <nav class="segmented" aria-label="Période">{% for h, name in ((24, '24 heures'), (168, '7 jours'), (720, '30 jours')) %}<a href="{{ url_for('index', periode=periods[h]) }}" {% if h == hours %}class="active" aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
   {% if data and data.synced_at %}<span class="muted small">{% if trends.total %}Évolutions par rapport aux {{ {24: '24 heures', 168: '7 jours', 720: '30 jours'}[hours] }} d'avant · {% endif %}mis à jour {{ data.synced_at|ago }}{% if data.busy %}, journal en cours de lecture{% endif %}</span>{% endif %}
 </div>
@@ -45,7 +45,7 @@
 <section class="card first-day">
   <h2>La passerelle attend ses premiers messages</h2>
   <p>Aucun message n'a encore été analysé. Pour commencer :</p>
-  <ol class="steps">
+  <ol class="mn-steps">
     <li class="{{ 'done' if domains }}"><strong>Déclarez vos domaines</strong> et le serveur qui reçoit leur courrier.{% if domains %} <span class="pill ok">{{ domains }} domaine{{ 's' if domains > 1 }}</span>{% elif can('config.write') %} <a href="{{ url_for('mail_page') }}">Ouvrir la page Messagerie</a>{% endif %}</li>
     <li><strong>Dirigez l'enregistrement MX</strong> de chaque domaine vers cette passerelle, port 25.</li>
     <li><strong>Choisissez les analyses</strong> à activer : la liste ci-dessous indique leur état.</li>

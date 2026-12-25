@@ -7,7 +7,7 @@
 <h1>File d'attente</h1>
 {{ f.tabs(tabs, tab) }}
 {% if not q.ok %}<div class="banner error" role="alert">{{ q.error }}</div>{% else %}
-<div class="page-bar"><p class="muted small">{{ q.counts.waiting }} message(s) attendent leur livraison. Postfix réessaie seul, de plus en plus rarement, puis prévient l'expéditeur au bout de cinq jours. La quarantaine n'apparaît pas ici{% if q.counts.quarantine %} ({{ q.counts.quarantine }} message(s) dans <a href="{{ url_for('quarantine_page', vue='tout') }}">Quarantaine</a>){% endif %}.</p>
+<div class="ad-page-bar"><p class="muted small">{{ q.counts.waiting }} message(s) attendent leur livraison. Postfix réessaie seul, de plus en plus rarement, puis prévient l'expéditeur au bout de cinq jours. La quarantaine n'apparaît pas ici{% if q.counts.quarantine %} ({{ q.counts.quarantine }} message(s) dans <a href="{{ url_for('quarantine_page', vue='tout') }}">Quarantaine</a>){% endif %}.</p>
   {% if can('system.write') and q.counts.waiting %}<form method="post" action="{{ url_for('queue_action') }}">{{ f.csrf() }}<button type="submit" name="action" value="flush">{{ icon('refresh') }}Relancer toute la file</button></form>{% endif %}</div>
 {% if q.messages %}
 <div class="cols">
@@ -27,7 +27,7 @@
     <button type="submit" name="action" value="retry" class="primary" data-needs-selection disabled>{{ icon('refresh') }}Relancer</button>
     <button type="submit" name="action" value="hold" data-needs-selection disabled>{{ icon('lock') }}Retenir</button>
     <button type="submit" name="action" value="release" data-needs-selection disabled>{{ icon('unlock') }}Relâcher</button>
-    <label class="check inline-check"><input type="checkbox" name="confirm"> Confirmer la suppression</label>
+    <label class="check ad-inline-check"><input type="checkbox" name="confirm"> Confirmer la suppression</label>
     <button type="submit" name="action" value="delete" class="danger" data-needs-selection disabled>{{ icon('trash') }}Supprimer</button></div>
   {% endif %}
   <section class="card tablecard"><div class="scroll"><table class="list">
@@ -36,7 +36,7 @@
       {% if can('system.write') %}<td class="chk"><input type="checkbox" name="queue_id" value="{{ m.id }}" data-row aria-label="Sélectionner {{ m.id }}"></td>{% endif %}
       <td class="nowrap num" title="{{ m.id }}">{{ m.arrived|shortdate }}</td><td class="trunc" title="{{ m.sender }}">{{ m.sender }}</td>
       <td class="trunc" title="{{ m.recipients|map(attribute='address')|join(', ') }}">{{ m.recipients[0].address if m.recipients else '' }}{% if m.count > 1 %} <span class="muted">+{{ m.count - 1 }}</span>{% endif %}</td>
-      <td class="nowrap num">{{ m.size|size }}</td><td class="wrap small">{% if m.queue == 'hold' %}<span class="pill warn">Retenu</span> {% endif %}{{ m.reason or 'Livraison en cours' }}</td></tr>{% endfor %}</tbody></table></div></section>
+      <td class="nowrap num">{{ m.size|size }}</td><td class="ad-wrap small">{% if m.queue == 'hold' %}<span class="pill warn">Retenu</span> {% endif %}{{ m.reason or 'Livraison en cours' }}</td></tr>{% endfor %}</tbody></table></div></section>
 </form>
 {{ pagination(pager, url_for('queue_page', **params(page=pager.page - 1)), url_for('queue_page', **params(page=pager.page + 1))) }}
 {% if q.truncated %}<p class="muted small">Seuls les 1 000 premiers messages sont affichés. Les actions par domaine portent sur toute la file.</p>{% endif %}

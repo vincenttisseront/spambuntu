@@ -3,9 +3,9 @@
 {% from "_icons.html" import icon %}
 {% block title %}Tester les règles · Spambuntu{% endblock %}
 {% macro condition(c, n=0) %}
-{% if c.inner %}<li class="{{ 'yes' if c.ok else 'no' }}"><span class="mark">{{ '✓' if c.ok else '✗' }}<span class="sr-only">{{ ' vraie : ' if c.ok else ' fausse : ' }}</span></span><div>
-  <span class="muted small">{{ 'une de ces conditions' if c.joiner == 'OU' else 'toutes ces conditions' }}</span><ul class="checks">{% for i in c.inner %}{{ condition(i) }}{% endfor %}</ul></div></li>
-{% else %}<li class="{{ 'yes' if c.ok else 'no' }}"><span class="mark">{{ '✓' if c.ok else '✗' }}<span class="sr-only">{{ ' vraie : ' if c.ok else ' fausse : ' }}</span></span><div>{{ c.text }}{% if c.seen %} <span class="seen">observé : <span class="mono">{{ c.seen }}</span></span>{% endif %}</div></li>{% endif %}
+{% if c.inner %}<li class="{{ 'rg-yes' if c.ok else 'rg-no' }}"><span class="rg-mark">{{ '✓' if c.ok else '✗' }}<span class="sr-only">{{ ' vraie : ' if c.ok else ' fausse : ' }}</span></span><div>
+  <span class="muted small">{{ 'une de ces conditions' if c.joiner == 'OU' else 'toutes ces conditions' }}</span><ul class="rg-checks">{% for i in c.inner %}{{ condition(i) }}{% endfor %}</ul></div></li>
+{% else %}<li class="{{ 'rg-yes' if c.ok else 'rg-no' }}"><span class="rg-mark">{{ '✓' if c.ok else '✗' }}<span class="sr-only">{{ ' vraie : ' if c.ok else ' fausse : ' }}</span></span><div>{{ c.text }}{% if c.seen %} <span class="seen">observé : <span class="mono">{{ c.seen }}</span></span>{% endif %}</div></li>{% endif %}
 {% endmacro %}
 {% block content %}
 <h1>Tester les règles</h1>
@@ -37,7 +37,7 @@
         <summary><span class="pill {{ t.style }}" title="{{ t.why }}">{{ t.label }}</span> <span class="rule-id mono">{{ t.rule.id }}</span> <span class="muted small">{{ t.rule.description }}</span></summary>
         <div class="trace-body"><p class="muted small">{{ t.why }}</p>
           {% if t.conditions|length > 1 %}<p class="muted small">{{ 'Toutes ces conditions doivent être vraies :' if t.joiner == 'ET' else 'Une de ces conditions suffit :' }}</p>{% endif %}
-          <ul class="checks">{% for c in t.conditions %}{{ condition(c) }}{% endfor %}</ul>
+          <ul class="rg-checks">{% for c in t.conditions %}{{ condition(c) }}{% endfor %}</ul>
           <ul class="bullets small">{% for a in t.actions %}<li>{{ a }}</li>{% endfor %}</ul>
           <p class="small"><a href="{{ url_for('rule_edit', rule_id=t.rule.id) }}">Modifier cette règle</a></p></div></details></li>
     {% else %}<li class="muted">Aucune règle {{ 'sortante' if r.out else '' }} à évaluer.</li>
@@ -55,7 +55,7 @@
   </section>
   </div>
   <aside class="detail-aside">
-    {% if r.scores %}<section class="card"><h2>Scores par classe</h2><div class="classbars stacked">
+    {% if r.scores %}<section class="card"><h2>Scores par classe</h2><div class="classbars rg-stacked">
       {% for key, label in classes %}{% set v = r.scores.get(key, 0)|int %}<div class="classbar"><span class="cb-label">{{ label }}</span><progress class="{{ 'hot' if v >= 80 else ('warm' if v >= 50 else '') }}" max="100" value="{{ v }}" aria-label="{{ label }}">{{ v }}</progress><span class="cb-value">{{ v }}</span></div>{% endfor %}
     </div></section>{% endif %}
     <section class="card"><h2>Enveloppe de l'essai</h2><dl class="facts one">
@@ -77,7 +77,7 @@
     <div>
       <div class="field"><label for="f-file">Fichier .eml</label><input id="f-file" type="file" name="file" accept=".eml,.txt,message/rfc822,text/plain"{% if r and r.origin %} aria-describedby="h-file"{% endif %}>
         {% if r and r.origin %}<p class="hint-text" id="h-file">Dernier essai : {{ r.origin }}. Choisissez-le à nouveau pour recommencer.</p>{% endif %}</div>
-      <div class="field wide-field"><label for="f-message">ou source complète du message</label>
+      <div class="field rg-wide-field"><label for="f-message">ou source complète du message</label>
         <textarea id="f-message" name="message" rows="14" spellcheck="false" autocomplete="off" placeholder="{{ sample }}">{{ form.message }}</textarea>
         <p class="hint-text">En-têtes compris (« Afficher la source » dans votre messagerie).</p></div>
     </div>

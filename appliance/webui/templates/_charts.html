@@ -11,7 +11,7 @@
       {% for col in c.cols %}
       <g class="viz-col" data-when="{{ col.when }}" data-total="{{ col.total|num }}" data-rows="{% for r in col.rows %}{{ r.cls }}|{{ r.value|num }}|{{ r.label }}{% if not loop.last %};{% endif %}{% endfor %}">
         <rect class="viz-hit" x="{{ col.x }}%" y="0" width="{{ col.w }}%" height="{{ c.height + 8 }}"/>
-        {% for s in col.segs %}<rect class="mark {{ s.cls }}" x="{{ col.bx }}%" y="{{ s.y + 8 }}" width="{{ col.bw }}%" height="{{ s.h }}" rx="2"/>{% endfor %}
+        {% for s in col.segs %}<rect class="mn-mark {{ s.cls }}" x="{{ col.bx }}%" y="{{ s.y + 8 }}" width="{{ col.bw }}%" height="{{ s.h }}" rx="2"/>{% endfor %}
       </g>
       {% endfor %}
       {% for l in c.labels %}<text class="viz-x" x="{{ l.x }}%" y="{{ c.height + 24 }}" text-anchor="middle">{{ l.text }}</text>{% endfor %}
@@ -26,7 +26,7 @@
 {%- endmacro %}
 
 {# Barre horizontale d'une ligne de tableau ou de liste. #}
-{% macro bar(pct, cls='c-1') -%}<svg class="hbar" width="100%" height="8" aria-hidden="true"><rect class="hbar-bg" width="100%" height="8" rx="4"/><rect class="mark {{ cls }}" width="{{ pct }}%" height="8" rx="4"/></svg>{%- endmacro %}
+{% macro bar(pct, cls='c-1') -%}<svg class="hbar" width="100%" height="8" aria-hidden="true"><rect class="hbar-bg" width="100%" height="8" rx="4"/><rect class="mn-mark {{ cls }}" width="{{ pct }}%" height="8" rx="4"/></svg>{%- endmacro %}
 
 {# Indicateur : valeur, libellé, évolution par rapport à la période précédente. #}
 {% macro stat(value, label, trend=None, href='', tone='', note='') -%}

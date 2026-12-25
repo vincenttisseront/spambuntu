@@ -17,7 +17,7 @@
     {{ f.number('sender_retention_days', 'Oublier un expéditeur après', cfg.sender_retention_days, 30, 1095, unit='jours sans message') }}</div>
   {% if can('config.write') %}{{ f.save() }}{% endif %}
 </form>
-<section class="card tablecard"><h2>Signaux</h2><div class="scroll"><table class="list"><thead><tr><th>Signal</th><th>Ce qu'il veut dire</th><th class="hide-narrow">Symbole pour les règles</th></tr></thead><tbody>{% for code, name, text in signals %}<tr><td class="nowrap">{{ name }}</td><td class="wrap">{{ text }}</td><td class="mono small hide-narrow">SPAMBUNTU_SENDER_{{ code }}</td></tr>{% endfor %}</tbody></table></div></section>
+<section class="card tablecard"><h2>Signaux</h2><div class="scroll"><table class="list"><thead><tr><th>Signal</th><th>Ce qu'il veut dire</th><th class="hide-narrow">Symbole pour les règles</th></tr></thead><tbody>{% for code, name, text in signals %}<tr><td class="nowrap">{{ name }}</td><td class="mn-wrap">{{ text }}</td><td class="mono small hide-narrow">SPAMBUNTU_SENDER_{{ code }}</td></tr>{% endfor %}</tbody></table></div></section>
 <section class="card"><h2>Données conservées</h2>
   <p>Adresses, noms, IBAN et identifiants de message ne sont gardés que sous forme d'empreintes, calculées avec un sel propre à cette passerelle. Sans ce sel, gardé à côté et lisible du seul service, la base ne dit pas qui écrit à qui. Seul un message livré l'enrichit ; un message retenu n'apprend rien.</p>
   {% if can('config.write') %}<form method="post" action="{{ url_for('ai_senders_save') }}" class="stack narrow-form">{{ f.csrf() }}<input type="hidden" name="action" value="clear">

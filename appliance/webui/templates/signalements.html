@@ -34,8 +34,8 @@
 {% endif %}
 {% if stats and stats.reporters %}
 <div class="cols two">
-  <section class="card"><h2>Décisions sur {{ stats.days }} jours</h2><ol class="rank">{% for d in split %}<li><span class="rank-name">{{ d.name }}</span><span class="rank-value">{{ d.n|num }}</span>{{ ch.bar(d.pct if d.n else 0) }}</li>{% endfor %}</ol></section>
-  <section class="card"><h2>Personnes les plus vigilantes</h2><ul class="plain-list">{% for p in stats.reporters %}<li class="row"><span>{{ p.reporter }}</span><span class="muted small">{{ p.n }} signalement{{ 's' if p.n > 1 }}{% if p.good %}, {{ p.good }} hameçonnage{{ 's' if p.good > 1 }} confirmé{{ 's' if p.good > 1 }}{% endif %}</span></li>{% endfor %}</ul></section>
+  <section class="card"><h2>Décisions sur {{ stats.days }} jours</h2><ol class="mn-rank">{% for d in split %}<li><span class="rank-name">{{ d.name }}</span><span class="rank-value">{{ d.n|num }}</span>{{ ch.bar(d.pct if d.n else 0) }}</li>{% endfor %}</ol></section>
+  <section class="card"><h2>Personnes les plus vigilantes</h2><ul class="mn-plain-list">{% for p in stats.reporters %}<li class="row"><span>{{ p.reporter }}</span><span class="muted small">{{ p.n }} signalement{{ 's' if p.n > 1 }}{% if p.good %}, {{ p.good }} hameçonnage{{ 's' if p.good > 1 }} confirmé{{ 's' if p.good > 1 }}{% endif %}</span></li>{% endfor %}</ul></section>
 </div>
 {% endif %}
 {% endblock %}

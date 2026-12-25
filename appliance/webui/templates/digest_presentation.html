@@ -6,7 +6,7 @@
   <p class="muted small">Utilisée dans le résumé, les avis et le portail.</p>
   {{ f.text('brand_name', "Nom de l'organisation", cfg.brand.name, placeholder='Exemple SA') }}
   <div class="field"><label for="f-color">Couleur</label>
-    <div class="color-row"><input id="f-color-pick" type="color" value="{{ cfg.brand.color }}" aria-label="Choisir la couleur" data-color-pick><input id="f-color" name="color" class="mono" value="{{ cfg.brand.color }}" maxlength="7" pattern="#[0-9A-Fa-f]{6}" spellcheck="false" autocomplete="off" data-color-text></div></div>
+    <div class="dg-color-row"><input id="f-color-pick" type="color" value="{{ cfg.brand.color }}" aria-label="Choisir la couleur" data-color-pick><input id="f-color" name="color" class="mono" value="{{ cfg.brand.color }}" maxlength="7" pattern="#[0-9A-Fa-f]{6}" spellcheck="false" autocomplete="off" data-color-text></div></div>
   <div class="field"><label for="f-logo">Logo</label>
     {% if logo_uri %}<div class="logo-now"><img src="{{ logo_uri }}" alt="Logo actuel"><label class="check"><input type="checkbox" name="remove_logo"> Retirer ce logo</label></div>{% endif %}
     <input id="f-logo" name="logo" type="file" accept="image/png,image/jpeg,image/svg+xml,.svg" aria-describedby="h-logo">
@@ -44,7 +44,7 @@
       <label>Largeur<select data-preview="largeur"><option value="large">Ordinateur</option><option value="mobile">Téléphone</option></select></label>
       <button type="button" data-preview-refresh>{{ icon('refresh') }}Actualiser</button>
     </div>
-    <iframe class="mail-preview" name="apercu" title="Aperçu du résumé" src="{{ url_for('digest_preview') }}"></iframe>
+    <iframe class="dg-mail-preview" name="apercu" title="Aperçu du résumé" src="{{ url_for('digest_preview') }}"></iframe>
     <p class="muted small">Messages d'exemple, avec la saisie en cours même si elle n'est pas appliquée. C'est le HTML envoyé, sans ses liens.</p>
   </section>
   {% if can('config.write') %}

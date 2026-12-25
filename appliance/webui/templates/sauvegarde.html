@@ -6,7 +6,7 @@
 <h1>Sauvegarde</h1>
 {{ f.tabs(tabs, tab) }}
 {{ f.form_error(error) }}
-<section class="card narrow">
+<section class="card ad-narrow">
   <h2>Exporter la configuration</h2>
   <p>Un seul fichier chiffré, à restaurer sur cette appliance ou sur une neuve. Il ne contient ni courrier, ni quarantaine, ni journaux.</p>
   <form method="post" action="{{ url_for('backup_create') }}" class="form" data-keep-enabled>{{ f.csrf() }}

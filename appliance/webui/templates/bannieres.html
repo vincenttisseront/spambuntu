@@ -21,7 +21,7 @@
 {% if can('config.write') %}<a class="btn" href="{{ url_for('banner_new') }}">{{ icon('plus') }}Ajouter une bannière</a>{% endif %}</div>
 
 <section class="card tablecard{% if not cfg.enabled %} is-disabled{% endif %}"><div class="scroll">
-<table class="list banner-table stacked">
+<table class="list banner-table li-stacked">
   <thead><tr><th>Active</th><th>Bannière</th><th class="col-why">Quand</th><th class="col-to">Priorité</th><th></th></tr></thead>
   <tbody>
   {% for b in cfg.banners %}

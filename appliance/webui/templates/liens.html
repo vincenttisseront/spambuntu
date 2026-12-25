@@ -73,7 +73,7 @@
     {{ f.select('rewrite_apply_to', 'Destinataires protégés', [('all', 'Tous'), ('selection', 'Une partie')], cfg.rewrite.apply_to) }}
     <div data-show-if="rewrite_apply_to=selection">
       {{ f.lines('rewrite_apply_domains', 'Domaines ou adresses', cfg.rewrite.apply_domains, rows=3, placeholder='exemple.fr') }}
-      {% if groups %}<fieldset class="field plain-set"><legend>Groupes de l'annuaire</legend><div class="check-list">{% for ident, name in groups %}{{ f.check('rewrite_apply_groups', name, ident in cfg.rewrite.apply_groups, ident) }}{% endfor %}</div></fieldset>
+      {% if groups %}<fieldset class="field li-plain-set"><legend>Groupes de l'annuaire</legend><div class="li-check-list">{% for ident, name in groups %}{{ f.check('rewrite_apply_groups', name, ident in cfg.rewrite.apply_groups, ident) }}{% endfor %}</div></fieldset>
       {% else %}{% for ident in cfg.rewrite.apply_groups %}<input type="hidden" name="rewrite_apply_groups" value="{{ ident }}">{% endfor %}{% endif %}
       <p class="hint-text">Un message envoyé à plusieurs personnes est réécrit pour toutes dès que l'une d'elles est protégée.</p>
     </div>

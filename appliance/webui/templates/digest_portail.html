@@ -26,7 +26,7 @@
   {{ f.number('session_minutes', "Durée d'une session sans activité", p.session_minutes, 5, 480, unit='minutes', hint="12 heures au plus, même avec de l'activité.") }}
 
   <h2>Pages ouvertes</h2>
-  <div class="check-row">{% for key, label in [('messages', 'Mes messages'), ('lists', 'Mes listes'), ('preferences', 'Préférences')] %}{{ f.check('page_' ~ key, label, p.pages[key]) }}{% endfor %}</div>
+  <div class="dg-check-row">{% for key, label in [('messages', 'Mes messages'), ('lists', 'Mes listes'), ('preferences', 'Préférences')] %}{{ f.check('page_' ~ key, label, p.pages[key]) }}{% endfor %}</div>
   <input type="hidden" name="page_report" value="on">
 
   <h2>Listes personnelles</h2>

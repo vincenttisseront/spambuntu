@@ -25,7 +25,7 @@
 {% elif not clicks %}<section class="card empty">{{ 'Aucun clic ne correspond à ces critères.' if (f.q or f.verdict) else ('Aucun clic sur cette période.' if cfg.rewrite.enabled else 'Aucun clic : la réécriture des liens n\'est pas activée (onglet Réglages).') }}</section>
 {% else %}
 <section class="card tablecard"><div class="scroll">
-<table class="list stacked">
+<table class="list li-stacked">
   <thead><tr><th>Date</th><th>Verdict</th><th class="col-to">Suite</th><th>Destinataire</th><th>Lien</th><th class="col-why">Motif</th><th></th></tr></thead>
   <tbody>
   {% for c in clicks %}

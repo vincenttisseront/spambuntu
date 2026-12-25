@@ -49,14 +49,14 @@
     {{ f.number('ambiguous_min', 'Score minimal', cfg.ambiguous_min, -20, 100, 0.5, hint='Entre ces deux scores, le message est toujours analysé.') }}
     {{ f.number('ambiguous_max', 'Score maximal', cfg.ambiguous_max, -20, 100, 0.5, hint='Au-delà, les autres moteurs suffisent : l\'IA n\'est pas consultée.') }}
   </div>
-  <fieldset class="checks"><legend>Analyser aussi, même avec un score plus bas</legend>
+  <fieldset class="mn-checks"><legend>Analyser aussi, même avec un score plus bas</legend>
     {% for key, name in triggers.items() %}{{ f.check('trigger_' ~ key, name, cfg.triggers[key]) }}{% endfor %}</fieldset>
   <p class="hint-text">{% if not vips %}Aucun dirigeant n'est déclaré : ajoutez-les dans la page <a href="{{ url_for('mail_page') }}">Messagerie</a> pour que le deuxième cas serve. {% endif %}Le premier contact n'est signalé qu'après la période d'apprentissage (onglet Contexte de l'expéditeur).</p>
 
   <h2>Messages à ne jamais envoyer</h2>
   {{ f.lines('exclude_domains', "Domaines d'expéditeur exclus", cfg.exclude_domains, 'Un par ligne, sous-domaines compris. Exemple : le cabinet qui gère votre paie.', 3) }}
   {{ f.lines('exclude_addresses', 'Adresses exclues', cfg.exclude_addresses, 'Expéditeur ou destinataire. Exemple : rh@ votre domaine.', 3) }}
-  {% if groups %}<fieldset class="checks"><legend>Groupes exclus</legend>{% for gid, name in groups[:60] %}{{ f.check('exclude_groups', name, gid in cfg.exclude_groups, gid) }}{% endfor %}</fieldset>
+  {% if groups %}<fieldset class="mn-checks"><legend>Groupes exclus</legend>{% for gid, name in groups[:60] %}{{ f.check('exclude_groups', name, gid in cfg.exclude_groups, gid) }}{% endfor %}</fieldset>
   {% else %}{% for gid in cfg.exclude_groups %}<input type="hidden" name="exclude_groups" value="{{ gid }}">{% endfor %}{% endif %}
   {{ f.lines('exclude_words', "Mots de l'objet ou du nom d'une pièce jointe", cfg.exclude_words, 'Un par ligne. Exemples : bulletin de paie, arrêt de travail, dossier médical.', 3) }}
   {{ f.toggle('respect_sensitivity', 'Respecter la mention « confidentiel » du message', cfg.respect_sensitivity, "Un message marqué privé, personnel ou confidentiel par son auteur (en-tête Sensitivity) n'est jamais envoyé.") }}

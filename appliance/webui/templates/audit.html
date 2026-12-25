@@ -28,7 +28,7 @@
   <thead><tr><th>N°</th><th>Date</th><th>Compte</th><th>Adresse</th><th>Événement</th><th>Détail</th></tr></thead>
   <tbody>{% for e in rows %}
   <tr><td class="num muted">{{ e.n }}</td><td class="nowrap num">{{ e.t|int|timestamp }}</td><td>{{ e.actor }}</td><td class="mono small">{{ e.ip }}</td>
-    <td>{% if e.level %}<span class="pill risk-high">{{ e.label }}</span>{% else %}{{ e.label }}{% endif %}</td><td class="wrap small">{{ e.text }}</td></tr>
+    <td>{% if e.level %}<span class="pill risk-high">{{ e.label }}</span>{% else %}{{ e.label }}{% endif %}</td><td class="ad-wrap small">{{ e.text }}</td></tr>
   {% endfor %}</tbody>
 </table></div></section>
 {% if truncated %}<p class="muted small">Seuls les événements les plus récents sont affichés : réduisez la période pour voir les autres.</p>{% endif %}

@@ -69,7 +69,7 @@
           {% if row.actions or not row.plain %}<ul class="bullets">{% for line in row.actions %}<li>{{ line }}</li>{% endfor %}{% if not row.plain %}<li>{{ row.decision }}</li>{% endif %}</ul>{% endif %}
         </td>
         <td class="ord">
-          <span class="rank num" aria-hidden="true">{{ row.rank }}</span>
+          <span class="rg-rank num" aria-hidden="true">{{ row.rank }}</span>
           {% if not row.last %}{{ post(row, 'monter', 'arrow-up', 'Monter', disabled=row.first) }}{{ post(row, 'descendre', 'arrow-down', 'Descendre', disabled=row.bottom) }}
           {% else %}<span class="muted small">dernière</span>{% endif %}
         </td>
