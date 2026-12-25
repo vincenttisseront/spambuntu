@@ -10,3 +10,7 @@ ca-certificates
 postfix
 rspamd
 redis-server
+# Authentification (chantier auth) : contrôle DNS, clés DKIM, lecture des rapports DMARC
+python3-dnspython
+python3-cryptography
+python3-defusedxml
