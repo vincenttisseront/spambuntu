@@ -10,7 +10,8 @@ ca-certificates
 postfix
 rspamd
 redis-server
-# Administration : QR code de la double authentification, chiffrement des sauvegardes, copie SFTP
+# Administration : QR code de la double authentification, chiffrement des sauvegardes, copie SFTP, connexion par annuaire
 python3-qrcode
 python3-cryptography
 openssh-client
+python3-ldap3

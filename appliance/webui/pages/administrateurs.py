@@ -18,7 +18,7 @@ def register(app, kit):
 
     def tabs():
         return [("comptes", "Comptes", url_for("admins_page")), ("roles", "Rôles", url_for("roles_page")), ("sessions", "Sessions ouvertes", url_for("sessions_page")),
-                ("acces", "Règles d'accès", url_for("access_page")), ("jetons", "Jetons d'API", url_for("tokens_page"))]
+                ("acces", "Règles d'accès", url_for("access_page")), ("annuaire", "Annuaire", url_for("directory_page")), ("jetons", "Jetons d'API", url_for("tokens_page"))]
 
     def render(template, tab, status=200, **ctx):
         view = kit.view.get()
@@ -187,6 +187,37 @@ def register(app, kit):
             return policy_view(raw, result.get("error"), 422)
         kit.flash("success", "Règles d'accès enregistrées.")
         return redirect(url_for("access_page"))
+
+    # ------------------------------------------------------------------ connexion par annuaire
+
+    def directory_view(error=None, status=200, form=None, tried=None):
+        view = kit.view.get()
+        access = form or {"enabled": False, "attribute": "sAMAccountName", "mapping": [], **view["directory"]}
+        slots = (access["mapping"] + [{"group": "", "role": ""}] * 30)[:max(5, min(30, len(access["mapping"]) + 2))]
+        return render("administrateurs_annuaire.html", "annuaire", status, d=access, slots=slots, error=error, tried=tried, live=manage("directory_state"))
+
+    @app.get("/administrateurs/annuaire")
+    @kit.require(RIGHT)
+    def directory_page():
+        return directory_view()
+
+    @app.post("/administrateurs/annuaire")
+    @kit.require(RIGHT)
+    def directory_save():
+        pairs = zip(request.form.getlist("group"), request.form.getlist("role"))
+        raw = {"enabled": form_bool(request.form, "enabled"), "attribute": form_text(request.form, "attribute"),
+               "mapping": [{"group": g.strip(), "role": r} for g, r in pairs if g.strip()][:30]}
+        result = manage("directory", **raw)
+        if not result.get("ok"):
+            return directory_view(result.get("error"), 422, raw)
+        kit.flash("success", "Connexion par annuaire enregistrée." if raw["enabled"] else "Connexion par annuaire désactivée.")
+        return redirect(url_for("directory_page"))
+
+    @app.post("/administrateurs/annuaire/essai")
+    @kit.require(RIGHT)
+    def directory_try():
+        user = form_text(request.form, "user").lower()
+        return directory_view(tried={"user": user, **manage("directory_lookup", user=user)})
 
     # ------------------------------------------------------------------ jetons d'API
 

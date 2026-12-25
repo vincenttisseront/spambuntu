@@ -12,12 +12,12 @@
 {% set digits = 2 if c.key == 'load' else 0 %}
 <section class="card chart-card">
   <h2>{{ c.label }}</h2>
-  <p class="chart-legend">{% if c.key in ('messages', 'rejected', 'malware') %}<strong>{{ c.total|fr }}</strong> <span class="muted small">au total, au plus {{ c.peak|fr }} {{ 'en 5 minutes' if hours == 24 else 'en 30 minutes' }}</span>{% else %}<strong>{{ c.last|fr(digits) if c.last is not none else '?' }}{{ ' ' ~ c.unit if c.unit }}</strong> <span class="muted small">maintenant · moyenne {{ c.average|fr(digits) }}{{ ' ' ~ c.unit if c.unit }} · maximum {{ c.peak|fr(digits) }}{{ ' ' ~ c.unit if c.unit }}</span>{% endif %}</p>
-  <svg class="line-chart s-{{ c.key }}" viewBox="0 0 {{ c.width }} {{ c.height + 22 }}" role="img" aria-label="{{ c.label }} : maximum {{ c.peak|fr(digits) }}{{ ' ' ~ c.unit if c.unit }} sur la période">
+  <p class="chart-legend">{% if c.key in ('messages', 'rejected', 'malware') %}<strong>{{ c.total|fr }}</strong> <span class="muted small">au total, au plus {{ c.peak|fr }} {{ 'en 5 minutes' if hours == 24 else 'en 30 minutes' }}</span>{% else %}<strong>{{ c.last|fr(digits) if c.last is not none else '?' }}{{ '\u00a0' ~ c.unit if c.unit }}</strong> <span class="muted small">maintenant · moyenne {{ c.average|fr(digits) }}{{ '\u00a0' ~ c.unit if c.unit }} · maximum {{ c.peak|fr(digits) }}{{ '\u00a0' ~ c.unit if c.unit }}</span>{% endif %}</p>
+  <svg class="line-chart s-{{ c.key }}" viewBox="0 0 {{ c.width }} {{ c.height + 32 }}" role="img" aria-label="{{ c.label }} : maximum {{ c.peak|fr(digits) }}{{ '\u00a0' ~ c.unit if c.unit }} sur la période">
     <line class="grid-line" x1="0" x2="{{ c.width }}" y1="6" y2="6"/><line class="grid-line" x1="0" x2="{{ c.width }}" y1="{{ c.height / 2 + 3 }}" y2="{{ c.height / 2 + 3 }}"/><line class="axis-line" x1="0" x2="{{ c.width }}" y1="{{ c.height }}" y2="{{ c.height }}"/>
     {% for p in c.paths %}<path class="area" d="{{ p.area }}"/><path class="line" d="{{ p.line }}"/>{% endfor %}
-    <text class="tick" x="{{ c.width }}" y="17" text-anchor="end">{{ c.top|fr(0 if c.top >= 1 else 1) }}{{ ' ' ~ c.unit if c.unit }}</text>
-    {% for l in c.labels %}<text class="tick" x="{{ l.x }}" y="{{ c.height + 17 }}" text-anchor="{{ l.anchor }}">{{ l.text }}</text>{% endfor %}
+    <text class="tick" x="{{ c.width }}" y="20" text-anchor="end">{{ c.top|fr(0 if c.top >= 1 else 1) }}{{ '\u00a0' ~ c.unit if c.unit }}</text>
+    {% for l in c.labels %}<text class="tick{{ ' minor' if not loop.first and not loop.last and loop.index != (loop.length + 1) // 2 }}" x="{{ l.x }}" y="{{ c.height + 24 }}" text-anchor="{{ l.anchor }}">{{ l.text }}</text>{% endfor %}
   </svg>
 </section>
 {% endfor %}

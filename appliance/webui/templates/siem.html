@@ -18,16 +18,11 @@
   </div>
   <div data-show-if="transport=udp"><p class="banner warning">UDP ne signale pas les pertes : un événement envoyé pendant une coupure disparaît. Préférez TCP chiffré.</p></div>
   <div data-show-if="transport=tcp"><p class="banner warning">Les événements contiennent des adresses et des motifs de rejet : sans TLS, ils circulent en clair sur le réseau.</p></div>
+  {{ f.select('format', 'Format', m.FORMATS.items(), cfg.format) }}
   <div class="grid">
-    {{ f.select('format', 'Format', m.FORMATS.items(), cfg.format) }}
     {{ f.select('framing', 'Découpage (TCP et TLS)', m.FRAMINGS.items(), cfg.framing) }}
     {{ f.select('facility', 'Catégorie syslog', m.FACILITIES.items(), cfg.facility) }}
   </div>
-</section>
-<section class="card">
-  <h2>Flux</h2>
-  {% for key, label in m.STREAMS.items() %}{{ f.check('streams', label, key in cfg.streams, key) }}{% endfor %}
-  <p class="hint-text">L'export commence à son activation, sans l'historique. Après une coupure du SIEM, il reprend là où il s'était arrêté.</p>
 </section>
 <section class="card" data-show-if="transport=tls">
   <h2>Certificats</h2>
@@ -37,7 +32,12 @@
     <textarea id="f-client_key" name="client_key" rows="3" spellcheck="false" autocomplete="off" placeholder="{{ 'Clé enregistrée : laisser vide pour la garder' if 'client_key' in state.secrets else '-----BEGIN PRIVATE KEY-----' }}"></textarea>
     {% if 'client_key' in state.secrets %}<label class="check"><input type="checkbox" name="clear_client_key"> Effacer la clé enregistrée</label>{% endif %}</div>
 </section>
-{% if can('config.write') %}<section class="card">{{ f.save() }}</section>{% endif %}
+<section class="card">
+  <h2>Flux</h2>
+  {% for key, label in m.STREAMS.items() %}{{ f.check('streams', label, key in cfg.streams, key) }}{% endfor %}
+  <p class="hint-text">L'export commence à son activation, sans l'historique. Après une coupure du SIEM, il reprend là où il s'était arrêté.</p>
+  {% if can('config.write') %}{{ f.save() }}{% endif %}
+</section>
 </form>
 <div>
   <section class="card">

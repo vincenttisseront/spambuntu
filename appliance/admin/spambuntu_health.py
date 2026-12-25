@@ -44,6 +44,8 @@ import spambuntu_logs as maillogs  # noqa: E402
 import spambuntu_mail as mailcfg  # noqa: E402
 import spambuntu_tail as tail  # noqa: E402
 
+sys.modules.setdefault("spambuntu_health", sys.modules[__name__])       # lancé comme programme : spambuntu_alerts doit retrouver ce module-ci
+
 STATE = Path("/var/lib/spambuntu/health")
 SPOOL = Path("/var/spool/postfix")
 DOWNLOADS = Path("/var/lib/spambuntu/downloads")          # fichiers remis à la console, effacés au bout d'une heure

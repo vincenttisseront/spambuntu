@@ -92,10 +92,10 @@ def evaluate(snap: dict, cfg: dict, state: dict, now: float) -> list:
 
     for s in snap.get("services", []):
         if s["state"] == "error":
-            add("service", s["unit"], "critical" if s.get("critical") else "warning", f"{s['label']} est arrêté",
+            add("service", s["unit"], "critical" if s.get("critical") else "warning", f"Service « {s['label']} » arrêté",
                 f"{s['detail']}. {s.get('about', '')}".strip(". ") + f" ({s['unit']}).")
         elif s["state"] == "warn" and s.get("timer"):
-            add("service", s["unit"], "warning", f"{s['label']} : la dernière exécution a échoué", s["detail"])
+            add("service", s["unit"], "warning", f"Tâche « {s['label']} » en échec", s["detail"])
     waiting = snap.get("queue", {}).get("waiting", 0)
     if waiting > cfg["queue_max"]:
         add("queue", "length", "warning", f"{waiting} messages en attente de livraison", f"Seuil : {cfg['queue_max']}. Le serveur de destination répond-il ?")

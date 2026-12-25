@@ -76,7 +76,7 @@ def run_audit_via_sudo(command: str, payload: dict) -> dict:
 
 def account_runners(etc: Path) -> tuple:
     """Hors de /etc/spambuntu (tests, installation dans un répertoire) : mêmes programmes, appelés directement."""
-    store = accounts.Store(etc, accounts.audit_for(etc))
+    store = accounts.Store(etc, accounts.audit_for(etc), accounts.load_directory(etc))
     return (lambda command, payload: accounts.dispatch(store, command, payload),
             lambda command, payload: auditlog.dispatch(store.audit, command, payload))
 
@@ -212,7 +212,7 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
         n = int(value or 0)
         if n < 1024:
             return f"{n} o"
-        return f"{n / 1024:.0f} Ko" if n < 1024 ** 2 else f"{n / 1024 ** 2:.1f} Mo" if n < 1024 ** 3 else f"{n / 1024 ** 3:.1f} Go"
+        return f"{n / 1024:.0f} Ko" if n < 1024 ** 2 else (f"{n / 1024 ** 2:.1f} Mo" if n < 1024 ** 3 else f"{n / 1024 ** 3:.1f} Go").replace(".", ",")
 
     @app.template_filter("timestamp")
     def timestamp_filter(value):

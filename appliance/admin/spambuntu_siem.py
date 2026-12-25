@@ -530,7 +530,7 @@ SAMPLES = {
              "classes": {"spam": 82}, "symbols": ["R_SPF_FAIL", "BAYES_SPAM"]},
     "engines": {"time": 0, "stream": "engines", "type": "engine.sandbox.verdict", "severity": 9, "engine": "sandbox", "queue_id": "4aBcDeF012", "verdict": "malicious", "threat": "Macro suspecte", "score": 97},
     "audit": {"time": 0, "stream": "audit", "type": "audit.login.fail", "severity": 5, "number": 128, "user": "admin", "client_ip": "198.51.100.7", "title": "Échec de connexion", "detail": {"reason": "mot de passe"}},
-    "system": {"time": 0, "stream": "system", "type": "system.problem", "severity": 6, "title": "Analyse IA est arrêté", "detail": {"key": "service:spambuntu-ai.service", "severity": "warning"}},
+    "system": {"time": 0, "stream": "system", "type": "system.problem", "severity": 6, "title": "Service « Analyse IA » arrêté", "detail": {"key": "service:spambuntu-ai.service", "severity": "warning"}},
 }
 
 

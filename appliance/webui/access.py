@@ -212,7 +212,7 @@ class ConsoleState:
 
 class AccountsView:
     """Vue publique des comptes, relue quand le fichier change."""
-    EMPTY = {"accounts": {}, "roles": {}, "policy": accounts.POLICY, "tokens": {}, "directory": False}
+    EMPTY = {"accounts": {}, "roles": {}, "policy": accounts.POLICY, "tokens": {}, "directory": {}}
 
     def __init__(self, path: Path):
         self.path, self._mark, self._data = Path(path), None, self.EMPTY

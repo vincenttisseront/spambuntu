@@ -38,6 +38,8 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # exécuté avec python3 -I
 import spambuntu_audit as auditlog  # noqa: E402
 
+sys.modules.setdefault("spambuntu_accounts", sys.modules[__name__])     # lancé comme programme : une seule copie de ce module, donc une seule AccountError
+
 ETC = Path("/etc/spambuntu")
 
 # Droits : une page demande un droit, jamais un rôle. Un rôle est un ensemble de droits. Repris par webui/kit.py.
@@ -433,7 +435,7 @@ class Store:
             accounts[user].update(totp=bool(a["totp"]), totp_since=(a["totp"] or {}).get("since", 0), recovery_left=len(a["recovery"]))
         tokens = {k: {x: t[x] for x in ("name", "hash", "permissions", "created_at", "created_by", "expires_at")} for k, t in data["tokens"].items()}
         return {"accounts": accounts, "roles": self.roles(data), "policy": data["policy"], "tokens": tokens,
-                "directory": bool(self.directory and self.directory.enabled())}
+                "directory": {k: v for k, v in (data.get("directory") or {}).items() if k != "mark"}}
 
     # ------------------------------------------------------------------ jetons signés remis à la console
 
@@ -468,10 +470,12 @@ class Store:
         password = str(payload.get("password") or "")[:MAX_PASSWORD + 1]
         ip = str(payload.get("ip") or "")[:45]
         found = None
-        if self.directory and self.directory.enabled() and USER_RE.fullmatch(user) and password:
+        if self.directory and USER_RE.fullmatch(user) and password:
             with self.open() as data:
                 local = data["accounts"].get(user, {}).get("source") == "local"         # un compte local passe toujours avant l'annuaire
-            found = None if local else self.directory.login(user, password)             # hors verrou : l'annuaire peut être lent
+                access = copy.deepcopy(data.get("directory") or {})
+            if not local and access.get("enabled"):
+                found = self.directory.login(access, user, password)                    # hors verrou : l'annuaire peut être lent
         with self.open() as data:
             account = data["accounts"].get(user)
             if account is None or account["source"] == "directory":
@@ -768,6 +772,35 @@ class Store:
         fields = [k for k in policy if policy[k] != data["policy"][k]]
         data["policy"] = policy
         return {"_event": ("policy.update", {"fields": fields, **{k: policy[k] for k in fields}})} if fields else None
+
+    def _do_directory(self, data, actor, ip, payload, now):
+        """Connexion par annuaire : groupes admis et leur rôle. Enregistrer vaut confirmation du serveur configuré."""
+        if self.directory is None:
+            raise AccountError("La connexion par annuaire n'est pas installée")
+        access = self.directory.validate(payload, self.roles(data))
+        for item in access["mapping"]:
+            self._role(data, actor, item["role"])
+        data["directory"] = access
+        if not access["enabled"]:                               # plus personne n'entre par là : les sessions ouvertes non plus
+            for account in data["accounts"].values():
+                if account["source"] == "directory":
+                    account["gen"] += 1
+        return {"_event": ("policy.update", {"fields": ["directory"], "groups": [f"{m['group']} : {m['role']}" for m in access["mapping"]]})}
+
+    def _do_directory_lookup(self, data, actor, ip, payload, now):
+        if self.directory is None:
+            raise AccountError("La connexion par annuaire n'est pas installée")
+        access = data.get("directory") or {}
+        return {**self.directory.lookup({"attribute": "sAMAccountName", "mapping": [], **access}, username(payload.get("user"))), "stale": self.directory.stale(access)}
+
+    def _do_directory_state(self, data, actor, ip, payload, now):
+        if self.directory is None:
+            return {"available": False, "reason": "La connexion par annuaire n'est pas installée"}
+        try:
+            cfg = self.directory.settings()
+            return {"available": True, "servers": cfg["servers"], "stale": self.directory.stale(data.get("directory") or {})}
+        except AccountError as exc:
+            return {"available": False, "reason": str(exc)}
 
     def _do_token_create(self, data, actor, ip, payload, now):
         name, permissions = _text(payload.get("name"), "Nom du jeton", 60, empty=False), permission_set(payload.get("permissions") or [])
