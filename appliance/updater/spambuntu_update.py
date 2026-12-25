@@ -94,7 +94,7 @@ def write_json_atomic(path: Path, obj, mode: int = 0o644) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(obj, fh, ensure_ascii=False, indent=2)
-        os.chmod(tmp, mode)
+            os.fchmod(fh.fileno(), mode)        # sur le fichier ouvert, jamais par son nom (répertoires de la console)
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):

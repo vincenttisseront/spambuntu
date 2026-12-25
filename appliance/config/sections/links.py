@@ -16,6 +16,7 @@ from spambuntu_config import ConfigError, File, Plan, as_bool, as_choice, as_dom
 NAME, TITLE = "links", "Protection des liens"
 ORDER = 60                                               # après les sections dont elle lit les réglages (portail, annuaire)
 SECRETS = ("proxy_auth",)
+SECRET_TARGETS = {"proxy_auth": ("proxy",)}
 LINKD_CONF, LINKD_KEY = "/etc/spambuntu-links/links.json", "/etc/spambuntu-links/links.key"
 PORTAL_CONF, PORTAL_KEY = "/etc/spambuntu-portal/links.json", "/etc/spambuntu-portal/links.key"
 RSPAMD_CONF = "/etc/rspamd/local.d/spambuntu-links.json"

@@ -161,7 +161,3 @@ def register(app, kit):
         if not result.get("ok"):
             return page("essai", cfg, f"L'analyse n'a pas abouti : {result.get('error', 'erreur inconnue')}.", 502)
         return kit.no_store(*page("essai", cfg, result=result, detonated=detonated(result), tested=files.ft.clean_name(upload.filename), waiting=kit.state(SECTION)["pending"]))
-
-    @app.errorhandler(413)
-    def too_large(_exc):
-        return page("essai", kit.load(SECTION), f"Fichier trop gros : {TEST_MAX_MB} Mo au plus.", 413) if request.path.startswith("/pieces-jointes") else ("Requête trop volumineuse", 413)

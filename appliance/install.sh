@@ -59,7 +59,17 @@ if [ "$MODE" = fresh ] && [ -f "$ETC/role" ] && [ "$(tr -d '[:space:]' < "$ETC/r
 fi
 
 own() { [ -n "$D" ] || chown "$@"; }                     # pas de chown dans un DESTDIR
-mkd() { install -d -m "$1" "$3"; own "$2" "$3"; }         # mkd MODE USER:GROUP CHEMIN
+mkd() {                                                   # mkd MODE USER:GROUP CHEMIN
+    local parent
+    parent="$(stat -L -c %U "$(dirname "$3")" 2>/dev/null || echo root)"
+    if [ -n "$D" ] || [ "$parent" = root ]; then install -d -m "$1" "$3"; own "$2" "$3"; return; fi
+    # Le parent appartient à un compte de service, qui peut y placer un lien vers un répertoire de root : c'est lui qui crée, avec
+    # ses seuls droits. Root n'y change jamais ni droits ni propriétaire.
+    [ "$2" = "$parent:$parent" ] || die "manifeste : $3 doit appartenir à $parent, comme son répertoire parent"
+    if ! runuser -u "$parent" -- sh -c '[ ! -L "$2" ] || rm -f -- "$2"; exec install -d -m "$1" -- "$2"' sh "$1" "$3"; then
+        echo "AVERTISSEMENT : $3 n'a pas pu être créé" >&2
+    fi
+}
 have_systemd() { [ -z "$D" ] && [ -d /run/systemd/system ]; }
 
 install_packages() {

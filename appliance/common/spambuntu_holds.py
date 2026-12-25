@@ -18,6 +18,7 @@ SYMBOL = "SPAMBUNTU_SANDBOX_HOLD"
 PENDING, KEPT = "analyse", "sandbox"
 FOLDER_NAMES = {PENDING: "Analyse en cours", KEPT: "Retenu par le sandbox"}
 PENDING_REASON = "Analyse du sandbox en cours"              # motif du symbole SPAMBUNTU_SANDBOX_HOLD : sans objet une fois la décision prise
+MOVED_REASON = "Déplacé avant la fin de l'analyse du sandbox"
 _ID = re.compile(r"[0-9A-Za-z]{6,25}")
 
 

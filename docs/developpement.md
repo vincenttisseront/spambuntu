@@ -27,6 +27,7 @@ Portail :8445 (utilisateur spambuntu-portal) ── jetons signés ─► progra
 | `render(cfg, ctx) -> Plan` | fichiers absolus, réglages Postfix (`postconf`), services `master.cf`, transports, redémarrages |
 | `ORDER` | facultatif (50) : ordre de rendu ; une section voit dans `ctx.postconf` ce que les précédentes ont décidé |
 | `SECRETS` | champs jamais lisibles par la console (rangés à part en 0600). `validate` doit les accepter vides |
+| `SECRET_TARGETS` | `{secret: (champs…)}` : où ce secret est envoyé. Si l'un de ces champs change, le secret enregistré n'est pas réutilisé : il faut le ressaisir |
 | `MANAGED` | fichiers que la section peut produire : supprimés quand elle ne les produit plus |
 | `after_apply(cfg)` | facultatif : message complémentaire (test de connexion…) |
 

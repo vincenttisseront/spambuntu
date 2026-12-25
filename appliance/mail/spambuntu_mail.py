@@ -361,7 +361,7 @@ def write_atomic(path: Path, text: str, mode: int = 0o644) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape", newline="") as fh:
             fh.write(text)
-        os.chmod(tmp, mode)
+            os.fchmod(fh.fileno(), mode)        # sur le fichier ouvert : dans un répertoire de la console, le nom peut désigner autre chose
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):

@@ -221,3 +221,25 @@ def test_console_imports_in_a_clean_release_layout(tmp_path):
     out = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, 'webui'); import app"],
                          cwd=rel, capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
+
+
+def test_pages_of_a_session_are_never_cached(auth):
+    auth.app.config["QUARANTINE_RUNNER"] = auth.app.config["STATS_RUNNER"] = lambda args: {"ok": False, "error": "essai"}
+    for path in ("/", "/quarantaine", "/journal", "/regles", "/messagerie"):
+        assert auth.client.get(path).headers.get("Cache-Control") == "no-store", path
+    assert "no-store" not in auth.client.get("/static/style.css").headers.get("Cache-Control", "")
+
+
+# ------------------------------------------------------------------ taille des requêtes
+
+def test_a_stranger_cannot_send_large_requests(auth):
+    """Sans session : 64 Ko au plus, sur toutes les adresses, et une page d'erreur sans réglage."""
+    stranger, big = auth.app.test_client(), {"username": "a" * 200_000}
+    for path in ("/login", "/pieces-jointes/essai", "/sauvegarde/ouvrir"):
+        r = stranger.post(path, data=big)
+        assert r.status_code == 413 and "Pièces jointes" not in r.get_data(as_text=True), path
+    chunked = stranger.post("/login", input_stream=__import__("io").BytesIO(b"username=" + b"a" * 200_000), content_type="application/x-www-form-urlencoded",
+                            environ_overrides={"wsgi.input_terminated": True})
+    assert chunked.status_code == 413                                              # longueur non annoncée
+    assert auth.client.post("/pieces-jointes/essai", data={**big, "csrf_token": auth.token}).status_code != 413
+    assert auth.client.post("/messagerie", data={"x": "a" * (21 * 1024 * 1024), "csrf_token": auth.token}).status_code == 413
