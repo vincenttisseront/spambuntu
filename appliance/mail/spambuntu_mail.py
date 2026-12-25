@@ -388,7 +388,7 @@ def write_atomic(path: Path, text: str, mode: int = 0o644) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
-        os.chmod(tmp, mode)
+            os.fchmod(fh.fileno(), mode)        # par descripteur : un lien symbolique glissé entre-temps n'est pas suivi
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
