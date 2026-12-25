@@ -126,6 +126,17 @@ L'export commence à son activation. Après une coupure, il reprend au premier �
 Ce qu'elle a reçu puis perdu avant de l'écrire est hors de portée de syslog. Un arrêt brutal de l'appliance (coupure de courant) peut renvoyer le dernier lot :
 `event_id` permet de l'écarter. UDP ne garantit rien.
 
+## Mises à jour
+
+* **Source** (onglet du même nom, administrateurs) : versions publiées et signées, ou dernières modifications d'une branche. Le choix est écrit par un programme root
+  qui revérifie la session : une console compromise ne peut ni le changer, ni désigner un autre dépôt.
+* **Suivre une branche** : root demande lui-même à GitHub le dernier commit de la branche enregistrée, et refuse si ce n'est plus celui que la page affichait (« relancez la
+  recherche »). Une branche dont l'historique a été réécrit, ou revenue en arrière, est proposée comme telle.
+* **Numéro de version** : une version de branche s'affiche « 0.4.0-rc.1, modification f95d066 ». Une version publiée plus récente reste proposée si vous revenez aux versions publiées.
+* **Échec** : si la console ne répond pas dans la nouvelle version, la précédente est rétablie toute seule et la page garde le motif.
+* **Workers du sandbox** : ils prennent la version de la passerelle quand ils n'ont pas d'analyse en cours ; leur état est affiché sur la même page (voir `docs/sandbox.md`).
+* **En root** : `spambuntu-update source branch --branch NOM`, `source releases`, `check`, `apply`, `rollback`, `status`.
+
 ## Sauvegarde
 
 * **Exporter** : un fichier `.sbk` chiffré (AES-256-GCM, clé dérivée par scrypt). Sans la phrase secrète, il est perdu. Il contient toute la configuration, secrets, comptes et clés

@@ -182,4 +182,8 @@ dans une vraie machine virtuelle (noyau et systemd d'Ubuntu, cloud-init, AppArmo
 heure sans KVM. Autres scénarios d'un banc : `parcours.py` (résumé et portail), `verif_pj.py`, `verif_liens.py`, `regles.py`, `scenario_admin.py`,
 `cloisonnement.py`.
 
+Mises à jour : `tools/bench/github.py monbanc --branche feat/x` donne au banc un GitHub simulé rempli depuis le dépôt local, puis
+`scenario_maj.py suivre installer` change la source et installe par la console. `panne` attend un commit qui empêche la console de démarrer, et
+`retour` revient à la version d'avant.
+
 Un moteur a : des tests unitaires (cas nominal, limites, entrées hostiles, service absent) et une vérification sur le banc.

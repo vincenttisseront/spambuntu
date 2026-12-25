@@ -259,7 +259,7 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
     @app.context_processor
     def template_globals():
         account = kit.account()
-        return {"csrf_token": csrf_token(), "version": VERSION, "user": account["user"] if account else None, "account": account, "can": kit.can,
+        return {"csrf_token": csrf_token(), "version": upd.version_label(VERSION).replace(", modification ", " "), "user": account["user"] if account else None, "account": account, "can": kit.can,
                 "nav_groups": kit.nav_groups, "nav_title": kit.title_of, "flash": session.pop("flash", None)}
 
     @app.errorhandler(upd.UpdateError)

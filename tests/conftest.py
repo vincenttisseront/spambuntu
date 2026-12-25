@@ -1,4 +1,5 @@
 """Fixtures communes : faux GitHub, faux systemctl, faux service de santé, appliance factice."""
+import hashlib
 import http.server
 import io
 import json
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -86,6 +88,28 @@ class FakeGitHub(http.server.ThreadingHTTPServer):
         self.requests = []
         self.use_redirect = False
         self.fail_releases = False
+        self.branches = {}                  # nom -> [commits, du plus récent au plus ancien], voir push()
+        self.trees = {}                     # commit -> (VERSION, archive)
+
+    def push(self, branch, title="Modification", *, version="0.4.0-rc.1", when="2026-12-25T19:14:52Z", archive=None, comment=None, files=None):
+        """Nouveau commit sur une branche : renvoie son identifiant."""
+        sha = hashlib.sha1(f"{branch}{title}{when}{len(self.trees)}".encode()).hexdigest()
+        if archive is None:
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": comment or sha}) as tar:
+                content = {"VERSION": version, "appliance/install.sh": "#!/bin/bash\n", "appliance/updater/spambuntu_update.py": "",
+                           "appliance/hooks/pre-update.sh": HOOK.format(name="pre"), "appliance/hooks/post-update.sh": HOOK.format(name="post"), **(files or {})}
+                for name, text in content.items():
+                    if text is None:
+                        continue
+                    info = tarfile.TarInfo(f"o-r-{sha[:7]}/{name}")
+                    info.size = len(text.encode())
+                    tar.addfile(info, io.BytesIO(text.encode()))
+            archive = buf.getvalue()
+        self.trees[sha] = (version, archive)
+        commit = {"sha": sha, "commit": {"message": f"{title}\n\nDétail", "committer": {"date": when}, "author": {"name": "Vincent"}}}
+        self.branches.setdefault(branch, []).insert(0, commit)
+        return sha
 
     @property
     def base(self):
@@ -134,6 +158,21 @@ class _GitHubHandler(http.server.BaseHTTPRequestHandler):
             if srv.fail_releases:
                 return self._send(500, b"{}", "application/json")
             return self._send(200, json.dumps(srv.releases_json()).encode(), "application/json")
+        if self.path.startswith("/repos/o/r/branches?"):
+            return self._send(200, json.dumps([{"name": b} for b in srv.branches]).encode(), "application/json")
+        if self.path.startswith("/repos/o/r/branches/"):
+            history = srv.branches.get(urllib.parse.unquote(self.path.rsplit("/", 1)[1]))
+            return self._send(200, json.dumps({"commit": history[0]}).encode(), "application/json") if history else self._send(404, b"{}", "application/json")
+        if self.path.startswith("/repos/o/r/contents/VERSION?ref="):
+            return self._send(200, srv.trees[self.path.rsplit("=", 1)[1]][0].encode() + b"\n")
+        if self.path.startswith("/repos/o/r/commits?sha="):
+            sha = self.path.split("sha=")[1].split("&")[0]
+            history = next(h for h in srv.branches.values() if any(c["sha"] == sha for c in h))
+            return self._send(200, json.dumps(history[[c["sha"] for c in history].index(sha):][:50]).encode(), "application/json")
+        if self.path.startswith("/repos/o/r/tarball/"):
+            return self._send(302, b"", headers={"Location": f"http://localhost:{srv.server_address[1]}/tree/{self.path.rsplit('/', 1)[1]}"})
+        if self.path.startswith("/tree/"):
+            return self._send(200, srv.trees[self.path.rsplit("/", 1)[1]][1])
         if self.path.startswith("/redir/"):
             n = self.path.rsplit("/", 1)[1]
             return self._send(302, b"", headers={"Location": f"http://localhost:{srv.server_address[1]}/assets/{n}"})

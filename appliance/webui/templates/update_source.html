@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}Source des mises à jour · Spambuntu{% endblock %}
+{% block content %}
+<h1>Mises à jour</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}
+<form method="post" action="{{ url_for('update_source_save') }}" class="card form">{{ f.csrf() }}
+  <h2>Source des mises à jour</h2>
+  <p class="muted">Dépôt : <code>{{ repo }}</code>. Il se change en root, dans <code>/etc/spambuntu/update.conf</code>.</p>
+  <fieldset class="ad-choices">
+    <legend class="sr-only">Que proposer ici ?</legend>
+    <label class="ad-choice"><input type="radio" name="source" value="releases"{% if v.source != 'branch' %} checked{% endif %}><span><strong>Versions publiées</strong>
+      <span class="muted small">Signées avec votre clé, vérifiées avant l'installation. À garder en production.</span></span></label>
+    <label class="ad-choice"><input type="radio" name="source" value="branch"{% if v.source == 'branch' %} checked{% endif %}><span><strong>Dernières modifications du dépôt</strong>
+      <span class="muted small">Chaque modification poussée sur la branche choisie s'installe d'ici, sans version publiée ni ISO.</span></span></label>
+  </fieldset>
+  <div data-show-source="releases">{{ f.toggle('beta', 'Proposer aussi les préversions', v.beta, 'Versions comme 0.5.0-rc.1, publiées pour être essayées.') }}</div>
+  <div data-show-source="branch">
+    <div class="field"><label for="f-branch">Branche</label>
+      <input id="f-branch" name="branch" value="{{ v.branch }}" maxlength="100" list="branches" autocomplete="off" spellcheck="false" class="mono" aria-describedby="h-branch">
+      <datalist id="branches"></datalist>
+      <p class="hint-text" id="h-branch">Par exemple <code>main</code>.</p></div>
+    <div class="banner warning" role="note"><strong>Ce code n'est pas signé.</strong> Toute personne qui peut pousser sur cette branche décide de ce que l'appliance
+      exécute, workers du sandbox compris. Protégez votre compte GitHub par une double authentification.</div>
+  </div>
+  {{ f.save('Enregistrer la source') }}
+</form>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='update-source.js') }}"></script>
+{% endblock %}

@@ -9,6 +9,8 @@
   const LABELS = { queued: "en attente", running: "en cours", success: "terminée", failed: "échec", rolled_back: "annulée" };
   const GIVE_UP_WAITING_MS = 90_000;
   const MAX_MISSES = 90;
+  const STALE_MS = 10 * 60_000;   // à l'ouverture de la page, une recherche plus ancienne est refaite
+  const canWrite = $("update-main").dataset.write === "oui";
 
   let last = null;        // dernier statut reçu
   let expecting = false;  // une opération a été demandée (ou détectée) et son issue n'est pas encore connue
@@ -45,6 +47,86 @@
   const isNewRun = (apply) =>
     !!apply && (apply.state === "queued" || (apply.started_at && apply.started_at > baseline));
 
+  function ask(text, label, danger) {   // confirmation dans la page
+    const box = $("confirm"), yes = $("confirm-yes"), no = $("confirm-no");
+    $("confirm-text").textContent = text;
+    yes.textContent = label;
+    yes.className = danger ? "danger" : "primary";
+    return new Promise((resolve) => {
+      yes.onclick = () => box.close("oui");
+      no.onclick = () => box.close("");
+      box.returnValue = "";
+      box.onclose = () => resolve(box.returnValue === "oui");
+      box.showModal();
+      no.focus();
+    });
+  }
+
+  function node(tag, text, cls) {
+    const el = document.createElement(tag);
+    if (text) el.textContent = text;
+    if (cls) el.className = cls;
+    return el;
+  }
+
+  function commitRow(c, repo) {
+    const li = node("li"), body = node("div");
+    body.append(node("span", c.title || "(sans titre)"), node("p", [c.author, c.date && `le ${formatDate(c.date)}`].filter(Boolean).join(", "), "muted small"));
+    const link = node("a", c.commit.slice(0, 7), "mono small");
+    link.href = `https://github.com/${repo}/commit/${c.commit}`;
+    link.rel = "noreferrer noopener";
+    link.target = "_blank";
+    link.setAttribute("aria-label", `Voir la modification ${c.commit.slice(0, 7)} sur GitHub`);
+    li.append(body, link);
+    return li;
+  }
+
+  function renderLatest(s) {
+    const latest = s.check.latest, changes = s.check.changes, branch = latest.kind === "branch";
+    const count = branch && changes ? changes.commits.length : 0;
+    const failed = s.apply && s.apply.to === latest.version && ["failed", "rolled_back"].includes(s.apply.state);
+    $("latest-failed").hidden = !failed;
+    $("latest-failed").textContent = failed ? `Déjà tentée le ${formatDate(s.apply.finished_at)}. ${s.apply.message}` : "";
+    $("latest-pre").hidden = branch || !latest.prerelease;
+    $("latest-notes").hidden = branch;
+    $("latest-commits").hidden = !count;
+    $("latest-more").hidden = true;
+    if (branch) {
+      const known = changes && changes.complete;
+      $("latest-title").textContent = known && count ? (count === 1 ? "1 modification à installer" : `${count} modifications à installer`) : "Modifications à installer";
+      $("latest-meta").textContent = `Branche ${latest.branch}, dernière modification le ${formatDate(latest.published_at)}.`;
+      $("latest-commits").replaceChildren(...(changes ? changes.commits : []).map((c) => commitRow(c, s.source.repo)));
+      if (known && !count) {
+        $("latest-more").hidden = false;
+        $("latest-more").textContent = "La branche est revenue à une modification plus ancienne que la version installée.";
+      } else if (count && !known) {
+        $("latest-more").hidden = false;
+        $("latest-more").textContent = `Les ${count} plus récentes. La version installée est plus ancienne, ou ne vient pas de cette branche.`;
+      }
+      $("apply-label") && ($("apply-label").textContent = known && count === 1 ? "Installer cette modification" : "Installer ces modifications");
+    } else {
+      $("latest-title").textContent = `Version ${latest.version}`;
+      const size = latest.size ? `, ${latest.size < 1048576 ? `${Math.max(1, Math.round(latest.size / 1024))} Ko` : `${(latest.size / 1048576).toFixed(1)} Mo`}` : "";
+      $("latest-meta").textContent = `Publiée le ${formatDate(latest.published_at)}${size}. Signature vérifiée avant l'installation.`;
+      $("latest-notes").textContent = latest.notes || "Aucune note de version.";
+      $("apply-label") && ($("apply-label").textContent = "Installer cette version");
+    }
+  }
+
+  async function refreshNodes() {
+    try {
+      const { nodes } = await api("/api/update/nodes");
+      $("nodes-card").hidden = !nodes.length;
+      $("nodes").replaceChildren(...nodes.map((n) => {
+        const li = node("li"), body = node("div");
+        body.append(node("strong", n.name || "worker"), node("p", `Version ${n.version}`, "muted small"));
+        if (n.message) body.append(node("p", n.message, "small"));
+        li.append(body, node("span", n.state, `pill ${n.level}`));
+        return li;
+      }));
+    } catch (_) { /* pas de sandbox, ou passerelle qui redémarre */ }
+  }
+
   function formatDate(iso) {
     const d = iso ? new Date(iso) : null;
     return d && !Number.isNaN(d.getTime()) ? d.toLocaleString("fr-FR") : "";
@@ -63,26 +145,21 @@
     const waiting = expecting && !isNewRun(apply);
     const inProgress = running || waiting;
 
-    $("current").textContent = s.current;
+    $("current").textContent = s.current_label;
     $("checked-at").textContent = formatDate(s.check.checked_at) || "jamais";
     const err = $("check-error");
     err.hidden = !s.check.error;
     err.textContent = s.check.error ? `Dernière recherche en erreur : ${s.check.error}` : "";
 
-    const latest = s.check.latest;
-    const showLatest = !!(s.check.update_available && latest);
+    const showLatest = !!(s.check.update_available && s.check.latest);
     $("latest-card").hidden = !showLatest;
-    if (showLatest) {
-      $("latest-version").textContent = latest.version;
-      $("latest-pre").hidden = !latest.prerelease;
-      const size = latest.size
-        ? ` · ${latest.size < 1048576 ? `${Math.max(1, Math.round(latest.size / 1024))} Ko` : `${(latest.size / 1048576).toFixed(1)} Mo`}`
-        : "";
-      $("latest-meta").textContent = `Publiée le ${formatDate(latest.published_at)}${size}`;
-      $("latest-notes").textContent = latest.notes || "Aucune note de version.";
+    if (showLatest) renderLatest(s);
+    $("up-to-date").hidden = showLatest || !s.check.checked_at || !!s.check.error || inProgress;
+    if (canWrite) {
+      $("rollback-card").hidden = !s.can_rollback;
+      $("previous-label").textContent = s.previous_label;
+      for (const id of ["btn-check", "btn-apply", "btn-rollback"]) $(id).disabled = inProgress;
     }
-    $("btn-rollback").hidden = !s.can_rollback;
-    for (const id of ["btn-check", "btn-apply", "btn-rollback"]) $(id).disabled = inProgress;
 
     $("progress-card").hidden = !(expecting || inProgress);
     if (!$("progress-card").hidden) {
@@ -142,7 +219,7 @@
     banner(null);
   }
 
-  $("btn-check").addEventListener("click", async () => {
+  async function search() {
     banner(null);
     $("btn-check").disabled = true;
     try {
@@ -152,15 +229,12 @@
     } finally {
       if (last) render(last);
     }
-  });
+  }
 
-  $("btn-apply").addEventListener("click", async () => {
-    const version = last && last.check.latest && last.check.latest.version;
-    if (!version) return;
-    if (!confirm(`Installer la version ${version} ?\n\nLa console sera brièvement indisponible pendant le redémarrage.`)) return;
+  async function run(path, body) {
     startExpecting();
     try {
-      await api("/api/update/apply", "POST", { version });
+      await api(path, "POST", body);
     } catch (exc) {
       expecting = false;
       banner("error", exc.message);
@@ -168,21 +242,27 @@
       return;
     }
     refresh();
-  });
+  }
 
-  $("btn-rollback").addEventListener("click", async () => {
-    if (!confirm("Revenir à la version précédente ?\n\nLes données et la configuration actuelles sont conservées.")) return;
-    startExpecting();
-    try {
-      await api("/api/update/rollback", "POST");
-    } catch (exc) {
-      expecting = false;
-      banner("error", exc.message);
-      render(last);
-      return;
-    }
-    refresh();
-  });
+  if (canWrite) {
+    $("btn-check").addEventListener("click", search);
+    $("btn-apply").addEventListener("click", async () => {
+      const latest = last && last.check.latest;
+      if (!latest) return;
+      const what = latest.kind === "branch" ? `les modifications de la branche ${latest.branch} (${latest.commit.slice(0, 7)})` : `la version ${latest.version}`;
+      if (await ask(`Installer ${what} ? La console sera indisponible quelques secondes. Le courrier reçu pendant ce temps est présenté de nouveau par l'expéditeur.`, "Installer")) {
+        run("/api/update/apply", { version: latest.version });
+      }
+    });
+    $("btn-rollback").addEventListener("click", async () => {
+      if (await ask(`Revenir à la version ${last.previous_label} ?`, "Revenir à cette version", true)) run("/api/update/rollback");
+    });
+  }
 
-  refresh();
+  refresh().then(() => {
+    const at = last && last.check.checked_at ? new Date(last.check.checked_at).getTime() : 0;
+    if (canWrite && last && !expecting && Date.now() - at > STALE_MS) search();
+  });
+  refreshNodes();
+  setInterval(refreshNodes, 15_000);
 })();

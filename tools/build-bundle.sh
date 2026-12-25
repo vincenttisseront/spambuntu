@@ -32,7 +32,8 @@ cp -a appliance/. "$STAGE/$NAME/"
 find "$STAGE/$NAME" -name '__pycache__' -prune -exec rm -rf {} +
 printf '%s\n' "$VERSION" > "$STAGE/$NAME/VERSION"
 
-COMMIT="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+# SPAMBUNTU_COMMIT : fourni par les scripts qui travaillent sur une copie sans .git (make-iso.ps1, publier.ps1)
+COMMIT="${SPAMBUNTU_COMMIT:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}"
 python3 - "$STAGE/$NAME/manifest.json" "$VERSION" "$MIN_FROM" "$COMMIT" <<'PY'
 import json
 import sys

@@ -57,7 +57,7 @@ LABELS = {
     "queue.flush": "File d'attente relancée", "queue.retry": "Messages en attente relancés", "queue.hold": "Messages en attente retenus",
     "queue.release": "Messages en attente relâchés", "queue.delete": "Messages en attente supprimés",
     "system.reboot": "Redémarrage de la machine", "system.poweroff": "Arrêt de la machine", "system.diagnostic": "Diagnostic créé",
-    "system.update": "Mise à jour lancée", "system.rollback": "Retour à la version précédente lancé",
+    "system.update": "Mise à jour lancée", "system.update_source": "Source des mises à jour modifiée", "system.rollback": "Retour à la version précédente lancé",
     "backup.create": "Sauvegarde créée", "backup.download": "Sauvegarde téléchargée", "backup.open": "Sauvegarde ouverte",
     "backup.open_fail": "Sauvegarde illisible", "backup.restore": "Sauvegarde restaurée", "backup.delete": "Sauvegarde supprimée",
     "alert.test": "Alerte d'essai envoyée", "siem.test": "Essai de l'export SIEM", "audit.export": "Journal d'audit exporté",

@@ -1,0 +1,140 @@
+"""Publication signée depuis un poste (tools/publier.py) : la release créée est acceptée par le moteur de mise à jour."""
+import http.server
+import importlib.util
+import json
+import shutil
+import subprocess
+import threading
+import urllib.parse
+from pathlib import Path
+
+import pytest
+
+import spambuntu_update as upd
+from conftest import gen_keypair
+
+ROOT = Path(__file__).resolve().parents[1]
+SHA = "a" * 40
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.releases, self.assets, self.tags, self.commits, self.seen, self.cut = [], {}, set(), {SHA}, [], False
+        self.base = f"http://127.0.0.1:{self.server_address[1]}"
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def reply(self, code, data):
+        body = data if isinstance(data, bytes) else json.dumps(data).encode()
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def handle_any(self):
+        s, url = self.server, urllib.parse.urlsplit(self.path)
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        path = url.path.removeprefix("/repos/vincenttisseront/spambuntu")
+        s.seen.append((self.command, path, any(not r["draft"] for r in s.releases)))
+        if path.startswith("/assets/"):
+            return self.reply(200, s.assets[path])
+        if self.headers.get("Authorization") != "Bearer jeton":
+            return self.reply(401, {"message": "Bad credentials"})
+        if path.startswith("/commits/"):
+            return self.reply(200, {}) if path[9:] in s.commits else self.reply(404, {})
+        if path.startswith("/git/ref/tags/"):
+            return self.reply(200, {}) if path[14:] in s.tags else self.reply(404, {})
+        if self.command == "GET" and path == "/releases":
+            return self.reply(200, s.releases)
+        if self.command == "POST" and path == "/releases":
+            r = {**json.loads(body), "id": len(s.releases) + 1, "assets": [], "html_url": "https://github.com/x", "upload_url": f"{s.base}/upload/{len(s.releases) + 1}{{?name,label}}"}
+            s.releases.append(r)
+            return self.reply(201, r)
+        if path.startswith("/upload/"):
+            name = urllib.parse.parse_qs(url.query)["name"][0]
+            r = next(r for r in s.releases if r["id"] == int(path[8:]))
+            key = f"/assets/{r['id']}-{name}"
+            s.assets[key] = body[:-1] if s.cut else body
+            r["assets"].append({"name": name, "size": len(s.assets[key]), "state": "uploaded", "url": s.base + key})
+            return self.reply(201, r["assets"][-1])
+        number = int(path.rsplit("/", 1)[1])
+        if self.command == "DELETE":
+            s.releases = [r for r in s.releases if r["id"] != number]
+            return self.reply(200, None)
+        r = next(r for r in s.releases if r["id"] == number)
+        r.update(json.loads(body))
+        s.tags.add(r["tag_name"])
+        return self.reply(200, r)
+
+    do_GET = do_POST = do_PATCH = do_DELETE = handle_any
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    repo = tmp_path / "depot"
+    for name in ("appliance", "tools"):
+        shutil.copytree(ROOT / name, repo / name, ignore=shutil.ignore_patterns("__pycache__", "bench", "sandbox-image"))
+    for name in ("VERSION", "CHANGELOG.md", "MIN_FROM_VERSION"):
+        shutil.copy(ROOT / name, repo / name)
+    (repo / "VERSION").write_text("0.4.0-rc.9\n")
+    priv, pub = gen_keypair(tmp_path / "cles")
+    (repo / "appliance/etc/update-pubkey.pem").write_bytes(pub.read_bytes())
+    spec = importlib.util.spec_from_file_location("publier", repo / "tools/publier.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    server = Server()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("GITHUB_TOKEN", "jeton")
+    monkeypatch.setenv("SPAMBUNTU_COMMIT", SHA)
+    yield mod, server, repo, priv, pub
+    server.shutdown()
+    server.server_close()
+
+
+def test_published_release_is_offered_and_accepted_by_an_appliance(setup, tmp_path):
+    mod, server, repo, priv, pub = setup
+    server.releases.append({"id": 77, "tag_name": "v0.4.0-rc.9", "draft": True, "assets": [], "prerelease": True})       # envoi interrompu la veille
+    assert mod.main(["--key", str(priv), "--api", server.base]) == 0
+    release = server.releases[-1]
+    assert [r["id"] for r in server.releases] != [77] and release["prerelease"] and release["target_commitish"] == SHA and "Moteurs d'analyse" in release["body"]
+    assert not any(public for method, path, public in server.seen if path.startswith("/upload/"))                        # jamais visible incomplète
+    cfg = upd.Config(api_base=server.base, token="jeton", channel="beta", pubkey=pub, opt_dir=tmp_path / "opt", state_dir=tmp_path / "state")
+    found = upd.verify_release(cfg)
+    assert found["version"] == "0.4.0-rc.9" and found["signature"] == "valide"
+    with pytest.raises(SystemExit, match="déjà publiée"):
+        mod.main(["--key", str(priv), "--api", server.base])
+
+
+def test_nothing_is_published_when_something_is_wrong(setup, tmp_path, monkeypatch):
+    mod, server, repo, priv, pub = setup
+    other, _ = gen_keypair(tmp_path / "autres")
+    with pytest.raises(SystemExit, match="ne correspond pas"):
+        mod.main(["--key", str(other), "--api", server.base])
+    monkeypatch.setenv("SPAMBUNTU_COMMIT", "b" * 40)
+    with pytest.raises(SystemExit, match="pas sur GitHub"):
+        mod.main(["--key", str(priv), "--api", server.base])
+    monkeypatch.setenv("SPAMBUNTU_COMMIT", SHA)
+    server.cut = True
+    with pytest.raises(SystemExit, match="incomplet"):
+        mod.main(["--key", str(priv), "--api", server.base])
+    assert all(r["draft"] for r in server.releases)
+    monkeypatch.setenv("GITHUB_TOKEN", "faux")
+    with pytest.raises(SystemExit, match="401"):
+        mod.main(["--key", str(priv), "--api", server.base])
+    (repo / "VERSION").write_text("7.7.7\n")
+    with pytest.raises(SystemExit, match="CHANGELOG"):
+        mod.main(["--key", str(priv), "--api", server.base])
+
+
+def test_dry_run_sends_nothing(setup, tmp_path):
+    mod, server, repo, priv, pub = setup
+    assert mod.main(["--key", str(priv), "--api", server.base, "--essai", "--out", str(tmp_path / "out")]) == 0
+    assert not server.seen and {p.suffix for p in (tmp_path / "out").iterdir()} == {".gz", ".sig", ""}
+    manifest = subprocess.run(["tar", "-xzOf", str(tmp_path / "out/spambuntu-0.4.0-rc.9.tar.gz"), "spambuntu-0.4.0-rc.9/manifest.json"], capture_output=True, text=True, check=True).stdout
+    assert json.loads(manifest)["commit"] == SHA
