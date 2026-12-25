@@ -1,0 +1,557 @@
+#!/usr/bin/env python3
+"""Comptes, alias et quotas du nœud Boîtes de Spambuntu (Dovecot + Postfix).
+
+  spambuntu-boxes init                 crée la configuration par défaut si elle n'existe pas (root)
+  spambuntu-boxes apply                applique /etc/spambuntu/boxes.json : rend les fichiers, recharge (root)
+  spambuntu-boxes apply --from-request applique la demande déposée par la console web (root)
+  spambuntu-boxes show                 affiche la configuration, sans les empreintes de mots de passe
+
+La console web n'écrit jamais dans /etc : elle dépose une demande JSON, qu'une unité root valide
+(à nouveau, intégralement) avant de l'installer. Toute valeur injectée dans la configuration de
+Postfix ou de Dovecot passe d'abord par les validateurs de ce module.
+
+Mots de passe : seule l'empreinte ARGON2ID circule (demande, configuration, passwd-file). La console
+l'obtient avec hash_password(), voir les contraintes de privilèges dans la documentation de cette fonction.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import graphlib
+import grp
+import ipaddress
+import json
+import os
+import pwd
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+CONF_PATH = Path("/etc/spambuntu/boxes.json")
+STATE_DIR = Path("/var/lib/spambuntu/boxes")
+POSTFIX_DIR = Path("/etc/postfix/spambuntu")
+POSTFIX_MAIN = Path("/etc/postfix/main.cf")
+USERS_PATH = Path("/etc/dovecot/spambuntu/users")
+REQUEST_NAME = "boxes-request.json"
+STATUS_NAME = "boxes-status.json"
+REQUEST_MAX_AGE = 600
+REQUEST_MAX_BYTES = 32 * 1024 * 1024    # garde-fou mémoire, pas une limite d'utilisateurs (plus de 100 000 comptes)
+
+DEFAULT_QUOTA_MB = 2048
+MAX_QUOTA_MB = 100 * 1024 * 1024        # 100 To
+MAX_NAME = 80
+# Postfix abandonne la distribution au-delà de virtual_alias_expansion_limit (1000 par défaut) : refusé dès la saisie.
+MAX_ALIAS_EXPANSION = 1000
+MIN_PASSWORD_CHARS = 10
+MAX_PASSWORD_BYTES = 256
+
+DEFAULTS = {"hostname": "", "gateway": "", "domains": [], "accounts": [], "aliases": []}
+ACCOUNT_FIELDS = {"address", "name", "password_hash", "quota_mb", "enabled"}
+ALIAS_FIELDS = {"address", "targets"}
+
+# Tant que la passerelle n'est pas renseignée, le courrier sortant attend dans la file (nom réservé, jamais résolu) :
+# un relayhost vide ferait partir les messages directement sur internet, sans signature DKIM.
+NO_GATEWAY = "passerelle-non-configuree.invalid"
+
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+HOSTNAME_RE = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")
+DOMAIN_RE = re.compile(rf"{_LABEL}(?:\.{_LABEL})+")
+# La partie locale devient une clé de passwd-file, une clé de table Postfix et un nom de dossier sous /var/vmail :
+# ni « : », ni espace, ni « / », ni « % » (variables de Dovecot), ni point en tête, en fin ou doublé. Le « + » est
+# réservé aux sous-adresses (jean+factures@), que Dovecot retire avant de chercher le compte.
+LOCAL_RE = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9_-])){0,63}")
+# Format exact produit par « doveadm pw -s ARGON2ID » : sel de 16 octets, condensat de 32, un seul fil.
+HASH_RE = re.compile(r"\{ARGON2ID\}\$argon2id\$v=19\$m=(\d{1,7}),t=(\d{1,2}),p=1\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}")
+# Mémoire (Kio) : le plafond évite qu'une empreinte forgée n'épuise le processus d'authentification de Dovecot.
+HASH_MEMORY = (19456, 131072)
+HASH_ROUNDS = (2, 10)
+# Empreinte bien formée dont le condensat est nul : aucun mot de passe connu n'y correspond. Voir render_users().
+LOCKED_HASH = "{ARGON2ID}$argon2id$v=19$m=65536,t=2,p=1$" + "A" * 22 + "$" + "A" * 43
+
+
+class BoxesError(Exception):
+    """Configuration invalide ou opération refusée (message destiné à l'administrateur)."""
+
+
+# --------------------------------------------------------------------------- validation
+
+def _shown(value) -> str:
+    return repr(str(value)[:60])
+
+
+def _hostname(value, what: str) -> str:
+    if not isinstance(value, str) or len(value) > 253 or not HOSTNAME_RE.fullmatch(value):
+        raise BoxesError(f"{what} invalide : {_shown(value)}")
+    return value.lower()
+
+
+def _gateway(value) -> str:
+    """Nom DNS ou IPv4 de la passerelle ; le port est toujours 25."""
+    try:
+        return str(ipaddress.IPv4Address(value if isinstance(value, str) else ""))
+    except ValueError:
+        host = _hostname(value, "Adresse de la passerelle")
+    if host.rsplit(".", 1)[-1].isdigit():               # « 10.0.0.300 » n'est pas un nom d'hôte
+        raise BoxesError(f"Adresse de la passerelle invalide : {_shown(value)}")
+    return host
+
+
+def _domains(value) -> list:
+    if not isinstance(value, list):
+        raise BoxesError("Liste de domaines invalide")
+    clean = {}
+    for item in value:
+        if (not isinstance(item, str) or len(item) > 253 or not DOMAIN_RE.fullmatch(item)
+                or item.rsplit(".", 1)[-1].isdigit()):
+            raise BoxesError(f"Nom de domaine invalide : {_shown(item)}")
+        name = item.lower()
+        if name in clean:
+            raise BoxesError(f"Domaine en double : {name}")
+        clean[name] = True
+    return list(clean)
+
+
+def _address(value, what: str, domains: set) -> str:
+    local, sep, domain = value.partition("@") if isinstance(value, str) else ("", "", "")
+    if not sep or not LOCAL_RE.fullmatch(local) or len(domain) > 253 or not DOMAIN_RE.fullmatch(domain):
+        raise BoxesError(f"{what} invalide : {_shown(value)}")
+    if domain.lower() not in domains:
+        raise BoxesError(f"{what} : le domaine de {value.lower()} n'est pas déclaré")
+    return value.lower()
+
+
+def valid_hash(value) -> bool:
+    """Vrai si `value` est une empreinte ARGON2ID au format Dovecot, avec un coût raisonnable."""
+    m = HASH_RE.fullmatch(value) if isinstance(value, str) and value.isascii() else None
+    return bool(m and HASH_MEMORY[0] <= int(m.group(1)) <= HASH_MEMORY[1]
+                and HASH_ROUNDS[0] <= int(m.group(2)) <= HASH_ROUNDS[1])
+
+
+def _accounts(value, domains: set) -> list:
+    if not isinstance(value, list):
+        raise BoxesError("Liste de comptes invalide")
+    clean, seen = [], set()
+    for item in value:
+        if not isinstance(item, dict) or set(item) - ACCOUNT_FIELDS:
+            raise BoxesError("Compte mal formé")
+        address = _address(item.get("address"), "Adresse de compte", domains)
+        if address in seen:
+            raise BoxesError(f"Compte en double : {address}")
+        seen.add(address)
+        name = item.get("name", "")
+        # isprintable() écarte sauts de ligne, caractères de contrôle et marques de sens d'écriture invisibles.
+        if not isinstance(name, str) or len(name) > MAX_NAME or not name.isprintable() or set(name) & set('"\\<>[]:;,'):
+            raise BoxesError(f"Nom affiché invalide pour {address}")
+        # La valeur refusée n'est jamais citée : ce pourrait être un mot de passe en clair envoyé par erreur.
+        if not valid_hash(item.get("password_hash")):
+            raise BoxesError(f"Empreinte de mot de passe invalide pour {address} (ARGON2ID au format Dovecot attendu)")
+        quota = item.get("quota_mb", DEFAULT_QUOTA_MB)
+        if isinstance(quota, bool) or not isinstance(quota, int) or not 1 <= quota <= MAX_QUOTA_MB:
+            raise BoxesError(f"Quota invalide pour {address} : nombre entier de Mo entre 1 et {MAX_QUOTA_MB}")
+        enabled = item.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise BoxesError(f"État d'activation invalide pour {address}")
+        clean.append({"address": address, "name": " ".join(name.split()), "password_hash": item["password_hash"],
+                      "quota_mb": quota, "enabled": enabled})
+    return clean
+
+
+def _aliases(value, domains: set, accounts: set) -> list:
+    if not isinstance(value, list):
+        raise BoxesError("Liste d'alias invalide")
+    graph = {}
+    for item in value:
+        if not isinstance(item, dict) or set(item) - ALIAS_FIELDS:
+            raise BoxesError("Alias mal formé")
+        address = _address(item.get("address"), "Adresse d'alias", domains)
+        if address in accounts:
+            raise BoxesError(f"L'alias {address} porte l'adresse d'un compte existant")
+        if address in graph:
+            raise BoxesError(f"Alias en double : {address}")
+        targets = item.get("targets")
+        if not isinstance(targets, list) or not targets:
+            raise BoxesError(f"L'alias {address} n'a aucune destination")
+        clean = [_address(t, f"Destination de l'alias {address}", domains) for t in targets]
+        if len(set(clean)) != len(clean):
+            raise BoxesError(f"Destination en double dans l'alias {address}")
+        graph[address] = clean
+    for address, targets in graph.items():
+        for target in targets:
+            if target not in graph and target not in accounts:
+                raise BoxesError(f"L'alias {address} pointe vers {target}, qui n'existe pas")
+    # Un alias peut pointer vers un autre alias, jamais en boucle. Le tri topologique (non récursif) donne les
+    # destinations avant les alias qui les utilisent : la taille du développement se calcule au passage.
+    try:
+        order = list(graphlib.TopologicalSorter(graph).static_order())
+    except graphlib.CycleError as exc:
+        cycle = [str(a) for a in reversed(exc.args[1])]
+        path = " -> ".join(cycle[:6]) + (" -> ..." if len(cycle) > 6 else "")
+        raise BoxesError(f"Alias en boucle : {path}") from None
+    size = {}
+    for address in order:
+        size[address] = sum(1 + size[t] for t in graph.get(address, ()))
+        if size[address] > MAX_ALIAS_EXPANSION:
+            raise BoxesError(f"L'alias {address} se développe en trop d'adresses (maximum {MAX_ALIAS_EXPANSION})")
+    return [{"address": a, "targets": t} for a, t in graph.items()]
+
+
+def validate(raw) -> dict:
+    """Valide et normalise une configuration. Lève BoxesError ; ne renvoie que des valeurs sûres."""
+    if not isinstance(raw, dict):
+        raise BoxesError("Configuration illisible")
+    unknown = set(raw) - set(DEFAULTS)
+    if unknown:
+        raise BoxesError(f"Champ inconnu : {_shown(sorted(map(str, unknown))[0])}")
+    raw = {**DEFAULTS, **raw}
+    hostname = _hostname(raw["hostname"], "Nom d'hôte") if raw["hostname"] != "" else ""
+    gateway = _gateway(raw["gateway"]) if raw["gateway"] != "" else ""
+    if gateway and (gateway == hostname or gateway == "localhost" or gateway.startswith("127.")):
+        raise BoxesError("La passerelle ne peut pas être le nœud Boîtes lui-même (boucle de messagerie)")
+    domains = _domains(raw["domains"])
+    accounts = _accounts(raw["accounts"], set(domains))
+    aliases = _aliases(raw["aliases"], set(domains), {a["address"] for a in accounts})
+    return {"hostname": hostname, "gateway": gateway, "domains": domains, "accounts": accounts, "aliases": aliases}
+
+
+def public_view(cfg: dict) -> dict:
+    """Copie de la configuration sans les empreintes de mots de passe (affichage, journaux)."""
+    return {**cfg, "accounts": [{k: v for k, v in a.items() if k != "password_hash"} for a in cfg["accounts"]]}
+
+
+# --------------------------------------------------------------------------- mots de passe
+
+def _run(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False, **kw)
+
+
+def hash_password(password: str, run=_run) -> str:
+    """Empreinte ARGON2ID (format Dovecot) d'un nouveau mot de passe, à placer dans « password_hash » de la demande.
+
+    Prévue pour être appelée par la console elle-même (utilisateur « spambuntu »), AVANT le dépôt de la demande :
+      - aucun privilège n'est nécessaire, et il ne faut PAS passer par sudo ni par l'unité root : calculer une
+        empreinte est un pur calcul, et le mot de passe en clair ne quitte ainsi jamais la mémoire de la console ;
+      - le mot de passe est transmis à doveadm par son entrée standard (saisie et confirmation), jamais avec
+        « -p » : les arguments d'un processus sont lisibles par tous les utilisateurs dans /proc ;
+      - doveadm (paquet dovecot-core) lit la configuration de Dovecot au démarrage : elle doit rester lisible par
+        « spambuntu », sinon BoxesError. Ne JAMAIS y remédier en ouvrant le passwd-file ou la clé TLS ;
+      - chaque appel consomme environ 64 Mio de mémoire : à prévoir si l'unité de la console est limitée.
+    L'unité root ne reçoit que l'empreinte et en revérifie le format ; elle ne peut pas juger la robustesse du mot de
+    passe, dont le contrôle de longueur se fait donc ici. Les messages d'erreur ne citent jamais le mot de passe.
+    """
+    if not isinstance(password, str) or len(password) < MIN_PASSWORD_CHARS:
+        raise BoxesError(f"Le mot de passe doit contenir au moins {MIN_PASSWORD_CHARS} caractères")
+    try:
+        size = len(password.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise BoxesError("Le mot de passe contient un caractère invalide") from None
+    if size > MAX_PASSWORD_BYTES:
+        raise BoxesError(f"Le mot de passe est trop long (maximum {MAX_PASSWORD_BYTES} octets)")
+    # Un saut de ligne tronquerait silencieusement la saisie lue par doveadm.
+    if any(ord(c) < 32 or 127 <= ord(c) < 160 for c in password):
+        raise BoxesError("Le mot de passe contient un caractère de contrôle")
+    try:
+        res = run(["doveadm", "pw", "-s", "ARGON2ID"], input=f"{password}\n{password}\n", encoding="utf-8")
+    except (OSError, subprocess.SubprocessError):
+        raise BoxesError("Calcul de l'empreinte impossible : doveadm ne répond pas") from None
+    digest = res.stdout.strip()
+    if res.returncode != 0 or not valid_hash(digest):
+        raise BoxesError(f"Calcul de l'empreinte impossible (doveadm, code {res.returncode})")
+    return digest
+
+
+# --------------------------------------------------------------------------- rendu
+
+def render_users(cfg: dict) -> str:
+    """Passwd-file de Dovecot, à la fois passdb (connexion) et userdb (distribution LMTP, quota).
+
+    Un compte désactivé RESTE dans le fichier : LMTP continue de le trouver et de ranger ses messages. Seule son
+    empreinte est remplacée par une valeur impossible à satisfaire. Le champ « nologin » de Dovecot ne convient pas :
+    il n'est appliqué que par les services de connexion de Dovecot (IMAP), pas par l'authentification SMTP de Postfix.
+    """
+    return "".join(
+        f"{a['address']}:{a['password_hash'] if a['enabled'] else LOCKED_HASH}"
+        f"::::::userdb_quota_rule=*:storage={a['quota_mb']}M\n" for a in cfg["accounts"])
+
+
+def render(cfg: dict, system_hostname: str = "localhost.localdomain") -> dict:
+    """Retourne {"files": {nom: contenu}, "postconf": {clé: valeur}} pour une configuration VALIDÉE."""
+    files = {
+        "users": render_users(cfg),
+        "vmailbox_domains": "".join(f"{d} OK\n" for d in cfg["domains"]),
+        # La valeur est indicative (la distribution passe par LMTP) : seule la présence de la clé compte.
+        "vmailbox": "".join("{0} {2}/{1}/\n".format(a["address"], *a["address"].split("@")) for a in cfg["accounts"]),
+        "virtual": "".join(f"{a['address']} {', '.join(a['targets'])}\n" for a in cfg["aliases"]),
+    }
+    postconf = {
+        "myhostname": cfg["hostname"] or system_hostname,
+        "virtual_mailbox_domains": f"texthash:{POSTFIX_DIR}/vmailbox_domains",
+        "virtual_mailbox_maps": f"texthash:{POSTFIX_DIR}/vmailbox",
+        "virtual_alias_maps": f"texthash:{POSTFIX_DIR}/virtual",
+        "relayhost": f"[{cfg['gateway'] or NO_GATEWAY}]:25",
+    }
+    return {"files": files, "postconf": postconf}
+
+
+# --------------------------------------------------------------------------- fichiers
+
+def write_atomic(path: Path, text: str, mode: int = 0o644, group: str | None = None) -> None:
+    """Écriture atomique. Droits et groupe sont posés sur le descripteur, AVANT la mise en place : le contenu n'est
+    jamais exposé, et un lien substitué dans un dossier de la console ne peut pas détourner le chmod de root."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            if group is not None:
+                os.fchown(fh.fileno(), -1, grp.getgrnam(group).gr_gid)
+            os.fchmod(fh.fileno(), mode)
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def dump_config(cfg: dict) -> str:
+    return json.dumps(cfg, indent=2, ensure_ascii=False) + "\n"
+
+
+def load_config(conf: Path = CONF_PATH) -> dict:
+    """Configuration installée. Un fichier présent mais illisible est une ERREUR : le traiter comme vide
+    supprimerait tous les comptes à l'application suivante."""
+    try:
+        raw = json.loads(conf.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raw = {}
+    except OSError as exc:
+        raise BoxesError(f"Configuration illisible ({conf}) : {exc.strerror}") from None
+    except (ValueError, RecursionError):
+        raise BoxesError(f"Configuration illisible ({conf}) : JSON invalide") from None
+    return validate(raw)
+
+
+def read_request(request: Path) -> tuple:
+    """Lit la demande de la console : fichier ordinaire, non lié symboliquement, récent. Retourne (données, stat)."""
+    try:
+        fd = os.open(request, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)      # O_NONBLOCK : pas de blocage sur un tube
+    except OSError as exc:
+        raise BoxesError(f"Demande illisible : {exc.strerror}") from None
+    with os.fdopen(fd, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size > REQUEST_MAX_BYTES:
+            raise BoxesError("Demande invalide")
+        if time.time() - st.st_mtime > REQUEST_MAX_AGE:
+            raise BoxesError("Demande périmée : renvoyez-la depuis la console")
+        body = fh.read(REQUEST_MAX_BYTES + 1)
+    if len(body) > REQUEST_MAX_BYTES:
+        raise BoxesError("Demande invalide")
+    try:
+        return json.loads(body.decode("utf-8")), st
+    except (ValueError, RecursionError):
+        raise BoxesError("Demande illisible") from None
+
+
+def discard_request(request: Path, st) -> None:
+    """Retire la demande traitée, sauf si la console en a déposé une autre entre-temps."""
+    with contextlib.suppress(OSError):
+        now = os.lstat(request)
+        if st is None or (now.st_ino, now.st_mtime_ns) == (st.st_ino, st.st_mtime_ns):
+            os.unlink(request)
+
+
+# --------------------------------------------------------------------------- application
+
+class Applier:
+    """Applique une configuration validée. `root` permet de tester dans un arbre factice ;
+    `run` est injectable (tests)."""
+
+    def __init__(self, root: Path | None = None, run=_run, reload: bool = True):
+        self.root = Path(root) if root else None
+        self.run = run
+        self.reload = reload
+
+    def p(self, path: Path) -> Path:
+        return self.root / str(path).lstrip("/") if self.root else Path(path)
+
+    def group(self, name: str) -> str | None:
+        return None if self.root else name
+
+    def _write(self, name: str, path: Path, text: str) -> None:
+        # Le passwd-file contient les empreintes : lisible par root et par l'authentification de Dovecot seulement.
+        if name == "users":
+            write_atomic(path, text, 0o640, self.group("dovecot"))
+        else:
+            write_atomic(path, text)
+
+    def _check(self, cmd: list, what: str) -> None:
+        res = self.run(cmd)
+        if res.returncode != 0:
+            raise BoxesError(f"{what} : {(res.stderr or res.stdout or '').strip()[:300]}")
+
+    def _reload(self) -> None:
+        # Dovecot repère un passwd-file modifié à sa date et à sa taille : deux changements de mot de passe dans la même
+        # seconde lui échapperaient, d'où le rechargement explicite.
+        for unit in ("dovecot", "postfix"):
+            self._check(["systemctl", "reload-or-restart", unit], f"Rechargement de {unit} impossible")
+
+    def apply(self, cfg: dict) -> None:
+        etc_hostname = self.p(Path("/etc/hostname"))
+        system = etc_hostname.read_text(encoding="utf-8").strip() if etc_hostname.is_file() else ""
+        plan = render(cfg, system if HOSTNAME_RE.fullmatch(system) else "localhost.localdomain")
+        targets = {name: self.p(USERS_PATH if name == "users" else POSTFIX_DIR / name) for name in plan["files"]}
+        # main.cf est sauvegardé en entier : relire les valeurs avec postconf figerait les valeurs par défaut.
+        saved = {**targets, "main.cf": self.p(POSTFIX_MAIN)}
+        before = {name: (path.read_text(encoding="utf-8") if path.is_file() else None) for name, path in saved.items()}
+        reloading = False
+        try:
+            for name, path in targets.items():
+                self._write(name, path, plan["files"][name])
+            self._check(["postconf", "-e", *[f"{k}={v}" for k, v in plan["postconf"].items()]], "postconf a échoué")
+            self._check(["postfix", "check"], "Configuration Postfix refusée")
+            if self.reload:
+                reloading = True
+                self._reload()
+        except BaseException as exc:
+            failed = self._restore(saved, before)
+            if reloading:
+                with contextlib.suppress(BoxesError, OSError, subprocess.SubprocessError):
+                    self._reload()
+            if failed:
+                raise BoxesError(f"{exc} ; retour arrière incomplet : {', '.join(failed)}") from exc
+            raise
+        if self.reload:
+            self._kick(before["users"] or "", plan["files"]["users"])
+
+    def _restore(self, saved: dict, before: dict) -> list:
+        """Remet l'état précédent. Retourne les fichiers qui n'ont pas pu l'être."""
+        failed = []
+        for name, path in saved.items():
+            try:
+                if before[name] is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    self._write(name, path, before[name])
+            except (OSError, KeyError):
+                failed.append(str(path))
+        return failed
+
+    def _kick(self, old: str, new: str) -> None:
+        """Ferme les sessions ouvertes des comptes supprimés, désactivés ou dont le mot de passe a changé. Sans cela,
+        un client IMAP déjà connecté le resterait. Sans effet sur le résultat : doveadm échoue s'il n'y a pas de session."""
+        def secrets(text):
+            return dict(line.split(":", 2)[:2] for line in text.splitlines() if line.count(":") >= 2)
+        current = secrets(new)
+        for address, digest in secrets(old).items():
+            # Un ancien fichier modifié à la main n'est pas digne de confiance : « * » fermerait toutes les sessions.
+            if current.get(address) != digest and re.fullmatch(r"[a-z0-9_][a-z0-9_.-]*@[a-z0-9.-]+", address):
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    self.run(["doveadm", "kick", address])
+
+
+def write_status(state_dir: Path, ok: bool, message: str) -> None:
+    write_atomic(state_dir / "user" / STATUS_NAME,
+                 json.dumps({"ok": ok, "message": message,
+                             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, ensure_ascii=False))
+
+
+@contextlib.contextmanager
+def _lock(state_dir: Path):
+    """Une seule application à la fois (unité de la console et ligne de commande)."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    with open(state_dir / "apply.lock", "w", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
+
+
+def _apply_request(applier: Applier, conf: Path, request: Path) -> None:
+    """Valide la demande, l'installe et l'applique ; en cas d'échec la configuration précédente est remise."""
+    st = None
+    try:
+        data, st = read_request(request)
+        cfg = validate(data)
+        previous = conf.read_text(encoding="utf-8") if conf.is_file() else None
+        group = applier.group("spambuntu")
+        write_atomic(conf, dump_config(cfg), 0o640, group)
+        try:
+            applier.apply(cfg)
+        except BaseException:
+            if previous is None:
+                conf.unlink(missing_ok=True)
+            else:
+                write_atomic(conf, previous, 0o640, group)
+            raise
+    finally:
+        # Retirée même après un refus : la console ne doit pas repartir d'une demande rejetée, et elle contient des empreintes.
+        discard_request(request, st)
+
+
+def cmd_apply(args, applier: Applier | None = None, conf: Path = CONF_PATH, state_dir: Path = STATE_DIR) -> int:
+    applier = applier or Applier()
+    if os.geteuid() != 0 and not applier.root:
+        print("Erreur : cette commande doit être exécutée en root", file=sys.stderr)
+        return 1
+    with _lock(state_dir):
+        try:
+            if args.from_request:
+                _apply_request(applier, conf, state_dir / "user" / REQUEST_NAME)
+            else:
+                applier.apply(load_config(conf))
+        except (BoxesError, OSError, KeyError, ValueError, subprocess.SubprocessError) as exc:
+            message = str(exc) if isinstance(exc, BoxesError) else f"Erreur inattendue ({type(exc).__name__}) : {str(exc)[:300]}"
+            write_status(state_dir, False, message)
+            print(f"Erreur : {message}", file=sys.stderr)
+            return 1
+        write_status(state_dir, True, "Configuration appliquée")
+    print("Configuration des boîtes appliquée")
+    return 0
+
+
+def cmd_init(args, applier: Applier | None = None, conf: Path = CONF_PATH, state_dir: Path = STATE_DIR) -> int:
+    applier = applier or Applier(reload=not args.no_reload)
+    if os.geteuid() != 0 and not applier.root:
+        print("Erreur : cette commande doit être exécutée en root", file=sys.stderr)
+        return 1
+    if not conf.exists():
+        write_atomic(conf, dump_config(validate({})), 0o640, applier.group("spambuntu"))
+    user_dir = state_dir / "user"
+    if not user_dir.is_dir():
+        user_dir.mkdir(parents=True)
+        if not applier.root:                # la console doit pouvoir y déposer ses demandes
+            owner = pwd.getpwnam("spambuntu")
+            os.chown(user_dir, owner.pw_uid, owner.pw_gid)
+    return cmd_apply(argparse.Namespace(from_request=False), applier, conf, state_dir)
+
+
+def cmd_show(conf: Path = CONF_PATH) -> int:
+    try:
+        cfg = load_config(conf)
+    except BoxesError as exc:
+        print(f"Erreur : {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(public_view(cfg), indent=2, ensure_ascii=False))
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="spambuntu-boxes", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    i = sub.add_parser("init", help="créer la configuration par défaut")
+    i.add_argument("--no-reload", action="store_true", help="ne pas recharger les services (installation, ISO)")
+    a = sub.add_parser("apply", help="appliquer la configuration")
+    a.add_argument("--from-request", action="store_true", help="appliquer la demande déposée par la console")
+    sub.add_parser("show", help="afficher la configuration, sans les empreintes")
+    args = ap.parse_args(argv)
+    if args.cmd == "show":
+        return cmd_show()
+    return cmd_init(args) if args.cmd == "init" else cmd_apply(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
