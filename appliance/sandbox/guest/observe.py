@@ -267,7 +267,8 @@ NFT = """
 table ip leurre {
   chain sortie {
     type nat hook output priority -100;
-    ip daddr { 127.0.0.0/8, %s } udp dport 53 accept
+    ip daddr 127.0.0.0/8 accept
+    ip daddr %s udp dport 53 accept
     meta skuid %d udp dport 53 redirect to :%d
     meta skuid %d meta l4proto tcp redirect to :%d
   }

@@ -78,7 +78,7 @@ class Report:
         self.append("notes", text_of(text, 400), 30)
 
     def scenario(self, name: str) -> None:
-        self.append("scenarios", name, 40)
+        self.append("scenarios", text_of(name, 120), 40)
 
     def urls(self, found) -> None:
         for u in found:
@@ -209,7 +209,7 @@ class Agent:
             time.sleep(0.2)
 
     def quiet(self, cmd: list, limit: float = 60, user: bool = True, cwd: str = DESK) -> tuple:
-        """Outil d'analyse (qpdf, 7zz, qjs…) lancé sans trace, sous le compte « victime » : (code, sortie)."""
+        """Outil d'analyse (qpdf, 7z, qjs…) lancé sans trace, sous le compte « victime » : (code, sortie)."""
         prefix = ["prlimit", "--fsize=200000000", "--nproc=400", "--cpu=300", "setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", "--no-new-privs"] if user else []
         env = {"PATH": "/usr/bin:/bin:/usr/lib/7zip", "HOME": HOME, "LANG": "C.UTF-8"}
         try:
@@ -468,7 +468,7 @@ class Agent:
                                 r.behavior("remote_template", url, member)
                     elif low in ("word/document.xml", "xl/sharedstrings.xml", "content.xml") or low.startswith(("word/header", "word/footer", "xl/worksheets/")):
                         body = re.sub(r"<[^>]+>", "", zf.read(info)[:10_000_000].decode("utf-8", "replace"))
-                        if m := re.search(r"\bDDE(?:AUTO)?\b\s*\"?[^\n]{3,200}", body):
+                        if m := re.search(r"DDE(?:AUTO)?\s+[\"'\\\w][^\n]{3,200}", body):
                             r.behavior("dde", html.unescape(m.group(0)), member)
                     if low == "content.xml" and b"<script:event-listener" in zf.read(info)[:10_000_000]:
                         r.behavior("macro_auto", "macro liée à un événement du document", member)
@@ -600,7 +600,7 @@ class Agent:
                 scripts.append(pdf_string(token) if token[:1] in (b"(", b"<") else deob.decode_text(token))
             else:
                 scripts.append(pdf_string(token))
-        if m := re.search(rb"/S\s*/Launch\b.{0,600}", text, re.S):
+        if m := re.search(rb"/S\s*/Launch\b(?:(?!endobj).){0,600}", text, re.S):
             target = " ".join(pdf_string(s) for s in re.findall(rb"\((?:\\.|[^\\()])*\)", m.group(0))[:4])
             r.behavior("pdf_launch", target or "action /Launch", member)
             for ident, evidence in deob.classify(target):
@@ -872,7 +872,7 @@ class Agent:
         trace, finished, output, _ = self.traced(cmd, min(self.left() - 5, 60 * self.factor))
         if not finished:
             self.report.behavior("no_end", "encore en cours à la fin de l'observation", member)
-        if len(trace.parents) > 300 or "Resource temporarily unavailable" in output:
+        if len(set(trace.parents) - set(trace.threads)) > 120 or "Resource temporarily unavailable" in output:
             self.report.behavior("resource_abuse", f"{len(trace.parents)} processus créés", member)
         if any(i == "ransom_note" for i, _ in deob.classify(output)):
             self.report.behavior("ransom_note", output[:200], member)
@@ -973,23 +973,27 @@ class Agent:
         r = self.report
         r.scenario("archive ouverte, chaque fichier analysé")
         dest, passwords = self.unpack_dir(), self.job.get("passwords", [])
-        opened = False
+        opened = locked = False
         for i, password in enumerate(["", *passwords, "infected", "1234", "12345", "password"]):
-            _, out = self.quiet(["7zz", "x", "-y", "-bd", f"-p{password}", f"-o{dest}", path], 60)
+            _, out = self.quiet(["/usr/lib/7zip/7z", "x", "-y", "-bd", f"-p{password}", f"-o{dest}", path], 60)
             encrypted = re.search(r"wrong password|encrypted archive|data error in encrypted", out, re.I)
             if i == 0 and encrypted:
                 r.behavior("encrypted_archive", name, member)
+            locked = bool(encrypted)
             if not encrypted:
                 opened = any(files for _, _, files in os.walk(dest))
                 if i and opened and password in passwords:
                     r.behavior("password_in_mail", "archive ouverte avec le mot de passe trouvé dans le message", member)
                 break
             subprocess.run(["find", dest, "-mindepth", "1", "-delete"], check=False)
-        if not opened:
+        if not opened and not locked:
             self.quiet(["bsdtar", "-x", "-f", path, "-C", dest, "--no-same-owner", "--no-same-permissions"], 60)
             opened = any(files for _, _, files in os.walk(dest))
         if not opened:
-            r.note("Archive protégée par un mot de passe inconnu : contenu non analysé." if r.has("encrypted_archive") else "Archive illisible : contenu non analysé.")
+            if locked:
+                r.behavior("unopened", name, member)
+            else:
+                r.note("Archive illisible : contenu non analysé.")
             return
         found = []
         for base, dirs, files in os.walk(dest):

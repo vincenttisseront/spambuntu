@@ -90,6 +90,7 @@ CATALOG = {
     "encoded_script": (60, "Script encodé pour être illisible (JSE, VBE)", ("T1027.010",)),
     "packed": (45, "Programme compressé ou chiffré par un empaqueteur", ("T1027.002",)),
     "encrypted_archive": (40, "Archive protégée par mot de passe", ("T1027.013",)),
+    "unopened": (45, "Contenu protégé par un mot de passe inconnu : non analysé", ("T1027.013",)),
     "password_in_mail": (30, "Le mot de passe de l'archive figure dans le message", ("T1027.013", "T1566.001")),
     "evasion_delay": (30, "Attend longtemps avant d'agir", ("T1497.003",)),
     "evasion_check": (50, "Cherche à savoir s'il est analysé (machine virtuelle, débogueur)", ("T1497.001",)),
@@ -102,7 +103,7 @@ CATALOG = {
     "network_contact": (25, "Contacte un serveur sur internet", ("T1071.001",)),
     "network_unusual": (50, "Contacte un serveur sur un port inhabituel", ("T1571",)),
     "network_upload": (60, "Envoie des données vers un serveur", ("T1041",)),
-    "redirects": (35, "Renvoie automatiquement vers une autre adresse", ("T1204.001",)),
+    "redirects": (60, "Renvoie automatiquement vers une autre adresse", ("T1204.001",)),
     "remote_content": (15, "Charge du contenu depuis internet à l'ouverture", ("T1566.002",)),
     # Divers
     "resource_abuse": (40, "Consomme anormalement le processeur, la mémoire ou les processus", ("T1499",)),
@@ -231,7 +232,7 @@ def clean(raw) -> dict:
            "timed_out": raw.get("timed_out") is True, "duration_ms": _int(raw.get("duration_ms", 0), "durée", DAY_MS),
            "sample": {"sha256": _sha(sample.get("sha256"), "échantillon"), "size": _int(sample.get("size", 0), "taille", 1 << 40),
                       "kind": _choice(sample.get("kind"), "nature", KINDS)},
-           "scenarios": [_text(s, "scénario", 60) for s in _list(raw.get("scenarios", []), "scénarios", 40)],
+           "scenarios": [_text(s, "scénario", 120) for s in _list(raw.get("scenarios", []), "scénarios", 40)],
            "urls": [_text(u, "adresse", 500) for u in _list(raw.get("urls", []), "adresses", 200)],
            "notes": [_text(n, "note", 400) for n in _list(raw.get("notes", []), "notes", 30)]}
     for name, (item, limit) in FIELDS.items():

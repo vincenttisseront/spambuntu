@@ -24,7 +24,7 @@ PATTERNS = [(name, re.compile(rx, re.I | re.S)) for name, rx in (
     ("download_exec", r"\b(?:curl|wget)\b[^\n;]{0,300}\|\s*(?:sudo\s+)?(?:ba|da|z|k)?sh\b|(?:iex|invoke-expression)\b.{0,300}(?:downloadstring|invoke-webrequest|\biwr\b|\birm\b)"
                       r"|(?:downloadstring|\biwr\b|\birm\b).{0,300}\|\s*(?:iex|invoke-expression)\b|\b(?:ba|da)?sh\s+(?:-c\s+)?[\"']?[<$]\(\s*(?:curl|wget)\b"),
     ("download", r"downloadstring|downloadfile|downloaddata|invoke-webrequest|\biwr\b|invoke-restmethod|\birm\b|start-bitstransfer|urldownloadtofile"
-                 r"|certutil.{0,60}-urlcache|bitsadmin.{0,60}/transfer|\b(?:curl|wget)\b[^|;\n]{0,200}https?://|urllib\.request|urlretrieve|requests\.get|lwp::simple"),
+                 r"|certutil.{0,60}-urlcache|bitsadmin.{0,60}/transfer|\b(?:curl|wget)\b[^|;\n]{0,200}https?://|\burlopen\(|\burlretrieve\(|requests\.get\(|lwp::simple"),
     ("reverse_shell", r"/dev/(?:tcp|udp)/|\b(?:nc|ncat|netcat)\b[^\n;|]{0,120}\s(?:-\w*[ec]\w*\s+\S*(?:sh|cmd)|--exec)|net\.sockets\.tcpclient|\bdup2\b.{0,200}\bsocket\b|\bsocket\b.{0,300}\bdup2\b|pty\.spawn"),
     ("persistence_task", r"\bschtasks(?:\.exe)?\b.{0,40}/create|register-scheduledtask|new-scheduledtaskaction|schedule\.service"),
     ("persistence_registry", r"currentversion\\+run(?:once|services)?\b"),
@@ -40,7 +40,7 @@ PATTERNS = [(name, re.compile(rx, re.I | re.S)) for name, rx in (
     ("reads_credentials", r"mimikatz|sekurlsa|lsass|\blogin data\b|\.aws/credentials|\bid_(?:rsa|ed25519|ecdsa)\b|/etc/shadow|vaultcmd|\bkey[34]\.db\b|logins\.json|wallet\.dat|cmdkey\s+/list"),
     ("process_injection", r"virtualallocex|writeprocessmemory|createremotethread|ntmapviewofsection|queueuserapc|rtlmovememory|process_vm_writev"),
     ("evasion_delay", r"start-sleep\s+(?:-s\w*\s+)?\d{3,}|\btimeout\s+/t\s+\d{3,}|\bping\s+-n\s+\d{2,}|\bsleep\s+\d{3,}|application\.wait"),
-    ("evasion_check", r"\bvmware|virtualbox|vboxservice|\bqemu\b|sandboxie|wireshark|isdebuggerpresent|procmon|systemd-detect-virt|/sys/class/dmi|win32_computersystem|win32_bios"),
+    ("evasion_check", r"\bvmware|virtualbox|vboxservice|\bqemu\b|sandboxie|wireshark|procmon|systemd-detect-virt|/sys/class/dmi|win32_computersystem|win32_bios"),
     ("system_discovery", r"\b(?:whoami|ipconfig|systeminfo|nltest|tasklist|hostname)(?:\.exe)?\b|\bnet\s+(?:user|group|view|localgroup)\b|\buname\s+-a|\bifconfig\b|\bip\s+a(?:ddr)?\b"),
     ("self_delete", r"\bdel\b[^\n]{0,60}%~f?0|remove-item.{0,60}myinvocation|\brm\s+(?:-\w+\s+)?[\"']?\$0|os\.remove\(\s*(?:sys\.argv\[0\]|__file__)"),
     ("ransom_note", r"your (?:files|data|documents)[^\n]{0,60}encrypted|vos (?:fichiers|données|documents)[^\n]{0,60}chiffrés|decrypt(?:ion)? (?:key|tool|your)[^\n]{0,120}(?:bitcoin|btc|monero|tor browser)"),
@@ -292,10 +292,12 @@ def visual_basic(text: str) -> str:
         for m in re.finditer(r"^[ \t]*(?:Const\s+|Set\s+)?([A-Za-z_]\w{0,40})(?:\s+As\s+String)?\s*=\s*" + string + r"[ \t]*$", text, re.I | re.M):
             name = m.group(1).lower()
             names[name] = None if name in names and names[name] != m.group(2) else m.group(2)
-        for name, literal in list(names.items())[:200]:                                                 # variables constantes, dans une concaténation
-            if literal is not None:
-                text = re.sub(r'(?<=[&+(,])(\s*)\b' + re.escape(name) + r'\b(?=\s*(?:[&+),]|$))', lambda m: m.group(1) + f'"{literal}"', text, flags=re.I | re.M)
-                text = re.sub(r"(\bShell\s+)" + re.escape(name) + r"\b", lambda m: m.group(1) + f'"{literal}"', text, flags=re.I)
+        known = {n: v for n, v in list(names.items())[:200] if v is not None}
+        if known:                                                           # variables constantes : dans une concaténation ou après Shell
+            group = "|".join(map(re.escape, sorted(known, key=len, reverse=True)))
+            uses = re.compile(r"((?:[&+(,]|\bShell)\s*)\b(" + group + r")\b(?=\s*(?:[&+),]|$))", re.I)
+            text = "\n".join(line if re.match(r"\s*(?:dim|redim|private|public|static)\b", line, re.I)
+                             else uses.sub(lambda m: f'{m.group(1)}"{known[m.group(2).lower()]}"', line) for line in text.split("\n"))
         if text == before or len(text) > MAX_TEXT:
             break
     return text
