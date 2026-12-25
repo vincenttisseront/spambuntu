@@ -283,7 +283,7 @@ def view(rec: dict, names: dict, rebuilt_at: float = 0) -> dict:
     reasons = [r for r in rec["danger"] if r != holds.PENDING_REASON or folder == holds.PENDING]        # l'analyse n'est plus en cours une fois le message reclassé
     if state.get("access") == "clear":                   # danger levé explicitement après analyse
         reasons, access = [], "user"
-    elif state.get("access") == "admin":
+    else:                                                # motifs donnés par un moteur : un simple changement de dossier ne les efface pas
         reasons = [*state.get("reasons", []), *reasons]
     if rec["arrived"] < rebuilt_at:
         reasons.append("Décisions antérieures perdues : à vérifier")
@@ -736,7 +736,8 @@ def classify_message(queue_id: str, *, folder: str = "", access: str = "", reaso
     """Change le dossier ou la classe d'un message retenu. Fonction stable pour les moteurs (sandbox, menaces).
 
     access « admin » : réservé à l'administrateur, avec `reasons` comme motifs ; « user » : dossier accessible au
-    destinataire, mais les signaux de danger relevés à l'arrivée continuent de le réserver, sauf `clear_danger`.
+    destinataire, mais les signaux de danger relevés à l'arrivée ou donnés ensuite par un moteur (sandbox) continuent de le
+    réserver, sauf `clear_danger`. Un message déplacé avant le verdict du sandbox reste réservé.
     Vide : accès du dossier s'il est connu des règles, sinon inchangé."""
     if not ACTOR_RE.fullmatch(actor):
         raise QuarantineError("Nom d'acteur invalide")
@@ -748,10 +749,15 @@ def classify_message(queue_id: str, *, folder: str = "", access: str = "", reaso
         access = {True: "user", False: "admin"}.get(folder_access().get(folder), "admin")
     if clear_danger and access != "user":
         raise QuarantineError("Lever le danger n'a de sens que pour rendre un message au destinataire")
-    if clear_danger:
-        access = "clear"
     if not folder and not access and not reasons:
         raise QuarantineError("Indiquez un dossier, un accès ou un motif")
+    if clear_danger:
+        access = "clear"
+    else:
+        if item["folder"] == holds.PENDING and folder not in ("", holds.PENDING) and not reasons:
+            reasons = [holds.MOVED_REASON]                       # son verdict ne s'appliquera plus : seul un responsable peut le rendre
+        known = (index.get(queue_id) or {}).get("state") or {}
+        reasons = list(dict.fromkeys([*reasons, *(r for r in known.get("reasons") or [] if r != holds.PENDING_REASON)]))[:10]
     index.set_state(queue_id, folder or item["folder"], access or "admin", reasons, actor, now)
     audit(actor, f"classify:{folder or '-'}:{access or '-'}", queue_id, True, log_file)
     new = lookup(queue_id, run, index)

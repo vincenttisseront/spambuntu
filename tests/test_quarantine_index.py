@@ -154,6 +154,22 @@ def test_moving_never_clears_a_danger_unless_asked(box):
         quar.classify_message("AAAAAAA001", folder="spam", actor="a b", index=box.open, run=box, log_file=box.log)
 
 
+def test_moving_never_clears_the_reason_given_by_an_engine(box):
+    """Le rôle Assistance déplace un message sans pouvoir lever un danger : le verdict du sandbox doit survivre au déplacement."""
+    move = lambda qid, **kw: quar.classify_message(qid, index=box.open, run=box, log_file=box.log, **{"actor": "aide", **kw})  # noqa: E731
+    for qid in ("AAAAAAA001", "AAAAAAA002", "AAAAAAA003"):
+        box.add(qid, symbols=("SPAMBUNTU_SANDBOX_HOLD(0.00)[x]",), folder="analyse", access="admin")
+    assert move("AAAAAAA002", folder="spam")["class"] == "admin"                                            # verdict pas encore rendu
+    assert move("AAAAAAA003", folder="hameconnage")["class"] == move("AAAAAAA003", folder="spam")["class"] == "admin"      # ni en deux temps
+    move("AAAAAAA001", folder="sandbox", access="admin", reasons=["Macro malveillante (sandbox)"], actor="sandbox")
+    for folder in ("spam", "hameconnage", "spam"):
+        item = move("AAAAAAA001", folder=folder)
+        assert item["class"] == "admin" and "Macro malveillante (sandbox)" in item["danger"]
+    with pytest.raises(quar.QuarantineError):
+        quar.act("release", "AAAAAAA001", "aide", box, box.log, index=box.open)
+    assert move("AAAAAAA001", folder="spam", access="user", clear_danger=True)["class"] == "user"            # décision explicite d'un responsable
+
+
 def test_notes(box):
     box.add("AAAAAAA001")
     quar.note("AAAAAAA001", "Vu avec Marie\r\nOK\x07", "admin", box.open, box)
