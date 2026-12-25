@@ -211,8 +211,8 @@ class Node:
     def drain(self, p: upd.Progress, offer: Offer) -> None:
         """Le service du worker, prévenu par l'état « updating », ne prend plus de travail ; attend la fin de l'analyse en cours. Se termine
         toujours par un échange réussi : on n'installe rien sans passerelle, le contrôle de santé n'aurait pas de témoin."""
-        p.step("drain", 70, "Attente de la fin de l'analyse en cours…")
-        self.save(state="updating", version=offer.version, message="Attend la fin de l'analyse en cours")
+        p.step("drain", 70, "Plus de nouvelle analyse ; attente de la fin de celle en cours s'il y en a une…")
+        self.save(state="updating", version=offer.version, message="Ne prend plus d'analyse, puis s'installe")
         start = time.monotonic()
         while True:
             try:
@@ -226,6 +226,8 @@ class Node:
                 if seen is None or f'"sha256":"{offer.sha256}"' not in str(seen.get("statement")) or seen.get("install") is not True:
                     raise client.WorkerError("La passerelle a changé d'avis pendant la préparation")
             waited = time.monotonic() - start
+            if reachable and seen["worker"]["busy"]:
+                self.save(message="Attend la fin de l'analyse en cours")
             if reachable and (seen["worker"]["busy"] == 0 and waited >= DRAIN_MIN or waited >= DRAIN_MAX):
                 self.engine = seen["worker"]["engine"]
                 if seen["worker"]["busy"]:
