@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% import "_smtp.html" as s with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Réputation · Spambuntu{% endblock %}
+{% block content %}
+<h1>Réputation</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+
+<form method="post" action="{{ url_for('reputation_check') }}" class="card form inline-check">{{ f.csrf() }}
+  <h2>Diagnostic en direct</h2>
+  <p class="muted">Interroge le point de test de chaque liste active, comme Rspamd le fait pour un message. Une liste qui refuse votre résolveur ne protège pas : elle se tait, sans erreur visible.</p>
+  <div class="actions">
+    <select name="resolver" aria-label="Résolveur à essayer">{% for key, text in [('active', 'Résolveur utilisé : ' ~ rep.DNS_MODES[applied.dns.mode]|lower|replace(' (recommandé)', '')), ('system', 'Résolveur du système'), ('local', 'Résolveur local')] %}<option value="{{ key }}"{% if key == (chosen or 'active') %} selected{% endif %}>{{ text }}</option>{% endfor %}</select>
+    <button type="submit">{{ icon('activity') }}Lancer le diagnostic</button>
+  </div>
+  {% if report %}
+  {% if not report.ok %}<p class="banner error" role="alert">{{ report.error }}</p>
+  {% else %}{% set bad = report.rows|selectattr('level', 'equalto', 'error')|list %}{% set mute = report.rows|selectattr('level', 'equalto', 'warn')|list %}
+  <div class="banner {{ 'error' if bad else ('warning' if mute else 'success') }}" role="status">
+    {% if bad %}<strong>{{ bad|length }} liste{{ 's' if bad|length > 1 }} sur {{ report.rows|length }} inutilisable{{ 's' if bad|length > 1 }}</strong> par {{ report.servers|join(', ') or 'ce résolveur' }}.
+      {% if report.resolver != 'local' %}Les listes DNS refusent les résolveurs publics ou partagés : <a href="{{ url_for('reputation_tab', tab='resolveur') }}">passez au résolveur local</a>, ou utilisez une clé Spamhaus DQS.{% else %}Vérifiez que l'appliance peut joindre internet sur le port 53, en UDP et en TCP.{% endif %}
+    {% elif mute %}{{ mute|length }} liste{{ 's' if mute|length > 1 }} sur {{ report.rows|length }} ne reconnaî{{ 'ssent' if mute|length > 1 else 't' }} pas {{ 'leur' if mute|length > 1 else 'son' }} point de test. Détail ci-dessous.
+    {% else %}Toutes les listes actives répondent à {{ report.servers|join(', ') }}.{% endif %}
+  </div>{% endif %}
+  {% endif %}
+</form>
+
+<form method="post" action="{{ url_for('reputation_save', tab='listes') }}" class="card form">{{ f.csrf() }}
+  <h2>Listes fournies</h2>
+  <p class="muted small">Le poids multiplie les points de la liste : 1 garde la valeur d'origine, 0,5 la divise par deux, 0 observe sans compter.</p>
+  {% macro result(id) %}{% if found and id in found %}{% set r = found[id] %}<p class="small diag {{ r.level }}"><span class="dot" aria-hidden="true"></span>{{ {'ok': 'Répond', 'warn': 'Attention', 'error': 'Inutilisable'}[r.level] }}{% if r.level != 'ok' %} : {{ r.text }}{% endif %}{% if r.answer %} <code>{{ r.answer|join(' ') }}</code>{% endif %} <span class="muted">{{ r.ms }} ms</span></p>{% endif %}{% endmacro %}
+  {% for kind, title in rep.KINDS.items() %}
+  <h3 id="k-{{ kind }}">{{ title }}</h3>
+  <div class="check-list" role="group" aria-labelledby="k-{{ kind }}">
+    {% for id, l in rep.LISTS.items() if l.kind == kind %}{% set item = cfg.lists[id] %}{% set top = l.scores.values()|max %}
+    <div class="list-row">
+      <label class="check"><input type="checkbox" name="on-{{ id }}"{% if item.enabled %} checked{% endif %}> <span><strong>{{ l.title }}</strong> <span class="muted small mono">{{ l.zone }}</span></span></label>
+      <span class="muted small pts">{% if top > 0 %}jusqu'à {{ '%g'|format(top * (item.weight|float)) }} points{% else %}retire des points{% endif %}</span>
+      <div class="with-unit"><span class="unit">poids</span><input type="number" name="weight-{{ id }}" min="0" max="5" step="0.1" value="{{ item.weight }}" aria-label="Poids de {{ l.title }}"></div>
+      {{ result(id) }}
+    </div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+
+  <h2>Spamhaus Data Query Service</h2>
+  <p class="muted">Spamhaus fournit une clé, gratuite pour un petit volume, qui ouvre ses listes quel que soit votre résolveur et ajoute la liste des domaines tout juste apparus.</p>
+  {{ f.toggle('dqs_enabled', 'Interroger Spamhaus avec une clé DQS', cfg.dqs_enabled) }}
+  <div data-show-if="dqs_enabled=on">{{ f.secret('dqs_key', 'Clé DQS', 'dqs_key' in state.secrets, 'Affichée dans votre compte Spamhaus. La console ne peut pas la relire.') }}{{ result('SPAMHAUS_ZRD') }}</div>
+
+  <h2>Listes personnalisées</h2>
+  <table class="edit-table" aria-label="Listes personnalisées"><thead><tr><th>Zone</th><th>Nature</th><th class="n">Points</th><th>Réponses retenues</th></tr></thead><tbody>
+  {% set kinds = [('ip', 'Adresses IP'), ('domain', 'Domaines et liens')] %}
+  {% for c in cfg.custom %}<tr><td data-label="Zone">{{ s.cell_input('custom-zone', 'Zone', c.zone) }}{{ result(c.zone) }}</td><td data-label="Nature">{{ s.cell_select('custom-kind', 'Nature', kinds, c.kind) }}</td><td class="n" data-label="Points">{{ s.cell_input('custom-points', 'Points', c.points, 'number', min=-20, max=20, step=0.5) }}</td><td data-label="Réponses retenues">{{ s.cell_input('custom-codes', 'Réponses retenues', c.codes|join(' ')) }}</td></tr>{% endfor %}
+  {% for n in range(2) %}<tr><td data-label="Zone">{{ s.cell_input('custom-zone', 'Nouvelle zone', placeholder='bl.exemple.net') }}</td><td data-label="Nature">{{ s.cell_select('custom-kind', 'Nature', kinds, 'ip') }}</td><td class="n" data-label="Points">{{ s.cell_input('custom-points', 'Points', '2', 'number', min=-20, max=20, step=0.5) }}</td><td data-label="Réponses retenues">{{ s.cell_input('custom-codes', 'Réponses retenues', placeholder='127.0.0.2 (vide : toutes)') }}</td></tr>{% endfor %}
+  </tbody></table>
+  <p class="hint-text">Videz une zone pour la retirer.</p>
+  {{ f.save() }}
+</form>
+{% endblock %}

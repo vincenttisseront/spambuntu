@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Certificats · Spambuntu{% endblock %}
+{% block content %}
+<h1>Connexion SMTP</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+
+{% if not report.ok %}<div class="banner error" role="alert">{{ report.error }}</div>{% else %}
+<div class="cert-grid">
+{% for c in report.certificates %}
+<section class="card cert">
+  <h2>{{ c.title }}</h2>
+  {% if not c.present %}{{ f.status_row('error', 'Aucun certificat lisible', c.error or '') }}
+  {% else %}
+  {% if c.expired %}{{ f.status_row('error', 'Expiré depuis ' ~ -c.days_left ~ ' jours') }}
+  {% elif c.days_left < 30 %}{{ f.status_row('warn', 'Expire dans ' ~ c.days_left ~ ' jours', 'Préparez son remplacement.') }}
+  {% elif c.self_signed %}{{ f.status_row('warn', 'Certificat auto-signé', 'Il chiffre, mais personne ne peut vérifier qu\'il est à vous.') }}
+  {% elif not c.trusted %}{{ f.status_row('warn', 'Autorité inconnue du système', 'Autorité privée, ou chaîne sans certificat intermédiaire.') }}
+  {% else %}{{ f.status_row('ok', 'Certificat reconnu') }}{% endif %}
+  {% if c.key_ok is defined and not c.key_ok %}{{ f.status_row('error', 'La clé privée ne correspond pas') }}{% endif %}
+  {% if c.covers_host is false %}{{ f.status_row('warn', 'Ne couvre pas ' ~ hostname) }}{% endif %}
+  <dl class="facts">
+    <dt>Noms</dt><dd>{{ c.names|join(', ') }}</dd>
+    <dt>Émetteur</dt><dd>{{ c.issuer }}</dd>
+    <dt>Expiration</dt><dd>{{ c.not_after|timestamp }}</dd>
+    {% if c.chain %}<dt>Chaîne</dt><dd>{{ c.chain|join(' ← ') }}</dd>{% endif %}
+    <dt>SHA-256</dt><dd class="small">{{ c.sha256 }}</dd>
+  </dl>
+  {% endif %}
+</section>
+{% endfor %}
+</div>
+{% endif %}
+
+<form method="post" action="{{ url_for('smtp_cert_import') }}" class="card form" enctype="multipart/form-data">{{ f.csrf() }}
+  <h2>Importer un certificat</h2>
+  <p class="muted">Certificat du serveur suivi des intermédiaires, au format PEM. Pour un certificat obtenu avec la demande créée plus bas, la clé est déjà sur l'appliance : laissez-la vide.</p>
+  <div class="grid wide">
+    <div class="field"><label for="f-cert_file">Certificat et chaîne</label><input id="f-cert_file" type="file" name="cert_file" accept=".pem,.crt,.cer,.txt"><label class="sub" for="f-cert">ou collez-le</label><textarea id="f-cert" name="cert" rows="5" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></div>
+    <div class="field"><label for="f-key_file">Clé privée</label><input id="f-key_file" type="file" name="key_file" accept=".pem,.key,.txt" aria-describedby="h-key"><label class="sub" for="f-key">ou collez-la</label><textarea id="f-key" name="key" rows="5" spellcheck="false" placeholder="-----BEGIN PRIVATE KEY-----"></textarea><p class="hint-text" id="h-key">Sans mot de passe. Elle est rangée hors de portée de la console et n'est jamais réaffichée.</p></div>
+  </div>
+  <fieldset class="plain-set"><legend>Utiliser ce certificat pour</legend>
+    {% set targets = chosen if chosen is defined else cfg.cert_targets %}
+    {% for key, label in tls.TARGETS.items() %}{{ f.check('targets', label, key in targets, key) }}{% endfor %}
+    <p class="hint-text">Un service décoché revient à un certificat auto-signé. Changer celui de la console coupe la session quelques secondes.</p>
+  </fieldset>
+  {{ f.save('Installer') }}
+</form>
+
+<form method="post" action="{{ url_for('smtp_cert_request') }}" class="card form">{{ f.csrf() }}
+  <h2>Créer une demande de signature</h2>
+  <p class="muted">L'appliance crée une clé privée, qui n'en sortira pas, et une demande à transmettre à votre autorité de certification.</p>
+  {% set w = wish or {} %}
+  {{ f.lines('names', 'Noms d\'hôte', w.names or hostname, 'Un par ligne. Le premier est le nom principal ; ajoutez ceux de vos enregistrements MX.', 3, 'mx.exemple.fr') }}
+  <div class="grid">
+    {{ f.text('org', 'Organisation (facultatif)', w.org or '') }}
+    {{ f.text('country', 'Pays (facultatif)', w.country or '', 'Code à deux lettres, comme FR.') }}
+    {{ f.select('type', 'Clé', [('ec', 'Courbe elliptique P-256'), ('rsa', 'RSA 3072 bits, pour les autorités anciennes')], w.type or 'ec') }}
+  </div>
+  <div class="actions"><button type="submit">{{ icon('key') }}Créer la demande</button>{% if csr %}<a class="btn" href="{{ url_for('smtp_cert_request_file') }}">{{ icon('download') }}Télécharger la dernière demande</a>{% endif %}</div>
+  {% if csr %}<details><summary>Voir la dernière demande</summary><pre class="log">{{ csr }}</pre></details>{% endif %}
+</form>
+{% endblock %}

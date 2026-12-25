@@ -237,7 +237,20 @@ def _stamp(line: str, now: float) -> float | None:
         return None
 
 
-def activity(hours: int, now: float | None = None, mail_log: Path | None = None) -> dict:
+def observed(hours: int, now: float, rspamd_log: Path | None = None) -> list:
+    """Contrôles en observation ou en points : nombre de messages reçus où chaque symbole est apparu."""
+    names = json.loads((HERE / "symbols.d" / "reputation.json").read_text(encoding="utf-8"))
+    counts, clients, points = collections.Counter(), collections.defaultdict(collections.Counter), {}
+    for record in logs.read_records(hours, now, rspamd_log or logs.LOG_FILE):
+        for symbol in {s["name"]: s["score"] for s in record["sym_all"] if s["name"] in names and s["name"].startswith("SPAMBUNTU_")}.items():
+            counts[symbol[0]] += 1
+            clients[symbol[0]][record["ip"]] += 1
+            points[symbol[0]] = symbol[1]
+    return [{"symbol": n, "label": names[n]["text"], "count": c, "points": points[n], "clients": [{"ip": ip, "count": k} for ip, k in clients[n].most_common(5)],
+             "distinct": len(clients[n])} for n, c in counts.most_common()]
+
+
+def activity(hours: int, now: float | None = None, mail_log: Path | None = None, rspamd_log: Path | None = None) -> dict:
     now = now or time.time()
     since, counts, labels, clients = now - hours * 3600, collections.Counter(), {}, collections.defaultdict(collections.Counter)
     for path in logs.log_files(mail_log or logs.MAIL_LOG, since):
@@ -255,7 +268,7 @@ def activity(hours: int, now: float | None = None, mail_log: Path | None = None)
                     clients[key][ip] += 1
         except OSError:
             continue
-    return {"ok": True, "hours": hours, "rows": [{"key": k, "label": labels[k], "count": n, "clients": [{"ip": ip, "count": c} for ip, c in clients[k].most_common(5)],
+    return {"ok": True, "hours": hours, "observed": observed(hours, now, rspamd_log), "rows": [{"key": k, "label": labels[k], "count": n, "clients": [{"ip": ip, "count": c} for ip, c in clients[k].most_common(5)],
                                                   "distinct": len(clients[k])} for k, n in counts.most_common()]}
 
 

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Annuaire · Spambuntu{% endblock %}
+{% block content %}
+<h1>Annuaire</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.config_state(state) }}
+{% if not cfg.enabled and not cfg.recipients %}
+<section class="card empty">{{ icon('database') }}<p>L'annuaire permet de refuser tout de suite les adresses inconnues, et de cibler les règles par groupe.</p>
+  <p class="actions center"><a class="btn primary" href="{{ url_for('directory_tab', tab='ldap') }}">Connecter Active Directory ou LDAP</a><a class="btn" href="{{ url_for('directory_tab', tab='saisie') }}">Saisir les destinataires</a></p></section>
+{% else %}
+{% if cfg.enabled %}
+<section class="card">
+  <h2>Synchronisation</h2>
+  {% if not sync %}{{ f.status_row('off', 'Pas encore synchronisé', 'La première synchronisation part dès l\'enregistrement de la connexion.') }}
+  {% elif sync.ok %}{{ f.status_row('ok', sync.message, 'Le ' ~ (sync.at|timestamp) ~ (', depuis ' ~ sync.server if sync.server else '') ~ '. Prochaine dans ' ~ cfg.interval ~ ' minutes au plus.') }}
+  {% elif sync.held %}{{ f.status_row('warn', 'Synchronisation retenue par le garde-fou', sync.message) }}
+  {% else %}{{ f.status_row('error', 'La synchronisation du ' ~ (sync.at|timestamp) ~ ' a échoué', sync.message) }}{% endif %}
+  {% if sync and not sync.ok and sync.success_at %}<p class="muted small">Dernière liste acceptée : {{ sync.users }} utilisateurs, le {{ sync.success_at|timestamp }}.</p>{% endif %}
+  {% if sync and sync.ignored %}<p class="muted small">{{ sync.ignored }} entrées sans adresse de messagerie ont été ignorées.</p>{% endif %}
+  <div class="actions">
+    <form method="post" action="{{ url_for('directory_sync') }}">{{ f.csrf() }}<button type="submit">{{ icon('refresh') }}Synchroniser maintenant</button></form>
+    {% if sync and sync.held %}<form method="post" action="{{ url_for('directory_accept') }}">{{ f.csrf() }}<button type="submit" class="danger">Accepter la liste de {{ sync.held_users }} utilisateurs</button></form>{% endif %}
+  </div>
+</section>
+{% endif %}
+<section class="card">
+  <h2>Effet sur le courrier</h2>
+  {% if mode == 'directory' %}{{ f.status_row('ok', 'Les adresses inconnues sont refusées d\'après l\'annuaire') }}
+  {% elif mode == 'both' %}{{ f.status_row('ok', 'Les adresses connues sont acceptées d\'emblée, les autres demandées au serveur de destination') }}
+  {% else %}{{ f.status_row('off', 'L\'annuaire ne sert pas encore à vérifier les destinataires', 'Il est déjà disponible pour les groupes et les règles.') }}{% endif %}
+  {% if uncovered %}{{ f.status_row('warn', 'Sans adresse connue : ' ~ uncovered|join(', '), 'Tout destinataire de ces domaines reste accepté.' if mode == 'directory' else '') }}{% endif %}
+  <p class="small"><a href="{{ url_for('smtp_tab', tab='destinataires') }}">Régler la vérification des destinataires</a></p>
+</section>
+<section class="card flush">
+  <h2>{{ users }} utilisateurs</h2>
+  <form method="get" action="{{ url_for('directory_page') }}" class="people-search"><label class="sr-only" for="q">Rechercher une personne</label><input id="q" name="q" type="search" value="{{ query }}" placeholder="Nom ou adresse"><button type="submit">{{ icon('search') }}Rechercher</button></form>
+  {% if shown %}<table class="list activity"><thead><tr><th>Adresse</th><th>Nom</th><th>Autres adresses</th></tr></thead><tbody>
+  {% for address, u in shown %}<tr><td data-label="Adresse">{{ address }}</td><td data-label="Nom">{{ u.name }}</td><td data-label="Autres adresses">{{ u.aliases[:3]|join(', ') }}{% if u.aliases|length > 3 %} <span class="muted">et {{ u.aliases|length - 3 }} autres</span>{% endif %}</td></tr>{% endfor %}</tbody></table>
+  {% if match_count > shown|length %}<p class="muted small pad">{{ shown|length }} affichés sur {{ match_count }}. Affinez la recherche.</p>{% endif %}
+  {% else %}<p class="muted pad">{{ 'Personne ne correspond à cette recherche.' if query else 'Aucun utilisateur.' }}</p>{% endif %}
+</section>
+{% if groups %}
+<section class="card flush"><h2>{{ group_count }} groupes</h2>
+  <table class="list activity"><thead><tr><th>Groupe</th><th>Identifiant</th><th class="n">Membres</th></tr></thead><tbody>{% for g in groups %}<tr><td data-label="Groupe">{{ g.name }}</td><td class="mono" data-label="Identifiant">{{ g.id }}</td><td class="n" data-label="Membres">{{ g.members|length }}</td></tr>{% endfor %}</tbody></table>
+  {% if group_count > groups|length %}<p class="muted small pad">{{ groups|length }} affichés sur {{ group_count }}.</p>{% endif %}
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

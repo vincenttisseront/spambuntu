@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Activité à la connexion · Spambuntu{% endblock %}
+{% block content %}
+<h1>Connexion SMTP</h1>
+{{ f.tabs(tabs, tab) }}
+<div class="segmented" role="group" aria-label="Période"><a href="{{ url_for('smtp_tab', tab='activite') }}" {% if hours == 24 %}class="active" aria-current="true"{% endif %}>24 heures</a><a href="{{ url_for('smtp_tab', tab='activite', periode='7j') }}" {% if hours != 24 %}class="active" aria-current="true"{% endif %}>7 jours</a></div>
+{% if not report.ok %}<div class="banner error" role="alert">{{ report.error }}</div>{% else %}
+{% macro table(rows, empty, points) %}
+{% if rows %}
+<table class="list activity"><thead><tr><th>Contrôle</th><th class="n">{{ 'Messages' if points else 'Fois' }}</th><th>Adresses les plus fréquentes</th></tr></thead><tbody>
+{% for r in rows %}<tr><td data-label="Contrôle">{{ r.label }}{% if points %} <span class="muted small">{{ '%+.1f'|format(r.points) ~ ' pt' if r.points else 'observé' }}</span>{% endif %}</td><td class="n" data-label="{{ 'Messages' if points else 'Fois' }}">{{ r.count }}</td>
+<td data-label="Adresses">{% for c in r.clients %}{% if c.ip %}<span class="ip">{{ c.ip }} <span class="muted">× {{ c.count }}</span></span>{% endif %}{% endfor %}{% if r.distinct > r.clients|length %}<span class="muted small"> et {{ r.distinct - r.clients|length }} autres</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table>
+{% else %}<p class="muted pad">{{ empty }}</p>{% endif %}
+{% endmacro %}
+<section class="card flush"><h2>Avant la réception du message</h2>{{ table(report.rows, 'Rien de refusé ni de signalé sur la période.', False) }}</section>
+<section class="card flush"><h2>Sur les messages reçus</h2>{{ table(report.observed, 'Aucun contrôle en observation ou en points n\'a réagi sur la période.', True) }}</section>
+<p class="muted small">D'après les journaux de Postfix et de Rspamd présents sur l'appliance. Une même adresse peut apparaître sur plusieurs lignes.</p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% import "_smtp.html" as s with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Connexion SMTP · Spambuntu{% endblock %}
+{% block content %}
+<h1>Connexion SMTP</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+
+<section class="card">
+  <h2>Partir d'un profil</h2>
+  <p class="muted">Un profil remplit les contrôles ci-dessous, les limites, le greylisting et la protection contre la récolte d'adresses. Rien ne change avant « Appliquer ». Vos adresses, votre routage et vos exemptions sont conservés.</p>
+  <div class="choices">
+    {% for key, label in smtp.PROFILES.items() %}
+    <a class="choice{{ ' active' if profile == key }}" href="{{ url_for('smtp_page', profil=key) }}"{% if profile == key %} aria-current="true"{% endif %}><strong>{{ label }}</strong>
+      <span>{{ {'prudent': 'Tout observer, ne rien refuser. À garder une à deux semaines pour voir ce qui serait bloqué.', 'equilibre': 'Refuser ce qui est presque sûrement malveillant, ajouter des points au reste. Convient à la plupart des entreprises.', 'strict': 'Refuser tout serveur mal configuré et différer les inconnus. Des expéditeurs légitimes devront corriger leur serveur.'}[key] }}</span></a>
+    {% endfor %}
+  </div>
+  {% if profile %}<p class="banner info" role="status">Profil « {{ smtp.PROFILES[profile] }} » chargé dans le formulaire, pas encore appliqué.</p>{% endif %}
+</section>
+
+<form method="post" action="{{ url_for('smtp_save', tab='controles') }}" class="card form">{{ f.csrf() }}
+  {% if profile %}<input type="hidden" name="profile" value="{{ profile }}">{% endif %}
+  <h2>Filtre d'entrée</h2>
+  {{ f.toggle('screen_enabled', 'Filtrer les robots avant d\'ouvrir la session', cfg.screen_enabled, 'Chaque nouvelle adresse attend la bannière quelques secondes ; les robots n\'ont pas cette patience. Une adresse qui réussit n\'attend plus pendant un jour.') }}
+  <div data-show-if="screen_enabled=on">
+    <div class="grid">
+      {{ f.select('screen_pregreet', 'Client qui parle avant la bannière', smtp.SCREEN_MODES.items(), cfg.screen_pregreet) }}
+      {{ f.number('screen_wait', 'Attente de la bannière', cfg.screen_wait, 1, 15, 1, 'secondes') }}
+      {{ f.select('screen_dnsbl', 'Adresse présente dans des listes DNS', smtp.SCREEN_MODES.items(), cfg.screen_dnsbl) }}
+      {{ f.number('screen_threshold', 'Seuil des listes', cfg.screen_threshold, 1, 100, 1, 'points') }}
+    </div>
+    <p class="hint-text">Ce filtre ne sait qu'observer ou refuser : il agit avant que le message existe.</p>
+    <h3 id="sites">Listes DNS consultées à la connexion</h3>
+    <p class="muted small">Le poids des listes où figure l'adresse est additionné ; un poids négatif protège une adresse de confiance. Le filtre de réponse évite de prendre un refus de la liste (127.255.255.x) pour une condamnation.</p>
+    <table class="edit-table" aria-labelledby="sites"><thead><tr><th>Zone</th><th>Réponses retenues</th><th class="n">Poids</th></tr></thead><tbody>
+    {% for site in cfg.screen_sites %}<tr><td data-label="Zone">{{ s.cell_input('site-zone', 'Zone', site.zone) }}</td><td data-label="Réponses retenues">{{ s.cell_input('site-codes', 'Réponses retenues', site.codes) }}</td><td class="n" data-label="Poids">{{ s.cell_input('site-weight', 'Poids', site.weight, 'number', min=-100, max=100) }}</td></tr>{% endfor %}
+    {% for n in range(2) %}<tr><td data-label="Zone">{{ s.cell_input('site-zone', 'Nouvelle zone', placeholder='bl.exemple.net') }}</td><td data-label="Réponses retenues">{{ s.cell_input('site-codes', 'Réponses retenues', placeholder='127.0.0.[2..11]') }}</td><td class="n" data-label="Poids">{{ s.cell_input('site-weight', 'Poids', '1', 'number', min=-100, max=100) }}</td></tr>{% endfor %}
+    </tbody></table>
+    <p class="hint-text">Videz une zone pour la retirer.</p>
+    {{ f.toggle('screen_deep', 'Contrôles approfondis du protocole', cfg.screen_deep, 'Repère les robots qui enchaînent les commandes ou parlent un autre protocole. Contrepartie : une nouvelle adresse doit se représenter une fois, son premier message est retardé.') }}
+  </div>
+
+  <h2>Contrôles du serveur d'envoi</h2>
+  <p class="muted small">Observer : le contrôle apparaît dans l'analyse du message, sans effet. Ajouter des points : il compte dans le score de spam. Différer : refus temporaire, un vrai serveur réessaie. Refuser : l'expéditeur est prévenu tout de suite. Les réseaux de confiance échappent à ces contrôles.</p>
+  <div class="check-list">
+  {% for name, (label, modes, symbol) in smtp.CHECKS.items() %}{% set c = cfg.checks[name] %}
+    <div class="check-row">
+      <div class="what"><strong id="c-{{ name }}">{{ label }}</strong><p class="hint-text" id="ch-{{ name }}">{{ hints[name] }}</p></div>
+      <select name="check-{{ name }}" aria-labelledby="c-{{ name }}" aria-describedby="ch-{{ name }}">{% for m in modes %}<option value="{{ m }}"{% if m == c.mode %} selected{% endif %}>{{ smtp.MODES[m] }}</option>{% endfor %}</select>
+      <div class="with-unit" data-show-if="check-{{ name }}=score"><input type="number" name="points-{{ name }}" min="0" max="20" step="0.5" value="{{ c.points }}" aria-label="Points, {{ label }}"><span class="unit">points</span></div>
+    </div>
+  {% endfor %}
+  </div>
+
+  <h2>Adresses IP</h2>
+  <div class="grid wide">
+    {{ f.lines('allow', 'Toujours acceptées à la connexion', cfg.allow, 'Une adresse ou un réseau par ligne. Elles échappent aux contrôles de cette page, aux limites et au greylisting ; leur contenu reste analysé.', 5, '192.0.2.10') }}
+    {{ f.lines('block', 'Bloquées', cfg.block, 'Une adresse ou un réseau par ligne. L\'effet est celui de « Adresse IP bloquée » ci-dessus.', 5, '198.51.100.0/24') }}
+  </div>
+
+  <h2>Fins de ligne non conformes</h2>
+  {{ f.select('smuggling', 'Contrebande SMTP', smtp.SMUGGLING.items(), cfg.smuggling, 'Une fin de message non conforme permet de cacher un second message, à l\'expéditeur usurpé, dans le premier. « Normaliser » le neutralise sans gêner les serveurs corrects : c\'est le réglage conseillé.') }}
+  {{ f.save() }}
+</form>
+{% endblock %}

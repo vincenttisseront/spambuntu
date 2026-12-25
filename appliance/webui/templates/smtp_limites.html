@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}Limites · Spambuntu{% endblock %}
+{% block content %}
+<h1>Connexion SMTP</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<form method="post" action="{{ url_for('smtp_save', tab='limites') }}" class="card form">{{ f.csrf() }}
+  <h2>Limites d'une connexion</h2>
+  <div class="grid">
+    {{ f.number('conn_concurrent', 'Connexions simultanées par adresse IP', cfg.conn_concurrent, 1, 1000) }}
+    {{ f.number('conn_per_minute', 'Connexions par minute et par adresse IP', cfg.conn_per_minute, 0, 10000, hint='0 : sans limite.') }}
+    {{ f.number('rcpt_per_message', 'Destinataires par message', cfg.rcpt_per_message, 1, 10000, hint='Au-delà, l\'expéditeur doit envoyer un second message.') }}
+    {{ f.number('errors_soft', 'Erreurs avant ralentissement', cfg.errors_soft, 1, 100) }}
+    {{ f.number('errors_hard', 'Erreurs avant coupure', cfg.errors_hard, 2, 200, hint='Destinataires inconnus, commandes invalides…') }}
+  </div>
+
+  <h2>Limites par heure</h2>
+  <p class="muted small">Comptées sur une heure glissante, à la réception du message. 0 : sans limite.</p>
+  <div class="grid">
+    {% for name, label in smtp.LIMITS.items() %}{{ f.number(name, label, cfg.limits[name], 0, 1000000) }}{% endfor %}
+  </div>
+  {{ f.select('limit_mode', 'Au-delà d\'une limite', [('observe', 'Observer : noter le dépassement dans l\'analyse'), ('defer', 'Différer : refus temporaire, le serveur réessaie plus tard')], cfg.limit_mode) }}
+  {{ f.toggle('limit_internal', 'Limiter aussi les envois de vos serveurs internes', cfg.limit_internal, 'La limite par expéditeur s\'applique alors au courrier sortant : un compte piraté ne peut pas arroser l\'extérieur.') }}
+  {{ f.lines('limit_exempt', 'Exemptions', cfg.limit_exempt, 'Une adresse IP, un réseau, une adresse ou un domaine par ligne, expéditeur ou destinataire.', 3, 'lettre-info@partenaire.fr') }}
+
+  <h2>Greylisting</h2>
+  {{ f.toggle('grey_enabled', 'Différer le premier message d\'un serveur inconnu', cfg.greylist.enabled, 'Un vrai serveur réessaie quelques minutes plus tard, beaucoup de robots non. Le premier échange avec un nouveau correspondant arrive en retard : d\'où le seuil de score, pour ne retarder que ce qui est déjà douteux.') }}
+  <div data-show-if="grey_enabled=on">
+    <div class="grid">
+      {{ f.number('grey_min_score', 'À partir du score', cfg.greylist.min_score, -20, 50, 0.5, 'points') }}
+      {{ f.number('grey_delay', 'Délai avant acceptation', cfg.greylist.delay, 10, 3600, 1, 'secondes') }}
+      {{ f.number('grey_expire_days', 'Mémoire', cfg.greylist.expire_days, 1, 60, 1, 'jours', 'Durée pendant laquelle l\'expéditeur accepté n\'est plus différé.') }}
+    </div>
+    <div class="grid wide">
+      {{ f.lines('grey_exempt_domains', 'Domaines exemptés', cfg.greylist.exempt_domains, 'Reconnus par le nom inverse vérifié du serveur, ou par SPF.', 3, 'partenaire.fr') }}
+      {{ f.lines('grey_exempt_ips', 'Adresses IP exemptées', cfg.greylist.exempt_ips, 'Une adresse ou un réseau par ligne.', 3, '192.0.2.0/24') }}
+    </div>
+  </div>
+  {{ f.save() }}
+</form>
+{% endblock %}

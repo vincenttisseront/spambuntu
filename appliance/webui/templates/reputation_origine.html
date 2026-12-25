@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% import "_smtp.html" as s with context %}
+{% block title %}Pays et réseaux · Spambuntu{% endblock %}
+{% block content %}
+<h1>Réputation</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<form method="post" action="{{ url_for('reputation_save', tab='origine') }}" class="card form">{{ f.csrf() }}
+  <h2>Pays d'envoi</h2>
+  <p class="muted">Pays où est enregistrée l'adresse IP du serveur d'envoi, pas celui de l'auteur : une entreprise française peut écrire depuis un serveur irlandais ou américain. Préférez quelques points à un rejet.</p>
+  {% macro rules(prefix, items, label, placeholder, blank) %}
+  <table class="edit-table narrow" aria-label="{{ label }}"><thead><tr><th>{{ label }}</th><th>Action</th><th class="n">Points</th></tr></thead><tbody>
+  {% for r in items %}<tr><td data-label="{{ label }}">{{ s.cell_input(prefix ~ '-value', label, r.value) }}</td><td data-label="Action">{{ s.cell_select(prefix ~ '-mode', 'Action', rep.RULE_MODES.items(), r.mode) }}</td><td class="n" data-label="Points">{{ s.cell_input(prefix ~ '-points', 'Points', r.points, 'number', min=-20, max=20, step=0.5) }}</td></tr>{% endfor %}
+  {% for n in range(blank) %}<tr><td data-label="{{ label }}">{{ s.cell_input(prefix ~ '-value', label, placeholder=placeholder) }}</td><td data-label="Action">{{ s.cell_select(prefix ~ '-mode', 'Action', rep.RULE_MODES.items(), 'score') }}</td><td class="n" data-label="Points">{{ s.cell_input(prefix ~ '-points', 'Points', '2', 'number', min=-20, max=20, step=0.5) }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% endmacro %}
+  {{ rules('country', cfg.countries, 'Pays (deux lettres)', 'RU', 3) }}
+  <h2>Réseaux d'opérateurs</h2>
+  <p class="muted">Numéro d'AS du réseau d'envoi. Il figure dans l'analyse de chaque message, règle « ASN ».</p>
+  {{ rules('asn', cfg.asns, 'Numéro d\'AS', 'AS64500', 3) }}
+  <p class="hint-text">Les points ne comptent qu'avec « Ajouter des points ». Marquer, mettre en quarantaine et rejeter passent par les <a href="{{ url_for('rules_page') }}">règles de filtrage</a>, après la liste sûre. Le pays et l'AS viennent du service asn.rspamd.com, interrogé par DNS. Videz une ligne pour la retirer.</p>
+  {{ f.save() }}
+</form>
+{% endblock %}

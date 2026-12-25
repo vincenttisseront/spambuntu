@@ -332,7 +332,7 @@ def test_mail_save_writes_validated_request_and_starts_unit(mailweb):
     {"domains": "a.fr h.fr;reboot"},
     {"tag": "9", "quarantine": "8"},
     {"trusted_networks": "0.0.0.0/0"},
-    {"max_message_mb": "abc"},
+    {"hostname": "nom invalide"},
 ])
 def test_mail_save_refuses_invalid_input_without_touching_anything(mailweb, override):
     r = mailweb.client.post("/messagerie", data={**FORM, **override, "csrf_token": mailweb.token}, follow_redirects=True)

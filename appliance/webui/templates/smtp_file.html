@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}File d'attente · Spambuntu{% endblock %}
+{% block content %}
+<h1>Connexion SMTP</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<form method="post" action="{{ url_for('smtp_save', tab='file') }}" class="card form">{{ f.csrf() }}
+  <h2>File d'attente</h2>
+  <p class="muted">Quand un serveur de destination ne répond pas, le courrier attend ici et repart à intervalles croissants.</p>
+  <div class="grid">
+    {{ f.number('lifetime', 'Durée de vie', cfg.queue.lifetime, 0, 30, 1, 'jours', 'Ensuite, l\'expéditeur reçoit un avis de non-remise. 0 : un seul essai.') }}
+    {{ f.number('bounce_lifetime', 'Durée de vie des avis de non-remise', cfg.queue.bounce_lifetime, 0, 30, 1, 'jours') }}
+    {{ f.number('delay_warning', 'Prévenir l\'expéditeur après', cfg.queue.delay_warning, 0, 72, 1, 'heures', '0 : aucun avis de retard.') }}
+    {{ f.number('retry_min', 'Premier nouvel essai', cfg.queue.retry_min, 1, 1440, 1, 'minutes') }}
+    {{ f.number('retry_max', 'Intervalle maximal', cfg.queue.retry_max, 1, 1440, 1, 'minutes') }}
+    {{ f.number('min_free_mb', 'Espace disque à garder', cfg.queue.min_free_mb, 0, 1000000, 1, 'Mo', 'En dessous, la passerelle diffère les nouveaux messages. 0 : désactivé.') }}
+  </div>
+  <h2>Messages</h2>
+  <div class="grid">
+    {{ f.number('max_message_mb', 'Taille maximale', cfg.max_message_mb or mail.max_message_mb, 1, 500, 1, 'Mo', 'Pièces jointes encodées comprises : elles pèsent un tiers de plus que le fichier.') }}
+    {{ f.text('banner', 'Texte de la bannière', cfg.banner, 'Ajouté après « ' ~ (mail.hostname or 'nom de la passerelle') ~ ' ESMTP ». N\'y indiquez ni produit ni version.') }}
+  </div>
+  {{ f.save() }}
+</form>
+{% endblock %}
