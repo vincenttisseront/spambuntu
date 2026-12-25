@@ -206,7 +206,10 @@ class Config:
     def load(cls, path: str | None = None) -> "Config":
         path = path or os.environ.get("SPAMBUNTU_CONF", DEFAULT_CONF)
         cp = configparser.ConfigParser(interpolation=None)
-        cp.read(path, encoding="utf-8")
+        try:
+            cp.read(path, encoding="utf-8")
+        except (configparser.Error, UnicodeDecodeError) as exc:
+            raise UpdateError(f"{path} est illisible : {str(exc).splitlines()[0]}") from None
         sec = cp["update"] if cp.has_section("update") else {}
         cfg = cls()
 
@@ -1067,13 +1070,18 @@ def write_source(path: Path, values: dict) -> None:
     """Remplace des réglages dans update.conf sans toucher au reste (commentaires, jeton), ni à ses droits."""
     text = path.read_text(encoding="utf-8")
     for key, value in values.items():
-        line, found = f"{key} = {value}", re.compile(rf"(?m)^[ \t]*{key}[ \t]*[=:].*$")
+        line, found = f"{key} = {value}", re.compile(rf"(?mi)^{key}[ \t]*[=:].*(?:\n[ \t]+\S.*)*$")
         if found.search(text):
             text = found.sub(lambda _: line, text, count=1)
         else:
             text, count = re.subn(r"(?m)^\[update\][ \t]*$", lambda m: f"{m.group(0)}\n{line}", text, count=1)
             if not count:
                 raise UpdateError(f"{path} : section [update] absente")
+    parser = configparser.ConfigParser(interpolation=None)
+    with contextlib.suppress(configparser.Error):
+        parser.read_string(text)
+    if not parser.has_section("update") or any(parser["update"].get(key) != value for key, value in values.items()):
+        raise UpdateError(f"{path} est écrit d'une façon que la console ne sait pas modifier : changez-y {', '.join(values)} à la main")
     st = path.stat()
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".update-")
     try:

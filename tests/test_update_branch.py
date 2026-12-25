@@ -195,6 +195,27 @@ def test_the_console_cannot_change_the_source_without_an_administrator(env, acco
     assert accounts_store.logged == [("system.update_source", "admin", "192.0.2.7", {"before": "releases", "source": "branch", "channel": "stable", "branch": "main"})]
 
 
+def test_update_conf_is_never_left_unreadable(env):
+    """Une clé écrite autrement (majuscule, valeur sur deux lignes) est remplacée ; ce qui ne peut pas l'être est refusé, fichier intact."""
+    env.github.push("main")
+    path = env.write_conf()
+    base = path.read_text()
+    for text in (base + "Source = releases\nBranch : autre\n", base + "source =\n  releases\nkeep_releases_note = x\n"):
+        path.write_text(text)
+        assert upd.choose_source(upd.Config.load(str(path)), path, "branch", None, "main")["ok"]
+        cfg = upd.Config.load(str(path))
+        assert (cfg.source, cfg.branch, cfg.repo) == ("branch", "main", "o/r")
+    for text in ("[autre]\nsource = x\n" + base, "[update]\n  repo = o/r\n  source = releases\n" + base.split("\n", 2)[2]):
+        path.write_text(text)
+        with pytest.raises(upd.UpdateError, match="à la main"):
+            upd.choose_source(upd.Config.load(str(path)), path, "branch", None, "main")
+        assert path.read_text() == text
+    path.write_text(base + "token = ghp_secret\nsource = releases\nsource = branch\n")
+    with pytest.raises(upd.UpdateError, match="illisible") as exc:
+        upd.Config.load(str(path))
+    assert "ghp_secret" not in str(exc.value)
+
+
 def test_a_forged_backup_cannot_switch_to_an_unsigned_source(tmp_path):
     import sys
     from pathlib import Path
