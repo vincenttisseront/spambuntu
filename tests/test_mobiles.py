@@ -148,23 +148,24 @@ def test_qr_is_plain_svg_and_optional(admin, monkeypatch):  # noqa: F811
     assert 'class="qr"' not in text and "python3-segno" in text and "/mobile/" in text
 
 
-def test_qr_decodes_to_the_link(admin):  # noqa: F811
-    """Dessine le SVG réellement servi (rectangle de fond, puis tracés horizontaux) et le relit avec OpenCV."""
-    cv2 = pytest.importorskip("cv2")
-    np = pytest.importorskip("numpy")
+def test_qr_drawing_matches_the_link(admin):  # noqa: F811
+    """Redessine le SVG servi et le compare module par module à l'encodage du lien (le décodeur d'OpenCV échoue
+    par moments sur des codes valides : il rendait ce test instable)."""
+    segno = pytest.importorskip("segno")
     text = admin.get(PAGE)
     link = html.unescape(re.search(r'<pre class="preview">([^<]+)</pre>', text).group(1))
     size = int(re.search(r'<svg viewBox="0 0 (\d+) \1"', text).group(1))
-    grid = np.full((size, size), 255, np.uint8)
+    grid = [[0] * size for _ in range(size)]
     x = y = 0.0
     for cmd, args in re.findall(r"([Mmh])([-\d. ]+)", re.search(r'class="qrline"[^>]* d="([^"]+)"', text).group(1)):
         nums = [float(n) for n in re.findall(r"-?(?:\d+\.?\d*|\.\d+)", args)]
         if cmd == "h":
-            grid[int(y), int(x):int(x + nums[0])] = 0
+            grid[int(y)][int(x):int(x + nums[0])] = [1] * int(nums[0])
             x += nums[0]
         else:
             x, y = (nums[0], nums[1]) if cmd == "M" else (x + nums[0], y + nums[1])
-    assert cv2.QRCodeDetector().detectAndDecode(np.kron(grid, np.ones((8, 8), np.uint8)))[0] == link
+    expected = segno.make(link, error="m", micro=False).matrix_iter(border=4)
+    assert grid == [list(row) for row in expected]
 
 
 # ------------------------------------------------------------------ certificat
