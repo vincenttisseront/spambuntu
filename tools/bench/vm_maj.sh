@@ -6,7 +6,7 @@ echo; echo "=== DEBUT ($(uptime -p))"
 for _ in $(seq 120); do [ "$(systemctl list-jobs --no-legend | grep -vc 'vm-essai\|graphical\|systemd-update-utmp-runlevel')" -gt 0 ] || break; sleep 5; done
 journalctl -b --no-pager -o cat | grep -i "ordering cycle\|to break ordering" && ko "cycle de démarrage"
 version() { cat /opt/spambuntu/current/VERSION; }
-etat() { python3 -c 'import json, sys; print(json.load(open("/var/lib/spambuntu/update/status.json")).get(sys.argv[1]))' "$1"; }
+etat() { python3 -c 'import json, sys; print(json.load(open("/var/lib/spambuntu/update/status.json")).get(sys.argv[1]))' "$1" 2>/dev/null; }
 demander() {   # branche : source choisie par root, recherche et demande faites par le compte de la console, comme depuis la page
     spambuntu-update source branch --branch "$1"
     nft insert rule inet spambuntu_local tcp_local tcp dport 8099 accept
