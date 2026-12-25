@@ -15,5 +15,5 @@ Cmnd_Alias SPAMBUNTU_SANDBOX = \
     /usr/local/sbin/spambuntu-sandboxctl revoke *, \
     /usr/local/sbin/spambuntu-sandboxctl forget *
 spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_SANDBOX
-spambuntu-sandboxd ALL=(root) NOPASSWD: /usr/local/sbin/spambuntu-sandbox-hold release *, /usr/local/sbin/spambuntu-sandbox-hold keep *
+spambuntu-sandboxd ALL=(root) NOPASSWD: /usr/local/sbin/spambuntu-sandbox-hold release *, /usr/local/sbin/spambuntu-sandbox-hold keep *, /usr/local/sbin/spambuntu-sandbox-hold sweep *
 spambuntu-sandboxd ALL=(spambuntu-ai) NOPASSWD: /usr/local/sbin/spambuntu-sandbox-ai

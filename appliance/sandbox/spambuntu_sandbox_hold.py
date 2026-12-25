@@ -3,6 +3,7 @@
 
   spambuntu-sandbox-hold release IDENTIFIANT
   spambuntu-sandbox-hold keep IDENTIFIANT --reason TEXTE [--analysis N]
+  spambuntu-sandbox-hold sweep release|keep --older MINUTES [--known ID,ID…]     messages que plus aucune analyse ne suit
 
 N'agit que sur un message réellement en quarantaine ET retenu par le sandbox (symbole SPAMBUNTU_SANDBOX_HOLD dans l'en-tête
 ajouté par Rspamd) et encore dans le dossier « Analyse en cours » : ce programme ne peut pas servir à libérer un message bloqué pour
@@ -14,6 +15,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,6 +29,7 @@ SYMBOL = "SPAMBUNTU_SANDBOX_HOLD"
 # La politique retire une pièce que la réécriture n'a pas retrouvée : le message ne doit pas partir avec elle.
 UNSTRIPPED = re.compile(r"SPAMBUNTU_REWRITE_ERROR\([^)]*\)\[[^\]]*introuvable")
 UNSTRIPPED_REASON = "Une pièce à retirer n'a pas pu l'être"
+LOST_REASON = "Analyse du sandbox interrompue : pièce jointe non vérifiée"
 
 
 class NotHeld(Exception):
@@ -68,14 +71,32 @@ def act(action: str, queue_id: str, reason: str = "", analysis: int = 0, *, inde
     return {"ok": True}
 
 
+def sweep(action: str, known, older: int, *, index, run=quarantine._run, now: float | None = None, **kw) -> dict:
+    """Messages « Analyse en cours » que la file du sandbox ne connaît plus (base perdue ou restaurée) : sans ce passage, ils y resteraient
+    pour toujours, sans que personne ne soit prévenu. Traités comme au terme du délai, selon le réglage de l'administrateur."""
+    limit, done = (now or time.time()) - older * 60, []
+    for item in quarantine.listing(run, None, index):
+        if item["folder"] == holds.PENDING and item["id"] not in known and item["arrived"] < limit:
+            if act(action, item["id"], LOST_REASON, index=index, run=run, **kw)["ok"]:
+                done.append(item["id"])
+    return {"ok": True, "done": done, "reason": LOST_REASON}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="spambuntu-sandbox-hold", description=__doc__.split("\n\n")[0])
-    ap.add_argument("action", choices=["release", "keep"])
-    ap.add_argument("queue_id")
+    ap.add_argument("action", choices=["release", "keep", "sweep"])
+    ap.add_argument("target", help="identifiant du message ; pour « sweep » : release ou keep")
     ap.add_argument("--reason", default="")
     ap.add_argument("--analysis", type=int, default=0)
+    ap.add_argument("--known", default="")
+    ap.add_argument("--older", type=int, default=120)
     args = ap.parse_args(argv)
-    result = act(args.action, args.queue_id, args.reason, args.analysis, index=quarantine.open_index())
+    if args.action != "sweep":
+        result = act(args.action, args.target, args.reason, args.analysis, index=quarantine.open_index())
+    elif args.target in ("release", "keep") and 5 <= args.older <= 1440:
+        result = sweep(args.target, set(args.known.split(",")), args.older, index=quarantine.open_index())
+    else:
+        ap.error("sweep : release ou keep, et une durée de 5 à 1440 minutes")
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result["ok"] else 1
 

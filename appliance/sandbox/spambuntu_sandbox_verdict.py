@@ -29,6 +29,7 @@ import spambuntu_sandbox_report as reports  # noqa: E402
 import spambuntu_sandbox_store as storage  # noqa: E402
 
 LATE_WINDOW = 7 * 86400                 # un verdict tardif est signalé pour les messages des sept derniers jours
+RESUME = 180                            # secondes laissées aux workers pour revenir après un arrêt de la passerelle
 RANK = {"clean": 0, "suspicious": 1, "malicious": 2}
 
 
@@ -42,10 +43,10 @@ def ask_ai(request: dict) -> dict:
         return {"used": False, "reason": "analyse IA indisponible"}
 
 
-def hold_tool(action: str, qid: str, reason: str = "", analysis: int = 0) -> dict:
-    extra = ["--reason", reason, "--analysis", str(analysis)] if action == "keep" else []
+def hold_tool(action: str, qid: str, reason: str = "", analysis: int = 0, extra=()) -> dict:
+    extra = ["--reason", reason, "--analysis", str(analysis)] if action == "keep" else list(extra)
     try:
-        r = subprocess.run(["sudo", "-n", "/usr/local/sbin/spambuntu-sandbox-hold", action, qid, *extra], capture_output=True, timeout=60, check=False)
+        r = subprocess.run(["sudo", "-n", "/usr/local/sbin/spambuntu-sandbox-hold", action, qid, *extra], capture_output=True, timeout=120, check=False)
         data = json.loads(r.stdout)
         return data if isinstance(data, dict) else {"ok": False}
     except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -55,6 +56,7 @@ def hold_tool(action: str, qid: str, reason: str = "", analysis: int = 0) -> dic
 class Verdicts:
     def __init__(self, store: storage.Store | None = None, config=sb.load_config, ai=ask_ai, hold=hold_tool, emit=events.emit):
         self.store, self.config, self.ai, self.hold_tool, self.emit = store or storage.Store(), config, ai, hold, emit
+        self.started = time.time()
 
     # ------------------------------------------------------------------ rapports
 
@@ -112,6 +114,8 @@ class Verdicts:
     def messages(self, now: float | None = None) -> int:
         cfg, now, count = self.config(), now or time.time(), 0
         for m in self.store.messages("retenu"):
+            if m["created"] < self.started:                                # le temps où la passerelle était arrêtée ne compte pas dans le délai
+                m["deadline"] = max(m["deadline"], self.started + min(RESUME, cfg["hold_minutes"] * 60))
             action, reason, analysis = self.decide(m, cfg, now)
             if not action:
                 continue
@@ -135,6 +139,16 @@ class Verdicts:
             self.emit("sandbox", action, qid=m["qid"], mid=m["mid"], sender=m["sender"], rcpts=m["rcpts"], verdict=worst if action == "keep" or worst != "error" else None,
                       threat=self._threat(m, analysis) or reason if action == "keep" else None, detail={"reason": reason, "waited_s": int(now - m["created"])})
         return count
+
+    def orphans(self) -> int:
+        """Messages encore « en cours d'analyse » dont cette base ne sait rien (perdue, ou restaurée d'une sauvegarde)."""
+        cfg = self.config()
+        action = "keep" if cfg["hold_expired"] == "keep" else "release"
+        known = ",".join(m["qid"] for m in self.store.messages("retenu"))
+        result = self.hold_tool("sweep", action, extra=["--older", str(cfg["hold_minutes"] + 15), f"--known={known}"])
+        for qid in result.get("done", []):
+            self.emit("sandbox", action, qid=qid, verdict="error", threat=result.get("reason") if action == "keep" else None, detail={"reason": result.get("reason", "")})
+        return len(result.get("done", []))
 
     def late(self, now: float | None = None) -> int:
         """« Livrer puis alerter » : messages remis avant que leur pièce soit jugée dangereuse."""
@@ -172,7 +186,7 @@ class Verdicts:
             self.messages()
             self.late()
         # L'avis de l'IA peut prendre du temps : il ne doit pas retarder la libération des autres messages.
-        for step, pause in ((self.judge_all, 1), (upkeep, 3600)):
+        for step, pause in ((self.judge_all, 1), (upkeep, 3600), (self.orphans, 900)):
             threading.Thread(target=forever, args=(step, pause), daemon=True).start()
         forever(follow, 2)
 

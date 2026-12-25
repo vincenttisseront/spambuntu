@@ -541,6 +541,23 @@ def test_a_decision_taken_elsewhere_ends_the_wait(store):
     assert v.messages() == 0 and len(v.hold_tool.calls) == 1 and [e[0] for e in events] == ["detonation"]          # plus aucun nouvel essai
 
 
+def test_a_gateway_stop_does_not_use_up_the_delay(store):
+    v, w, a, _ = scene(store, cfg(hold_minutes=5))
+    with store.db(write=True) as db:
+        db.execute("UPDATE messages SET created = created - 7200, deadline = deadline - 7200")                # passerelle arrêtée deux heures
+    assert v.messages() == 0 and v.messages(time.time() + verdicts.RESUME - 5) == 0                           # les workers ont le temps de revenir
+    assert v.messages(time.time() + verdicts.RESUME + 5) == 1 and v.hold_tool.calls[-1][0] == "release"
+
+
+@pytest.mark.parametrize("policy,action", [("deliver", "release"), ("keep", "keep")])
+def test_orphans_follow_the_expiry_setting(store, policy, action):
+    v, _, _, events = scene(store, cfg(hold_expired=policy))
+    asked = []
+    v.hold_tool = lambda *a, extra=(): asked.append((*a, *extra)) or {"ok": True, "done": ["PERDU001"], "reason": "x"}
+    assert v.orphans() == 1 and asked == [("sweep", action, "--older", "25", "--known=ABCDEF12")]
+    assert events[-1][0] == action and events[-1][1]["qid"] == "PERDU001"
+
+
 def test_a_message_released_by_hand_too_early_is_still_reported(store):
     v, w, a, events = scene(store, cfg())
     finish(store, w, "encrypts_files")
@@ -668,6 +685,17 @@ def test_an_administrator_decision_wins_over_the_sandbox(box, tmp_path):
     answer = box.call("release", "ABCDEF12")
     assert "administrateur" in answer["error"] and answer["final"] and box.released == [] and box.call("keep", "ABCDEF12", "x", 7)["final"]
     assert "Analyse du sandbox en cours" not in quarantine.lookup("ABCDEF12", box, box.open)["danger"]
+
+
+def test_forgotten_messages_do_not_stay_in_quarantine_for_ever(box, tmp_path, monkeypatch):
+    from spool import NOW
+    monkeypatch.setattr(holds, "DIRECTORY", tmp_path / "holds")
+    clean = lambda known, action, now=NOW: hold.sweep(action, known, 25, index=box.open, run=box, now=now, directory=tmp_path / "holds", log=tmp_path / "l")["done"]  # noqa: E731
+    assert clean({"ABCDEF12"}, "release") == [] and clean(set(), "release", NOW - 3000) == []               # suivi par une analyse, ou trop récent
+    assert clean(set(), "keep") == ["ABCDEF12"] and quarantine.lookup("ABCDEF12", box, box.open)["folder"] == "sandbox"
+    assert clean(set(), "release") == [] and box.released == [] and "ORDINAIRE1" in box.ids()                # rien d'autre n'est touché
+    with pytest.raises(SystemExit):
+        hold.main(["sweep", "delete"])
 
 
 def test_a_message_whose_part_could_not_be_removed_is_not_released(box, tmp_path, monkeypatch):
