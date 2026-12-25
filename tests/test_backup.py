@@ -330,3 +330,77 @@ def test_accounts_in_a_backup_need_the_right_to_manage_them(page, tmp_path, monk
     assert backup.authorize({"ticket": tk}, ["accounts", "system"]) == "admin"
     with pytest.raises(acc.AccountError):
         backup.authorize({"ticket": "faux"}, ["mail"])
+
+
+# ------------------------------------------------------------------ workers du sandbox
+
+def sandbox_node(root, workers=()):
+    """Passerelle factice avec sa propre autorité et sa base de workers ; le programme du sandbox est le vrai, sans changement de compte."""
+    import sys
+    import spambuntu_sandbox_pki as pki
+    import spambuntu_sandbox_store as storage
+    tree(root)
+    folder = root / "etc/spambuntu-sandbox/pki"
+    folder.mkdir(parents=True)
+    pki.init(folder, "groupe-absent")
+    tool = root / backup.WORKERS_TOOL
+    tool.parent.mkdir(parents=True)
+    state = root / "var/lib/spambuntu/sandbox-gw"
+    state.mkdir(parents=True)
+    source = next(p for p in sys.path if p.endswith("appliance/sandbox"))
+    tool.write_text(f"#!{sys.executable}\nimport sys\nsys.path.insert(0, {source!r})\nimport spambuntu_sandboxctl as c, spambuntu_sandbox_store as s\nfrom pathlib import Path\n"
+                    f"c.drop_privileges = lambda: None\nstore = s.Store(Path({str(state)!r}))\ns.Store = lambda: store\nsys.exit(c.main())\n")
+    tool.chmod(0o755)
+    store = storage.Store(state)
+    for name, fingerprint in workers:
+        store.add_worker(name, fingerprint, "10.0.0.2", 1000)
+    return store
+
+
+def known(store):
+    return {w["fingerprint"][0]: bool(w["revoked"]) for w in store.workers()}
+
+
+def test_sandbox_workers_come_back_on_a_new_machine(tmp_path):
+    old = sandbox_node(tmp_path / "ancienne", [("labo", "a" * 64), ("perdu", "b" * 64)])
+    old.revoke(next(w["id"] for w in old.workers() if w["name"] == "perdu"))
+    meta, files = backup.unpack(backup.decrypt(backup.make(PHRASE, root=tmp_path / "ancienne")[1], PHRASE))
+    assert json.loads(files[backup.WORKERS][0])[0] == {"name": "labo", "fingerprint": "a" * 64, "created": 1000, "revoked": 0}         # ni adresse ni état
+    new = sandbox_node(tmp_path / "neuve", [("autre autorité", "c" * 64)])
+    ran, root = [], tmp_path / "neuve"
+    shown = {i["id"]: i for i in backup.describe(files, meta, root)["items"]}["sandbox"]
+    assert shown["error"] == "" and shown["state"] == "changed" and "workers appairés" in shown["about"]
+    backup.restore(files, ["sandbox"], root, apply=lambda: None, run=lambda cmd, **k: ran.append(cmd[-1]))
+    assert known(new) == {"a": False, "b": True}                                                    # l'ancien certificat de « c » ne vaut plus rien avec cette autorité
+    assert (root / backup.SANDBOX_CA.lstrip("/")).read_bytes() == (tmp_path / "ancienne" / backup.SANDBOX_CA.lstrip("/")).read_bytes()
+    assert "spambuntu-sandbox-gw.service" in ran and not (root / backup.WORKERS.lstrip("/")).exists()                # root n'écrit rien dans le répertoire du service
+    assert {i["id"]: i for i in backup.describe(files, meta, root)["items"]}["sandbox"]["state"] == "same"
+
+
+def test_an_old_backup_never_gives_access_back(tmp_path):
+    store, root = sandbox_node(tmp_path / "a", [("un", "a" * 64), ("deux", "b" * 64)]), tmp_path / "a"
+    files = backup.collect(root=root)
+    ids = {w["name"]: w["id"] for w in store.workers()}
+    store.revoke(ids["un"]), store.revoke(ids["deux"]), store.forget(ids["deux"])
+    store.add_worker("trois", "d" * 64, "", 2000)
+    backup.restore(files, ["sandbox"], root, apply=lambda: None, run=lambda *a, **k: None)
+    assert known(store) == {"a": True, "d": False}                                                    # révoqués depuis : ils le restent ; appairé depuis : gardé
+
+
+@pytest.mark.parametrize("damage", ["workers", "key", "missing", "database"])
+def test_a_damaged_sandbox_backup_changes_nothing(tmp_path, damage):
+    sandbox_node(tmp_path / "a", [("un", "a" * 64)])
+    store, root = sandbox_node(tmp_path / "b", [("ici", "c" * 64)]), tmp_path / "b"
+    files, before = backup.collect(root=tmp_path / "a"), names(root)
+    if damage == "workers":
+        files[backup.WORKERS] = (json.dumps([{"name": "x", "fingerprint": "../x", "created": 1, "revoked": 0}]).encode(), 0o600, "root:root")
+    elif damage == "key":
+        files["/etc/spambuntu-sandbox/pki/passerelle.key"] = files["/etc/spambuntu-sandbox/pki/ca.key"]
+    elif damage == "missing":
+        del files["/etc/spambuntu-sandbox/pki/ca.key"]
+    else:                                                                                                  # la base refuse au dernier moment : tout revient en arrière
+        (root / backup.WORKERS_TOOL).write_text("#!/bin/sh\ncase $1 in export-workers) echo '{\"ok\": true, \"workers\": []}';; *) echo '{\"ok\": false, \"error\": \"verrou\"}';; esac\n")
+    with pytest.raises(backup.BackupError, match="autorité|workers|Workers"):
+        backup.restore(files, ["sandbox"], root, apply=lambda: None, run=lambda *a, **k: None)
+    after = {k: v for k, v in names(root).items() if k != backup.WORKERS}
+    assert after == {k: v for k, v in before.items() if k != backup.WORKERS} and known(store) == {"c": False}

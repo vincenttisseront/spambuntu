@@ -52,6 +52,9 @@ sortie, la passerelle sur le port 8444, et rien d'autre (ni DNS, ni internet, sa
 **Révoquer** un worker (onglet Workers) refuse son certificat à la requête suivante ; ses analyses en cours sont confiées à
 un autre. Plusieurs workers peuvent être appairés : ils se partagent la file.
 
+La sauvegarde de l'appliance contient l'autorité interne et la liste des workers. Après une restauration sur une machine neuve qui
+reprend la même adresse IP, ils se reconnectent d'eux-mêmes ; avec une autre adresse, il faut les appairer de nouveau.
+
 ## Réglages
 
 | Réglage | Par défaut | Effet |

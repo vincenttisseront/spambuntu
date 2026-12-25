@@ -143,7 +143,6 @@ def test_settings_are_validated_then_handed_to_the_root_unit(ui):
     assert request["hold_minutes"] == 12 and request["detonate_types"] == ["pdf", "office"] and request["ai_summary"] is False and request["archive_passwords"] is True and request["outbound"] is False
     html = text(ui, "/sandbox/reglages")
     assert "Analyser aussi le courrier sortant" in html
-    html = text(ui, "/sandbox/reglages")
     assert 'value="12"' in html and "en cours d'application" in html.replace("&#39;", "'")
 
 

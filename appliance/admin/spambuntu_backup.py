@@ -45,7 +45,7 @@ import zlib
 from pathlib import Path
 
 HERE = Path(os.path.abspath(__file__)).parent
-sys.path[:0] = [str(HERE), str(HERE.parent / "mail"), str(HERE.parent / "config"), str(HERE.parent / "ai"), str(HERE.parent / "common")]
+sys.path[:0] = [str(HERE), str(HERE.parent / "mail"), str(HERE.parent / "config"), str(HERE.parent / "ai"), str(HERE.parent / "sandbox"), str(HERE.parent / "common")]
 import spambuntu_accounts as accounts  # noqa: E402
 import spambuntu_audit as auditlog  # noqa: E402
 import spambuntu_config as config  # noqa: E402
@@ -71,7 +71,7 @@ GROUPS = {                                                  # ordre d'affichage 
     "ai": ("Analyse IA", "Serveur, modèles, jeton", False),
     "dkim": ("Clés DKIM", "Signature du courrier sortant", False),
     "portal": ("Portail et listes personnelles", "Clé des liens signés, certificat, listes des utilisateurs", False),
-    "sandbox": ("Sandbox", "Réglages et appairage des workers", False),
+    "sandbox": ("Workers du sandbox", "Autorité interne et workers appairés : ils se reconnectent sans nouvel appairage", False),
     "tls": ("Certificats", "Console et réception du courrier", False),
     "accounts": ("Comptes de la console", "Mots de passe, double authentification, rôles, jetons", True),
     "system": ("Fichiers de l'appliance", "Adresse d'écoute de la console, réglages des mises à jour", True),
@@ -90,8 +90,13 @@ PLACES = (
     ("dkim", "/var/lib/spambuntu/dkim", r"[A-Za-z0-9._/-]+"),
     ("sandbox", "/etc/spambuntu-sandbox", r"[A-Za-z0-9._/-]+"),
     ("sandbox", "/etc/spambuntu", r"sandbox/[A-Za-z0-9._/-]+"),
+    ("sandbox", "/var/lib/spambuntu/sandbox-gw", r"workers\.json"),
     ("system", "/etc/spambuntu", r"webui\.env|update\.conf|secrets/backup_ed25519(\.pub)?"),
 )
+# Pas un fichier : extrait de la base du sandbox, et remis dedans, par spambuntu-sandboxctl qui abandonne root (ce répertoire appartient à un
+# service, root n'y lit ni n'y écrit rien lui-même).
+WORKERS, WORKERS_TOOL = "/var/lib/spambuntu/sandbox-gw/workers.json", "usr/local/sbin/spambuntu-sandboxctl"
+SANDBOX_CA = "/etc/spambuntu-sandbox/pki/ca.crt"
 UPDATE_CONF, WEBUI_ENV = "/etc/spambuntu/update.conf", "/etc/spambuntu/webui.env"
 # Réglages d'update.conf que le moteur de mise à jour suit en root (programmes, chemins, clé de confiance) : une sauvegarde, même envoyée par
 # un administrateur de la console, ne les choisit pas. Admis : la valeur déjà en place sur cette machine, ou celle de l'installation.
@@ -135,7 +140,26 @@ def collect(groups=None, root: Path = Path("/")) -> dict:
             if st.st_size > MAX_FILE:
                 raise BackupError(f"Fichier trop gros pour une sauvegarde : {name}")
             out[name] = (path.read_bytes(), stat.S_IMODE(st.st_mode) & 0o755, _names(st))
+    if groups is None or "sandbox" in groups:
+        workers = sandbox_workers(root, "export-workers").get("workers")
+        if workers:
+            out[WORKERS] = (json.dumps(workers, ensure_ascii=False, indent=1).encode(), 0o600, "root:root")
     return out
+
+
+def sandbox_workers(root: Path, *args: str, stdin: bytes = b"") -> dict:
+    """Liste des workers appairés, lue ou reprise par le programme du sandbox ; {} s'il n'est pas installé."""
+    tool = root / WORKERS_TOOL
+    if not tool.is_file():
+        return {}
+    try:
+        r = subprocess.run([str(tool), *args], input=stdin, capture_output=True, timeout=60, check=False)
+        data = json.loads(r.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        data = {"error": "le programme du sandbox ne répond pas"}
+    if not data.get("ok"):
+        raise BackupError(f"Workers du sandbox : {str(data.get('error', 'échec'))[:200]}")
+    return data
 
 
 def _names(st) -> str:
@@ -323,12 +347,31 @@ def check(files: dict, chosen: set, root: Path = Path("/")) -> dict:
                 check_system(files, root)
             elif item in ("sandbox", "portal"):
                 [_json(files, n) for n in files if group_of(n) == item and n.endswith(".json")]
+                if item == "sandbox":
+                    check_sandbox(files)
             out[item] = ""
         except (BackupError, mailcfg.MailError, config.ConfigError, accounts.AccountError) as exc:
             out[item] = str(exc)
         except Exception as exc:                        # noqa: BLE001 - un contenu hostile ne doit pas interrompre le contrôle des autres
             out[item] = f"Contenu refusé ({type(exc).__name__})"
     return out
+
+
+def check_sandbox(files: dict) -> None:
+    """Workers et autorité interne : une liste contrôlée champ par champ, quatre fichiers qui vont ensemble."""
+    import spambuntu_sandbox_pki as pki
+    import spambuntu_sandbox_store as store
+    try:
+        if WORKERS in files:
+            store.clean_workers(_json(files, WORKERS))
+        parts = {n.rsplit("/", 1)[1]: files[n][0] for n in files if n.startswith("/etc/spambuntu-sandbox/pki/")}
+        if parts:
+            with tempfile.TemporaryDirectory() as tmp:                  # créé 0700
+                for name, data in parts.items():
+                    (Path(tmp) / name).write_bytes(data)
+                pki.verify(Path(tmp))
+    except (store.StoreError, pki.PkiError) as exc:
+        raise BackupError(str(exc)) from None
 
 
 def check_accounts(files: dict) -> None:
@@ -388,6 +431,10 @@ def describe(files: dict, meta: dict, root: Path = Path("/")) -> dict:
     for item in items:
         paths, new, changed = paths_of(files, item), 0, 0
         for name in paths:
+            if name == WORKERS:
+                now = sandbox_workers(root, "export-workers").get("workers")
+                new, changed = new + (not now), changed + (bool(now) and now != _json(files, name))
+                continue
             here = root / name.lstrip("/")
             try:
                 changed += here.read_bytes() != files[name][0]
@@ -612,6 +659,8 @@ def restore(files: dict, items: list, root: Path = Path("/"), apply=apply_config
     changed = []
     try:
         for name in names:
+            if name == WORKERS:
+                continue
             path = root / name.lstrip("/")
             data, mode, owner = files[name]
             if path.is_symlink() or path.exists() and not path.is_file():
@@ -622,6 +671,10 @@ def restore(files: dict, items: list, root: Path = Path("/"), apply=apply_config
                 changed.append(name)
             write_file(path, data, mode, owner)
         apply()
+        if "sandbox" in items:                              # en dernier : un refus annule tout ce qui précède
+            new_ca = SANDBOX_CA in changed                  # autre autorité : les workers absents de la sauvegarde ne peuvent plus se connecter
+            if WORKERS in names or new_ca:
+                sandbox_workers(root, "import-workers", *(["--replace"] if new_ca else []), stdin=files[WORKERS][0] if WORKERS in names else b"[]")
     except (BackupError, mailcfg.MailError, config.ConfigError, OSError, ValueError) as exc:
         undo()
         with contextlib.suppress(mailcfg.MailError, config.ConfigError, OSError):
@@ -639,7 +692,7 @@ def after(items: list, changed: list, run) -> None:
     if "ai" in items:
         units.append("spambuntu-ai.service")
     if "sandbox" in items:
-        units.append("spambuntu-sandboxd.service")
+        units += ["spambuntu-sandboxd.service", "spambuntu-sandbox-gw.service"]          # le second a chargé l'autorité au démarrage
     for unit in units:
         run(["systemctl", "try-restart", unit], timeout=60)
     if any(n in ("/etc/spambuntu/webui.json", "/etc/spambuntu/webui.env") or n.startswith("/etc/spambuntu/tls/console") for n in changed):

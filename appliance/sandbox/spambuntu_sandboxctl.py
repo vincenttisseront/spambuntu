@@ -125,6 +125,10 @@ def run(args, store: storage.Store) -> dict:
             raise storage.StoreError("L'autorité du sandbox n'est pas encore créée : redémarrez le service spambuntu-sandbox-gw") from None
         code, secret = pki.new_code(mark)
         return {"code": code, "expires": store.new_pairing(secret, args.actor)}
+    if args.cmd == "export-workers":
+        return {"workers": store.export_workers()}
+    if args.cmd == "import-workers":
+        return {"added": store.import_workers(args.workers, args.replace)}
     if args.cmd == "revoke":
         store.revoke(args.id)
         return {"message": "Worker révoqué : son certificat est refusé dès maintenant"}
@@ -159,6 +163,9 @@ def parser() -> argparse.ArgumentParser:
     an.add_argument("--mode", choices=["monitor", "enforce"], default=None, help="force le mode (sinon : configuration active)")
     for name in ("show", "check", "init", "workers", "pair"):
         sub.add_parser(name)
+    # Appelées par spambuntu-backup (root) seulement : absentes des commandes permises à la console.
+    sub.add_parser("export-workers", help="workers appairés, pour la sauvegarde")
+    sub.add_parser("import-workers", help="workers d'une sauvegarde, sur l'entrée standard").add_argument("--replace", action="store_true")
     ls = sub.add_parser("list")
     ls.add_argument("--verdict", choices=["", "clean", "suspicious", "malicious", "error"], default="")
     ls.add_argument("--text", default="")
@@ -211,6 +218,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "submit":
             args.data = take_upload(args.file, sb.load_config()["max_file_mb"] * 1024 * 1024)
+        if args.cmd == "import-workers":
+            try:
+                args.workers = json.loads(sys.stdin.buffer.read(1 << 20))
+            except ValueError:
+                raise storage.StoreError("Liste de workers illisible") from None
         drop_privileges()
         print(json.dumps({"ok": True, **run(args, storage.Store())}, ensure_ascii=False))
         return 0

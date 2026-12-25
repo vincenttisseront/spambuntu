@@ -32,6 +32,7 @@ SHA_RE = re.compile(r"[0-9a-f]{64}")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE, created INTEGER NOT NULL,
   last_seen INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0, info TEXT NOT NULL DEFAULT '{}', address TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS retired (fingerprint TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS pairing (code TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, actor TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS pairing_failures (t INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS analyses (id INTEGER PRIMARY KEY AUTOINCREMENT, sha256 TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER NOT NULL,
@@ -56,6 +57,21 @@ CREATE INDEX IF NOT EXISTS parts_analysis ON parts (analysis);
 
 class StoreError(Exception):
     """Opération refusée (message affichable)."""
+
+
+def clean_workers(raw) -> list:
+    """Liste de workers venue d'une sauvegarde : contrôlée champ par champ. StoreError si elle ne convient pas."""
+    if not isinstance(raw, list) or len(raw) > 1000:
+        raise StoreError("Liste de workers invalide")
+    out = {}
+    for w in raw:
+        date = lambda key: isinstance(w.get(key), int) and not isinstance(w[key], bool) and 0 <= w[key] < 1 << 40      # noqa: E731, B023
+        if not isinstance(w, dict) or set(w) != {"name", "fingerprint", "created", "revoked"} or not date("created") or not date("revoked") \
+                or not isinstance(w["name"], str) or not re.fullmatch(r"[^\x00-\x1f\x7f]{1,60}", w["name"]) \
+                or not isinstance(w["fingerprint"], str) or not SHA_RE.fullmatch(w["fingerprint"]):
+            raise StoreError("Liste de workers invalide")
+        out[w["fingerprint"]] = w
+    return list(out.values())
 
 
 class Store:
@@ -387,8 +403,38 @@ class Store:
 
     def forget(self, worker: int) -> None:
         with self.db(write=True) as db:
-            if not db.execute("DELETE FROM workers WHERE id = ? AND revoked != 0", (worker,)).rowcount:
+            row = db.execute("SELECT fingerprint FROM workers WHERE id = ? AND revoked != 0", (worker,)).fetchone()
+            if row is None:
                 raise StoreError("Révoquez d'abord ce worker")
+            db.execute("INSERT OR IGNORE INTO retired VALUES (?)", (row["fingerprint"],))          # restaurer une ancienne sauvegarde ne lui rend pas l'accès
+            db.execute("DELETE FROM workers WHERE id = ?", (worker,))
+
+    # Ce qu'une sauvegarde garde des workers : de quoi les reconnaître. Leur état (dernier contact, moteur) revient à la première connexion.
+    def export_workers(self) -> list:
+        with self.db() as db:
+            return [dict(r) for r in db.execute("SELECT name, fingerprint, created, revoked FROM workers ORDER BY fingerprint")]
+
+    def import_workers(self, raw, replace: bool = False) -> int:
+        """Reprend les workers d'une sauvegarde ; renvoie le nombre d'ajouts. Un worker révoqué ici le reste, même si la sauvegarde est plus
+        ancienne. `replace` : l'autorité a changé avec la restauration, les workers absents de la sauvegarde ne peuvent plus se connecter."""
+        workers, added = clean_workers(raw), 0
+        with self.db(write=True) as db:
+            retired = {r["fingerprint"] for r in db.execute("SELECT fingerprint FROM retired")}
+            for w in workers:
+                if w["fingerprint"] in retired:
+                    continue
+                known = db.execute("UPDATE workers SET name = ?, revoked = CASE WHEN revoked != 0 THEN revoked ELSE ? END WHERE fingerprint = ?",
+                                   (w["name"], w["revoked"], w["fingerprint"])).rowcount
+                if not known:
+                    db.execute("INSERT INTO workers (name, fingerprint, created, revoked) VALUES (?,?,?,?)", (w["name"], w["fingerprint"], w["created"], w["revoked"]))
+                    added += 1
+            if replace:
+                keep = {w["fingerprint"] for w in workers}
+                for r in db.execute("SELECT id, fingerprint FROM workers").fetchall():
+                    if r["fingerprint"] not in keep:
+                        db.execute("UPDATE analyses SET state = 'attente', worker = NULL, lease = '' WHERE worker = ? AND state = 'cours'", (r["id"],))
+                        db.execute("DELETE FROM workers WHERE id = ?", (r["id"],))
+        return added
 
     # ------------------------------------------------------------------ appairage
 
