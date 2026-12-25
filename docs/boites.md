@@ -50,5 +50,20 @@ authentifié) -> relayhost = passerelle (qui signe DKIM). L'IP du nœud Boîtes 
   la passerelle y répondent 404 : une nouvelle page du nœud va dans ce blueprint, qui exige une session.
 - Toute modification passe par `change(edit)` : verrou, demande en attente ou configuration installée, validation, dépôt en
   0600, démarrage de l'unité. Une configuration illisible bloque les modifications (elle n'est jamais prise pour vide).
-- systemd ignore un démarrage demandé pendant que l'unité tourne : la demande suivante peut alors rester en attente. La
-  console propose de relancer l'application au bout de 20 secondes.
+- systemd ignore un démarrage demandé pendant que l'unité tourne : `apply --from-request` recommence donc tant qu'une
+  nouvelle demande est arrivée (pendant 60 s au plus). Il reste un très court instant entre la dernière vérification et
+  la fin de l'unité : la console propose de relancer l'application au bout de 20 secondes.
+
+## Mobiles (lot 5)
+- `webui/mobiles.py` ; page `/comptes/<adresse>/mobile` (session exigée) : QR code, lien et réglages Android.
+- `/mobile/<jeton>` est la SEULE page du nœud servie sans session (hors connexion et sonde). Jeton signé avec la clé de la
+  console, valable 15 minutes, qui ne porte que l'adresse. Compte supprimé ou désactivé, nom d'hôte vide, configuration
+  illisible, jeton faux ou expiré : même réponse 403. Le lien peut être ouvert plusieurs fois et figure dans le journal
+  d'accès de la console ; il ne donne que l'adresse, le nom affiché, le nom du serveur et les ports.
+- Le profil suppose IMAP 993, envoi 465 et SOGo sur `https://<nom d'hôte>/SOGo/dav/<adresse>/` (port 443, lot 3). Il n'est pas
+  signé (iOS affiche « Non signé ») et ne contient ni mot de passe ni certificat.
+- Certificat : l'auto-signé de l'installation (10 ans, sans usage « serverAuth ») ne remplit pas les exigences d'iOS
+  (825 jours au plus), même approuvé à la main. La page avertit tant que `mail.crt` ou `console.crt` n'est pas reconnu par
+  les autorités de la machine pour ce nom d'hôte. Une autorité privée ajoutée à la machine doit aussi l'être au téléphone.
+- Le téléphone doit joindre la console (port 8443) pour télécharger le profil, puis 993, 465 et 443.
+- QR code : paquet `python3-segno`, SVG sans style ni script.

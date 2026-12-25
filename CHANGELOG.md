@@ -22,8 +22,12 @@ console web de l'appliance au moment de proposer la mise à jour.
   avec certificat, pare-feu et mises à jour. Le webmail suit.
 - Console du nœud Boîtes : tableau de bord, comptes (quota, mot de passe, désactivation), alias, domaines et réglages,
   avec les lignes à recopier sur la passerelle. La console des passerelles ne change pas.
+- Nœud Boîtes, mobiles : pour chaque compte, profil de configuration iPhone et iPad (courrier, agendas, contacts) à ouvrir
+  par QR code ou par un lien signé valable 15 minutes, et réglages à saisir sur Android (Thunderbird, DAVx⁵). Aucun mot de
+  passe n'y figure. La console avertit quand le certificat ne sera pas accepté par l'iPhone.
 
 ### Corrigé
+- Nœud Boîtes : une modification faite pendant l'application de la précédente est désormais appliquée à la suite.
 - La console ne démarrait pas sur une installation neuve (module `spambuntu_ai` introuvable).
 
 ## [0.3.0] - 2026-11-11

@@ -174,7 +174,7 @@ sauvegardée dans `/var/lib/spambuntu/backups/`.
 ## Développement
 
 ```bash
-pip install flask pytest
+pip install flask segno pytest
 python -m pytest -q            # moteur, console, scripts de release, installation, mise à jour de bout en bout
 shellcheck -S warning appliance/install.sh appliance/hooks/*.sh tools/*.sh
 ```

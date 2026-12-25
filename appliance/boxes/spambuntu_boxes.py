@@ -40,6 +40,7 @@ USERS_PATH = Path("/etc/dovecot/spambuntu/users")
 REQUEST_NAME = "boxes-request.json"
 STATUS_NAME = "boxes-status.json"
 REQUEST_MAX_AGE = 600
+REPEAT_SECONDS = 60     # au-delà, « apply --from-request » rend la main (TimeoutStartSec de l'unité : 3 min)
 REQUEST_MAX_BYTES = 32 * 1024 * 1024    # garde-fou mémoire, pas une limite d'utilisateurs (plus de 100 000 comptes)
 
 DEFAULT_QUOTA_MB = 2048
@@ -358,11 +359,22 @@ def read_request(request: Path) -> tuple:
         raise BoxesError("Demande illisible") from None
 
 
+def request_stat(request: Path):
+    """État de la demande déposée (sans suivre de lien), None s'il n'y en a pas."""
+    try:
+        return os.lstat(request)
+    except OSError:
+        return None
+
+
+def same_request(a, b) -> bool:
+    return a is not None and b is not None and (a.st_ino, a.st_mtime_ns) == (b.st_ino, b.st_mtime_ns)
+
+
 def discard_request(request: Path, st) -> None:
     """Retire la demande traitée, sauf si la console en a déposé une autre entre-temps."""
-    with contextlib.suppress(OSError):
-        now = os.lstat(request)
-        if st is None or (now.st_ino, now.st_mtime_ns) == (st.st_ino, st.st_mtime_ns):
+    if same_request(request_stat(request), st):
+        with contextlib.suppress(OSError):
             os.unlink(request)
 
 
@@ -472,7 +484,7 @@ def _lock(state_dir: Path):
 
 def _apply_request(applier: Applier, conf: Path, request: Path) -> None:
     """Valide la demande, l'installe et l'applique ; en cas d'échec la configuration précédente est remise."""
-    st = None
+    st = request_stat(request)          # si la lecture échoue, c'est cette demande-là qui est retirée, pas une suivante
     try:
         data, st = read_request(request)
         cfg = validate(data)
@@ -497,18 +509,34 @@ def cmd_apply(args, applier: Applier | None = None, conf: Path = CONF_PATH, stat
     if os.geteuid() != 0 and not applier.root:
         print("Erreur : cette commande doit être exécutée en root", file=sys.stderr)
         return 1
+    request = state_dir / "user" / REQUEST_NAME
+    deadline = time.monotonic() + REPEAT_SECONDS
     with _lock(state_dir):
-        try:
-            if args.from_request:
-                _apply_request(applier, conf, state_dir / "user" / REQUEST_NAME)
-            else:
-                applier.apply(load_config(conf))
-        except (BoxesError, OSError, KeyError, ValueError, subprocess.SubprocessError) as exc:
-            message = str(exc) if isinstance(exc, BoxesError) else f"Erreur inattendue ({type(exc).__name__}) : {str(exc)[:300]}"
-            write_status(state_dir, False, message)
-            print(f"Erreur : {message}", file=sys.stderr)
-            return 1
-        write_status(state_dir, True, "Configuration appliquée")
+        while True:
+            seen = request_stat(request)
+            code = _apply_once(args.from_request, applier, conf, state_dir)
+            # systemd ignore le démarrage d'une unité déjà en cours : une demande arrivée pendant l'application n'aurait
+            # personne pour la traiter. La même demande restée en place (impossible à retirer) n'est pas reprise.
+            left = request_stat(request) if args.from_request else None
+            if left is None or same_request(left, seen):
+                return code
+            if time.monotonic() >= deadline:
+                print("Une demande plus récente reste à appliquer : relancez l'application", file=sys.stderr)
+                return code
+
+
+def _apply_once(from_request: bool, applier: Applier, conf: Path, state_dir: Path) -> int:
+    try:
+        if from_request:
+            _apply_request(applier, conf, state_dir / "user" / REQUEST_NAME)
+        else:
+            applier.apply(load_config(conf))
+    except (BoxesError, OSError, KeyError, ValueError, subprocess.SubprocessError) as exc:
+        message = str(exc) if isinstance(exc, BoxesError) else f"Erreur inattendue ({type(exc).__name__}) : {str(exc)[:300]}"
+        write_status(state_dir, False, message)
+        print(f"Erreur : {message}", file=sys.stderr)
+        return 1
+    write_status(state_dir, True, "Configuration appliquée")
     print("Configuration des boîtes appliquée")
     return 0
 

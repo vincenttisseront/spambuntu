@@ -30,7 +30,7 @@ jobs:
 
       - name: Tests
         run: |
-          pip install flask pytest
+          pip install flask segno pytest
           python -m pytest -q
 
       - name: Construire l'archive

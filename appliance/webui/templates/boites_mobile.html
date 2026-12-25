@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_boites.html" import apply_banner %}
+{% block title %}Mobiles de {{ account.address }} · Spambuntu{% endblock %}
+{% block content %}
+<p class="back"><a class="btn" href="{{ url_for('boites.account_edit', address=account.address) }}">{{ icon('arrow-left') }}{{ account.address }}</a></p>
+<h1>Configurer un mobile</h1>
+{{ apply_banner(apply, csrf_token) }}
+{% if not hostname %}
+<section class="card empty"><p>Renseignez d'abord le nom d'hôte de messagerie : c'est l'adresse que les mobiles utilisent.</p>
+  <a class="btn primary" href="{{ url_for('boites.settings_page') }}">{{ icon('settings') }}Réglages</a></section>
+{% elif not account.enabled %}
+<section class="card empty"><p>Ce compte est désactivé : il ne peut pas se connecter. Réactivez-le pour configurer un mobile.</p></section>
+{% else %}
+{% if refused %}
+<div class="banner warning" role="alert">
+  <strong>Certificat non reconnu pour {{ refused|join(' et ') }}.</strong>
+  L'iPhone affichera des avertissements et peut refuser la connexion, surtout pour les agendas et les contacts.
+  Le certificat auto-signé créé à l'installation ne peut pas être approuvé dans les réglages de l'iPhone : iOS refuse
+  un certificat valable plus de 825 jours. Installez un certificat d'une autorité reconnue au nom de {{ hostname }}
+  ({% for f in ('mail', 'console') %}<code>/etc/spambuntu/tls/{{ f }}.crt</code> et <code>{{ f }}.key</code>{{ ', ' if not loop.last }}{% endfor %}) avant de distribuer des profils.
+</div>
+{% endif %}
+
+<section class="card">
+  <h2>iPhone et iPad</h2>
+  <div class="qr-row">
+    {% if qr %}<div class="qr" role="img" aria-label="QR code du profil de configuration">{{ qr|safe }}</div>{% endif %}
+    <div>
+      <ol>
+        <li>{% if qr %}Scannez le QR code avec l'appareil photo, puis ouvrez le lien dans Safari.{% else %}Ouvrez ce lien dans Safari (QR code indisponible : paquet <code>python3-segno</code> absent).{% endif %}</li>
+        <li>Autorisez le téléchargement du profil.</li>
+        <li>Dans Réglages, touchez « Profil téléchargé », puis « Installer ».</li>
+        <li>Saisissez le mot de passe du compte quand l'iPhone le demande, au besoin plusieurs fois.</li>
+      </ol>
+      <p class="muted small">Lien valable jusqu'au {{ expires|timestamp }} ; rechargez la page pour en obtenir un autre. Il ne contient aucun
+        mot de passe. Le téléphone doit pouvoir joindre {{ hostname }}. iOS indique « Non signé » : c'est attendu,
+        la console ne signe pas ses profils.</p>
+    </div>
+  </div>
+  <pre class="preview">{{ link }}</pre>
+</section>
+
+<section class="card">
+  <h2>Android</h2>
+  <h3>Courrier, avec Thunderbird</h3>
+  <p>Ajoutez un compte avec l'adresse et le mot de passe, puis choisissez la configuration manuelle.</p>
+  <dl class="facts">
+    <dt>Réception</dt><dd>IMAP, {{ hostname }}, port {{ ports.imap }}, SSL/TLS</dd>
+    <dt>Envoi</dt><dd>SMTP, {{ hostname }}, port {{ ports.smtp }}, SSL/TLS</dd>
+    <dt>Authentification</dt><dd>Mot de passe normal</dd>
+    <dt>Identifiant</dt><dd>{{ account.address }}</dd>
+  </dl>
+  <h3>Agendas et contacts, avec DAVx⁵</h3>
+  <p>Choisissez « Connexion avec une URL et un nom d'utilisateur », puis cochez les agendas et carnets à synchroniser.</p>
+  <dl class="facts">
+    <dt>URL de base</dt><dd>{{ dav_url }}</dd>
+    <dt>Identifiant</dt><dd>{{ account.address }}</dd>
+  </dl>
+</section>
+{% endif %}
+{% endblock %}

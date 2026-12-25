@@ -17,10 +17,12 @@ import socket
 import subprocess
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, current_app, make_response, redirect, render_template, request, session, url_for
 
 import listing
+import mobiles
 import spambuntu_boxes as boxcfg
 import spambuntu_update as upd
 
@@ -189,7 +191,8 @@ def create_blueprint(flash) -> Blueprint:
 
     @bp.before_request
     def require_login():
-        if not session.get("user"):
+        # Seule page sans session : le profil ouvert par un téléphone, protégé par son lien signé de courte durée.
+        if request.endpoint != "boites.mobile_profile" and not session.get("user"):
             return redirect(url_for("login"))
         return None
 
@@ -301,6 +304,48 @@ def create_blueprint(flash) -> Blueprint:
         elif attempt(lambda c: c["accounts"].remove(find(c["accounts"], address)), f"Compte {address} supprimé : application en cours…"):
             return redirect(url_for("boites.accounts_page"))
         return redirect(url_for("boites.account_edit", address=address))
+
+    # ------------------------------------------------------------------ mobiles
+
+    @bp.get("/comptes/<address>/mobile")
+    def mobile_page(address):
+        cfg = boxcfg.public_view(working_config())
+        account, hostname = find(cfg["accounts"], address), cfg["hostname"]
+        shown = {}
+        if mobiles.allowed_account(cfg, address):
+            link = mobile_link(hostname, address)
+            shown = {"link": link, "qr": mobiles.qr_svg(link), "expires": time.time() + mobiles.LINK_TTL,
+                     "refused": mobiles.untrusted_certificates(Path(current_app.config["TLS_DIR"]), hostname),
+                     "dav_url": f"https://{hostname}{mobiles.dav_path(address)}",
+                     "ports": {"imap": mobiles.IMAP_PORT, "smtp": mobiles.SMTP_PORT}}
+        return render_template("boites_mobile.html", active="accounts", account=account, hostname=hostname,
+                               apply=apply_state(), **shown)
+
+    def mobile_link(hostname: str, address: str) -> str:
+        """Lien absolu : le nom vient des réglages (jamais de l'en-tête Host), le port est celui par lequel
+        l'administrateur joint la console."""
+        try:
+            port = urlsplit(request.host_url).port
+        except ValueError:
+            port = None
+        path = url_for("boites.mobile_profile", token=mobiles.make_token(current_app.config["SECRET_KEY"], address))
+        return f"https://{hostname}{f':{port}' if port else ''}{path}"
+
+    @bp.get("/mobile/<token>")
+    def mobile_profile(token):
+        """Page publique. Tous les refus se ressemblent : rien n'indique si un compte existe ou est désactivé."""
+        account = None
+        address = mobiles.read_token(current_app.config["SECRET_KEY"], token)
+        if address is not None:
+            with contextlib.suppress(boxcfg.BoxesError):
+                cfg = working_config()
+                account = mobiles.allowed_account(cfg, address)
+        if account is None:
+            return render_template("boites_mobile_refus.html"), 403
+        response = make_response(mobiles.profile(cfg["hostname"], account["address"], account["name"]))
+        response.headers["Content-Type"] = mobiles.PROFILE_TYPE
+        response.headers["Content-Disposition"] = 'attachment; filename="messagerie.mobileconfig"'
+        return response
 
     # ------------------------------------------------------------------ alias
 
