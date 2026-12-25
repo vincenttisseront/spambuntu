@@ -11,25 +11,27 @@
 {% if not domains %}
 <section class="card empty">{{ icon('server') }}<p>Aucun domaine protégé pour l'instant.</p><p><a class="btn primary" href="{{ url_for('mail_page') }}">Déclarer un domaine</a></p></section>
 {% else %}
-<form method="post" action="{{ url_for('smtp_routes_save') }}" class="card form">{{ f.csrf() }}
-  <h2>Serveurs de destination</h2>
-  <p class="muted">Le serveur principal vient de la page <a href="{{ url_for('mail_page') }}">Messagerie</a>. Ajoutez ici les autres serveurs du domaine : le courrier passe au suivant dès que l'un ne répond plus.</p>
+<form method="post" action="{{ url_for('smtp_routes_save') }}" class="card form">
+  <h2>Serveurs de destination</h2>{{ f.csrf() }}
+
+  <p class="muted">Le serveur principal vient de la page <a href="{{ url_for('mail_page') }}">Messagerie</a>. Ajoutez ici les autres serveurs du domaine : le courrier passe au suivant dès que l'un ne répond plus.</p>
   {% for d in domains %}
   <fieldset class="route"><legend>{{ d.name }}</legend>
     <p class="small">Serveur principal <code>{{ d.relay }}</code></p>
     <div class="grid">
       <div class="field"><label for="servers-{{ d.name }}">Autres serveurs</label><textarea id="servers-{{ d.name }}" name="servers-{{ d.name }}" rows="2" spellcheck="false" placeholder="mail2.{{ d.name }}:25">{{ d.route.servers|join('\n') }}</textarea></div>
-      <div class="field"><label for="mode-{{ d.name }}">Utilisation</label><select id="mode-{{ d.name }}" name="mode-{{ d.name }}"><option value="failover"{% if d.route.mode == 'failover' %} selected{% endif %}>Secours : dans l'ordre</option><option value="balance"{% if d.route.mode == 'balance' %} selected{% endif %}>Répartition : au hasard, avec secours</option></select></div>
+      <div class="field"><label for="mode-{{ d.name }}">Utilisation</label><select id="mode-{{ d.name }}" name="mode-{{ d.name }}"><option value="failover"{% if d.route.mode == 'failover' %} selected{% endif %}>Secours : dans l'ordre</option><option value="balance"{% if d.route.mode == 'balance' %} selected{% endif %}>Répartition : au hasard, avec secours</option></select></div>
       <div class="field"><label for="tls-{{ d.name }}">Chiffrement</label><select id="tls-{{ d.name }}" name="tls-{{ d.name }}">{% for key, text in smtp.ROUTE_TLS.items() %}<option value="{{ key }}"{% if key == d.route.tls %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></div>
     </div>
   </fieldset>
   {% endfor %}
-  <p class="hint-text">Un serveur par ligne, port 25 sauf indication contraire. « Certificat vérifié » demande un nom d'hôte couvert par le certificat ; pour une autorité privée, importez-la dans l'onglet TLS.</p>
+  <p class="hint-text">Un serveur par ligne, port 25 sauf indication contraire. « Certificat vérifié » demande un nom d'hôte couvert par le certificat ; pour une autorité privée, importez-la dans l'onglet TLS.</p>
   {{ f.save() }}
 </form>
 
-<form method="post" action="{{ url_for('smtp_relay_test') }}#essai" class="card form" id="essai">{{ f.csrf() }}
-  <h2>Tester la connexion</h2>
+<form method="post" action="{{ url_for('smtp_relay_test') }}#essai" class="card form" id="essai">
+  <h2>Tester la connexion</h2>{{ f.csrf() }}
+
   <p class="muted">Dialogue avec le serveur jusqu'au destinataire, sans envoyer de message. Un destinataire inventé vérifie que le serveur refuse bien les adresses inconnues.</p>
   {% set t = trial or {} %}
   <div class="grid">
@@ -49,8 +51,9 @@
 </form>
 {% endif %}
 
-<form method="post" action="{{ url_for('smtp_relay_save') }}" class="card form">{{ f.csrf() }}
-  <h2>Relais sortant</h2>
+<form method="post" action="{{ url_for('smtp_relay_save') }}" class="card form">
+  <h2>Relais sortant</h2>{{ f.csrf() }}
+
   <p class="muted">Par défaut, la passerelle remet elle-même le courrier sortant (envois de vos serveurs internes, digest, avis de non-remise). Indiquez un relais si votre opérateur ou un service d'envoi l'exige.</p>
   <div class="grid">
     {{ f.text('relay_host', 'Serveur', cfg.relay.host, 'Laisser vide pour une remise directe.', placeholder='smtp.operateur.fr', mono=True) }}

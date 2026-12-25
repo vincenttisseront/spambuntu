@@ -86,7 +86,7 @@ def register(app, kit):
             covered = {a.rsplit("@", 1)[1] for a in ldapdir.addresses(data)} if data["users"] or data["groups"] else set()
             matches = [(a, u) for a, u in sorted(data["users"].items()) if not query or query in a or query in u["name"].lower() or any(query in x for x in u["aliases"])]
             base.update(users=len(data["users"]), groups=sorted(({"id": g, **v} for g, v in data["groups"].items()), key=lambda g: g["name"].lower())[:50], group_count=len(data["groups"]),
-                        shown=matches[:50], match_count=len(matches), query=query, mode=mode, uncovered=[d["name"] for d in kit.mail_config()["domains"] if d["name"] not in covered])
+                        shown=matches[:25], match_count=len(matches), query=query, mode=mode, uncovered=[d["name"] for d in kit.mail_config()["domains"] if d["name"] not in covered])
         if tab == "saisie":
             base["people"] = people_text(cfg["recipients"]) if not isinstance(cfg["recipients"], str) else cfg["recipients"]
         return render_template(f"annuaire_{tab}.html", **{**base, **extra}), status

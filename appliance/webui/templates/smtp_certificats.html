@@ -34,9 +34,10 @@
 </div>
 {% endif %}
 
-<form method="post" action="{{ url_for('smtp_cert_import') }}" class="card form" enctype="multipart/form-data">{{ f.csrf() }}
-  <h2>Importer un certificat</h2>
-  <p class="muted">Certificat du serveur suivi des intermédiaires, au format PEM. Pour un certificat obtenu avec la demande créée plus bas, la clé est déjà sur l'appliance : laissez-la vide.</p>
+<form method="post" action="{{ url_for('smtp_cert_import') }}" class="card form" enctype="multipart/form-data">
+  <h2>Importer un certificat</h2>{{ f.csrf() }}
+
+  <p class="muted">Certificat du serveur suivi des intermédiaires, au format PEM. Pour un certificat obtenu avec la demande créée plus bas, la clé est déjà sur l'appliance : laissez-la vide.</p>
   <div class="grid wide">
     <div class="field"><label for="f-cert_file">Certificat et chaîne</label><input id="f-cert_file" type="file" name="cert_file" accept=".pem,.crt,.cer,.txt"><label class="sub" for="f-cert">ou collez-le</label><textarea id="f-cert" name="cert" rows="5" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></div>
     <div class="field"><label for="f-key_file">Clé privée</label><input id="f-key_file" type="file" name="key_file" accept=".pem,.key,.txt" aria-describedby="h-key"><label class="sub" for="f-key">ou collez-la</label><textarea id="f-key" name="key" rows="5" spellcheck="false" placeholder="-----BEGIN PRIVATE KEY-----"></textarea><p class="hint-text" id="h-key">Sans mot de passe. Elle est rangée hors de portée de la console et n'est jamais réaffichée.</p></div>
@@ -49,11 +50,12 @@
   {{ f.save('Installer') }}
 </form>
 
-<form method="post" action="{{ url_for('smtp_cert_request') }}" class="card form">{{ f.csrf() }}
-  <h2>Créer une demande de signature</h2>
+<form method="post" action="{{ url_for('smtp_cert_request') }}" class="card form">
+  <h2>Créer une demande de signature</h2>{{ f.csrf() }}
+
   <p class="muted">L'appliance crée une clé privée, qui n'en sortira pas, et une demande à transmettre à votre autorité de certification.</p>
   {% set w = wish or {} %}
-  {{ f.lines('names', 'Noms d\'hôte', w.names or hostname, 'Un par ligne. Le premier est le nom principal ; ajoutez ceux de vos enregistrements MX.', 3, 'mx.exemple.fr') }}
+  {{ f.lines('names', 'Noms d\'hôte', w.names or hostname, 'Un par ligne. Le premier est le nom principal ; ajoutez ceux de vos enregistrements MX.', 3, 'mx.exemple.fr') }}
   <div class="grid">
     {{ f.text('org', 'Organisation (facultatif)', w.org or '') }}
     {{ f.text('country', 'Pays (facultatif)', w.country or '', 'Code à deux lettres, comme FR.') }}

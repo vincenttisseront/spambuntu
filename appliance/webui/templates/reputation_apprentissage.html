@@ -13,12 +13,13 @@
   <div class="tile"><span class="tile-icon">{{ icon('check') }}</span><div><strong>{{ bayes.ham if bayes.ok else '–' }}</strong><span class="label">messages légitimes appris{% if bayes.ok and bayes.ham < need %}, {{ need }} requis{% endif %}</span></div></div>
   <div class="tile"><span class="tile-icon">{{ icon('database') }}</span><div><strong>{{ bayes.tokens if bayes.ok else '–' }}</strong><span class="label">éléments mémorisés</span></div></div>
 </div>
-{% if not bayes.ok %}<div class="banner error" role="alert">État du filtre bayésien indisponible : {{ bayes.error }}</div>
-{% elif not applied.bayes.enabled %}<div class="banner info">Le filtre bayésien est désactivé : il apprend, mais ses résultats ne comptent pas.</div>
-{% elif bayes.spam < need or bayes.ham < need %}<div class="banner info">Le filtre bayésien ne se prononce pas encore : il lui faut au moins {{ need }} spams et {{ need }} messages légitimes. Déposez des exemples ci-dessous ou activez l'apprentissage automatique.</div>{% endif %}
+{% if not bayes.ok %}<div class="banner error" role="alert">État du filtre bayésien indisponible : {{ bayes.error }}</div>
+{% elif not applied.bayes.enabled %}<div class="banner info">Le filtre bayésien est désactivé : il apprend, mais ses résultats ne comptent pas.</div>
+{% elif bayes.spam < need or bayes.ham < need %}<div class="banner info">Le filtre bayésien ne se prononce pas encore : il lui faut au moins {{ need }} spams et {{ need }} messages légitimes. Déposez des exemples ci-dessous ou activez l'apprentissage automatique.</div>{% endif %}
 
-<form method="post" action="{{ url_for('reputation_learn') }}#depot" class="card form" enctype="multipart/form-data" id="depot">{{ f.csrf() }}
-  <h2>Apprendre à partir de messages</h2>
+<form method="post" action="{{ url_for('reputation_learn') }}#depot" class="card form" enctype="multipart/form-data" id="depot">
+  <h2>Apprendre à partir de messages</h2>{{ f.csrf() }}
+
   {% if learn_error %}<div class="banner error" role="alert">{{ learn_error }}</div>{% endif %}
   {% if learned %}<div class="banner {{ 'success' if learned.learned or learned.known else 'warning' }}" role="status">{{ learned.learned }} message{{ 's' if learned.learned > 1 }} appris comme {{ 'spam' if kind == 'spam' else 'courrier légitime' }}{% if learned.known %}, {{ learned.known }} déjà connu{{ 's' if learned.known > 1 }}{% endif %}{% if learned.failed %}, {{ learned.failed }} refusé{{ 's' if learned.failed > 1 }} ({{ learned.reason or 'trop courts' }}){% endif %}.</div>{% endif %}
   <div class="grid wide">
@@ -28,16 +29,17 @@
   <div class="actions"><button type="submit">{{ icon('upload') }}Apprendre</button></div>
 </form>
 
-<form method="post" action="{{ url_for('reputation_save', tab='apprentissage') }}" class="card form">{{ f.csrf() }}
-  <h2>Filtre bayésien</h2>
-  {{ f.toggle('bayes_enabled', 'Compter le résultat dans le score', cfg.bayes.enabled, 'Il compare les mots d\'un message à ceux des spams et des messages légitimes appris : jusqu\'à 5,1 points de spam, ou 3 points de moins.') }}
-  {{ f.toggle('autolearn', 'Apprendre automatiquement', cfg.bayes.autolearn, 'Apprend des messages dont le classement ne fait aucun doute, en gardant l\'équilibre entre les deux familles. Une erreur de classement s\'apprend aussi : gardez des seuils prudents.') }}
+<form method="post" action="{{ url_for('reputation_save', tab='apprentissage') }}" class="card form">
+  <h2>Filtre bayésien</h2>{{ f.csrf() }}
+
+  {{ f.toggle('bayes_enabled', 'Compter le résultat dans le score', cfg.bayes.enabled, 'Il compare les mots d\'un message à ceux des spams et des messages légitimes appris : jusqu\'à 5,1 points de spam, ou 3 points de moins.') }}
+  {{ f.toggle('autolearn', 'Apprendre automatiquement', cfg.bayes.autolearn, 'Apprend des messages dont le classement ne fait aucun doute, en gardant l\'équilibre entre les deux familles. Une erreur de classement s\'apprend aussi : gardez des seuils prudents.') }}
   <div class="grid" data-show-if="autolearn=on">
     {{ f.number('spam_threshold', 'Spam à partir de', cfg.bayes.spam_threshold, 5, 50, 0.5, 'points') }}
     {{ f.number('ham_threshold', 'Légitime en dessous de', cfg.bayes.ham_threshold, -20, 1, 0.5, 'points') }}
   </div>
   <div class="grid">
-    {{ f.number('weight', 'Poids', cfg.bayes.weight, 0, 3, 0.1, hint='1 : points d\'origine.') }}
+    {{ f.number('weight', 'Poids', cfg.bayes.weight, 0, 3, 0.1, hint='1 : points d\'origine.') }}
     {{ f.number('min_learns', 'Messages requis dans chaque famille', cfg.bayes.min_learns, 10, 10000) }}
     {{ f.number('expire_days', 'Oublier un mot après', cfg.bayes.expire_days, 7, 3650, 1, 'jours', 'Sans l\'avoir revu.') }}
   </div>
@@ -49,12 +51,13 @@
   {{ f.number('fuzzy_weight', 'Poids', cfg.fuzzy.weight, 0, 3, 0.1) }}
 
   <h2>Réseau neuronal</h2>
-  {{ f.toggle('neural', 'Entraîner le réseau neuronal de Rspamd', cfg.neural, 'Apprend quelles combinaisons de règles annoncent un spam, d\'après les mêmes seuils que l\'apprentissage automatique. Il lui faut plusieurs centaines de messages des deux familles, et du processeur : à réserver aux passerelles à fort trafic.') }}
+  {{ f.toggle('neural', 'Entraîner le réseau neuronal de Rspamd', cfg.neural, 'Apprend quelles combinaisons de règles annoncent un spam, d\'après les mêmes seuils que l\'apprentissage automatique. Il lui faut plusieurs centaines de messages des deux familles, et du processeur : à réserver aux passerelles à fort trafic.') }}
   {{ f.save() }}
 </form>
 
-<form method="post" action="{{ url_for('reputation_reset') }}" class="card form">{{ f.csrf() }}
-  <h2>Remettre à zéro</h2>
+<form method="post" action="{{ url_for('reputation_reset') }}" class="card form">
+  <h2>Remettre à zéro</h2>{{ f.csrf() }}
+
   {% if reset_error %}<div class="banner error" role="alert">{{ reset_error }}</div>{% endif %}
   <p class="muted">Efface tout ce que le filtre bayésien a appris. Utile s'il a été entraîné avec de mauvais exemples.</p>
   {{ f.check('confirm', 'Je comprends que l\'apprentissage sera perdu', False) }}

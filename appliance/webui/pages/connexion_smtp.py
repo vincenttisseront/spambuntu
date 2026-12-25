@@ -4,19 +4,19 @@ from __future__ import annotations
 from flask import Response, abort, redirect, render_template, request, url_for
 
 import spambuntu_certs as certs
-from formrows import lines, rows
+from formrows import lines, points, rows
 from kit import config, form_bool, form_lines, form_text
 
 TABS = (("controles", "Contrôles"), ("limites", "Limites"), ("destinataires", "Destinataires"), ("routage", "Routage"), ("file", "File d'attente"),
         ("tls", "TLS"), ("certificats", "Certificats"), ("activite", "Activité"))
 HINTS = {
     "helo_missing": "Le serveur d'envoi doit se présenter avant d'écrire. La norme l'exige.",
-    "helo_invalid": "Le nom annoncé n'est pas un nom d'hôte complet, comme « PC-DE-LUC ». Fréquent chez les postes infectés, possible chez de petits serveurs mal réglés.",
+    "helo_invalid": "Le nom annoncé n'est pas un nom d'hôte complet, comme « PC-DE-LUC ». Fréquent chez les postes infectés, possible chez de petits serveurs mal réglés.",
     "helo_literal": "Le serveur s'annonce par une adresse IP au lieu d'un nom.",
-    "helo_self": "Un serveur extérieur annonce le nom de cette passerelle ou d'un de vos domaines. Presque toujours frauduleux ; ajoutez vos hébergeurs aux adresses toujours acceptées.",
+    "helo_self": "Un serveur extérieur annonce le nom de cette passerelle ou d'un de vos domaines. Presque toujours frauduleux ; ajoutez vos hébergeurs aux adresses toujours acceptées.",
     "rdns_missing": "L'adresse IP n'a pas de nom inverse. Les grands opérateurs refusent déjà ces serveurs.",
-    "rdns_mismatch": "Le nom inverse ne mène pas à cette adresse. Courant chez des serveurs légitimes : observez d'abord.",
-    "sender_domain": "Le domaine de l'expéditeur n'a ni serveur de messagerie ni adresse : on ne pourrait pas lui répondre.",
+    "rdns_mismatch": "Le nom inverse ne mène pas à cette adresse. Courant chez des serveurs légitimes : observez d'abord.",
+    "sender_domain": "Le domaine de l'expéditeur n'a ni serveur de messagerie ni adresse : on ne pourrait pas lui répondre.",
     "blocked_ip": "Adresses de la liste ci-dessous.",
 }
 
@@ -54,6 +54,7 @@ PARSERS = {"controles": _checks, "limites": _limits, "destinataires": _recipient
 def register(app, kit):
     kit.nav("Configuration", "smtp", "Connexion SMTP", "plug", "smtp_page", order=20)
     smtp, tls = config.get("smtp"), config.get("tls")
+    app.jinja_env.filters.setdefault("points", points)
     app.jinja_env.filters.setdefault("tuple_pair", lambda value: (value, value))
 
     def tabs():
@@ -93,7 +94,7 @@ def register(app, kit):
     def smtp_page():
         name = request.args.get("profil", "")
         if name in smtp.PROFILES:                        # remplit le formulaire sans rien enregistrer
-            return page("controles", {**kit.load("smtp"), **smtp.profile(name)}, profile=name)
+            return page("controles", smtp.validate({**kit.load("smtp"), **smtp.profile(name)}), profile=name)
         return page("controles")
 
     @app.get("/connexion-smtp/<tab>")

@@ -28,7 +28,8 @@ import unicodedata
 from pathlib import Path
 
 HERE = Path(os.path.abspath(__file__)).parent
-sys.path[:0] = [str(HERE), str(HERE.parent / "config")]
+sys.path[:0] = [str(HERE), str(HERE.parent / "config"), str(HERE.parent / "common")]
+import spambuntu_events as events  # noqa: E402
 import spambuntu_mail as mailcfg  # noqa: E402
 
 STATE_DIR = Path("/var/lib/spambuntu/directory")
@@ -179,9 +180,8 @@ def _mail(value: str) -> str:
 
 
 def _search(conn, cfg: dict, filter_text: str, attributes: list, limit: int):
-    import ldap3
     count = 0
-    for entry in conn.extend.standard.paged_search(cfg["base_dn"], filter_text, search_scope=ldap3.SUBTREE, attributes=attributes, paged_size=500, generator=True):
+    for entry in conn.extend.standard.paged_search(cfg["base_dn"], filter_text, search_scope="SUBTREE", attributes=attributes, paged_size=500, generator=True):
         if entry.get("type") != "searchResEntry":
             continue                                     # renvoi vers un autre serveur : jamais suivi
         count += 1
@@ -396,6 +396,8 @@ def main(argv=None) -> int:
                     _install_tables(data)
             if args.cmd == "sync":
                 result = sync(cfg, install=install)
+                if not result["ok"] and cfg["enabled"]:  # pour les alertes et l'export
+                    events.emit("directory", "held" if result.get("held") else "sync_failed", detail={"message": result.get("message", "")})
             else:
                 pending = mailcfg.read_json(STATE_DIR / "pending.json", None)
                 if not isinstance(pending, dict) or not pending.get("users"):

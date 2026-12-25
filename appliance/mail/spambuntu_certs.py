@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime
 import ipaddress
 import re
+import warnings
 from pathlib import Path
 
 MAX_PEM = 64 * 1024
@@ -140,14 +141,16 @@ def _known_issuer(cert, bundle: Path) -> bool:
         text = bundle.read_text(encoding="ascii", errors="replace")
     except OSError:
         return False
-    for block in PEM_CERT.findall(text):
-        try:
-            root = x509.load_pem_x509_certificate(block.encode())
-            if root.subject == cert.issuer:
-                cert.verify_directly_issued_by(root)
-                return True
-        except Exception:                                # autorité au format inhabituel : on passe à la suivante
-            continue
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")                  # d'anciennes racines ont un numéro de série que la bibliothèque signale
+        for block in PEM_CERT.findall(text):
+            try:
+                root = x509.load_pem_x509_certificate(block.encode())
+                if root.subject == cert.issuer:
+                    cert.verify_directly_issued_by(root)
+                    return True
+            except Exception:                            # autorité au format inhabituel : on passe à la suivante
+                continue
     return False
 
 

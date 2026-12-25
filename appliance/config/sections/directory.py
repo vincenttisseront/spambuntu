@@ -110,7 +110,7 @@ def render(cfg: dict, ctx) -> Plan:
         reason = ldapdir.sharp_drop(ldapdir.installed_table(), strict, cfg["max_drop"])
         if reason:
             raise ConfigError(f"{reason} : leur courrier serait refusé. Si c'est voulu, choisissez d'abord une autre vérification des "
-                              "destinataires (page Connexion SMTP), puis recommencez")
+                              "destinataires (page Connexion SMTP), puis recommencez.")
     return Plan(files={f"{POSTFIX}/recipients": File(strict), f"{POSTFIX}/recipients_ok": File(known)})
 
 

@@ -366,7 +366,7 @@ def render(cfg: dict, ctx) -> Plan:
         "smtpd_recipient_limit": str(cfg["rcpt_per_message"]),
         "smtpd_soft_error_limit": str(cfg["errors_soft"]),
         "smtpd_hard_error_limit": "${stress?{1}:{%d}}" % cfg["errors_hard"],
-        "smtpd_client_event_limit_exceptions": ", ".join(["$mynetworks", *cfg["allow"]]),
+        "smtpd_client_event_limit_exceptions": ", ".join(["$mynetworks", *map(mailcfg.postfix_network, cfg["allow"])]),
     })
 
     # --- filtre d'entrée (postscreen)

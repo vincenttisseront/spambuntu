@@ -2,6 +2,12 @@
 from __future__ import annotations
 
 
+def points(value) -> str:
+    """« 1 point », « 2,5 points », « -3 points »."""
+    number = round(float(value), 1)
+    return f"{number:g}".replace(".", ",") + (" point" if abs(number) < 2 else " points")
+
+
 def rows(form, prefix: str, fields: tuple, key: str) -> list:
     """`prefix-champ` répétés -> [{champ: valeur}] ; une ligne sans `key` est ignorée."""
     columns = {f: form.getlist(f"{prefix}-{f}") for f in fields}

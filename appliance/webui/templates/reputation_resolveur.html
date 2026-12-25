@@ -5,15 +5,16 @@
 <h1>Réputation</h1>
 {{ f.tabs(tabs, tab) }}
 {{ f.form_error(error) }}{{ f.config_state(state) }}
-<form method="post" action="{{ url_for('reputation_save', tab='resolveur') }}" class="card form">{{ f.csrf() }}
-  <h2>Résolveur de l'analyse</h2>
+<form method="post" action="{{ url_for('reputation_save', tab='resolveur') }}" class="card form">
+  <h2>Résolveur de l'analyse</h2>{{ f.csrf() }}
+
   <p class="muted">Les listes DNS comptent les requêtes par résolveur et refusent ceux des opérateurs et des services publics (8.8.8.8, 1.1.1.1). Le résolveur local interroge directement les serveurs de chaque liste, au nom de votre adresse IP.</p>
   {{ f.select('mode', 'Résolveur DNS', rep.DNS_MODES.items(), cfg.dns.mode) }}
   <div data-show-if="mode=servers">{{ f.lines('servers', 'Serveurs', cfg.dns.servers, 'Une adresse IPv4 par ligne, port facultatif.', 3, '10.0.0.53') }}</div>
   <div data-show-if="mode=local">
-    <p class="hint-text">L'appliance doit pouvoir joindre internet sur le port 53, en UDP et en TCP. Essayez-le avant de changer : <a href="{{ url_for('reputation_page') }}">Listes DNS, Diagnostic en direct</a>, avec « Résolveur local ».</p>
-    {{ f.lines('private', 'Domaines internes', cfg.dns.private|map('private_line')|list, 'Domaines que seul votre DNS connaît, un par ligne, suivis de leurs serveurs. « . » envoie tout à ces serveurs ; DNSSEC n\'est alors plus vérifié et DANE devient impossible.', 3, 'corp.exemple.fr 10.0.0.53 10.0.0.54') }}
-    {{ f.toggle('postfix', 'Postfix utilise aussi ce résolveur', cfg.dns.postfix, 'Nécessaire à DANE, et aux listes du filtre d\'entrée quand le DNS du système est un résolveur public. Vos serveurs de destination doivent rester trouvables : déclarez leurs domaines internes ci-dessus, le réglage est refusé sinon.') }}
+    <p class="hint-text">L'appliance doit pouvoir joindre internet sur le port 53, en UDP et en TCP. Essayez-le avant de changer : <a href="{{ url_for('reputation_page') }}">Listes DNS, Diagnostic en direct</a>, avec « Résolveur local ».</p>
+    {{ f.lines('private', 'Domaines internes', cfg.dns.private|map('private_line')|list, 'Domaines que seul votre DNS connaît, un par ligne, suivis de leurs serveurs. « . » envoie tout à ces serveurs ; DNSSEC n\'est alors plus vérifié et DANE devient impossible.', 3, 'corp.exemple.fr 10.0.0.53 10.0.0.54') }}
+    {{ f.toggle('postfix', 'Postfix utilise aussi ce résolveur', cfg.dns.postfix, 'Nécessaire à DANE, et aux listes du filtre d\'entrée quand le DNS du système est un résolveur public. Vos serveurs de destination doivent rester trouvables : déclarez leurs domaines internes ci-dessus, le réglage est refusé sinon.') }}
   </div>
   {{ f.save() }}
 </form>

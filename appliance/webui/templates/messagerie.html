@@ -5,16 +5,17 @@
 <h1>Messagerie</h1>
 {{ f.form_error(error) }}{{ f.config_state(state) }}
 
-<form method="post" action="{{ url_for('mail_save') }}" class="card form">{{ f.csrf() }}
-  <h2>Domaines protégés</h2>
-  {{ f.lines('domains', 'Domaine et serveur de messagerie', v.domains, 'Un domaine par ligne, suivi du serveur qui reçoit le courrier sain. Le courrier de tout autre domaine est refusé : la passerelle n\'est pas un relais ouvert.', 5, 'exemple.fr mail.exemple.fr:25') }}
-  <p class="muted small">{% if routed %}Plusieurs serveurs pour {{ routed|join(', ') }}. {% endif %}Serveurs de secours, répartition, chiffrement et essai de connexion : <a href="{{ url_for('smtp_tab', tab='routage') }}">Connexion SMTP, Routage</a>.</p>
+<form method="post" action="{{ url_for('mail_save') }}" class="card form">
+  <h2>Domaines protégés</h2>{{ f.csrf() }}
+
+  {{ f.lines('domains', 'Domaine et serveur de messagerie', v.domains, 'Un domaine par ligne, suivi du serveur qui reçoit le courrier sain. Le courrier de tout autre domaine est refusé : la passerelle n\'est pas un relais ouvert.', 5, 'exemple.fr mail.exemple.fr:25') }}
+  <p class="muted small">{% if routed %}Plusieurs serveurs pour {{ routed|join(', ') }}. {% endif %}Serveurs de secours, répartition, chiffrement et essai de connexion : <a href="{{ url_for('smtp_tab', tab='routage') }}">Connexion SMTP, Routage</a>.</p>
 
   <h2>Seuils de filtrage</h2>
   <div class="grid">
     {{ f.number('tag', 'Marquage', v.tag, 0.5, 50, 0.5, 'points', 'Livré avec l\'en-tête X-Spam: Yes, à utiliser dans une règle de tri.') }}
     {{ f.number('quarantine', 'Quarantaine', v.quarantine, 0.5, 50, 0.5, 'points', 'Retenu sur la passerelle.') }}
-    {{ f.number('reject', 'Rejet', v.reject, 0.5, 100, 0.5, 'points', 'Refusé : l\'expéditeur est prévenu.') }}
+    {{ f.number('reject', 'Rejet', v.reject, 0.5, 100, 0.5, 'points', 'Refusé : l\'expéditeur est prévenu.') }}
   </div>
   {{ f.toggle('quarantine_enabled', 'Activer la quarantaine', v.quarantine_enabled, 'Sans quarantaine, les messages qui devraient être retenus sont livrés avec l\'en-tête de marquage.') }}
   <p class="muted small">Ce qui arrive selon le résultat de l'analyse se règle dans <a href="{{ url_for('rules_page') }}">Règles de filtrage</a>.</p>
@@ -29,7 +30,7 @@
   <h2>Passerelle</h2>
   {{ f.text('hostname', 'Nom d\'hôte', v.hostname, 'Nom annoncé aux autres serveurs. Il doit correspondre au nom inverse de votre adresse IP publique.', placeholder='nom du système', mono=True) }}
   {{ f.lines('trusted_networks', 'Réseaux de confiance', v.trusted_networks, 'Serveurs internes autorisés à envoyer vers l\'extérieur par la passerelle, un par ligne. Leur courrier échappe aux contrôles de connexion.', 3, '10.0.0.0/24') }}
-  <p class="muted small">Taille maximale des messages, vérification des destinataires, bannière : <a href="{{ url_for('smtp_page') }}">Connexion SMTP</a>.</p>
+  <p class="muted small">Taille maximale des messages, vérification des destinataires, bannière : <a href="{{ url_for('smtp_page') }}">Connexion SMTP</a>.</p>
   {{ f.save() }}
 </form>
 {% endblock %}

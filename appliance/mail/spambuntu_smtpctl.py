@@ -237,6 +237,9 @@ def _stamp(line: str, now: float) -> float | None:
         return None
 
 
+OBSERVABLE = tuple(f"SPAMBUNTU_{x}" for x in ("HELO_", "RDNS_", "SENDER_DOMAIN", "IP_BLOCKED", "COUNTRY", "ASN", "NEW_DOMAIN"))      # peuvent aussi valoir des points
+
+
 def observed(hours: int, now: float, rspamd_log: Path | None = None) -> list:
     """Contrôles en observation ou en points : nombre de messages reçus où chaque symbole est apparu."""
     names = json.loads((HERE / "symbols.d" / "reputation.json").read_text(encoding="utf-8"))
@@ -246,7 +249,7 @@ def observed(hours: int, now: float, rspamd_log: Path | None = None) -> list:
             counts[symbol[0]] += 1
             clients[symbol[0]][record["ip"]] += 1
             points[symbol[0]] = symbol[1]
-    return [{"symbol": n, "label": names[n]["text"], "count": c, "points": points[n], "clients": [{"ip": ip, "count": k} for ip, k in clients[n].most_common(5)],
+    return [{"symbol": n, "label": names[n]["text"], "count": c, "points": points[n], "observed": n.startswith(OBSERVABLE), "clients": [{"ip": ip, "count": k} for ip, k in clients[n].most_common(5)],
              "distinct": len(clients[n])} for n, c in counts.most_common()]
 
 
@@ -311,7 +314,7 @@ def check_list(resolver, zone: str, test: str) -> tuple:
         answer = []
         level, text = interpret(zone, [], True) if test else ("error", "zone introuvable depuis ce résolveur")
     except dns.resolver.NoNameservers:
-        answer, level, text = [], "error", "requêtes refusées (REFUSED ou SERVFAIL)"
+        answer, level, text = [], "error", "aucun serveur de la liste ne répond, ou la requête est refusée"
     except dns.exception.DNSException as exc:
         answer, level, text = [], "error", "aucune réponse à temps" if "ifetime" in type(exc).__name__ or "imeout" in type(exc).__name__ else type(exc).__name__
     return level, text, answer, round((time.monotonic() - started) * 1000)

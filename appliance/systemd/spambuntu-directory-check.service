@@ -4,6 +4,7 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/spambuntu-directory sync --if-due
+# « - » : un annuaire en panne n'empêche pas de contrôler les certificats.
+ExecStart=-/usr/local/sbin/spambuntu-directory sync --if-due
 ExecStart=/usr/local/sbin/spambuntu-smtpctl certs --watch
 TimeoutStartSec=10min
