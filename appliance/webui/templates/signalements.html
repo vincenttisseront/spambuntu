@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_forms.html" as f with context %}
+{% import "_charts.html" as ch %}
+{% block title %}Signalements · Spambuntu{% endblock %}
+{% block content %}
+<h1>Signalements</h1>
+{{ f.tabs(tabs, tab) }}
+{% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+{% if stats and (stats.received or items) %}
+<div class="stats">
+  {{ ch.stat(stats.new|num, 'À trier') }}
+  {{ ch.stat(stats.received|num, 'Reçus en ' ~ stats.days ~ ' jours', note=(stats.refused|num ~ ' refusés (automatiques, extérieurs, trop nombreux)') if stats.refused else '') }}
+  {{ ch.stat(stats.decisions.get('phishing', 0)|num, 'Hameçonnages confirmés') }}
+  {{ ch.stat(stats.delay|duration if stats.delay is not none else '–', 'Délai moyen de décision') }}
+</div>
+{% endif %}
+{% if not items and not error %}
+<section class="card empty">{{ icon('flag') }}<p>{{ 'Aucun signalement à trier.' if tab == 'new' else 'Aucun signalement traité.' }}</p>
+  {% if tab == 'new' %}<p class="small">Les utilisateurs signalent un message depuis leur portail{% if cfg.addresses %}, ou en le transférant <strong>en pièce jointe</strong> à {{ cfg.addresses|join(' ou ') }}{% elif can('config.write') %}. Vous pouvez aussi <a href="{{ url_for('reports_settings') }}">ouvrir une adresse de signalement</a>{% endif %}.</p>{% endif %}</section>
+{% endif %}
+{% if items %}
+<section class="card tablecard"><div class="scroll"><table class="list">
+  <thead><tr><th>Message</th><th class="hide-narrow">Expéditeur</th><th>{{ 'Analyse' if tab == 'new' else 'Décision' }}</th><th class="hide-narrow">Signalé par</th><th class="hide-narrow">Origine</th><th class="hide-narrow">Date</th></tr></thead>
+  <tbody>{% for r in items %}<tr class="{{ 'risk-high' if r.verdict == 'malicious' else 'risk-ord' }}">
+    <td class="trunc subj"><a href="{{ url_for('report_detail', rid=r.id) }}">{{ r.subject or '(objet inconnu)' }}</a></td>
+    <td class="trunc hide-narrow" title="{{ r.sender }}">{{ r.sender or '?' }}</td>
+    <td class="nowrap">{% if tab == 'done' %}<span class="pill {{ {'phishing': 'risk-high', 'spam': 'warn', 'legitimate': 'ok'}[r.decision] }}">{{ r.decision_name }}</span> <span class="muted small hide-narrow">par {{ r.decided_by }}</span>
+      {% elif r.verdict %}<span class="pill {{ {'malicious': 'risk-high', 'suspicious': 'warn', 'clean': 'ok', 'unknown': 'off'}[r.verdict] }}">{{ r.verdict_name }}</span>{% else %}<span class="muted small">en attente</span>{% endif %}</td>
+    <td class="trunc hide-narrow" title="{{ r.reporter }}">{{ r.reporter }}{% if r.count > 1 %} <span class="pill">+{{ r.count - 1 }}</span>{% endif %}</td>
+    <td class="hide-narrow">{{ sources[r.source] }}{% if r.origin == 'external' %} <span class="pill warn">Non vérifié</span>{% endif %}</td>
+    <td class="nowrap num hide-narrow">{{ r.t|shortdate }}</td></tr>{% endfor %}</tbody>
+</table></div></section>
+{% endif %}
+{% if stats and stats.reporters %}
+<div class="cols two">
+  <section class="card"><h2>Décisions sur {{ stats.days }} jours</h2><ol class="rank">{% for d in split %}<li><span class="rank-name">{{ d.name }}</span><span class="rank-value">{{ d.n|num }}</span>{{ ch.bar(d.pct if d.n else 0) }}</li>{% endfor %}</ol></section>
+  <section class="card"><h2>Personnes les plus vigilantes</h2><ul class="plain-list">{% for p in stats.reporters %}<li class="row"><span>{{ p.reporter }}</span><span class="muted small">{{ p.n }} signalement{{ 's' if p.n > 1 }}{% if p.good %}, {{ p.good }} hameçonnage{{ 's' if p.good > 1 }} confirmé{{ 's' if p.good > 1 }}{% endif %}</span></li>{% endfor %}</ul></section>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_forms.html" as f with context %}
+{% import "_charts.html" as ch %}
+{% block title %}Menaces · Spambuntu{% endblock %}
+{% block content %}
+<h1>Menaces</h1>
+{{ f.tabs(tabs, tab) }}
+<div class="page-bar">
+  <nav class="segmented" aria-label="Période">{% for h, name in ((24, '24 heures'), (168, '7 jours'), (720, '30 jours')) %}<a href="{{ url_for('threats_page', periode=periods[h]) }}" {% if h == hours %}class="active" aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+  {% if data %}<span class="muted small">{{ data.analysed|num }} messages analysés sur la période{% if data.since %} · historique depuis {{ data.since|ago }}{% endif %}</span>{% endif %}
+</div>
+{% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+{% if data %}
+<section class="card">
+  <h2>Menaces graves arrêtées ou relevées</h2>
+  {% if chart.empty %}<p class="all-clear">{{ icon('check') }}Aucun hameçonnage, aucune fraude ni logiciel malveillant sur cette période.</p>
+  {% else %}{{ ch.columns(chart, 'Menaces graves par période et par type') }}{% endif %}
+</section>
+
+<section class="card tablecard">
+  <h2>Par type</h2>
+  <div class="scroll"><table class="list">
+    <thead><tr><th>Type</th><th class="r">Relevées</th><th class="r hide-narrow">Arrêtées</th><th class="r">Taux d'arrêt</th><th class="r hide-narrow">Période précédente</th></tr></thead>
+    <tbody>{% for t in types %}<tr>
+      <td><a class="type-name" href="{{ url_for('journal_page', menace=t.key, hours=hours) }}">{{ icon(t.icon) }}{{ t.name }}</a></td>
+      <td class="r">{{ t.seen|num }}</td><td class="r hide-narrow">{{ t.stopped|num }}</td><td class="r">{% if t.pct is not none %}{{ t.pct }} %{% else %}–{% endif %}</td>
+      <td class="r hide-narrow">{% if t.trend %}{{ t.trend.before|num }} ({{ t.trend.text }}){% else %}–{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="card-note muted small">Arrêtées : mises en quarantaine ou rejetées. Les autres ont été livrées avec un marquage, ou par une règle qui l'autorisait.</p>
+</section>
+
+<div class="cols two">
+  <section class="card">
+    <h2>Personnes les plus visées</h2>
+    {% if people %}<ol class="rank">{% for p in people %}<li>
+      <span class="rank-name"><a href="{{ url_for('journal_page', rcpt=p.rcpt, hours=hours) }}">{{ p.rcpt }}</a>{% if p.vip %} <span class="pill">Dirigeant</span>{% endif %}</span>
+      <span class="rank-value">{{ p.n|num }}{% if p.severe %} <span class="muted small">dont {{ p.severe|num }} grave{{ 's' if p.severe > 1 }}</span>{% endif %}</span>{{ ch.bar(p.pct) }}</li>{% endfor %}</ol>
+    <p class="muted small">Classement pondéré par la gravité : un logiciel malveillant compte dix fois plus qu'un spam.</p>
+    {% else %}<p class="muted">Personne n'a été visé sur cette période.</p>{% endif %}
+  </section>
+  <section class="card">
+    <h2>Efficacité des moteurs</h2>
+    {% if engines %}<ol class="rank">{% for e in engines %}<li><span class="rank-name">{{ e.name }}</span>
+      <span class="rank-value">{{ e.detections|num }} <span class="muted small">{% if e.alone %}dont {{ e.alone|num }} vue{{ 's' if e.alone > 1 }} par lui seul{% endif %}{% if e.released %}{{ ' · ' if e.alone }}{{ e.released|num }} libérée{{ 's' if e.released > 1 }}{% endif %}</span></span>{{ ch.bar(e.pct) }}</li>{% endfor %}</ol>
+    <p class="muted small">Menaces relevées par chaque moteur. « Libérées » : l'administrateur a jugé le message légitime.</p>
+    {% else %}<p class="muted">Aucune détection sur cette période.</p>{% endif %}
+  </section>
+  <section class="card">
+    <h2>Domaines expéditeurs</h2>
+    {% if domains %}<ol class="rank">{% for d in domains %}<li><span class="rank-name"><a href="{{ url_for('journal_page', sender=d.name, hours=hours) }}">{{ d.name }}</a></span><span class="rank-value">{{ d.n|num }}{% if d.severe %} <span class="muted small">dont {{ d.severe|num }} grave{{ 's' if d.severe > 1 }}</span>{% endif %}</span>{{ ch.bar(d.pct) }}</li>{% endfor %}</ol>{% else %}<p class="muted">Rien à montrer.</p>{% endif %}
+  </section>
+  <section class="card">
+    <h2>Pays d'envoi</h2>
+    {% if countries %}<ol class="rank">{% for d in countries %}<li><span class="rank-name"><a href="{{ url_for('journal_page', pays=d.name, hours=hours) }}">{{ d.name|country }}</a></span><span class="rank-value">{{ d.n|num }}{% if d.severe %} <span class="muted small">dont {{ d.severe|num }} grave{{ 's' if d.severe > 1 }}</span>{% endif %}</span>{{ ch.bar(d.pct) }}</li>{% endfor %}</ol>
+    {% else %}<p class="muted">Pays inconnus. La passerelle les obtient par une requête DNS à <code>asn.rspamd.com</code> : vérifiez que ses résolveurs l'autorisent.</p>{% endif %}
+  </section>
+  <section class="card">
+    <h2>Adresses d'expédition</h2>
+    {% if senders %}<ol class="rank">{% for d in senders %}<li><span class="rank-name"><a href="{{ url_for('journal_page', sender=d.name, hours=hours) }}">{{ d.name }}</a></span><span class="rank-value">{{ d.n|num }}</span>{{ ch.bar(d.pct) }}</li>{% endfor %}</ol>{% else %}<p class="muted">Rien à montrer.</p>{% endif %}
+  </section>
+  <section class="card">
+    <h2>Après la réception</h2>
+    <dl class="facts prose">
+      <dt>Clics sur des liens réécrits</dt><dd>{{ data.clicks.total|num }}{% if data.clicks.blocked %}, dont {{ data.clicks.blocked|num }} bloqué{{ 's' if data.clicks.blocked > 1 }}{% endif %}</dd>
+      {% if data.clicks.people %}<dt>Personnes concernées</dt><dd>{% for who, n in data.clicks.people %}{{ who }} ({{ n }}){% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+      <dt>Analyses du sandbox</dt><dd>{% set sb = data.sandbox %}{{ sb.values()|sum|num }}{% if sb.malicious %}, dont {{ sb.malicious|num }} dangereuse{{ 's' if sb.malicious > 1 }}{% endif %}{% if sb.suspicious %}, {{ sb.suspicious|num }} suspecte{{ 's' if sb.suspicious > 1 }}{% endif %}</dd>
+      <dt>Alertes après livraison</dt><dd><a href="{{ url_for('threat_alerts') }}">{{ data.alerts|num }} à traiter</a></dd>
+      <dt>Campagnes repérées</dt><dd><a href="{{ url_for('threat_campaigns', periode=periods[hours]) }}">{{ data.campaigns|num }}</a></dd>
+    </dl>
+  </section>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='charts.js') }}" defer></script>{% endblock %}

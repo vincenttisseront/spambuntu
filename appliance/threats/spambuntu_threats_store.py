@@ -239,7 +239,8 @@ class Store:
                         continue
                     line = raw.decode("utf-8", "replace")
                     record = logs.parse_line(line)
-                    if record and not (record["ip"] in ("", "127.0.0.1", "::1") and record["qid"] in ("", "undef")):      # nouvelle analyse locale : pas un message reçu
+                    local = record and record["ip"] in ("", "127.0.0.1", "::1") and record["qid"] in ("", "undef")
+                    if record and not local and not any(s["name"] == "SPAMBUNTU_RESCAN" for s in record["sym_all"]):      # une nouvelle analyse n'est pas un message reçu
                         added += self._insert(record, _key(line), hourly)
                 self._bump(hourly)
                 self._at("rspamd", position)

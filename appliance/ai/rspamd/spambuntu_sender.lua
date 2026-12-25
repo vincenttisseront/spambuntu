@@ -18,6 +18,10 @@ local id = rspamd_config:register_symbol({
   priority = 7,
   flags = "nostat",
   callback = function(task)
+    if lib.is_rescan(task) then
+      task:insert_result("SPAMBUNTU_RESCAN", 0.0)       -- ce n'est pas un message reçu : la base des menaces l'ignore
+      return
+    end
     if task:has_pre_result() and not lib.is_internal(task) then return end
     rspamd_http.request({
       task = task,
@@ -53,6 +57,8 @@ CODES[#CODES + 1] = "MONITOR"
 for _, code in ipairs(CODES) do
   rspamd_config:register_symbol({ name = "SPAMBUNTU_SENDER_" .. code, type = "virtual", parent = id, score = 0.0, description = "Contexte de l'expéditeur : " .. code:lower() })
 end
+
+rspamd_config:register_symbol({ name = "SPAMBUNTU_RESCAN", type = "virtual", parent = id, score = 0.0, description = "Nouvelle analyse demandée par l'administrateur" })
 
 rspamd_config:register_symbol({
   name = "SPAMBUNTU_SENDER_LEARN",

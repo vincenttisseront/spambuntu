@@ -159,7 +159,9 @@ def indicators(store: Store, c, messages: list) -> list:
     out += [{"kind": "link", "value": v, "count": n} for v, n in sorted(json.loads(c["links"]).items(), key=lambda x: -x[1]) if v not in similar.COMMON_DOMAINS]
     out += [{"kind": "file", "value": sha, "count": info[2], "type": info[0], "size": info[1]} for sha, info in sorted(json.loads(c["files"]).items(), key=lambda x: -x[1][2]) if info[1] >= 1024]
     urls = collections.Counter(e["url"] for e in store.all("SELECT url FROM events WHERE url IS NOT NULL AND verdict='malicious' AND message IN (SELECT id FROM messages WHERE cluster=?) LIMIT 1000", (c["id"],)))
-    return out + [{"kind": "url", "value": u, "count": n} for u, n in urls.most_common(30)]
+    out += [{"kind": "url", "value": u, "count": n} for u, n in urls.most_common(30)]
+    order = ("domain", "ip", "link", "url", "file", "sender")
+    return sorted(out, key=lambda i: (order.index(i["kind"]), -i["count"]))
 
 
 # --------------------------------------------------------------------------- alertes a posteriori
@@ -182,18 +184,24 @@ def alerts(store: Store, state_: str = "open", limit: int = 200) -> list:
 
 # --------------------------------------------------------------------------- fiche d'un message
 
+def generic(name: str) -> bool:
+    """La description de ce symbole est-elle celle de sa famille, et non la sienne ?"""
+    import spambuntu_engines as engines
+    return name not in symdoc._EXACT and name not in engines.declared()
+
+
 def explain(m: dict) -> list:
     """Pourquoi la passerelle a pris cette décision : phrases en français, de la plus déterminante à la moins."""
     out = []
     if m["rule"]:
         verb = {"delivered": "livré", "tagged": "livré et marqué comme indésirable", "quarantined": "mis en quarantaine", "rejected": "rejeté", "deferred": "différé"}[m["category"]]
         out.append(f"La règle « {m['rule']} » a {verb} ce message.")
-    strong = []
+    strong, names = [], {s["name"] for s in m.get("sym_all", [])}
     for s in m.get("sym_all", []):
-        if model.detects(s["name"], s["score"]):
+        if model.detects(s["name"], s["score"]) and not (s["name"] == "SPAMBUNTU_AI" and any(n.startswith("SPAMBUNTU_AI_") for n in names)):
             _, text = symdoc.describe(s["name"])
             points = sum(v for k, v in model.signal_points(s["name"]).items() if k != "bulk")
-            strong.append((points / 10 + max(s["score"], 0), text or s["name"]))
+            strong.append((points / 10 + max(s["score"], 0), f"{text or 'Contrôle de Rspamd'} ({s['name']})" if generic(s["name"]) else text))
     out += [text + "." for _, text in sorted(strong, key=lambda x: -x[0])[:5]]
     if not strong:
         out.append("Aucun moteur n'a relevé de signal important.")
@@ -210,10 +218,10 @@ def message(store: Store, ident: str, held=frozenset()) -> dict:
         if s["name"] == "SPAMBUNTU_RULE":
             continue
         s["category"], s["text"] = symdoc.describe(s["name"])
-        s["detects"] = model.detects(s["name"], s["score"])
+        s["detects"], s["generic"] = model.detects(s["name"], s["score"]), generic(s["name"])
         groups.setdefault(model.engine_of(s["name"]) or "other", []).append(s)
     order = [*model.ENGINES, "other"]
-    engines = [{"key": k, "name": model.ENGINES.get(k, "Autres contrôles"), "symbols": [s for s in groups[k] if s["text"] or s["score"]], "points": round(sum(s["score"] for s in groups[k]), 2),
+    engines = [{"key": k, "name": model.ENGINES.get(k, "Autres contrôles"), "symbols": groups[k], "points": round(sum(s["score"] for s in groups[k]), 2),
                 "alert": any(s["detects"] for s in groups[k])} for k in order if k in groups]
     events = [{**dict(e), "detail": json.loads(e["detail"]) if e["detail"] else {}, "engine_name": model.ENGINES.get(e["engine"], e["engine"]), "late": e["t"] > m["ts"] + 10}
               for e in store.all("SELECT * FROM events WHERE message=? OR (qid=? AND qid<>'' AND t BETWEEN ? AND ?) ORDER BY t LIMIT 200", (m["id"], m["qid"], m["ts"] - 1800, m["ts"] + 90 * 86400))]

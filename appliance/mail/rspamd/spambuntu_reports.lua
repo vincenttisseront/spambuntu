@@ -1,7 +1,7 @@
 -- Spambuntu : adresses de signalement (abuse@, phishing@…). Un signalement contient, par nature, un message dangereux : il ne
--- doit être ni rejeté ni mis en quarantaine. Le pré-filtre l'accepte sans l'analyser, mais seulement s'il vient de l'intérieur
--- ou d'un expéditeur du domaine authentifié, et seulement si TOUS ses destinataires sont des adresses de signalement : le
--- message part alors vers le dépôt des signalements, jamais vers une boîte. Les autres suivent le filtrage normal.
+-- doit être ni rejeté ni mis en quarantaine. Le pré-filtre l'accepte sans l'analyser, mais seulement s'il vient d'un serveur
+-- interne, et seulement si TOUS ses destinataires sont des adresses de signalement : le message part alors vers le dépôt des
+-- signalements, jamais vers une boîte. Un signalement envoyé de l'extérieur, même authentifié, suit le filtrage normal.
 -- Provenance transmise au programme de dépôt par un en-tête que l'expéditeur ne peut pas forger (il est toujours réécrit).
 local ucl = require "ucl"
 local rspamd_logger = require "rspamd_logger"

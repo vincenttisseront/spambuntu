@@ -1,56 +1,79 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_forms.html" as f with context %}
 {% block title %}Analyse IA · Spambuntu{% endblock %}
 {% block content %}
 <h1>Analyse par intelligence artificielle</h1>
-
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}
 {% if pending %}<div class="banner warning" role="status">Une configuration est en cours d'application…</div>
-{% elif status %}
-<div class="banner {{ 'success' if status.ok else 'error' }}" role="status">
-  Dernière application ({{ status.at }}) : {{ status.message }}
-</div>
-{% endif %}
+{% elif status %}<div class="banner {{ 'success' if status.ok else 'error' }}" role="status">Dernière application, le {{ status.at|isodate }} : {{ status.message }}</div>{% endif %}
+{% if models_error %}<div class="banner error" role="alert">Liste des modèles indisponible : {{ models_error }}</div>{% endif %}
 
-<section class="card">
-  <p class="muted small">Pour les messages dont le score est ambigu, un serveur Ollama que vous administrez analyse l'intention du
-    message. Avant envoi, adresses, IBAN, cartes, téléphones et chemins d'URL sont remplacés par des marqueurs. L'IA ne peut
-    qu'ajouter du risque (jamais rejeter un message à elle seule). En mode « fantôme », les analyses sont journalisées sans
-    effet sur le courrier : utilisez-le d'abord pour évaluer la qualité.</p>
+<section class="card lead">
+  <p>Un serveur Ollama que vous administrez lit les messages ambigus et en décrit l'intention. Avant l'envoi, noms, adresses, IBAN, cartes, téléphones et chemins des liens sont remplacés par des marqueurs.
+    L'IA ne fait qu'ajouter du risque : elle peut envoyer un message en quarantaine, jamais le rejeter seule. Si le serveur est en panne ou trop lent, le courrier suit son cours sans elle.</p>
 </section>
 
-<form method="post" action="{{ url_for('ai_save') }}" class="card form">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<form method="post" action="{{ url_for('ai_save') }}" class="card form">{{ f.csrf() }}
   <h2>Serveur</h2>
-  <label>Mode
-    <select name="mode">
-      {% for value, name in (('off', 'Désactivée'), ('shadow', 'Fantôme (journal seulement)'), ('active', 'Active')) %}
-      <option value="{{ value }}" {% if cfg.mode == value %}selected{% endif %}>{{ name }}</option>{% endfor %}
-    </select></label>
-  <label>Adresse du serveur Ollama (https uniquement)
-    <input name="endpoint" value="{{ cfg.endpoint }}" placeholder="https://ollama.exemple.fr:11434" autocomplete="off"></label>
-  <label>Jeton d'API (laisser vide pour conserver l'actuel{% if token_set %} : un jeton est enregistré{% endif %})
-    <input name="token" type="password" autocomplete="new-password"></label>
-  {% if token_set %}<label class="check"><input type="checkbox" name="clear_token"> Supprimer le jeton enregistré</label>{% endif %}
-  <label>Autorité de certification privée, au format PEM (si le serveur n'a pas un certificat public){% if ca_set %} — une autorité est enregistrée, laisser vide pour la conserver{% endif %}
-    <textarea name="ca_pem" rows="4" spellcheck="false" autocomplete="off"></textarea></label>
+  {{ f.select('mode', 'Mode', [('off', 'Désactivée'), ('shadow', 'Fantôme : verdicts enregistrés, sans effet'), ('active', 'Active : le verdict compte dans la décision')], cfg.mode, "Commencez en mode fantôme, puis comparez les verdicts à vos décisions dans l'onglet Qualité.") }}
+  {{ f.text('endpoint', 'Adresse du serveur Ollama', cfg.endpoint, 'En https seulement. Le certificat est vérifié et aucune redirection n\'est suivie.', placeholder='https://ollama.exemple.fr:11434', mono=True) }}
+  <div class="field"><label for="f-token">Jeton d'API</label>
+    <input id="f-token" name="token" type="password" autocomplete="new-password"{% if token_set %} placeholder="Jeton enregistré : laisser vide pour le garder"{% endif %} aria-describedby="h-token">
+    {% if token_set %}<label class="check"><input type="checkbox" name="clear_token"> Supprimer le jeton enregistré</label>{% endif %}
+    <p class="hint-text" id="h-token">Ollama n'a pas d'authentification propre : placez-le derrière un serveur mandataire qui exige ce jeton.</p></div>
+  <details {% if ca_set %}open{% endif %}><summary>Autorité de certification privée{% if ca_set %} : enregistrée{% endif %}</summary>
+    <div class="field"><label for="f-ca_pem">Certificat d'autorité, au format PEM</label><textarea id="f-ca_pem" name="ca_pem" rows="4" spellcheck="false" autocomplete="off" aria-describedby="h-ca"></textarea><p class="hint-text" id="h-ca">Seulement si le certificat du serveur n'est pas signé par une autorité publique.{% if ca_set %} Laisser vide pour garder l'autorité enregistrée.{% endif %}</p></div></details>
   <input type="hidden" name="ca_file" value="{{ cfg.ca_file }}">
 
   <h2>Modèles</h2>
+  {% if models is not none and models is defined and models %}
+    {% set choices = [] %}{% for m in models %}{% set _ = choices.append((m.name, m.name ~ (' · ' ~ m.parameters if m.parameters else '') ~ (' · ' ~ '%.1f'|format(m.size / 1e9) ~ ' Go' if m.size else ''))) %}{% endfor %}
+    {% set names = models|map(attribute='name')|list %}
+    <div class="grid">
+      {{ f.select('model_fast', 'Modèle rapide', choices + ([(cfg.model_fast, cfg.model_fast ~ ' (absent du serveur)')] if cfg.model_fast and cfg.model_fast not in names else []), cfg.model_fast) }}
+      {{ f.select('model_deep', 'Modèle approfondi', [('', 'Aucun')] + choices + ([(cfg.model_deep, cfg.model_deep ~ ' (absent du serveur)')] if cfg.model_deep and cfg.model_deep not in names else []), cfg.model_deep) }}
+    </div>
+  {% else %}
+    <div class="grid">{{ f.text('model_fast', 'Modèle rapide', cfg.model_fast, mono=True) }}{{ f.text('model_deep', 'Modèle approfondi (facultatif)', cfg.model_deep, mono=True) }}</div>
+    {% if cfg.endpoint %}<p><a class="btn small-btn" href="{{ url_for('ai_page', modeles=1) }}">{{ icon('list') }}Choisir parmi les modèles du serveur</a></p>{% endif %}
+  {% endif %}
   <div class="grid">
-    <label>Modèle rapide<input name="model_fast" value="{{ cfg.model_fast }}" autocomplete="off"></label>
-    <label>Modèle approfondi (facultatif)<input name="model_deep" value="{{ cfg.model_deep }}" autocomplete="off"></label>
+    {{ f.select('deep_when', 'Seconde lecture par le modèle approfondi', [('doubt', 'En cas de soupçon ou de doute'), ('always', 'Toujours')], cfg.deep_when) }}
+    {{ f.select('vote', 'Si les deux modèles divergent', [('deep', 'Le modèle approfondi décide'), ('consensus', 'Les deux doivent voir le danger'), ('severe', 'Le plus sévère l\'emporte')], cfg.vote) }}
   </div>
-  <p class="muted small">Le modèle approfondi n'est consulté que si le modèle rapide soupçonne le message ou doute.</p>
 
-  <h2>Limites</h2>
+  <h2>Messages à analyser</h2>
   <div class="grid">
-    <label>Score minimal d'analyse<input name="ambiguous_min" type="number" step="0.5" value="{{ cfg.ambiguous_min }}"></label>
-    <label>Score maximal d'analyse<input name="ambiguous_max" type="number" step="0.5" value="{{ cfg.ambiguous_max }}"></label>
-    <label>Points ajoutables au plus<input name="max_add" type="number" step="0.5" min="0" max="20" value="{{ cfg.max_add }}"></label>
-    <label>Appels par heure<input name="max_calls_per_hour" type="number" min="1" value="{{ cfg.max_calls_per_hour }}"></label>
-    <label>Délai (secondes)<input name="timeout_s" type="number" min="2" max="120" value="{{ cfg.timeout_s }}"></label>
+    {{ f.number('ambiguous_min', 'Score minimal', cfg.ambiguous_min, -20, 100, 0.5, hint='Entre ces deux scores, le message est toujours analysé.') }}
+    {{ f.number('ambiguous_max', 'Score maximal', cfg.ambiguous_max, -20, 100, 0.5, hint='Au-delà, les autres moteurs suffisent : l\'IA n\'est pas consultée.') }}
   </div>
-  <label>Domaines internes (leurs adresses sont entièrement pseudonymisées), un par ligne
-    <textarea name="internal_domains" rows="3" spellcheck="false" autocomplete="off">{{ domains_text }}</textarea></label>
-  <div class="actions"><button type="submit" class="primary">Appliquer et tester</button></div>
+  <fieldset class="checks"><legend>Analyser aussi, même avec un score plus bas</legend>
+    {% for key, name in triggers.items() %}{{ f.check('trigger_' ~ key, name, cfg.triggers[key]) }}{% endfor %}</fieldset>
+  <p class="hint-text">{% if not vips %}Aucun dirigeant n'est déclaré : ajoutez-les dans la page <a href="{{ url_for('mail_page') }}">Messagerie</a> pour que le deuxième cas serve. {% endif %}Le premier contact n'est signalé qu'après la période d'apprentissage (onglet Contexte de l'expéditeur).</p>
+
+  <h2>Messages à ne jamais envoyer</h2>
+  {{ f.lines('exclude_domains', "Domaines d'expéditeur exclus", cfg.exclude_domains, 'Un par ligne, sous-domaines compris. Exemple : le cabinet qui gère votre paie.', 3) }}
+  {{ f.lines('exclude_addresses', 'Adresses exclues', cfg.exclude_addresses, 'Expéditeur ou destinataire. Exemple : rh@ votre domaine.', 3) }}
+  {% if groups %}<fieldset class="checks"><legend>Groupes exclus</legend>{% for gid, name in groups[:60] %}{{ f.check('exclude_groups', name, gid in cfg.exclude_groups, gid) }}{% endfor %}</fieldset>
+  {% else %}{% for gid in cfg.exclude_groups %}<input type="hidden" name="exclude_groups" value="{{ gid }}">{% endfor %}{% endif %}
+  {{ f.lines('exclude_words', "Mots de l'objet ou du nom d'une pièce jointe", cfg.exclude_words, 'Un par ligne. Exemples : bulletin de paie, arrêt de travail, dossier médical.', 3) }}
+  {{ f.toggle('respect_sensitivity', 'Respecter la mention « confidentiel » du message', cfg.respect_sensitivity, "Un message marqué privé, personnel ou confidentiel par son auteur (en-tête Sensitivity) n'est jamais envoyé.") }}
+
+  <h2>Poids et limites</h2>
+  <div class="grid">
+    {{ f.number('max_add', 'Points ajoutés au plus', cfg.max_add, 0, 20, 0.5) }}
+    {{ f.number('min_confidence', 'Certitude minimale', (cfg.min_confidence * 100)|round|int, 0, 100, unit='%', hint='En dessous, le verdict donne des points mais ne nomme pas de menace.') }}
+    {{ f.number('timeout_s', 'Durée maximale par message', cfg.timeout_s, 2, 60, unit='s', hint='Les deux lectures comprises.') }}
+    {{ f.number('max_calls_per_hour', 'Messages analysés par heure', cfg.max_calls_per_hour, 1, 100000, hint='Un même domaine expéditeur en consomme un quart au plus.') }}
+    {{ f.number('max_parallel', 'Demandes simultanées', cfg.max_parallel, 1, 32) }}
+    {{ f.number('max_message_kb', 'Partie lue d\'un gros message', cfg.max_message_kb, 16, 4096, unit='Ko') }}
+    {{ f.number('similar_hours', 'Réutiliser un verdict pendant', cfg.similar_hours, 0, 168, unit='h', hint='Pour les messages quasi identiques d\'une campagne. 0 : jamais.') }}
+  </div>
+  {{ f.toggle('use_corrections', "Joindre les exemples corrigés par l'administrateur", cfg.use_corrections, "Quatre au plus, les plus proches du message, courts et anonymisés. Ils se gèrent dans l'onglet Confidentialité et exemples.") }}
+  {{ f.lines('internal_domains', 'Autres domaines internes', cfg.internal_domains, 'Leurs adresses et leurs liens sont entièrement masqués. Vos domaines protégés le sont déjà.', 2) }}
+  {% if can('config.write') %}{{ f.save('Appliquer et tester') }}{% endif %}
 </form>
+{% if can('config.write') and cfg.mode != 'off' %}<form method="post" action="{{ url_for('ai_test') }}">{{ f.csrf() }}<button type="submit">{{ icon('plug') }}Tester la connexion</button></form>{% endif %}
 {% endblock %}

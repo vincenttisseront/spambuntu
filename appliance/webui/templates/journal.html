@@ -4,7 +4,8 @@
 {% block title %}Journal · Spambuntu{% endblock %}
 {% block content %}
 <h1>Journal des messages</h1>
-{% set advanced = f.sender or f.rcpt or f.ip or f.symbol or f.filtre or f.smin is not none or f.smax is not none %}
+{% set advanced = f.sender or f.rcpt or f.ip or f.symbol or f.filtre or f.menace or f.pays or f.smin is not none or f.smax is not none %}
+{% if saved %}<div class="saved-filters" aria-label="Filtres enregistrés">{% for s in saved %}<span class="chip{{ ' on' if s.active }}"><a href="{{ url_for('journal_page', **s.params) }}">{{ s.name }}</a><form method="post" action="{{ url_for('journal_filter_delete') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="name" value="{{ s.name }}"><button type="submit" aria-label="Supprimer le filtre {{ s.name }}" title="Supprimer ce filtre">{{ icon('x') }}</button></form></span>{% endfor %}</div>{% endif %}
 <form method="get" action="{{ url_for('journal_page') }}" class="filters card">
   <div class="filter-main">
     <label class="search">{{ icon('search') }}<input type="search" name="q" value="{{ f.q }}" maxlength="100" placeholder="Rechercher : expéditeur, destinataire, IP, identifiant" aria-label="Recherche"></label>
@@ -12,7 +13,7 @@
       {% for c in categories %}<option value="{{ c }}" {% if c == f.action %}selected{% endif %}>{{ c | action_label }}</option>{% endfor %}
     </select>
     <select name="hours" aria-label="Période">
-      {% for h, name in (('24', '24 heures'), ('72', '3 jours'), ('168', '7 jours')) %}<option value="{{ h }}" {% if h == f.hours %}selected{% endif %}>{{ name }}</option>{% endfor %}
+      {% for h, name in windows.items() %}<option value="{{ h }}" {% if h == f.hours %}selected{% endif %}>{{ name }}</option>{% endfor %}
     </select>
     <button type="submit" class="primary">{{ icon('filter') }}Filtrer</button>
     {% if keep(page=1) %}<a class="btn" href="{{ url_for('journal_page') }}">{{ icon('x') }}Réinitialiser</a>{% endif %}
@@ -23,34 +24,43 @@
       <label>Expéditeur<input name="sender" value="{{ f.sender }}" maxlength="100" placeholder="domaine ou adresse"></label>
       <label>Destinataire<input name="rcpt" value="{{ f.rcpt }}" maxlength="100" placeholder="marie@"></label>
       <label>Adresse IP<input name="ip" value="{{ f.ip }}" maxlength="45" placeholder="203.0.113."></label>
+      <label>Type de menace<select name="menace"><option value="">Tous les messages</option>{% for key, name in threats.items() %}<option value="{{ key }}" {% if key == f.menace %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+      <label>Pays d'envoi<input name="pays" value="{{ f.pays }}" maxlength="2" placeholder="FR" autocapitalize="characters"></label>
       <label>Règle de filtrage<select name="filtre"><option value="">Toutes</option>{% for rid in rule_ids %}<option value="{{ rid }}" {% if rid == f.filtre %}selected{% endif %}>{{ rid }}</option>{% endfor %}</select></label>
       <label>Symbole Rspamd<input name="regle" value="{{ f.symbol }}" maxlength="60" placeholder="R_SPF_FAIL"></label>
       <label>Score minimal<input name="smin" type="number" step="0.5" value="{{ f.smin if f.smin is not none else '' }}"></label>
       <label>Score maximal<input name="smax" type="number" step="0.5" value="{{ f.smax if f.smax is not none else '' }}"></label>
     </div>
   </details>
-  <p class="muted small">Métadonnées uniquement (ni objet ni contenu). Historique limité par la rotation des journaux (environ 5 jours).</p>
+  <p class="muted small">Métadonnées uniquement (ni objet ni contenu). La durée de l'historique se règle dans <a href="{{ url_for('threat_settings') }}">Menaces, Conservation</a>.</p>
 </form>
 {% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
 {% if not records and not error %}<section class="card empty">Aucun message ne correspond à ces critères.</section>{% endif %}
 {% if records %}
+<div class="page-bar">
+  <span class="muted small">{{ '500 premiers résultats : affinez la recherche, ou exportez jusqu\'à 20 000 lignes' if capped else pager.total ~ ' message' ~ ('s' if pager.total > 1 else '') }}</span>
+  <div class="export-row">
+    {% if keep(page=1) and not known %}<details class="popover"><summary class="btn">{{ icon('plus') }}Enregistrer ce filtre</summary><form method="post" action="{{ url_for('journal_filter_save') }}" class="popover-body"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% for k, v in keep(page=1).items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}<label for="filter-name">Nom du filtre</label><input id="filter-name" name="name" maxlength="40" required autocomplete="off"><button type="submit" class="primary">Enregistrer</button></form></details>{% endif %}
+    <a class="btn" href="{{ url_for('journal_export', **keep(page=1)) }}">{{ icon('download') }}Exporter en CSV</a>
+  </div>
+</div>
 <section class="card tablecard">
   <div class="scroll">
   <table class="list">
-    <thead><tr><th>Date</th><th>Résultat</th><th>Score</th><th>Expéditeur</th><th class="col-to">Destinataire</th><th class="col-ip">IP</th><th class="col-why">Règle appliquée</th><th class="col-sym">Symboles</th><th></th></tr></thead>
+    <thead><tr><th>Date</th><th>Résultat</th><th class="hide-narrow">Score</th><th>Expéditeur</th><th class="col-to">Destinataire</th><th class="col-ip">IP</th><th class="col-why">Menace</th><th class="col-why">Règle appliquée</th><th class="hide-narrow"></th></tr></thead>
     <tbody>
     {% for r in records %}
       {% set ident = r.qid if r.qid and r.qid != 'undef' else r.mid %}
       <tr>
-        <td class="nowrap num">{{ r.ts | shortdate }}</td>
+        <td class="nowrap num">{% if ident %}<a class="date-link" href="{{ url_for('threat_message', ident=ident) }}">{{ r.ts | shortdate }}</a>{% else %}{{ r.ts | shortdate }}{% endif %}</td>
         <td><span class="pill cat-{{ r.category }}">{{ r.category | action_label }}</span></td>
-        <td class="num">{{ '%.1f' % r.score }}</td>
+        <td class="num hide-narrow">{{ '%.1f' % r.score }}</td>
         <td class="trunc" title="{{ r.sender }}">{{ r.sender or '(vide)' }}</td>
         <td class="trunc col-to" title="{{ r.rcpts | join(', ') }}">{{ r.rcpts[0] if r.rcpts else '' }}{% if r.rcpts|length > 1 %} <span class="muted">+{{ r.rcpts|length - 1 }}</span>{% endif %}</td>
         <td class="mono small nowrap col-ip">{{ r.ip }}</td>
+        <td class="col-why nowrap">{% if r.threat %}<span class="pill {{ 'risk-high' if r.threat in ('malware', 'phish', 'impostor') else 'off' }}">{{ threats[r.threat] }}</span>{% endif %}{% if r.outcome %} <span class="muted small">{{ 'libéré' if r.outcome == 'released' else 'supprimé' }}</span>{% endif %}</td>
         <td class="col-why nowrap">{% if r.rule %}<a class="rule-link" href="{{ url_for('rule_edit', rule_id=r.rule) }}" title="Voir la règle {{ r.rule }}">{{ r.rule }}</a>{% else %}<span class="muted">–</span>{% endif %}</td>
-        <td class="trunc col-sym mono small" title="{{ r.symbols | join(', ') }}">{{ r.symbols[:3] | join(', ') }}{% if r.symbols|length > 3 %} <span class="muted">+{{ r.symbols|length - 3 }}</span>{% endif %}</td>
-        <td class="nowrap">{% if ident %}<a class="btn small-btn" href="{{ url_for('journal_trace', id=ident) }}">{{ icon('eye') }}Parcours</a>{% endif %}</td>
+        <td class="nowrap act hide-narrow">{% if ident %}<a class="btn small-btn" href="{{ url_for('threat_message', ident=ident) }}">{{ icon('eye') }}Fiche</a>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>

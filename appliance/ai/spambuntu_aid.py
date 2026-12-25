@@ -174,7 +174,7 @@ class Engine:
             item = self.pending.pop(uid, None)
         if item is None or item["meta"]["rescan"] or action not in ("no action", "add header", "rewrite subject") or self.config()["sender_mode"] == "off":
             return False
-        # Un message livré malgré un signal fort (observation) n'est pas pris pour une nouvelle habitude.
+        # Un message livré avec un marquage et un signal fort est trop douteux pour devenir une habitude.
         if any(s["code"] in ("THREAD_HIJACK", "NAME_NEW_ADDRESS", "NEW_IBAN") for s in item["observed"]["signals"]) and action != "no action":
             return False
         self.base.commit(item["meta"], item["parts"])

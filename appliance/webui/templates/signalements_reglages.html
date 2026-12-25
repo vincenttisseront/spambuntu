@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}Réglages · Signalements · Spambuntu{% endblock %}
+{% block content %}
+<h1>Réglages des signalements</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+{% if orphans and not error %}<div class="banner warning" role="status">{{ orphans|join(', ') }} : ce domaine n'est plus protégé, l'adresse n'est pas reçue par la passerelle.</div>{% endif %}
+<form method="post" action="{{ url_for('reports_settings_save') }}" class="card form">{{ f.csrf() }}
+  <h2>Adresse de signalement</h2>
+  {{ f.lines('addresses', 'Adresses reçues par la passerelle', cfg.addresses, 'Une par ligne, dans un de vos domaines, par exemple phishing@' ~ (domains[0] if domains else 'exemple.fr') ~ '. Le courrier envoyé à ces adresses arrive ici et n\'est plus transmis à votre serveur : ne prenez pas une adresse déjà lue par quelqu\'un.', 3) }}
+  <p class="hint-text">Votre serveur de messagerie interne doit envoyer ces adresses vers la passerelle (connecteur ou contact externe), sinon il les traite lui-même. Demandez aux utilisateurs de transférer le message <strong>en pièce jointe</strong>.</p>
+  {{ f.toggle('accept_external', "Accepter les signalements de l'extérieur", cfg.accept_external, "Pour une adresse abuse@ publique. Ces signalements sont marqués « non vérifiés », passent par le filtrage normal et ne reçoivent jamais de réponse.") }}
+  <div class="grid">
+    {{ f.number('max_per_sender_hour', 'Par personne et par heure', cfg.max_per_sender_hour, 1, 500) }}
+    {{ f.number('max_per_hour', 'En tout, par heure', cfg.max_per_hour, 10, 10000) }}
+    {{ f.number('keep_days', 'Contenu conservé', cfg.keep_days, 1, 365, unit='jours') }}
+  </div>
+  <h2>Traitement</h2>
+  {{ f.toggle('auto_analyze', 'Analyser dès la réception', cfg.auto_analyze, "Tous les moteurs relisent le message, puis l'IA si un serveur est configuré.") }}
+  {{ f.toggle('learn', 'Entraîner le filtre à chaque décision', cfg.learn, 'Le filtre bayésien apprend à reconnaître les messages confirmés, et à accepter les messages légitimes.') }}
+  <h2>Réponse à la personne</h2>
+  {{ f.toggle('reply_enabled', 'Répondre une fois la décision prise', cfg.reply_enabled, "Seulement aux adresses de vos domaines dont l'envoi est vérifié. Chaque réponse peut être décochée au moment de décider.") }}
+  <div data-show-if="reply_enabled=on">
+    {{ f.text('reply_from', 'Expéditeur des réponses', cfg.reply_from, 'Vide : securite@ suivi du domaine de la personne.', type='email') }}
+    {% for key, name in templates %}{{ f.lines(key, 'Réponse : ' ~ name|lower, cfg[key], '{date}, {objet} et {expediteur} sont remplacés.' if loop.first else '', 6) }}{% endfor %}
+  </div>
+  {% if can('config.write') %}{{ f.save() }}{% endif %}
+</form>
+{% endblock %}

@@ -112,9 +112,17 @@ def dashboard(store: Store, hours: int, now: float, held=None) -> dict:
     for i in range(0, len(held), 400):
         chunk = sorted(held)[i:i + 400]
         waiting += store.one(f"SELECT count(DISTINCT qid) n FROM messages WHERE qid IN ({','.join('?' * len(chunk))}) AND threat IN ({views.SEVERE_SQL}) AND ts>=?", (*chunk, now - 60 * 86400))["n"]
-    recent = [store.record(r) for r in store.all(f"SELECT * FROM messages WHERE ts>=? AND threat IN ({views.SEVERE_SQL}) ORDER BY ts DESC LIMIT 6", (now - 30 * 86400,))]
-    for m in recent:
+    recent, seen_groups = [], set()
+    for r in store.all(f"SELECT * FROM messages WHERE ts>=? AND threat IN ({views.SEVERE_SQL}) ORDER BY ts DESC LIMIT 300", (now - 30 * 86400,)):
+        group = r["cluster"] or f"m{r['id']}"
+        if group in seen_groups or len(recent) >= 6:
+            continue
+        seen_groups.add(group)                          # une campagne n'occupe qu'une ligne
+        m = store.record(r)
+        size = store.one("SELECT n FROM clusters WHERE id=?", (r["cluster"],)) if r["cluster"] else None
+        m["alike"] = size["n"] if size and size["n"] >= store.cfg["campaign_min"] else 1
         m["threat_name"], m["held"] = model.LABELS[m["threat"]], m["qid"] in held
+        recent.append(m)
     try:
         import spambuntu_reports as reports
         pending = reports.pending_count()

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_forms.html" as f with context %}
+{% import "_charts.html" as ch %}
+{% block title %}Qualité · Analyse IA · Spambuntu{% endblock %}
+{% block content %}
+<h1>Qualité de l'analyse IA</h1>
+{{ f.tabs(tabs, tab) }}
+<div class="page-bar"><nav class="segmented" aria-label="Période">{% for d in ('7', '30', '90') %}<a href="{{ url_for('ai_quality', jours=d) }}" {% if d == days %}class="active" aria-current="page"{% endif %}>{{ d }} jours</a>{% endfor %}</nav></div>
+{% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+{% if q and not q.verdicts and not q.failed %}<section class="card empty">{{ icon('ai') }}<p>Aucun message analysé sur la période.</p>{% if cfg.mode == 'off' %}<p class="small">L'analyse IA est désactivée. <a href="{{ url_for('ai_page') }}">Ouvrir les réglages</a></p>{% endif %}</section>
+{% elif q %}
+<div class="stats">
+  {{ ch.stat(q.verdicts|num, 'Verdicts', note=q.cached|num ~ ' réutilisés, sans appel' if q.cached else '') }}
+  {{ ch.stat(q.p50|delay if q.p50 else '–', 'Durée médiane', note=('95 % en moins de ' ~ q.p95|delay) if q.p95 else '') }}
+  {{ ch.stat(q.failed|num, 'Échecs du serveur', tone='alerting' if q.failed > q.verdicts else '') }}
+  {% set a = q.agreement %}{{ ch.stat((((a.tp + a.tn) / judged * 100)|round|int ~ ' %') if judged else '–', 'Accord avec vos décisions', note='sur ' ~ judged|num ~ ' message' ~ ('s' if judged > 1 else '') ~ ' jugé' ~ ('s' if judged > 1 else '') if judged else 'aucun message jugé pour le moment') }}
+</div>
+<section class="card"><h2>Activité par jour</h2>{% if chart.empty %}<p class="muted">Aucun verdict.</p>{% else %}{{ ch.columns(chart, "Verdicts de l'IA par jour") }}{% endif %}</section>
+<div class="cols two">
+  <section class="card">
+    <h2>L'IA et vos décisions</h2>
+    {% if judged %}
+    <div class="scroll"><table class="matrix"><thead><tr><td></td><th>Vous : dangereux</th><th>Vous : légitime</th></tr></thead><tbody>
+      <tr><th>IA : dangereux</th><td><strong>{{ a.tp|num }}</strong>bien vus</td><td><strong>{{ a.fp|num }}</strong>fausses alertes</td></tr>
+      <tr><th>IA : sans danger</th><td><strong>{{ a.fn|num }}</strong>manqués</td><td><strong>{{ a.tn|num }}</strong>bien laissés</td></tr></tbody></table></div>
+    {% else %}<p class="muted">Rien à comparer : aucun message lu par l'IA n'a encore été libéré, supprimé, signalé ou corrigé.</p>{% endif %}
+    <p class="muted small">Vos décisions : libération ou suppression dans la quarantaine, signalements classés, verdicts corrigés dans la fiche d'un message.</p>
+  </section>
+  <section class="card">
+    <h2>Fantôme et réel</h2>
+    {% for key, name in (('shadow', 'Mode fantôme'), ('active', 'Mode actif')) %}{% set m = q.modes[key] %}{% if m.n %}<h3>{{ name }}</h3>
+    <dl class="facts prose"><dt>Verdicts</dt><dd>{{ m.n|num }}, dont {{ (m.risky or 0)|num }} de danger</dd>
+      <dt>Danger vu, message arrêté</dt><dd>{{ (m.stopped or 0)|num }}</dd>
+      <dt>Danger vu, message livré</dt><dd>{{ (m.delivered or 0)|num }}{% if key == 'shadow' and m.delivered %} <span class="muted small">: en mode actif, ils auraient reçu des points de risque</span>{% endif %}</dd></dl>{% endif %}{% endfor %}
+    {% if not q.modes.shadow.n and not q.modes.active.n %}<p class="muted">Aucun verdict.</p>{% endif %}
+  </section>
+</div>
+<section class="card tablecard"><h2>Par catégorie</h2><div class="scroll"><table class="list">
+  <thead><tr><th>Catégorie</th><th class="r">Verdicts</th><th class="r">Confirmés</th><th class="r">Contredits</th></tr></thead>
+  <tbody>{% for c in q.categories %}<tr><td>{{ info.CATEGORY_INFO[c.key][2] if c.key in info.CATEGORY_INFO else c.key }}</td><td class="r">{{ c.n|num }}</td><td class="r">{{ c.right|num if c.right else '–' }}</td><td class="r">{{ c.wrong|num if c.wrong else '–' }}</td></tr>{% endfor %}</tbody></table></div></section>
+<div class="cols two">
+  <section class="card"><h2>Modèles utilisés</h2><ul class="plain-list">{% for m in q.models %}<li class="row"><span class="mono">{{ m.name }}</span><span class="muted small">{{ m.n|num }} verdict{{ 's' if m.n > 1 }}{% if m.p50 %}, {{ m.p50|delay }} en médiane{% endif %}</span></li>{% endfor %}</ul></section>
+  <section class="card"><h2>Raison de l'analyse</h2><ul class="plain-list">{% for k, n in q.triggers.items() %}<li class="row"><span>{{ trigger_names.get(k, k) }}</span><span class="muted num">{{ n|num }}</span></li>{% endfor %}</ul>
+    {% if q.errors %}<h3>Échecs</h3><ul class="plain-list">{% for e in q.errors %}<li class="row"><span>{{ e.text|replace('échec IA : ', '') }}</span><span class="muted num">{{ e.n|num }}</span></li>{% endfor %}</ul>{% endif %}</section>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='charts.js') }}" defer></script>{% endblock %}

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_forms.html" as f with context %}
+{% block title %}Alertes après livraison · Menaces · Spambuntu{% endblock %}
+{% block content %}
+<h1>Alertes après livraison</h1>
+{{ f.tabs(tabs, tab) }}
+<nav class="segmented" aria-label="État"><a href="{{ url_for('threat_alerts') }}" {% if state == 'open' %}class="active" aria-current="page"{% endif %}>À traiter</a><a href="{{ url_for('threat_alerts', etat='traitees') }}" {% if state == 'done' %}class="active" aria-current="page"{% endif %}>Traitées</a></nav>
+{% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+<section class="card">
+  <h2>Marche à suivre</h2>
+  <p>Ces messages ont été livrés, puis reconnus dangereux. <strong>La passerelle ne peut pas les retirer des boîtes aux lettres :</strong> cette suppression se fait dans votre serveur de messagerie.</p>
+  <ol class="advice">
+    <li>Prévenez chaque destinataire et demandez-lui de ne rien ouvrir et de ne pas répondre.</li>
+    <li>Supprimez le message dans votre messagerie, avec le Message-ID de sa fiche (recherche de contenu d'Exchange ou de Microsoft 365, par exemple).</li>
+    <li>Si un lien a été ouvert ou un mot de passe saisi, changez ce mot de passe et fermez les sessions ouvertes. Si une pièce jointe a été ouverte, isolez le poste.</li>
+    <li>Bloquez l'expéditeur depuis la campagne, puis marquez l'alerte comme traitée.</li>
+  </ol>
+</section>
+{% if not alerts and not error %}<section class="card empty">{{ 'Aucune alerte à traiter.' if state == 'open' else 'Aucune alerte traitée.' }}</section>{% endif %}
+{% if alerts %}<section class="card tablecard"><div class="scroll"><table class="list">
+  <thead><tr><th>Alerte</th><th>Motif</th><th>Expéditeur</th><th class="hide-narrow">Destinataires</th><th></th></tr></thead>
+  <tbody>{% for a in alerts %}<tr class="risk-high">
+    <td class="nowrap num">{{ a.t|shortdate }}</td>
+    <td>{{ a.text }}{% if a.engine_name or a.detail %} <span class="muted small">({{ [a.engine_name, a.detail]|select|join(', ') }})</span>{% endif %}</td>
+    <td class="trunc" title="{{ a.sender }}"><a href="{{ url_for('threat_message', ident=a.ident) }}">{{ a.sender or '(vide)' }}</a></td>
+    <td class="hide-narrow small wrap">{{ a.rcpts|join(', ') }}</td>
+    <td class="nowrap">{% if state == 'open' and can('quarantine.act') %}<form method="post" action="{{ url_for('threat_ack', aid=a.id) }}" class="inline">{{ f.csrf() }}<button type="submit" class="small-btn">Marquer comme traitée</button></form>{% elif a.acked_by %}<span class="muted small">par {{ a.acked_by }}, {{ a.acked_at|ago }}</span>{% endif %}</td></tr>{% endfor %}</tbody>
+</table></div></section>{% endif %}
+{% endblock %}

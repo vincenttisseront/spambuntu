@@ -58,5 +58,9 @@
   "SPAMBUNTU_SENDER_MONITOR": {
     "category": "Identité",
     "text": "Signaux de contexte en observation (sans effet sur la livraison)"
+  },
+  "SPAMBUNTU_RESCAN": {
+    "category": "Autre",
+    "text": "Nouvelle analyse d'un message signalé, demandée par la passerelle"
   }
 }

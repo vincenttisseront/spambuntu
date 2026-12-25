@@ -244,7 +244,7 @@ class Reports:
     def analyze(self, ident: int, ask=None, scan=None) -> dict:
         """Nouvelle lecture par tous les moteurs, puis par l'IA. Sans contenu, seules les traces de la passerelle sont relues."""
         row = self.get(ident)
-        raw, symbols, score, notes = self.content(row), [], None, {}
+        raw, symbols, score, notes = as_received(self.content(row)), [], None, {}
         origin = threat_row(row["qid"] or "", row["mid"] or "")
         if raw:
             symbols, score = (scan or rescan)(raw)
@@ -318,7 +318,7 @@ class Reports:
             raise ReportError("Décision inconnue")
         if row["state"] == "done":
             raise ReportError(f"Déjà traité par {row['decided_by']}")
-        done, raw = [], self.content(row)
+        done, raw = [], as_received(self.content(row))
         if self.cfg["learn"] and raw and not row["partial"]:
             learned = feed("ham" if decision == "legitimate" else "spam", raw)
             done.append("apprentissage effectué" if learned else "apprentissage impossible (message déjà appris ou trop court)")
@@ -404,6 +404,18 @@ def strip_wrapper(raw: bytes) -> bytes:
     for key, value in keep:
         msg[key] = value
     return bytes(msg)
+
+
+def as_received(raw: bytes) -> bytes:
+    """Le message sans ce que la passerelle lui a ajouté : ni la relecture ni l'apprentissage ne doivent lire nos propres conclusions."""
+    head, sep, body = raw.partition(b"\r\n\r\n") if b"\r\n\r\n" in raw[:262144] else raw.partition(b"\n\n")
+    lines, skip = [], False
+    for line in head.splitlines(keepends=True):
+        if line[:1] not in (b" ", b"\t"):
+            skip = bool(re.match(rb"(?i)(x-spam(d-result|-[\w-]+)?|x-rspamd-[\w-]+|x-spambuntu-[\w-]+|authentication-results)\s*:", line))
+        if not skip:
+            lines.append(line)
+    return b"".join(lines).rstrip(b"\r\n") + sep + body
 
 
 def threat_row(qid: str, mid: str = ""):

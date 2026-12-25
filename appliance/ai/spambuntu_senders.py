@@ -1,8 +1,8 @@
 """Contexte de l'expéditeur : ce que la passerelle a déjà vu de lui, sans conserver ni adresse ni contenu.
 
 Base SQLite locale (/var/lib/spambuntu/ai/senders.db). Adresses, noms, domaines, identifiants de message et IBAN n'y
-figurent que sous forme d'empreintes HMAC-SHA256 tronquées, avec un sel propre à la passerelle : la base ne permet pas
-de retrouver qui écrit à qui. Un message n'enrichit la base qu'une fois livré (`commit`) : un message retenu ou rejeté
+figurent que sous forme d'empreintes HMAC-SHA256 tronquées, avec un sel propre à la passerelle (0600) : sans lui, la
+base ne dit pas qui écrit à qui. Un message n'enrichit la base qu'une fois livré (`commit`) : un message retenu ou rejeté
 n'apprend rien, un attaquant ne se fabrique donc pas une habitude.
 
 Signaux déterministes (`observe`), calculés avant l'IA et transmis au moteur de règles :
@@ -34,6 +34,7 @@ CODES = ("FIRST_CONTACT", "NAME_NEW_ADDRESS", "REPLYTO_CHANGED", "AUTH_BREAK", "
 ESTABLISHED = 5                             # messages livrés à partir desquels une habitude compte
 MAX_DISTINCT = 12                           # valeurs différentes gardées par habitude
 MAX_RCPTS = 50
+IBAN_PROBATION = 7 * 86400
 FREEMAIL = frozenset(("gmail.com", "outlook.com", "hotmail.com", "hotmail.fr", "outlook.fr", "live.fr", "live.com", "yahoo.com", "yahoo.fr", "orange.fr", "wanadoo.fr",
                       "free.fr", "sfr.fr", "laposte.net", "icloud.com", "me.com", "proton.me", "protonmail.com", "gmx.com", "gmx.fr", "bbox.fr", "aol.com"))
 REPLY_RE = re.compile(r"^\s*(?:re|ré|rép|aw|sv|antw)\s*(?:\[\d+\])?\s*:", re.I)
@@ -211,7 +212,10 @@ class SenderBase:
     def _bank(self, parts, found, partner, seen, signal, out) -> None:
         announced = bool(BANK_CHANGE_RE.search(f"{parts.get('subject', '')}\n{parts.get('full_text') or parts.get('text', '')}"[:20000]))
         if found:
-            known = {r[0] for r in self.db.execute("SELECT i FROM ibans WHERE d=?", (partner,))}
+            # Un nouvel IBAN reste « nouveau » pendant sept jours, même après une première livraison : le temps de vérifier.
+            seen_ibans = dict(self.db.execute("SELECT i, first FROM ibans WHERE d=?", (partner,)).fetchall())
+            origin, limit = min(seen_ibans.values(), default=0), int(self.now()) - IBAN_PROBATION
+            known = {i for i, first in seen_ibans.items() if first <= max(origin, limit)}
             fresh = [i for i in found if self._h("i", i) not in known]
             countries = sorted({i[:2] for i in found})
             if fresh and known:
