@@ -196,6 +196,10 @@ def test_lookup_and_validation(store):
 
 
 def test_clear_text_directory_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "sections", lambda *a: {})
+    with pytest.raises(acc.AccountError, match="pas de page Annuaire"):
+        adminldap.Directory(tmp_path).settings()
+    monkeypatch.setattr(config, "sections", lambda *a: {"directory": None})
     for bad in ({"security": "none", "verify": True}, {"security": "ldaps", "verify": False}):
         monkeypatch.setattr(config, "load", lambda *a, bad=bad: {"enabled": True, "servers": ["x"], **bad})
         with pytest.raises(acc.AccountError, match="LDAPS ou StartTLS"):
