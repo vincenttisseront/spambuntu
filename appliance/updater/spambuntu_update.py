@@ -5,6 +5,7 @@ Commandes :
     check      cherche une nouvelle version et écrit le résultat (utilisateur non privilégié)
     apply      télécharge, vérifie, installe et active une version (root)
     rollback   revient à la version précédente (root)
+    recover    au démarrage : termine ou annule une opération coupée par un arrêt de la machine (root)
     source     affiche ou choisit la source : versions publiées, ou branche du dépôt (root)
     relay      prépare pour les autres machines une copie signée de la version en service (root, passerelle)
     node       met ce worker à la version de sa passerelle (root, worker ; voir spambuntu_update_node.py)
@@ -34,13 +35,16 @@ import contextlib
 import fcntl
 import gzip
 import hashlib
+import http.client
 import io
 import json
 import os
 import re
 import shlex
 import shutil
+import signal
 import ssl
+import stat
 import subprocess
 import sys
 import tarfile
@@ -57,7 +61,11 @@ DEFAULT_CONF = "/etc/spambuntu/update.conf"
 USER_AGENT = "spambuntu-updater"
 MAX_BUNDLE_BYTES = 1024**3
 MAX_EXTRACTED_BYTES = 2 * 1024**3
+API_SECONDS = 60                            # durée totale d'une réponse de l'API, quel que soit son débit
+BAD_ANSWER = (KeyError, TypeError, ValueError, AttributeError, OverflowError)       # réponse JSON valide, mais pas du type attendu
+UNSEEN = re.compile(r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")   # commandes, sens d'écriture inversé, UTF-16 isolé
 MAX_API_BYTES = 16 * 1024**2
+MAX_CHECK_BYTES = 1024**2                   # check.json : cinquante modifications ou des notes, bornées
 SOURCES = ("releases", "branch")
 REQUIRED = ("install.sh", "updater/spambuntu_update.py", "hooks/pre-update.sh", "hooks/post-update.sh")
 RELAY_KEY = "secrets/relay.pem"             # sous config_dir, root seul : signe la version transmise aux autres machines
@@ -134,8 +142,18 @@ def read_json(path: Path, default=None):
         return default
 
 
+def read_console_file(path: Path, limit: int, max_age: float = 0) -> bytes:
+    """Fichier déposé par la console, lu aussi par root : ordinaire et borné. Un lien, un tube ou un périphérique mis à sa place est refusé
+    au lieu de bloquer le lecteur."""
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as fh:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size > limit or (max_age and time.time() - st.st_mtime > max_age):
+            raise ValueError("fichier refusé")
+        return fh.read(limit)
+
+
 def write_json_atomic(path: Path, obj, mode: int = 0o644) -> None:
-    write_bytes_atomic(path, json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8"), mode)
+    write_bytes_atomic(path, json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8", "replace"), mode)
 
 
 def write_bytes_atomic(path: Path, data: bytes, mode: int = 0o644) -> None:
@@ -210,7 +228,10 @@ class Config:
     def load(cls, path: str | None = None) -> "Config":
         path = path or os.environ.get("SPAMBUNTU_CONF", DEFAULT_CONF)
         cp = configparser.ConfigParser(interpolation=None)
-        cp.read(path, encoding="utf-8")
+        try:
+            cp.read(path, encoding="utf-8")
+        except (configparser.Error, UnicodeDecodeError) as exc:
+            raise UpdateError(f"{path} est illisible : {str(exc).splitlines()[0]}") from None
         sec = cp["update"] if cp.has_section("update") else {}
         cfg = cls()
 
@@ -330,6 +351,7 @@ class Progress:
             "from": from_version,
             "to": to_version,
             "pid": os.getpid(),
+            "process": _process_id(os.getpid()),
             "started_at": now_iso(),
             "finished_at": None,
         }
@@ -341,7 +363,8 @@ class Progress:
             write_json_atomic(self.cfg.state_dir / "status.json", self.data)
 
     def log(self, message: str) -> None:
-        print(message, flush=True)
+        with contextlib.suppress(OSError):              # terminal fermé en cours de route : le journal continue
+            print(message, flush=True)
         with contextlib.suppress(OSError):
             self.cfg.log_file.parent.mkdir(parents=True, exist_ok=True)
             with open(self.cfg.log_file, "a", encoding="utf-8") as fh:
@@ -358,6 +381,7 @@ class Progress:
             self._flush()
 
     def finish(self, state: str, message: str) -> None:
+        os.sync()                               # une coupure de courant après « terminée » ne doit plus rien perdre
         self.data.update(
             state=state,
             message=message,
@@ -380,11 +404,38 @@ def _pid_alive(pid) -> bool:
     return True
 
 
+def _process_id(pid) -> str:
+    """Identité d'un processus. Son numéro resservira, surtout après un redémarrage de la machine ; son heure de lancement, non."""
+    with contextlib.suppress(OSError, IndexError):
+        started = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()[19]
+        return f"{Path('/proc/sys/kernel/random/boot_id').read_text().strip()}:{started}"
+    return ""
+
+
 def read_status(cfg: Config):
     st = read_json(cfg.state_dir / "status.json", None)
-    if isinstance(st, dict) and st.get("state") == "running" and not _pid_alive(st.get("pid")):
+    if not isinstance(st, dict):
+        return None
+    if st.get("state") == "running" and not (_pid_alive(st.get("pid")) and st.get("process") in (None, _process_id(st.get("pid")))):
         st = {**st, "state": "failed", "message": "Opération interrompue (le processus s'est arrêté)"}
+        current = current_version(cfg)
+        if st.get("to") == current or st.get("step") == "rollback":     # après la bascule : unités, migrations ou services pas tous faits
+            st.update(incomplete=True, message=f"Opération interrompue avant la fin : la version {version_label(current)} est en service, mais son installation est "
+                                               "incomplète. Revenez à la version précédente, ou installez-en une autre.")
     return st
+
+
+def stop_cleanly() -> None:
+    """Arrêt demandé en pleine opération (délai de systemd, extinction, Ctrl+C, terminal fermé) : c'est un échec comme un autre, donc un
+    retour à la version précédente, que les signaux suivants n'interrompent pas."""
+    signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+
+    def stop(number, _frame):
+        for s in signals:
+            signal.signal(s, lambda *_: None)
+        raise UpdateError(f"opération arrêtée par le système ({signal.Signals(number).name})")
+    for s in signals:
+        signal.signal(s, stop)
 
 
 def log_tail(cfg: Config, lines: int = 40) -> list:
@@ -430,8 +481,12 @@ def _opener_for(url: str):
 
 def http_open(cfg: Config, url: str, accept: str = "application/vnd.github+json", missing: str = ""):
     headers = {"User-Agent": USER_AGENT, "Accept": accept, "X-GitHub-Api-Version": "2022-11-28"}
-    if cfg.token:
-        headers["Authorization"] = f"Bearer {cfg.token}"
+    api, target = urllib.parse.urlparse(cfg.api_base), urllib.parse.urlparse(url)
+    if (target.scheme, target.netloc) == (api.scheme, api.netloc):      # l'adresse d'une archive vient d'une réponse : jamais de jeton ailleurs
+        if cfg.token:
+            headers["Authorization"] = f"Bearer {cfg.token}"
+    elif target.scheme != "https":
+        raise UpdateError("GitHub a renvoyé une adresse non chiffrée : refusée")
     try:
         return _opener_for(url).open(urllib.request.Request(url, headers=headers), timeout=30)
     except urllib.error.HTTPError as exc:
@@ -441,15 +496,21 @@ def http_open(cfg: Config, url: str, accept: str = "application/vnd.github+json"
         if exc.code in (401, 403):
             raise UpdateError(f"Accès refusé par GitHub (HTTP {exc.code}) : jeton invalide ou limite d'API atteinte") from None
         raise UpdateError(f"Erreur HTTP {exc.code} lors de l'appel à GitHub") from None
-    except (urllib.error.URLError, OSError) as exc:
+    except (OSError, http.client.HTTPException, ValueError) as exc:
         raise UpdateError(f"Connexion impossible à GitHub : {getattr(exc, 'reason', exc)}") from None
 
 
 def parse_release(rel: dict):
     """Transforme une release GitHub en dictionnaire exploitable, ou None si inutilisable."""
-    if not isinstance(rel, dict) or rel.get("draft"):
+    with contextlib.suppress(*BAD_ANSWER):
+        return _release(rel)
+    return None
+
+
+def _release(rel: dict):
+    if rel.get("draft"):
         return None
-    tag = str(rel.get("tag_name") or "")
+    tag = str(rel.get("tag_name") or "")[:100]
     try:
         version_key(tag)
     except ValueError:
@@ -460,32 +521,24 @@ def parse_release(rel: dict):
     sig = assets.get(f"spambuntu-{version}.tar.gz.sig")
     if not bundle or not sig:
         return None
-    if any(a.get("state", "uploaded") != "uploaded" for a in (bundle, sig)):
+    if any(a.get("state", "uploaded") != "uploaded" or not isinstance(a["url"], str) for a in (bundle, sig)):
         return None
     return {
         "version": version,
         "tag": tag,
-        "name": rel.get("name") or tag,
-        "notes": rel.get("body") or "",
-        "published_at": rel.get("published_at"),
-        "html_url": rel.get("html_url"),
+        "name": str(rel.get("name") or tag)[:200],
+        "notes": str(rel.get("body") or "")[:20_000],
+        "published_at": str(rel.get("published_at") or "")[:40],
+        "html_url": str(rel.get("html_url") or "")[:300],
         "prerelease": bool(rel.get("prerelease")),
         "size": int(bundle.get("size") or 0),
-        "asset_url": bundle.get("url"),
-        "sig_url": sig.get("url"),
+        "asset_url": bundle["url"],
+        "sig_url": sig["url"],
     }
 
 
 def find_release(cfg: Config, version: str | None = None):
-    url = f"{cfg.api_base.rstrip('/')}/repos/{cfg.repo}/releases?per_page=30"
-    with http_open(cfg, url) as resp:
-        try:
-            payload = json.load(resp)
-        except ValueError:
-            raise UpdateError("Réponse GitHub illisible") from None
-    if not isinstance(payload, list):
-        raise UpdateError("Réponse GitHub inattendue")
-    candidates = [r for r in map(parse_release, payload) if r]
+    candidates = [r for r in map(parse_release, api_json(cfg, "/releases?per_page=30", list)) if r]
     if version:
         wanted = normalize(version)
         return next((r for r in candidates if r["version"] == wanted), None)
@@ -497,11 +550,20 @@ def find_release(cfg: Config, version: str | None = None):
 # --------------------------------------------------------------------------- suivi d'une branche du dépôt
 
 def api_get(cfg: Config, path: str, accept: str = "application/vnd.github+json", missing: str = "") -> bytes:
+    body, deadline = bytearray(), time.monotonic() + API_SECONDS
     with http_open(cfg, f"{cfg.api_base.rstrip('/')}/repos/{cfg.repo}{path}", accept, missing) as resp:
-        body = resp.read(MAX_API_BYTES + 1)
-    if len(body) > MAX_API_BYTES:
-        raise UpdateError("Réponse GitHub trop longue")
-    return body
+        try:
+            while chunk := resp.read1(1 << 16):
+                body += chunk
+                if len(body) > MAX_API_BYTES:
+                    raise UpdateError("Réponse GitHub trop longue")
+                if time.monotonic() > deadline:
+                    raise UpdateError("GitHub répond trop lentement")
+        except (OSError, http.client.HTTPException) as exc:
+            raise UpdateError(f"Connexion à GitHub coupée : {exc}") from None
+        if resp.length:
+            raise UpdateError("Réponse GitHub incomplète")
+    return bytes(body)
 
 
 def api_json(cfg: Config, path: str, kind: type, missing: str = ""):
@@ -521,8 +583,8 @@ def _commit(raw: dict) -> dict:
         raise ValueError(sha)
     when = datetime.fromisoformat(str(meta["committer"]["date"]).replace("Z", "+00:00"))
     title = (str(meta["message"]).strip().splitlines() or [""])[0]
-    return {"commit": sha, "title": re.sub(r"[\x00-\x1f\x7f]", " ", title)[:200], "date": when.astimezone(timezone.utc).isoformat(timespec="seconds"),
-            "author": re.sub(r"[\x00-\x1f\x7f]", " ", str((meta.get("author") or {}).get("name") or ""))[:80]}
+    return {"commit": sha, "title": UNSEEN.sub(" ", title)[:200], "date": when.astimezone(timezone.utc).isoformat(timespec="seconds"),
+            "author": UNSEEN.sub(" ", str((meta.get("author") or {}).get("name") or ""))[:80]}
 
 
 def list_branches(cfg: Config) -> list:
@@ -535,7 +597,7 @@ def find_commit(cfg: Config) -> dict:
     try:
         tip = _commit(api_json(cfg, f"/branches/{urllib.parse.quote(cfg.branch, safe='')}", dict, f"Branche « {cfg.branch} » introuvable dans {cfg.repo}")["commit"])
         base = api_get(cfg, f"/contents/VERSION?ref={tip['commit']}", "application/vnd.github.raw+json").decode("ascii", "replace")[:64]
-    except (KeyError, TypeError, ValueError):
+    except BAD_ANSWER:
         raise UpdateError("Réponse GitHub inattendue") from None
     version = branch_version(base, datetime.fromisoformat(tip["date"]), tip["commit"])
     return {"kind": "branch", "branch": cfg.branch, "commit": tip["commit"], "version": version, "name": tip["title"], "notes": "", "published_at": tip["date"],
@@ -547,7 +609,7 @@ def list_changes(cfg: Config, tip: str, installed: str, limit: int = 50) -> dict
     """Modifications arrivées depuis la version installée, de la plus récente à la plus ancienne."""
     try:
         found = [_commit(c) for c in api_json(cfg, f"/commits?sha={tip}&per_page={limit}", list)]
-    except (KeyError, TypeError, ValueError):
+    except BAD_ANSWER:
         raise UpdateError("Réponse GitHub inattendue") from None
     known = next((i for i, c in enumerate(found) if c["commit"] == installed), None)
     return {"commits": found if known is None else found[:known], "complete": known is not None}
@@ -575,7 +637,10 @@ def is_newer(cfg: Config, latest, current: str) -> bool:
 
 def read_check(cfg: Config) -> dict:
     """Dernier résultat de recherche, avec la disponibilité recalculée par rapport à la version installée et à la source choisie."""
-    data = read_json(cfg.user_dir / "check.json", None)
+    try:
+        data = json.loads(read_console_file(cfg.user_dir / "check.json", MAX_CHECK_BYTES))
+    except (OSError, ValueError, RecursionError):
+        data = None
     current = current_version(cfg)
     if not isinstance(data, dict):
         return {"checked_at": None, "current": current, "latest": None, "update_available": False, "error": None}
@@ -829,6 +894,7 @@ def prune_releases(cfg: Config, p: Progress) -> None:
 def acquire_lock(cfg: Config):
     cfg.state_dir.mkdir(parents=True, exist_ok=True)
     fh = open(cfg.state_dir / "apply.lock", "a+")
+    os.fchmod(fh.fileno(), 0o600)               # flock accepte un fichier ouvert en lecture : la console pourrait garder le verrou
     try:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -846,15 +912,10 @@ def read_request(cfg: Config) -> str:
     """Lit (et consomme) la demande déposée par la console web. Seule une version SemVer stricte est acceptée."""
     path = cfg.user_dir / "apply-request.json"
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(fd, "r", encoding="utf-8") as fh:
-            if time.time() - os.fstat(fh.fileno()).st_mtime > REQUEST_MAX_AGE:
-                raise ValueError("demande périmée")
-            data = json.loads(fh.read(1024))
-        version = normalize(str(data["version"]))
+        version = normalize(str(json.loads(read_console_file(path, 1024, REQUEST_MAX_AGE))["version"]))
         version_key(version)
         return version
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         raise UpdateError("Demande de mise à jour absente ou invalide") from None
     finally:
         with contextlib.suppress(OSError):
@@ -934,10 +995,11 @@ def install_tree(cfg: Config, p: Progress, top: Path, target: str, healthy=wait_
                 raise UpdateError(f"La version {target} est déjà active")
             shutil.rmtree(final)
         os.rename(top, final)
+        os.sync()                               # sinon une coupure de courant laisse « current » sur des fichiers encore vides
+        swapped = True
         if old_dir:
             set_link(cfg.previous_link, os.path.relpath(old_dir, cfg.opt_dir))
         set_link(cfg.current_link, f"releases/{target}")
-        swapped = True
 
         env["SPAMBUNTU_NEW_DIR"] = str(final)
         p.step("migrate", 84, "Migrations et mise à jour des unités système…")
@@ -974,10 +1036,12 @@ def apply_update(cfg: Config, requested: str | None = None, from_request: bool =
         release = find_latest(cfg, requested)
         if not release:
             raise UpdateError(f"Version {requested} introuvable" if requested else "Aucune version publiée")
+        if from_request and cfg.source == "releases" and cfg.channel == "stable" and release["prerelease"]:
+            raise UpdateError("Cette préversion n'est pas proposée sur le canal « stable »")      # le canal se choisit avec un ticket d'administrateur
         target = release["version"]
         p.data["to"] = target
         if not is_newer(cfg, release, current) and not force:
-            p.finish("success", f"Déjà à jour (version {current})")
+            p.finish("success", f"Déjà à jour (version {version_label(current)})")
             return 0
         if target == current:
             raise UpdateError(f"La version {version_label(target)} est déjà installée")
@@ -1059,19 +1123,60 @@ def manual_rollback(cfg: Config) -> int:
         lock.close()
 
 
+def recover(cfg: Config) -> int:
+    """Au démarrage. Opération coupée après la bascule (courant, SIGKILL) : la version en service n'est pas entièrement installée. Une mise à
+    jour est annulée, comme après tout autre échec ; un retour arrière est mené à son terme."""
+    require_root(cfg)
+    st = read_status(cfg) or {}
+    if not st.get("incomplete"):
+        return 0
+    lock = acquire_lock(cfg)
+    try:
+        cur, prev, update = current_dir(cfg), previous_dir(cfg), st.get("action") == "update"
+        switched = st.get("to") == current_version(cfg)
+        if update and switched:
+            target, then, failed = prev, None, cur                  # la nouvelle version s'efface
+        elif update or switched:
+            target, then, failed = cur, prev, None                  # le lien était déjà revenu : le reste est rejoué
+        else:
+            target, then, failed = prev, cur, None                  # retour arrière à peine commencé
+        if not target:
+            raise UpdateError("Aucune version précédente disponible")
+        version = (target / "VERSION").read_text().strip()
+        p = Progress(cfg, "rollback", current_version(cfg), version)
+        try:
+            rollback_to(cfg, p, target, restore_previous=then, failed_dir=failed)
+        except Exception as exc:  # noqa: BLE001
+            p.finish("failed", f"Échec du retour à la version {version_label(version)} après un arrêt de la machine : {explain(exc)}")
+            return 1
+        if update:
+            p.finish("rolled_back", f"La machine s'est arrêtée pendant l'installation de la version {version_label(str(st.get('to')))}. "
+                                    f"Retour automatique à la version {version_label(version)}.")
+        else:
+            p.finish("success", f"Retour à la version {version_label(version)} effectué, après un arrêt de la machine")
+        return 0
+    finally:
+        lock.close()
+
+
 # --------------------------------------------------------------------------- choix de la source
 
 def write_source(path: Path, values: dict) -> None:
     """Remplace des réglages dans update.conf sans toucher au reste (commentaires, jeton), ni à ses droits."""
     text = path.read_text(encoding="utf-8")
     for key, value in values.items():
-        line, found = f"{key} = {value}", re.compile(rf"(?m)^[ \t]*{key}[ \t]*[=:].*$")
+        line, found = f"{key} = {value}", re.compile(rf"(?mi)^{key}[ \t]*[=:].*(?:\n[ \t]+\S.*)*$")
         if found.search(text):
             text = found.sub(lambda _: line, text, count=1)
         else:
             text, count = re.subn(r"(?m)^\[update\][ \t]*$", lambda m: f"{m.group(0)}\n{line}", text, count=1)
             if not count:
                 raise UpdateError(f"{path} : section [update] absente")
+    parser = configparser.ConfigParser(interpolation=None)
+    with contextlib.suppress(configparser.Error):
+        parser.read_string(text)
+    if not parser.has_section("update") or any(parser["update"].get(key) != value for key, value in values.items()):
+        raise UpdateError(f"{path} est écrit d'une façon que la console ne sait pas modifier : changez-y {', '.join(values)} à la main")
     st = path.stat()
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".update-")
     try:
@@ -1111,7 +1216,10 @@ def source_request(cfg: Config, path: Path, raw: str) -> dict:
             actor = store._verify(data, "ticket", payload.get("ticket"), time.time())["u"]
             if "admin.users" not in store.permissions_of(data, actor):
                 raise UpdateError("Changer la source des mises à jour est réservé aux rôles qui gèrent les administrateurs")
-        return choose_source(cfg, path, payload.get("source"), payload.get("channel"), payload.get("branch"))
+        result = choose_source(cfg, path, payload.get("source"), payload.get("channel"), payload.get("branch"))
+        # Inscrit ici et non par la console : compromise, elle pourrait se servir du ticket d'un administrateur sans laisser de trace.
+        store._log("system.update_source", actor, str(payload.get("ip") or ""), before=cfg.source, **{k: v for k, v in result.items() if k != "ok"})
+        return result
     except (ValueError, AttributeError, TypeError):
         raise UpdateError("Demande illisible") from None
     except accounts.AccountError as exc:
@@ -1192,6 +1300,7 @@ def main(argv=None) -> int:
     a.add_argument("--from-request", action="store_true", help="version demandée par la console web")
     a.add_argument("--force", action="store_true", help="autoriser une version identique ou antérieure")
     sub.add_parser("rollback", help="revenir à la version précédente (root)")
+    sub.add_parser("recover", help="au démarrage : annuler une installation coupée par un arrêt de la machine (root)")
     o = sub.add_parser("source", help="afficher ou choisir la source des mises à jour (root pour choisir)")
     o.add_argument("choice", nargs="?", choices=SOURCES, help="releases : versions publiées et signées ; branch : dernier commit d'une branche, NON signé")
     o.add_argument("--branch", help="branche à suivre (défaut : celle d'update.conf)")
@@ -1237,9 +1346,13 @@ def main(argv=None) -> int:
                       f"({result['size'] // 1024} Ko), installable depuis {result['current']} : "
                       f"{'oui' if result['installable_from_current'] else 'NON'}")
         elif args.cmd == "apply":
+            stop_cleanly()
             return apply_update(cfg, args.version, args.from_request, args.force)
         elif args.cmd == "rollback":
+            stop_cleanly()
             return manual_rollback(cfg)
+        elif args.cmd == "recover":
+            return recover(cfg)
         elif args.cmd == "source":
             path = Path(args.conf or os.environ.get("SPAMBUNTU_CONF", DEFAULT_CONF))
             if args.choice:

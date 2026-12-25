@@ -61,7 +61,7 @@ LABELS = {
     "backup.create": "Sauvegarde créée", "backup.download": "Sauvegarde téléchargée", "backup.open": "Sauvegarde ouverte",
     "backup.open_fail": "Sauvegarde illisible", "backup.restore": "Sauvegarde restaurée", "backup.delete": "Sauvegarde supprimée",
     "alert.test": "Alerte d'essai envoyée", "siem.test": "Essai de l'export SIEM", "audit.export": "Journal d'audit exporté",
-    "audit.prune": "Anciens événements purgés",
+    "audit.prune": "Anciens événements purgés", "links.clicks_export": "Clics exportés", "ai.senders_clear": "Contexte des expéditeurs effacé",
     "sandbox.submit": "Fichier déposé au sandbox", "sandbox.rerun": "Analyse du sandbox relancée", "sandbox.pair": "Code d'appairage d'un worker généré",
     "sandbox.revoke": "Worker du sandbox révoqué", "sandbox.forget": "Worker du sandbox retiré de la liste", "sandbox.update_worker": "Mise à jour d'un worker demandée",
 }

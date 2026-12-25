@@ -243,7 +243,7 @@ def register(app, kit):
                 kit.flash("error", "Cochez la case de confirmation avant d'effacer la base")
                 return redirect(url_for("ai_senders"))
             result = kit.tool(TOOL, ["senders", "--clear"])
-            kit.audit("ai.senders.clear")
+            kit.audit("ai.senders_clear")
             kit.flash(
                 "success" if result.get("ok") else "error",
                 "Base effacée : la passerelle recommence à apprendre" if result.get("ok") else result.get("error") or "Effacement impossible",

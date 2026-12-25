@@ -1,9 +1,12 @@
 """Mises à jour sans version publiée : suivre une branche du dépôt, choisir la source, copie signée pour les workers."""
 import base64
+import http.server
 import io
 import json
 import subprocess
 import tarfile
+import threading
+import time
 from datetime import datetime, timezone
 
 import pytest
@@ -165,7 +168,12 @@ def accounts_store(monkeypatch):
 
         def permissions_of(self, data, user):
             return {"admin.users", "system.write"} if user == "admin" else {"system.write"}
+
+        def _log(self, event, actor, ip, **detail):
+            logged.append((event, actor, ip, detail))
+    logged = Store.logged = []
     monkeypatch.setattr(accounts, "Store", Store)
+    return Store
 
 
 def test_the_console_cannot_change_the_source_without_an_administrator(env, accounts_store):
@@ -182,10 +190,33 @@ def test_the_console_cannot_change_the_source_without_an_administrator(env, acco
     for bad in ({"source": "autre"}, {"source": None}, {"branch": "../../x"}, {"branch": "main\nrepo = pirate/x"}, {"channel": "x"}, {"source": ["branch"]}, {"branch": 3}):
         with pytest.raises(upd.UpdateError):
             ask(ticket="ticket-admin", **bad)
-    assert upd.Config.load(str(path)).source == "releases"
-    assert ask(ticket="ticket-admin", repo="pirate/x", api_base="https://pirate.example")["ok"]
+    assert upd.Config.load(str(path)).source == "releases" and accounts_store.logged == []
+    assert ask(ticket="ticket-admin", ip="192.0.2.7", repo="pirate/x", api_base="https://pirate.example")["ok"]
     cfg = upd.Config.load(str(path))
     assert cfg.source == "branch" and cfg.repo == "o/r" and cfg.api_base == env.github.base
+    # inscrit par root : une console compromise ne peut pas s'en dispenser
+    assert accounts_store.logged == [("system.update_source", "admin", "192.0.2.7", {"before": "releases", "source": "branch", "channel": "stable", "branch": "main"})]
+
+
+def test_update_conf_is_never_left_unreadable(env):
+    """Une clé écrite autrement (majuscule, valeur sur deux lignes) est remplacée ; ce qui ne peut pas l'être est refusé, fichier intact."""
+    env.github.push("main")
+    path = env.write_conf()
+    base = path.read_text()
+    for text in (base + "Source = releases\nBranch : autre\n", base + "source =\n  releases\nkeep_releases_note = x\n"):
+        path.write_text(text)
+        assert upd.choose_source(upd.Config.load(str(path)), path, "branch", None, "main")["ok"]
+        cfg = upd.Config.load(str(path))
+        assert (cfg.source, cfg.branch, cfg.repo) == ("branch", "main", "o/r")
+    for text in ("[autre]\nsource = x\n" + base, "[update]\n  repo = o/r\n  source = releases\n" + base.split("\n", 2)[2]):
+        path.write_text(text)
+        with pytest.raises(upd.UpdateError, match="à la main"):
+            upd.choose_source(upd.Config.load(str(path)), path, "branch", None, "main")
+        assert path.read_text() == text
+    path.write_text(base + "token = ghp_secret\nsource = releases\nsource = branch\n")
+    with pytest.raises(upd.UpdateError, match="illisible") as exc:
+        upd.Config.load(str(path))
+    assert "ghp_secret" not in str(exc.value)
 
 
 def test_a_forged_backup_cannot_switch_to_an_unsigned_source(tmp_path):
@@ -202,6 +233,68 @@ def test_a_forged_backup_cannot_switch_to_an_unsigned_source(tmp_path):
     for bad in ("source = branch", "repo = pirate/x", "api_base = https://pirate.example", "branch = autre"):
         with pytest.raises(backup.BackupError):
             check(bad)
+
+
+# ------------------------------------------------------------------ réponses inattendues
+
+@pytest.fixture
+def answer(env):
+    """Serveur qui répond la même chose à tout : renvoie la recherche faite avec cette réponse."""
+    state = {}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            body = state["body"] if "/contents/" not in self.path else b"0.4.0\n"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body) + state["missing"]))
+            self.end_headers()
+            for i in range(0, len(body), state["chunk"]):
+                self.wfile.write(body[i:i + state["chunk"]])
+                time.sleep(state["pause"])
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def ask(body, source="releases", missing=0, chunk=1 << 30, pause=0):
+        state.update(body=body if isinstance(body, bytes) else json.dumps(body).encode(), missing=missing, chunk=chunk, pause=pause)
+        return upd.check(env.cfg(api_base=f"http://127.0.0.1:{server.server_address[1]}", source=source))
+    yield ask
+    server.shutdown()
+    server.server_close()
+
+
+def release(**asset):
+    files = [{"name": f"spambuntu-9.0.0.tar.gz{end}", "url": "https://api.github.com/x", "size": 3} for end in ("", ".sig")]
+    files[0].update(asset)
+    return {"tag_name": "v9.0.0", "body": "notes", "assets": files}
+
+
+def test_a_malformed_release_is_ignored_and_the_others_kept(answer):
+    good = {**release(), "tag_name": "v8.0.0", "assets": [{**a, "name": a["name"].replace("9.0.0", "8.0.0")} for a in release()["assets"]]}
+    bad = [release(size="abc"), release(size=[1]), release(name=["x"]), {**release(), "assets": 5}, {**release(), "assets": {"a": 1}}, release(size=float("inf")), release(url=None), 3, None, "x"]
+    for item in bad:
+        assert answer([item, good])["latest"]["version"] == "8.0.0", item
+    found = answer([{**good, "name": ["x"], "body": "\ud800" + "n" * 10**6, "published_at": 5}])
+    assert len(found["latest"]["notes"]) <= 20_000 and found["latest"]["published_at"] == "5"
+
+
+def test_a_malformed_commit_is_an_error_message(answer):
+    good = {"message": "x", "committer": {"date": "2026-12-25T10:00:00Z"}, "author": {"name": "n"}}
+    for change in ({"author": ["x"]}, {"author": "x"}, {"committer": {"date": "0001-01-01T00:00:00+14:00"}}, {"committer": 3}):
+        assert answer({"commit": {"sha": "a" * 40, "commit": {**good, **change}}}, source="branch")["error"] == "Réponse GitHub inattendue"
+    shown = upd._commit({"sha": "a" * 40, "commit": {**good, "message": "a\u202eb\ud800c\x9bd", "author": {"name": "\u2066n"}}})
+    assert shown["title"] == "a b c d" and shown["author"] == " n"
+
+
+def test_an_endless_or_cut_answer_is_an_error_message(answer, monkeypatch):
+    assert answer(b"[" * 200_000)["error"] == "Réponse GitHub illisible"
+    assert answer(b"[]", missing=10)["error"] == "Réponse GitHub incomplète"
+    monkeypatch.setattr(upd, "MAX_API_BYTES", 1000)
+    assert answer(b" " * 5000 + b"[]")["error"] == "Réponse GitHub trop longue"
+    monkeypatch.setattr(upd, "API_SECONDS", 0.3)
+    assert answer(b" " * 900 + b"[]", chunk=1, pause=0.02)["error"] == "GitHub répond trop lentement"
 
 
 # ------------------------------------------------------------------ copie pour les workers
@@ -271,7 +364,7 @@ def test_source_page_hands_the_choice_to_root(auth):
     assert "pas signé" in page and 'value="releases" checked' in page
     r = auth.client.post("/system/update/source", data={"csrf_token": auth.token, "source": "branch", "branch": "feat/x"})
     assert r.status_code == 302 and calls[-1][:2] == ("spambuntu-update", ["source-request"])
-    assert calls[-1][2]["source"] == "branch" and calls[-1][2]["branch"] == "feat/x" and calls[-1][2]["ticket"]
+    assert calls[-1][2]["source"] == "branch" and calls[-1][2]["branch"] == "feat/x" and calls[-1][2]["ticket"] and calls[-1][2]["ip"] == "127.0.0.1"
     r = auth.client.post("/system/update/source", data={"csrf_token": auth.token, "source": "branch", "branch": "nope"})
     assert r.status_code == 422 and 'value="nope"' in r.get_data(as_text=True) and "introuvable" in r.get_data(as_text=True)
     assert auth.client.post("/system/update/source", data={"source": "branch"}).status_code in (400, 403)

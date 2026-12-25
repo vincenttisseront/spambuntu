@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import time
 
-from flask import jsonify, redirect, render_template, request, url_for
+from flask import g, jsonify, redirect, render_template, request, url_for
 
 import spambuntu_update as upd
 
@@ -48,13 +48,12 @@ def register(app, kit):
             return source_view(values, "Une opération est en cours : attendez sa fin.", 409)
         old = cfg()
         result = kit.tool("spambuntu-update", ["source-request"], timeout=90, stdin=json.dumps({
-            "ticket": kit.account()["ticket"], "source": values["source"], "channel": "beta" if values["beta"] else "stable", "branch": values["branch"] or old.branch}))
+            "ticket": kit.account()["ticket"], "ip": request.remote_addr or "", "source": values["source"], "channel": "beta" if values["beta"] else "stable", "branch": values["branch"] or old.branch}))
         if not result.get("ok"):
             return source_view(values, result.get("error") or "La source n'a pas été enregistrée.", 422)
-        new = cfg()
-        kit.audit("system.update_source", source=new.source, channel=new.channel, branch=new.branch if new.source == "branch" else "", before=old.source)
+        g.audited = True                                                 # inscrit au journal d'audit par le programme root
         kit.flash("success", "Source enregistrée.")
-        upd.check(new)
+        upd.check(cfg())
         return redirect(url_for("update_page"))
 
     @app.get("/api/update/branches")
@@ -148,7 +147,8 @@ def register(app, kit):
         if busy(status):
             return jsonify(error="Une opération est déjà en cours"), 409
         latest = status["check"].get("latest") or {}
-        wanted = (request.get_json(silent=True) or {}).get("version")
+        body = request.get_json(silent=True)
+        wanted = body.get("version") if isinstance(body, dict) else None
         if not status["check"].get("update_available") or wanted != latest.get("version"):
             return jsonify(error="Aucune mise à jour correspondante : relancez la recherche"), 400
         request_file = c.user_dir / "apply-request.json"

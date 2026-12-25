@@ -69,14 +69,17 @@ def build(key: Path, out: Path) -> list:
 class GitHub:
     def __init__(self, repo: str, token: str, api: str):
         self.base, self.token = f"{api.rstrip('/')}/repos/{repo}", token
+        self.trusted = {urllib.parse.urlsplit(api)[:2], ("https", "uploads.github.com")}      # seules destinations du jeton
 
     def call(self, method: str, url: str, body=None, kind="application/json", missing_ok=False):
-        url = url if url.startswith("http") else self.base + url
+        url = self.base + url if url.startswith("/") else url
+        if urllib.parse.urlsplit(url)[:2] not in self.trusted:
+            stop("GitHub a donné une adresse d'envoi inattendue : rien n'a été publié")
         data = body if isinstance(body, bytes) or body is None else json.dumps(body).encode()
         req = urllib.request.Request(url, data=data, method=method, headers={
             "Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json", "User-Agent": "spambuntu-publier", **({"Content-Type": kind} if data else {})})
         try:
-            with urllib.request.urlopen(req, timeout=300) as r:
+            with upd._opener_for(url).open(req, timeout=300) as r:                # retire le jeton si une redirection change d'hôte
                 return json.loads(r.read() or b"null")
         except urllib.error.HTTPError as exc:
             if exc.code == 404 and missing_ok:

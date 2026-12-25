@@ -303,9 +303,14 @@ def section_names(files: dict) -> list:
     return sorted(names)
 
 
+def _lines(text: str) -> list:
+    """Lignes telles que les voient ceux qui liront le fichier (Python, systemd) : \r seul en termine une, U+2028 ou \f non."""
+    return re.split(r"\r\n|\r|\n", text)
+
+
 def _update_settings(text: str) -> dict:
     parser = configparser.ConfigParser(interpolation=None)
-    parser.read_string(text)
+    parser.read_string("\n".join(_lines(text)))
     return {k: v.strip() for k, v in parser["update"].items()} if parser.has_section("update") else {}
 
 
@@ -321,7 +326,7 @@ def check_system(files: dict, root: Path) -> None:
             if wanted.get(key, "") not in ("", default, here.get(key, "")):
                 raise BackupError(f"update.conf change « {key} », un réglage réservé à root : modifiez-le sur l'appliance, puis restaurez")
     if WEBUI_ENV in files:
-        for line in files[WEBUI_ENV][0].decode("utf-8").splitlines():
+        for line in _lines(files[WEBUI_ENV][0].decode("utf-8")):
             if line.strip() and not re.fullmatch(r"\s*(#.*|SPAMBUNTU_BIND=[A-Za-z0-9.:\[\]-]+|SPAMBUNTU_TLS_ARGS=(\s*--(certfile|keyfile)=/etc/spambuntu/tls/[A-Za-z0-9._-]+)*)\s*", line):
                 raise BackupError("webui.env contient autre chose que l'adresse d'écoute et le certificat de la console")
 

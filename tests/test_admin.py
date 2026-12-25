@@ -662,3 +662,13 @@ def test_role_filter_leaves_unknown_addresses_alone(auth):  # noqa: F811
             '<form class="x" action="/messagerie" method="POST"><input type="hidden" name="z"><button>e</button></form>')
     out = rolefilter.adapt(auth.app, lambda p: False, page)
     assert out.count("hidden>") == 0 and out.count("<fieldset") == 1 and "consulter cette page" not in out
+
+
+def test_every_event_named_by_the_console_is_accepted_by_the_audit_log():
+    """Un nom mal formé est refusé par root, et l'action ne laisse alors aucune trace."""
+    import re
+    from pathlib import Path
+    import spambuntu_audit
+    pages = [p for p in (Path(__file__).resolve().parents[1] / "appliance/webui").rglob("*.py")]
+    names = {n for p in pages for n in re.findall(r"""\baudit\(\s*"([^"{]+)"\s*[,)]""", p.read_text(encoding="utf-8"))}
+    assert len(names) > 40 and not [n for n in names if not spambuntu_audit.EVENT_RE.fullmatch(n)]

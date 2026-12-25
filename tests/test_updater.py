@@ -1,6 +1,10 @@
 import json
 import os
+import signal
+import subprocess
+import sys
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
@@ -277,6 +281,22 @@ def test_token_is_sent_to_api_but_dropped_on_cross_host_redirect(env):
     assert by_path["assets"] is None
 
 
+def test_token_is_never_sent_to_an_address_chosen_by_an_answer(env, monkeypatch):
+    env.publish("0.2.0")
+    env.github.use_redirect = False
+    real, other = env.github.releases_json, f"http://localhost:{env.github.server_address[1]}"
+    monkeypatch.setattr(env.github, "releases_json", lambda: json.loads(json.dumps(real()).replace(f"{env.github.base}/assets", f"{other}/assets")))
+    assert upd.apply_update(env.cfg(token="s3cret")) == 1 and "non chiffrée" in env.status()["message"]
+    assert not any(host.startswith("localhost") for host, _, _ in env.github.requests)
+    monkeypatch.setattr(env.github, "releases_json", lambda: json.loads(json.dumps(real()).replace(f"{env.github.base}/assets", "file:///etc")))
+    assert upd.apply_update(env.cfg()) == 1 and "non chiffrée" in env.status()["message"]
+    sent = []
+    monkeypatch.setattr(upd, "_opener_for", lambda url: type("O", (), {"open": lambda self, req, timeout: sent.append(req)})())
+    for url in ("https://api.github.com/repos/o/r", "https://pirate.example/x", "https://api.github.com.pirate.example/x", "https://x@api.github.com/x"):
+        upd.http_open(upd.Config(token="s3cret"), url)
+    assert [bool(r.get_header("Authorization")) for r in sent] == [True, False, False, False]
+
+
 def test_token_from_file_and_env(env, monkeypatch):
     tokfile = env.tmp / "token"
     tokfile.write_text("from-file\n")
@@ -298,6 +318,15 @@ def test_rollback_when_health_check_fails(env):
     assert env.release_dirs() == ["0.1.0"]
     assert "Retour automatique" in st["message"]
     assert any("rollback=1" in h for h in env.hook_log())
+
+
+def test_files_are_on_disk_before_the_switch_and_before_the_end(env, monkeypatch):
+    """Coupure de courant : ext4 garde le lien « current » mais pas des données encore en mémoire (fichiers vides)."""
+    seen = []
+    monkeypatch.setattr(upd.os, "sync", lambda: seen.append((env.current(), (env.opt / "releases/0.2.0/VERSION").is_file(), env.status()["state"])))
+    env.publish("0.2.0")
+    assert env.apply() == 0
+    assert seen == [("0.1.0", True, "running"), ("0.2.0", True, "running")]
 
 
 def test_rollback_restores_previous_link(env):
@@ -381,6 +410,16 @@ def test_invalid_request_is_rejected(env, payload):
     assert env.status()["state"] == "failed"
 
 
+def test_the_console_cannot_ask_for_a_prerelease_on_the_stable_channel(env):
+    env.publish("0.2.0-rc.1", prerelease=True)
+    request = env.state / "user/apply-request.json"
+    request.parent.mkdir(parents=True)
+    for channel, version in (("stable", "0.1.0"), ("beta", "0.2.0-rc.1")):
+        request.write_text('{"version": "0.2.0-rc.1"}')
+        upd.apply_update(env.cfg(channel=channel), from_request=True)
+        assert env.current() == version, env.status()["message"]
+
+
 def test_request_file_symlink_is_not_followed(env):
     secret = env.tmp / "secret.json"
     secret.write_text(json.dumps({"version": "0.2.0"}))
@@ -393,6 +432,22 @@ def test_request_file_symlink_is_not_followed(env):
 
 
 # ------------------------------------------------------------------ concurrence et état
+
+def test_files_of_the_console_never_block_root(env):
+    """Répertoire inscriptible par la console : un tube y bloquerait la mise à jour (verrou tenu) et la supervision, qui lit check.json."""
+    cfg = env.cfg()
+    cfg.user_dir.mkdir(parents=True)
+    os.mkfifo(cfg.user_dir / "apply-request.json")
+    os.mkfifo(cfg.user_dir / "check.json")
+    r = subprocess.run([sys.executable, upd.__file__, "--conf", str(env.conf), "apply", "--from-request"], timeout=20, capture_output=True, text=True)
+    assert r.returncode == 1 and "absente ou invalide" in r.stdout
+    assert subprocess.run([sys.executable, upd.__file__, "--conf", str(env.conf), "status"], timeout=20, capture_output=True).returncode == 0
+    for target in ("/dev/zero", str(env.conf)):
+        (cfg.user_dir / "check.json").unlink()
+        (cfg.user_dir / "check.json").symlink_to(target)
+        assert upd.read_check(cfg)["latest"] is None
+    assert (env.state / "apply.lock").stat().st_mode & 0o777 == 0o600
+
 
 def test_concurrent_apply_is_refused(env):
     env.publish("0.2.0")
@@ -413,6 +468,60 @@ def test_status_of_dead_process_is_reported_as_failed(env):
     assert st["state"] == "failed"
     (env.state / "status.json").write_text(json.dumps({"state": "running", "pid": os.getpid()}))
     assert upd.read_status(env.cfg())["state"] == "running"
+
+
+def test_a_reused_process_number_does_not_block_updates_forever(env):
+    """Après un redémarrage de la machine, le numéro enregistré est celui d'un autre programme."""
+    upd.Progress(env.cfg(), "update", "0.1.0", "0.2.0").step("download", 10, "x")
+    assert upd.read_status(env.cfg())["state"] == "running"
+    (env.state / "status.json").write_text(json.dumps({**env.status(), "pid": 1}))
+    st = upd.read_status(env.cfg())
+    assert st["state"] == "failed" and "incomplete" not in st                 # coupée avant la bascule : la version en place est entière
+
+
+SLOW_HOOK = """#!/bin/bash
+echo "post to=$SPAMBUNTU_TO rollback=$SPAMBUNTU_ROLLBACK" >> "$TEST_MARKER"
+[ -n "$SPAMBUNTU_ROLLBACK" ] || exec sleep 20
+"""
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGKILL])
+def test_an_update_stopped_after_the_switch_never_looks_finished(env, number):
+    env.extra_conf.update(source="branch", branch="main")
+    env.github.push("main", files={"appliance/hooks/post-update.sh": SLOW_HOOK})
+    run = subprocess.Popen([sys.executable, upd.__file__, "--conf", str(env.write_conf()), "apply"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    deadline = time.monotonic() + 30
+    while not any(line.startswith("post") for line in env.hook_log()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    os.killpg(run.pid, number)                                                # comme systemd : tout le groupe
+    run.wait(30)
+    st = upd.read_status(env.cfg())
+    if number == signal.SIGKILL:                                              # ou coupure de courant : personne n'a pu revenir en arrière
+        assert st["state"] == "failed" and st["incomplete"] and "incomplète" in st["message"] and st["to"] == env.current()
+        broken = env.current()
+        assert upd.main(["--conf", str(env.conf), "recover"]) == 0            # au démarrage suivant
+        st = upd.read_status(env.cfg())
+        assert st["state"] == "rolled_back" and "s'est arrêtée" in st["message"] and env.current() == "0.1.0" and not (env.opt / "releases" / broken).exists()
+        assert env.hook_log()[-1].endswith("rollback=1")
+        before = env.hook_log()
+        assert upd.main(["--conf", str(env.conf), "recover"]) == 0 and env.hook_log() == before          # et plus rien ensuite
+    else:
+        assert st["state"] == "rolled_back" and number.name in st["message"] and env.current() == "0.1.0"
+        assert env.hook_log()[-1].endswith("rollback=1")
+
+
+@pytest.mark.parametrize("switched", [False, True])
+def test_a_rollback_cut_by_a_power_failure_is_finished_at_boot(env, switched):
+    env.publish("0.2.0")
+    assert upd.apply_update(env.cfg()) == 0 and env.current() == "0.2.0"
+    if switched:                                                              # le lien est revenu, mais pas les fichiers système
+        upd.set_link(env.opt / "current", "releases/0.1.0")
+        upd.set_link(env.opt / "previous", "releases/0.2.0")
+    (env.state / "status.json").write_text(json.dumps({"action": "rollback", "state": "running", "step": "rollback", "from": "0.2.0", "to": "0.1.0", "pid": 999999999}))
+    assert upd.read_status(env.cfg())["incomplete"]
+    assert upd.main(["--conf", str(env.write_conf()), "recover"]) == 0
+    assert env.current() == "0.1.0" and upd.previous_dir(env.cfg()).name == "0.2.0" and upd.read_status(env.cfg())["state"] == "success"
+    assert env.hook_log()[-1].endswith("rollback=1")
 
 
 def test_apply_requires_root(env, monkeypatch):

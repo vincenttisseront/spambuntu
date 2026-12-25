@@ -1,0 +1,14 @@
+[Unit]
+Description=Spambuntu - annule une mise à jour coupée par un arrêt de la machine
+# Après la console : c'est elle que le contrôle de santé interroge. Ne fait rien si la dernière opération est allée à son terme.
+After=network-online.target spambuntu-webui.service postfix.service rspamd.service
+Wants=network-online.target
+ConditionPathExists=/var/lib/spambuntu/update/status.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-update recover
+TimeoutStartSec=10min
+
+[Install]
+WantedBy=multi-user.target
