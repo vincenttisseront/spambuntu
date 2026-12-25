@@ -36,9 +36,10 @@ autoinstall:
       bash /root/spambuntu-install/install.sh --no-start --role sandbox
     # Image de détonation (absente des ISO construites avec --no-sandbox-image). « --unsigned » : l'ISO est la source de
     # confiance de toute l'installation ; une image signée est vérifiée, une signature fausse est toujours refusée.
+    # Un échec n'interrompt pas l'installation : « spambuntu-sandbox check » le signale.
     - >-
       if [ -f /cdrom/spambuntu-sandbox/image.tar ]; then
       cp /cdrom/spambuntu-sandbox/image.tar /target/root/spambuntu-install/image.tar &&
       curtin in-target --target=/target --
-      /usr/local/sbin/spambuntu-sandbox image install /root/spambuntu-install/image.tar --unsigned; fi
+      /usr/local/sbin/spambuntu-sandbox image install /root/spambuntu-install/image.tar --unsigned || true; fi
     - rm -rf /target/root/spambuntu-install

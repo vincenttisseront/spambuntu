@@ -144,7 +144,7 @@ if [ "$SANDBOX_IMAGE" = auto ]; then
 fi
 if [ -n "$SANDBOX_IMAGE" ]; then
     [ -f "$SANDBOX_IMAGE" ] || die "image de détonation introuvable : $SANDBOX_IMAGE"
-    tar -tf "$SANDBOX_IMAGE" | grep -qx 'manifest.json' || die "$SANDBOX_IMAGE n'est pas une image de détonation"
+    [ "$(tar -tf "$SANDBOX_IMAGE" manifest.json 2>/dev/null)" = manifest.json ] || die "$SANDBOX_IMAGE n'est pas une image de détonation"
 fi
 
 # --- 5. Configuration d'installation et GRUB ----------------------------------------------------------

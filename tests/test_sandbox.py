@@ -182,12 +182,34 @@ def test_garbage_input_never_raises():
 
 
 def test_cli(tmp_path, monkeypatch, capsys):
+    import spambuntu_sandboxctl as ctl
     cfgp = tmp_path / "s.json"
     cfgp.write_text('{"mode": "monitor"}')
     monkeypatch.setattr(sb, "CONFIG_PATH", str(cfgp))
-    assert sb.main(["check"]) == 0
+    assert ctl.main(["check"]) == 0
     cfgp.write_text('{"mode": "bad"}')
-    assert sb.main(["check"]) == 1
+    assert ctl.main(["check"]) == 1
+
+
+def test_open_document_macros_are_recognized():
+    odt = {"mimetype": "application/vnd.oasis.opendocument.text", "content.xml": '<x><script:event-listener script:event-name="dom:load"/></x>', "Basic/Standard/Module1.xml": "<x/>", "Basic/script-lc.xml": "<x/>"}
+    assert sb.sniff(zipped(odt), "f.odt") == "office"
+    r = sb.analyze_message(mail(("f.odt", zipped(odt))), CFG)
+    assert {f["code"] for f in r["findings"]} == {"macro", "autoexec"} and r["verdict"] == "suspicious"
+    odt.pop("Basic/Standard/Module1.xml")
+    assert sb.analyze_message(mail(("f.odt", zipped(odt))), CFG)["score"] == 0
+
+
+@pytest.mark.parametrize("bad", [{"detonation": "oui"}, {"hold": "toujours"}, {"hold_minutes": 0}, {"hold_minutes": 61}, {"detonate_seconds": "90"}, {"report_days": 0}, {"detonate_types": ["exe"]},
+                                 {"detonation": True, "detonate_types": []}, {"hold_keep": "clean"}, {"ai_summary": 1}])
+def test_detonation_settings_are_checked(bad):
+    with pytest.raises(sb.SandboxError):
+        sb.validate_config(bad)
+
+
+def test_detonation_and_retention_are_off_by_default():
+    cfg = sb.validate_config({})
+    assert (cfg["detonation"], cfg["hold"], cfg["hold_expired"]) == (False, "deliver", "deliver") and sb.validate_config(cfg) == cfg
 
 
 # --------------------------------------------------------------------------- service local et installation
@@ -224,8 +246,12 @@ def test_gateway_wiring_files():
     root = Path(__file__).resolve().parent.parent / "appliance"
     manifest = (root / "manifest.d/00-socle.conf").read_text()
     assert "lua 40 sandbox/rspamd/spambuntu_sandbox.lua" in manifest and "user spambuntu-sandboxd " in manifest
+    assert "enable spambuntu-sandbox-gw.service" in (root / "manifest.d/20-sandbox.conf").read_text()
     assert "seed 0644 root:root /etc/spambuntu-sandbox/sandbox.json etc/mode-off.json" in manifest
     unit = (root / "systemd/spambuntu-sandboxd.service").read_text()
     assert "User=spambuntu-sandboxd" in unit and "RestrictAddressFamilies=AF_INET AF_UNIX" in unit
     assert json.loads((root / "etc/mode-off.json").read_text()) == {"mode": "off"}
-    assert "127.0.0.1:11341" in (root / "sandbox/rspamd/spambuntu_sandbox.lua").read_text()
+    lua = (root / "sandbox/rspamd/spambuntu_sandbox.lua").read_text()
+    assert "127.0.0.1:11341" in lua and "has_attachments" not in lua                  # absent de Rspamd 3.8.1 : le module ne serait jamais consulté
+    hold = lua.split('name = "SPAMBUNTU_SANDBOX_RETENTION"')[1].split("callback")[0]
+    assert "ignore_passthrough" in hold and "priority = 25" in hold                    # sinon sauté dès que les règles ont décidé

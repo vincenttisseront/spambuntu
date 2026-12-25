@@ -61,6 +61,7 @@ def process_tree(processes: list) -> list:
             if p["pid"] != parent and depth < 50 and not any(o["pid"] == p["pid"] for o in out[:-1]):
                 walk(p["pid"], depth + 1)
     walk(0, 0)
+    out += [{**p, "depth": 0} for p in processes if (p["pid"], p["t"], p["cmd"]) not in seen][: 300 - len(out)]      # boucles de parenté : jamais perdus
     return out
 
 
