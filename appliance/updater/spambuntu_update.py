@@ -2,11 +2,20 @@
 """Moteur de mise à jour de l'appliance Spambuntu (bibliothèque standard uniquement).
 
 Commandes :
-    check      interroge les releases GitHub et écrit le résultat (utilisateur non privilégié)
+    check      cherche une nouvelle version et écrit le résultat (utilisateur non privilégié)
     apply      télécharge, vérifie, installe et active une version (root)
     rollback   revient à la version précédente (root)
+    source     affiche ou choisit la source : versions publiées, ou branche du dépôt (root)
+    relay      prépare pour les autres machines une copie signée de la version en service (root, passerelle)
     status     affiche l'état courant
     version    affiche la version installée
+
+Deux sources :
+  * « releases » (par défaut) : versions publiées sur GitHub, signées ;
+  * « branch » : dernier commit d'une branche du dépôt configuré, pour essayer chaque modification sans publier de version.
+    Ce code n'est PAS signé : sa seule garantie est la connexion HTTPS à GitHub et la protection du dépôt. Le choix demande
+    un administrateur ; le dépôt lui-même ne se change qu'en root, dans update.conf. Root retrouve seul le commit de la
+    branche : la console ne peut faire installer ni un autre commit, ni une pull request.
 
 Principes de sécurité :
   * une release n'est installée que si son archive porte une signature Ed25519 valide
@@ -18,9 +27,13 @@ Principes de sécurité :
 from __future__ import annotations
 
 import argparse
+import base64
 import configparser
 import contextlib
 import fcntl
+import gzip
+import hashlib
+import io
 import json
 import os
 import re
@@ -35,7 +48,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
@@ -43,6 +56,11 @@ DEFAULT_CONF = "/etc/spambuntu/update.conf"
 USER_AGENT = "spambuntu-updater"
 MAX_BUNDLE_BYTES = 1024**3
 MAX_EXTRACTED_BYTES = 2 * 1024**3
+MAX_API_BYTES = 16 * 1024**2
+SOURCES = ("releases", "branch")
+REQUIRED = ("install.sh", "updater/spambuntu_update.py", "hooks/pre-update.sh", "hooks/post-update.sh")
+RELAY_KEY = "secrets/relay.pem"             # sous config_dir, root seul : signe la version transmise aux autres machines
+RELAY_PUB = Path("/etc/spambuntu-sandbox/pki/relay.pub")
 REQUEST_MAX_AGE = 600  # secondes : une demande plus ancienne n'est plus exécutée
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
@@ -74,6 +92,23 @@ def version_key(text: str):
     return (int(major), int(minor), int(patch), pre_key)
 
 
+def valid_branch(name) -> bool:
+    """Nom de branche simple : lettres, chiffres, point, tiret, souligné et barre oblique."""
+    return (isinstance(name, str) and bool(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._/-]{0,99}", name))
+            and not re.search(r"\.\.|//|/\.|\.lock(/|$)|[./]$", name))
+
+
+def branch_version(base: str, when: datetime, sha: str) -> str:
+    """Version donnée à un commit : après la dernière version connue du dépôt, avant la suivante, et triée par date.
+    0.4.0-rc.1 -> 0.4.0-rc.1.dev.20261225191533.gf620152 ; 0.4.0 -> 0.4.1-dev.20261225191533.gf620152"""
+    m = _SEMVER.match(base.strip())
+    if not m:
+        raise UpdateError("Le fichier VERSION de la branche est illisible")
+    major, minor, patch, pre = m.groups()
+    mark = f"dev.{when.astimezone(timezone.utc):%Y%m%d%H%M%S}.g{sha[:7]}"
+    return f"{major}.{minor}.{patch}-{pre}.{mark}" if pre else f"{major}.{minor}.{int(patch) + 1}-{mark}"
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -89,11 +124,15 @@ def read_json(path: Path, default=None):
 
 
 def write_json_atomic(path: Path, obj, mode: int = 0o644) -> None:
+    write_bytes_atomic(path, json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8"), mode)
+
+
+def write_bytes_atomic(path: Path, data: bytes, mode: int = 0o644) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(obj, fh, ensure_ascii=False, indent=2)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
             os.fchmod(fh.fileno(), mode)        # sur le fichier ouvert, jamais par son nom (répertoires de la console)
         os.replace(tmp, path)
     except BaseException:
@@ -117,6 +156,8 @@ def set_link(link: Path, target: str) -> None:
 class Config:
     repo: str = "vincenttisseront/spambuntu"
     channel: str = "stable"
+    source: str = "releases"
+    branch: str = "main"
     token: str = ""
     api_base: str = "https://api.github.com"
     opt_dir: Path = Path("/opt/spambuntu")
@@ -149,6 +190,11 @@ class Config:
         """Répertoire inscriptible par la console web (jamais lu en confiance par root)."""
         return self.state_dir / "user"
 
+    @property
+    def relay_dir(self) -> Path:
+        """Copie signée de la version en service, lue par le service des workers."""
+        return self.state_dir / "relay"
+
     @classmethod
     def load(cls, path: str | None = None) -> "Config":
         path = path or os.environ.get("SPAMBUNTU_CONF", DEFAULT_CONF)
@@ -161,7 +207,7 @@ class Config:
             v = sec.get(key)
             return v.strip() if v and v.strip() else None
 
-        for key in ("repo", "channel", "api_base", "health_url"):
+        for key in ("repo", "channel", "source", "branch", "api_base", "health_url"):
             if val(key):
                 setattr(cfg, key, val(key))
         for key in ("opt_dir", "state_dir", "backup_dir", "config_dir", "log_file", "pubkey"):
@@ -191,6 +237,10 @@ class Config:
     def validate(self) -> None:
         if self.channel not in ("stable", "beta"):
             raise UpdateError("channel doit valoir « stable » ou « beta »")
+        if self.source not in SOURCES:
+            raise UpdateError("source doit valoir « releases » ou « branch »")
+        if not valid_branch(self.branch):
+            raise UpdateError("branch : nom de branche invalide")
         if not re.fullmatch(r"[\w.-]+/[\w.-]+", self.repo):
             raise UpdateError("repo doit avoir la forme « propriétaire/dépôt »")
         parsed = urllib.parse.urlparse(self.api_base)
@@ -238,6 +288,13 @@ def current_version(cfg: Config) -> str:
             version_key(v)
             return v
     return "0.0.0"
+
+
+def installed_commit(cfg: Config) -> str:
+    """Commit de la version installée, écrit dans son manifeste (vide s'il est inconnu)."""
+    d = current_dir(cfg)
+    commit = (read_json(d / "manifest.json", None) or {}).get("commit") if d else None
+    return commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit) else ""
 
 
 def previous_dir(cfg: Config):
@@ -337,6 +394,8 @@ class _DropAuthOnCrossHostRedirect(urllib.request.HTTPRedirectHandler):
     """Ne transmet jamais le jeton à un autre hôte (ex. stockage des assets GitHub)."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if req.full_url.startswith("https:") and not newurl.startswith("https:"):
+            raise urllib.error.URLError("redirection vers une adresse non chiffrée")
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new is not None and urllib.parse.urlparse(newurl).netloc != urllib.parse.urlparse(req.full_url).netloc:
             new.headers.pop("Authorization", None)
@@ -358,7 +417,7 @@ def _opener_for(url: str):
     return _LOCAL_OPENER if host in LOOPBACK_HOSTS else _OPENER
 
 
-def http_open(cfg: Config, url: str, accept: str = "application/vnd.github+json"):
+def http_open(cfg: Config, url: str, accept: str = "application/vnd.github+json", missing: str = ""):
     headers = {"User-Agent": USER_AGENT, "Accept": accept, "X-GitHub-Api-Version": "2022-11-28"}
     if cfg.token:
         headers["Authorization"] = f"Bearer {cfg.token}"
@@ -367,7 +426,7 @@ def http_open(cfg: Config, url: str, accept: str = "application/vnd.github+json"
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             hint = "" if cfg.token else " (dépôt privé : renseignez un jeton en lecture dans update.conf)"
-            raise UpdateError(f"Dépôt ou ressource introuvable{hint}") from None
+            raise UpdateError(missing or f"Dépôt ou ressource introuvable{hint}") from None
         if exc.code in (401, 403):
             raise UpdateError(f"Accès refusé par GitHub (HTTP {exc.code}) : jeton invalide ou limite d'API atteinte") from None
         raise UpdateError(f"Erreur HTTP {exc.code} lors de l'appel à GitHub") from None
@@ -424,18 +483,96 @@ def find_release(cfg: Config, version: str | None = None):
     return max(candidates, key=lambda r: version_key(r["version"]), default=None)
 
 
+# --------------------------------------------------------------------------- suivi d'une branche du dépôt
+
+def api_get(cfg: Config, path: str, accept: str = "application/vnd.github+json", missing: str = "") -> bytes:
+    with http_open(cfg, f"{cfg.api_base.rstrip('/')}/repos/{cfg.repo}{path}", accept, missing) as resp:
+        body = resp.read(MAX_API_BYTES + 1)
+    if len(body) > MAX_API_BYTES:
+        raise UpdateError("Réponse GitHub trop longue")
+    return body
+
+
+def api_json(cfg: Config, path: str, kind: type, missing: str = ""):
+    try:
+        data = json.loads(api_get(cfg, path, missing=missing))
+    except (ValueError, RecursionError):
+        raise UpdateError("Réponse GitHub illisible") from None
+    if not isinstance(data, kind):
+        raise UpdateError("Réponse GitHub inattendue")
+    return data
+
+
+def _commit(raw: dict) -> dict:
+    """Commit tel que l'affiche la console : champs connus, bornés."""
+    sha, meta = raw["sha"], raw["commit"]
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError(sha)
+    when = datetime.fromisoformat(str(meta["committer"]["date"]).replace("Z", "+00:00"))
+    title = (str(meta["message"]).strip().splitlines() or [""])[0]
+    return {"commit": sha, "title": re.sub(r"[\x00-\x1f\x7f]", " ", title)[:200], "date": when.astimezone(timezone.utc).isoformat(timespec="seconds"),
+            "author": re.sub(r"[\x00-\x1f\x7f]", " ", str((meta.get("author") or {}).get("name") or ""))[:80]}
+
+
+def list_branches(cfg: Config) -> list:
+    return [b["name"] for b in api_json(cfg, "/branches?per_page=100", list) if isinstance(b, dict) and valid_branch(b.get("name"))]
+
+
+def find_commit(cfg: Config) -> dict:
+    """Dernier commit de la branche suivie. L'adresse « /branches/ » ne connaît que les branches du dépôt : ni les pull requests, ni
+    les copies faites par d'autres personnes."""
+    try:
+        tip = _commit(api_json(cfg, f"/branches/{urllib.parse.quote(cfg.branch, safe='')}", dict, f"Branche « {cfg.branch} » introuvable dans {cfg.repo}")["commit"])
+        base = api_get(cfg, f"/contents/VERSION?ref={tip['commit']}", "application/vnd.github.raw+json").decode("ascii", "replace")[:64]
+    except (KeyError, TypeError, ValueError):
+        raise UpdateError("Réponse GitHub inattendue") from None
+    version = branch_version(base, datetime.fromisoformat(tip["date"]), tip["commit"])
+    return {"kind": "branch", "branch": cfg.branch, "commit": tip["commit"], "version": version, "name": tip["title"], "notes": "", "published_at": tip["date"],
+            "html_url": f"https://github.com/{cfg.repo}/commit/{tip['commit']}", "prerelease": True, "size": 0,
+            "asset_url": f"{cfg.api_base.rstrip('/')}/repos/{cfg.repo}/tarball/{tip['commit']}"}
+
+
+def list_changes(cfg: Config, tip: str, installed: str, limit: int = 50) -> dict:
+    """Modifications arrivées depuis la version installée, de la plus récente à la plus ancienne."""
+    try:
+        found = [_commit(c) for c in api_json(cfg, f"/commits?sha={tip}&per_page={limit}", list)]
+    except (KeyError, TypeError, ValueError):
+        raise UpdateError("Réponse GitHub inattendue") from None
+    known = next((i for i, c in enumerate(found) if c["commit"] == installed), None)
+    return {"commits": found if known is None else found[:known], "complete": known is not None}
+
+
+def find_latest(cfg: Config, version: str | None = None):
+    if cfg.source == "releases":
+        return find_release(cfg, version)
+    latest = find_commit(cfg)
+    if version and latest["version"] != normalize(version):
+        raise UpdateError("La branche a changé depuis la recherche : relancez-la, puis installez")
+    return latest
+
+
+def is_newer(cfg: Config, latest, current: str) -> bool:
+    """Une branche se compare par son commit, pas par son numéro : revenir à un commit plus ancien est aussi une mise à jour."""
+    if not isinstance(latest, dict):
+        return False
+    if latest.get("kind") == "branch":
+        return cfg.source == "branch" and latest.get("branch") == cfg.branch and bool(latest.get("commit")) and latest["commit"] != installed_commit(cfg)
+    with contextlib.suppress(ValueError, KeyError, TypeError):
+        return cfg.source == "releases" and version_key(latest["version"]) > version_key(current)
+    return False
+
+
 def read_check(cfg: Config) -> dict:
-    """Dernier résultat de recherche, avec la disponibilité recalculée par rapport à la version installée."""
+    """Dernier résultat de recherche, avec la disponibilité recalculée par rapport à la version installée et à la source choisie."""
     data = read_json(cfg.user_dir / "check.json", None)
     current = current_version(cfg)
     if not isinstance(data, dict):
         return {"checked_at": None, "current": current, "latest": None, "update_available": False, "error": None}
     latest = data.get("latest")
-    available = False
-    if isinstance(latest, dict):
-        with contextlib.suppress(ValueError, KeyError):
-            available = version_key(latest["version"]) > version_key(current)
-    return {**data, "current": current, "update_available": available}
+    if isinstance(latest, dict) and ((latest.get("kind") == "branch") != (cfg.source == "branch") or latest.get("branch", cfg.branch) != cfg.branch):
+        data = {**data, "latest": None, "checked_at": None, "error": None, "changes": None}        # résultat d'une autre source
+        latest = None
+    return {**data, "current": current, "update_available": is_newer(cfg, latest, current)}
 
 
 def check(cfg: Config) -> dict:
@@ -444,9 +581,11 @@ def check(cfg: Config) -> dict:
     result = {**(old if isinstance(old, dict) else {})}
     result.update(checked_at=now_iso(), current=current, channel=cfg.channel, repo=cfg.repo, error=None)
     try:
-        latest = find_release(cfg)
-        result["latest"] = latest
-        result["update_available"] = bool(latest) and version_key(latest["version"]) > version_key(current)
+        latest = find_latest(cfg)
+        result["latest"], result["changes"] = latest, None
+        result["update_available"] = is_newer(cfg, latest, current)
+        if latest and latest.get("kind") == "branch" and result["update_available"]:
+            result["changes"] = list_changes(cfg, latest["commit"], installed_commit(cfg))
     except UpdateError as exc:
         result["error"] = str(exc)
         result["update_available"] = False
@@ -459,9 +598,9 @@ def check(cfg: Config) -> dict:
 
 # --------------------------------------------------------------------------- téléchargement / vérification
 
-def download(cfg: Config, url: str, dest: Path, on_progress=None, expected_size: int = 0) -> None:
+def download(cfg: Config, url: str, dest: Path, on_progress=None, expected_size: int = 0, accept: str = "application/octet-stream") -> None:
     done = 0
-    with http_open(cfg, url, "application/octet-stream") as resp, open(dest, "wb") as out:
+    with http_open(cfg, url, accept) as resp, open(dest, "wb") as out:
         total = int(resp.headers.get("Content-Length") or expected_size or 0)
         while True:
             chunk = resp.read(1 << 16)
@@ -527,6 +666,60 @@ def read_manifest(top: Path, version: str) -> dict:
     if normalize(str(manifest.get("version", ""))) != version or file_version != version:
         raise UpdateError("Le contenu de l'archive ne correspond pas à la version annoncée")
     return manifest
+
+
+def fetch_release(cfg: Config, p: Progress, release: dict, work: Path, staging: Path) -> Path:
+    """Télécharge et vérifie une version publiée. Renvoie son répertoire, prêt à installer."""
+    if not cfg.pubkey.is_file():
+        raise UpdateError(f"Clé publique de signature absente ({cfg.pubkey}) : mise à jour refusée")
+    target = release["version"]
+    bundle = work / f"spambuntu-{target}.tar.gz"
+    sig = work / f"{bundle.name}.sig"
+    p.step("download", 8, f"Téléchargement de la version {target}…")
+    download(cfg, release["asset_url"], bundle, lambda f: p.progress(8 + 52 * f), release["size"])
+    download(cfg, release["sig_url"], sig)
+    p.step("verify", 62, "Vérification de la signature…")
+    verify_signature(cfg, bundle, sig)
+    p.log("Signature valide")
+    p.step("extract", 68, "Extraction de l'archive…")
+    safe_extract(bundle, staging)
+    top = staging / f"spambuntu-{target}"
+    if not top.is_dir():
+        raise UpdateError("Structure d'archive inattendue")
+    return top
+
+
+def fetch_branch(cfg: Config, p: Progress, release: dict, work: Path, staging: Path) -> Path:
+    """Télécharge le code d'un commit et en fait une version installable, comme tools/build-bundle.sh."""
+    target, commit = release["version"], release["commit"]
+    archive = work / "source.tar.gz"
+    p.step("download", 8, f"Téléchargement de la branche {release['branch']} ({commit[:7]})…")
+    download(cfg, release["asset_url"], archive, lambda f: p.progress(8 + 52 * f), accept="application/vnd.github+json")
+    p.step("verify", 62, "Contrôle du code reçu…")
+    try:
+        with tarfile.open(archive, "r:gz") as tar:
+            received = tar.pax_headers.get("comment", "")          # commit écrit par « git archive »
+    except (tarfile.TarError, OSError, EOFError):
+        raise UpdateError("Archive illisible") from None
+    if received != commit:
+        raise UpdateError("GitHub a envoyé un autre commit que celui de la branche : installation refusée")
+    p.log(f"Code non signé : branche {release['branch']} de {cfg.repo}, commit {commit}")
+    p.step("extract", 68, "Extraction de l'archive…")
+    safe_extract(archive, staging)
+    tops = [d for d in staging.iterdir() if d.is_dir() and not d.is_symlink()]
+    if len(tops) != 1 or not (tops[0] / "appliance").is_dir() or (tops[0] / "appliance").is_symlink():
+        raise UpdateError("Cette branche ne contient pas Spambuntu (répertoire « appliance » absent)")
+    min_from = "0.0.0"
+    with contextlib.suppress(OSError):
+        min_from = (tops[0] / "MIN_FROM_VERSION").read_text().strip() or min_from
+    top = staging / f"spambuntu-{target}"
+    os.rename(tops[0] / "appliance", top)
+    (top / "VERSION").write_text(target + "\n")
+    write_json_atomic(top / "manifest.json", {"version": target, "min_from_version": min_from, "commit": commit, "source": "branch", "branch": release["branch"]})
+    for name in REQUIRED:
+        if not (top / name).is_file():
+            raise UpdateError(f"Fichier attendu absent de la branche : {name}")
+    return top
 
 
 # --------------------------------------------------------------------------- étapes d'installation
@@ -694,19 +887,19 @@ def apply_update(cfg: Config, requested: str | None = None, from_request: bool =
             requested = read_request(cfg)
             p.data["to"] = requested
         p.step("lookup", 2, "Recherche de la version à installer…")
-        release = find_release(cfg, requested)
+        release = find_latest(cfg, requested)
         if not release:
             raise UpdateError(f"Version {requested} introuvable" if requested else "Aucune version publiée")
         target = release["version"]
         p.data["to"] = target
-        if version_key(target) <= version_key(current) and not force:
+        if not is_newer(cfg, release, current) and not force:
             p.finish("success", f"Déjà à jour (version {current})")
             return 0
         if target == current:
             raise UpdateError(f"La version {target} est déjà installée")
 
         p.step("preflight", 5, f"Préparation de la mise à jour {current} → {target}…")
-        if not cfg.pubkey.is_file():
+        if cfg.source == "releases" and not cfg.pubkey.is_file():
             raise UpdateError(f"Clé publique de signature absente ({cfg.pubkey}) : mise à jour refusée")
         cfg.releases_dir.mkdir(parents=True, exist_ok=True)
         needed = release["size"] * 3 + 200 * 1024 * 1024
@@ -717,22 +910,8 @@ def apply_update(cfg: Config, requested: str | None = None, from_request: bool =
         dl = cfg.state_dir / "download"
         shutil.rmtree(dl, ignore_errors=True)
         dl.mkdir(parents=True)
-        bundle = dl / f"spambuntu-{target}.tar.gz"
-        sig = dl / f"{bundle.name}.sig"
-        p.step("download", 8, f"Téléchargement de la version {target}…")
-        download(cfg, release["asset_url"], bundle, lambda f: p.progress(8 + 52 * f), release["size"])
-        download(cfg, release["sig_url"], sig)
-
-        p.step("verify", 62, "Vérification de la signature…")
-        verify_signature(cfg, bundle, sig)
-        p.log("Signature valide")
-
-        p.step("extract", 68, "Extraction de l'archive…")
         staging = cfg.releases_dir / f".staging-{target}-{os.getpid()}"
-        safe_extract(bundle, staging)
-        top = staging / f"spambuntu-{target}"
-        if not top.is_dir():
-            raise UpdateError("Structure d'archive inattendue")
+        top = (fetch_branch if cfg.source == "branch" else fetch_release)(cfg, p, release, dl, staging)
         manifest = read_manifest(top, target)
         min_from = manifest.get("min_from_version")
         if min_from and version_key(current) < version_key(str(min_from)):
@@ -809,7 +988,7 @@ def verify_release(cfg: Config, requested: str | None = None) -> dict:
         if not top.is_dir():
             raise UpdateError("Structure d'archive inattendue")
         manifest = read_manifest(top, version)
-        for required in ("install.sh", "updater/spambuntu_update.py", "hooks/pre-update.sh", "hooks/post-update.sh"):
+        for required in REQUIRED:
             if not (top / required).is_file():
                 raise UpdateError(f"Fichier attendu absent de l'archive : {required}")
         current = current_version(cfg)
@@ -844,6 +1023,128 @@ def manual_rollback(cfg: Config) -> int:
         lock.close()
 
 
+# --------------------------------------------------------------------------- choix de la source
+
+def write_source(path: Path, values: dict) -> None:
+    """Remplace des réglages dans update.conf sans toucher au reste (commentaires, jeton), ni à ses droits."""
+    text = path.read_text(encoding="utf-8")
+    for key, value in values.items():
+        line, found = f"{key} = {value}", re.compile(rf"(?m)^[ \t]*{key}[ \t]*[=:].*$")
+        if found.search(text):
+            text = found.sub(lambda _: line, text, count=1)
+        else:
+            text, count = re.subn(r"(?m)^\[update\][ \t]*$", lambda m: f"{m.group(0)}\n{line}", text, count=1)
+            if not count:
+                raise UpdateError(f"{path} : section [update] absente")
+    st = path.stat()
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".update-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            os.fchmod(fh.fileno(), st.st_mode & 0o777)
+            if os.geteuid() == 0:
+                os.fchown(fh.fileno(), st.st_uid, st.st_gid)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def choose_source(cfg: Config, path: Path, source, channel=None, branch=None) -> dict:
+    """Vérifie puis enregistre la source des mises à jour. Le dépôt n'est jamais modifiable ici."""
+    wanted = replace(cfg, source=source, channel=channel or cfg.channel, branch=branch or cfg.branch)
+    if not all(isinstance(v, str) for v in (wanted.source, wanted.channel, wanted.branch)):
+        raise UpdateError("Choix de la source invalide")
+    wanted.validate()
+    latest = find_commit(wanted) if wanted.source == "branch" else None                  # la branche existe et contient Spambuntu
+    values = {"source": wanted.source, "channel": wanted.channel, **({"branch": wanted.branch} if latest else {})}
+    write_source(path, values)
+    return {"ok": True, **values}
+
+
+def source_request(cfg: Config, path: Path, raw: str) -> dict:
+    """Demande de la console : le ticket d'un compte qui gère les administrateurs est exigé, car une branche n'est pas signée."""
+    here = Path(__file__).resolve().parent.parent
+    sys.path[:0] = [str(here / d) for d in ("admin", "common", "config", "mail")]
+    import spambuntu_accounts as accounts
+    try:
+        payload = json.loads(raw)
+        store = accounts.Store()
+        with store.open() as data:
+            actor = store._verify(data, "ticket", payload.get("ticket"), time.time())["u"]
+            if "admin.users" not in store.permissions_of(data, actor):
+                raise UpdateError("Changer la source des mises à jour est réservé aux rôles qui gèrent les administrateurs")
+        return choose_source(cfg, path, payload.get("source"), payload.get("channel"), payload.get("branch"))
+    except (ValueError, AttributeError, TypeError):
+        raise UpdateError("Demande illisible") from None
+    except accounts.AccountError as exc:
+        raise UpdateError(str(exc)) from None
+
+
+# --------------------------------------------------------------------------- copie pour les autres machines
+
+def pack_release(release: Path, version: str) -> bytes:
+    """Archive d'une version installée, identique à chaque construction."""
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        def add(name: str, data: bytes, mode: int) -> None:
+            info = tarfile.TarInfo(f"spambuntu-{version}/{name}")
+            info.size, info.mode = len(data), mode
+            tar.addfile(info, io.BytesIO(data))
+        if not (release / "manifest.json").is_file():
+            add("manifest.json", json.dumps({"version": version, "min_from_version": "0.0.0", "commit": ""}).encode(), 0o644)
+        for path in sorted(release.rglob("*")):
+            if path.is_file() and not path.is_symlink() and "__pycache__" not in path.parts:
+                add(str(path.relative_to(release)), path.read_bytes(), 0o755 if path.stat().st_mode & 0o100 else 0o644)
+    return gzip.compress(raw.getvalue(), 6, mtime=0)
+
+
+def _openssl(*args) -> bytes:
+    try:
+        r = subprocess.run(["openssl", *map(str, args)], capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise UpdateError(f"openssl : {exc}") from None
+    if r.returncode:
+        raise UpdateError(f"openssl {args[0]} a échoué")
+    return r.stdout
+
+
+def publish_relay(cfg: Config, pub: Path = RELAY_PUB) -> dict:
+    """Prépare la version en service pour les workers : archive et déclaration signée par une clé que seul root lit. Le service qui la
+    distribue ne peut donc ni la modifier, ni en fabriquer une autre. Sans effet si la copie est déjà à jour."""
+    here, version = current_dir(cfg), current_version(cfg)
+    if not here:
+        raise UpdateError("Aucune version installée")
+    key, folder = cfg.config_dir / RELAY_KEY, cfg.relay_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    if not key.is_file():
+        key.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, tmp = tempfile.mkstemp(dir=key.parent, prefix=".relay-")                       # 0600
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(_openssl("genpkey", "-algorithm", "ED25519"))
+        os.replace(tmp, key)
+    public = _openssl("pkey", "-in", key, "-pubout")
+    if not pub.is_file() or pub.read_bytes() != public:
+        write_bytes_atomic(pub, public)
+    data = pack_release(here, version)
+    digest = hashlib.sha256(data).hexdigest()
+    statement = json.dumps({"format": 1, "version": version, "commit": installed_commit(cfg), "sha256": digest, "size": len(data)}, sort_keys=True, separators=(",", ":"))
+    with tempfile.TemporaryDirectory(prefix="spambuntu-relay-") as work:
+        text, sig = Path(work, "s"), Path(work, "s.sig")
+        text.write_text(statement, encoding="ascii")
+        _openssl("pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", text, "-out", sig)     # Ed25519 : même texte, même signature
+        signature = base64.b64encode(sig.read_bytes()).decode("ascii")
+    name = f"{digest[:24]}.tar.gz"
+    if read_json(folder / "relay.json", None) != {"statement": statement, "signature": signature, "file": name} or not (folder / name).is_file():
+        write_bytes_atomic(folder / name, data)
+        write_json_atomic(folder / "relay.json", {"statement": statement, "signature": signature, "file": name})
+        for stale in folder.glob("*.tar.gz"):
+            if stale.name != name:
+                stale.unlink()
+    return {"ok": True, "version": version, "size": len(data)}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="spambuntu-update", description=__doc__.split("\n\n")[0])
     ap.add_argument("--conf", help=f"fichier de configuration (défaut : {DEFAULT_CONF})")
@@ -855,6 +1156,12 @@ def main(argv=None) -> int:
     a.add_argument("--from-request", action="store_true", help="version demandée par la console web")
     a.add_argument("--force", action="store_true", help="autoriser une version identique ou antérieure")
     sub.add_parser("rollback", help="revenir à la version précédente (root)")
+    o = sub.add_parser("source", help="afficher ou choisir la source des mises à jour (root pour choisir)")
+    o.add_argument("choice", nargs="?", choices=SOURCES, help="releases : versions publiées et signées ; branch : dernier commit d'une branche, NON signé")
+    o.add_argument("--branch", help="branche à suivre (défaut : celle d'update.conf)")
+    o.add_argument("--channel", choices=("stable", "beta"), help="versions finales, ou aussi les préversions")
+    sub.add_parser("source-request", help=argparse.SUPPRESS)         # demande de la console, sur l'entrée standard
+    sub.add_parser("relay", help="préparer la version en service pour les workers (root, passerelle)")
     s = sub.add_parser("status", help="afficher l'état")
     s.add_argument("--json", action="store_true")
     sub.add_parser("version", help="afficher la version installée")
@@ -894,6 +1201,24 @@ def main(argv=None) -> int:
             return apply_update(cfg, args.version, args.from_request, args.force)
         elif args.cmd == "rollback":
             return manual_rollback(cfg)
+        elif args.cmd == "source":
+            path = Path(args.conf or os.environ.get("SPAMBUNTU_CONF", DEFAULT_CONF))
+            if args.choice:
+                require_root(cfg)
+                choose_source(cfg, path, args.choice, args.channel, args.branch)
+                cfg = Config.load(args.conf)
+            print(f"Branche {cfg.branch} du dépôt {cfg.repo} (code non signé)" if cfg.source == "branch" else
+                  f"Versions publiées et signées de {cfg.repo} (canal {cfg.channel})")
+        elif args.cmd == "source-request":
+            require_root(cfg)
+            try:
+                result = source_request(cfg, Path(args.conf or os.environ.get("SPAMBUNTU_CONF", DEFAULT_CONF)), sys.stdin.read(65536))
+            except UpdateError as exc:
+                result = {"ok": False, "error": str(exc)}
+            print(json.dumps(result, ensure_ascii=False))
+        elif args.cmd == "relay":
+            require_root(cfg)
+            print(json.dumps(publish_relay(cfg), ensure_ascii=False))
     except UpdateError as exc:
         print(f"Erreur : {exc}", file=sys.stderr)
         return 1

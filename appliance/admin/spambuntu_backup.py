@@ -102,7 +102,8 @@ UPDATE_CONF, WEBUI_ENV = "/etc/spambuntu/update.conf", "/etc/spambuntu/webui.env
 # un administrateur de la console, ne les choisit pas. Admis : la valeur déjà en place sur cette machine, ou celle de l'installation.
 ROOT_ONLY = {"systemctl": "systemctl", "pubkey": "/etc/spambuntu/update-pubkey.pem", "opt_dir": "/opt/spambuntu", "state_dir": "/var/lib/spambuntu/update",
              "backup_dir": "/var/lib/spambuntu/backups", "config_dir": "/etc/spambuntu", "log_file": "/var/log/spambuntu/update.log",
-             "restart_units": "spambuntu-webui.service", "allow_nonroot": "", "token_file": "/etc/spambuntu/github-token"}
+             "restart_units": "spambuntu-webui.service", "allow_nonroot": "", "token_file": "/etc/spambuntu/github-token",
+             "repo": "vincenttisseront/spambuntu", "api_base": "https://api.github.com", "source": "releases", "branch": "main"}   # une branche n'est pas signée
 RENDERED = {"/etc/spambuntu-portal"}                        # seuls les fichiers cités ci-dessus : le reste est produit par les sections
 
 
