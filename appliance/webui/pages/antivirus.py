@@ -18,7 +18,7 @@ UPDATE_UNIT = "spambuntu-clamav-update.service"
 TABS = (("clamav", "ClamAV"), ("signatures", "Signatures"), ("yara", "Règles YARA"))
 ACTIONS = [("quarantine", "Quarantaine"), ("reject", "Rejeter"), ("tag", "Marquer le message"), ("observe", "Observer, sans effet")]
 DOUBTFUL = [("observe", "Observer, sans effet"), ("tag", "Marquer le message"), ("quarantine", "Quarantaine")]
-SUSPICIOUS = [("observe", "Observer, sans effet"), ("signal", "Signaler aux règles (30 points sur 100)"), ("tag", "Marquer le message"), ("quarantine", "Quarantaine")]
+SUSPICIOUS = [("observe", "Observer, sans effet"), ("signal", "Signaler (30 points)"), ("tag", "Marquer le message"), ("quarantine", "Quarantaine")]
 SEVERITY_LEVEL = {"malicious": "error", "suspicious": "warn", "observe": "off"}
 TEMPLATE = '''rule Exemple_Document_Interne
 {

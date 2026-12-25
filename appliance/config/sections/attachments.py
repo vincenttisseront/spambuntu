@@ -15,7 +15,7 @@ NAME, TITLE = "attachments", "Pièces jointes"
 DEFAULTS = files.ATTACHMENTS
 PATH = "/etc/spambuntu-files/attachments.json"
 MANAGED = (PATH,)
-VERDICT_EFFECTS = {"observe": "Observer, sans effet", "signal": "Signaler aux règles (30 points sur 100)", "tag": "Marquer le message", "quarantine": "Quarantaine", "reject": "Rejeter"}
+VERDICT_EFFECTS = {"observe": "Observer, sans effet", "signal": "Signaler (30 points)", "tag": "Marquer le message", "quarantine": "Quarantaine", "reject": "Rejeter"}
 _LABELS = {"blocked_extensions_action": "Extensions interdites", "blocked_names_action": "Noms interdits", "max_size_action": "Taille maximale", "max_count_action": "Nombre maximal",
            "mismatch_action": "Extension trompeuse", "double_extension_action": "Double extension", "rtlo_action": "Nom inversé"}
 _NUMBERS = {"max_size_mb": ("Taille maximale d'une pièce (Mo)", 0, 500), "max_count": ("Nombre maximal de pièces", 0, 200), "max_depth": ("Niveaux d'imbrication", 1, 10),

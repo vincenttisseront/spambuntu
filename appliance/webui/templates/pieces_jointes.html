@@ -65,16 +65,12 @@
 <div class="card">
   <h2>Exceptions en vigueur</h2>
   {% if cfg.exceptions %}
-  <div class="scroll"><table class="rules">
-    <thead><tr><th>Pour</th><th>Familles dispensées</th><th><span class="sr-only">Action</span></th></tr></thead>
-    <tbody>{% for e in cfg.exceptions %}<tr>
-      <td><span class="muted small">{{ 'Expéditeur' if e.type == 'sender' else 'Destinataire' }}</span><br><strong>{{ e.value }}</strong></td>
-      <td>{% if e.families %}{% for name in e.families %}<span class="pill fam">{{ families[name][0] }}</span> {% endfor %}{% else %}Toutes{% endif %}</td>
-      <td class="r"><form method="post" action="{{ url_for('files_exception_remove') }}">{{ f.csrf() }}
-        <input type="hidden" name="type" value="{{ e.type }}"><input type="hidden" name="value" value="{{ e.value }}"><input type="hidden" name="families" value="{{ e.families|join(',') }}">
-        <button type="submit" class="danger small-btn" aria-label="Retirer l'exception pour {{ e.value }}">Retirer</button></form></td>
-    </tr>{% endfor %}</tbody>
-  </table></div>
+  <ul class="exception-list">{% for e in cfg.exceptions %}<li>
+    <div><span class="muted small">{{ 'Expéditeur' if e.type == 'sender' else 'Destinataire' }}</span><strong>{{ e.value }}</strong></div>
+    <div class="chips">{% if e.families %}{% for name in e.families %}<span class="pill fam">{{ families[name][0] }}</span>{% endfor %}{% else %}<span class="pill fam">Toutes les familles</span>{% endif %}</div>
+    <form method="post" action="{{ url_for('files_exception_remove') }}">{{ f.csrf() }}
+      <input type="hidden" name="type" value="{{ e.type }}"><input type="hidden" name="value" value="{{ e.value }}"><input type="hidden" name="families" value="{{ e.families|join(',') }}">
+      <button type="submit" class="danger small-btn" aria-label="Retirer l'exception pour {{ e.value }}">Retirer</button></form></li>{% endfor %}</ul>
   {% else %}<p class="muted">Aucune exception : la politique s'applique à tous les messages.</p>{% endif %}
 </div>
 {% set entry = entry|default({'type': 'sender', 'value': '', 'families': []}) %}
@@ -162,7 +158,8 @@
   {% for x in result.files %}
   <article class="file-node depth-{{ [x.depth, 6]|min }}">
     <header><strong>{{ x.name or 'sans nom' }}</strong>
-      {% if x.closed %}<span class="pill off">Resté fermé</span>{% else %}<span class="pill {{ verdicts[x.verdict][0] }}">{{ verdicts[x.verdict][1] }}</span>{% endif %}
+      {% if x.closed %}<span class="pill off">Resté fermé</span>{% elif x.verdict != 'clean' or x.action == 'allow' %}<span class="pill {{ verdicts[x.verdict][0] }}">{{ verdicts[x.verdict][1] }}</span>{% endif %}
+      {% if x.action != 'allow' %}<span class="pill {{ 'warn' if x.action == 'tag' else 'error' }}">{{ dict(actions)[x.action] }}</span>{% endif %}
       <span class="muted small">{{ families[x.family][0] }}, {{ x.size|size }}{% if x.kind != 'unknown' %}, format {{ x.kind }}{% endif %}</span></header>
     {% if x.clamav %}<p class="finding error"><span class="finding-engine">ClamAV</span>{{ x.clamav }}</p>{% endif %}
     {% for y in x.yara %}<p class="finding {{ {'malicious': 'error', 'suspicious': 'warn'}.get(y.severity, 'off') }}"><span class="finding-engine">YARA</span>{{ y.text or 'Règle déclenchée' }} <code>{{ y.rule }}</code></p>{% endfor %}
@@ -175,7 +172,7 @@
 </section>
 <section class="card">
   <h2>Symboles transmis aux règles</h2>
-  {% if result.symbols %}<dl class="facts">{% for s in result.symbols %}<dt><code>{{ s.name }}</code></dt><dd>{{ s.options|join(' ; ') or 'présent' }}</dd>{% endfor %}</dl>
+  {% if result.symbols %}<ul class="symbol-list">{% for s in result.symbols %}<li><code>{{ s.name }}</code>{% for o in s.options %}<span>{{ o }}</span>{% endfor %}</li>{% endfor %}</ul>
   {% else %}<p class="muted">Aucun : ce fichier n'influe pas sur le sort du message.</p>{% endif %}
 </section>
 {% endif %}

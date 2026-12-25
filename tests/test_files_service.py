@@ -261,7 +261,8 @@ def test_databases_and_freshclam_log(tmp_path):
     log = tmp_path / "f.log"
     log.write_text("Thu -> ClamAV update process started at Thu Dec 24 08:00:00 2026\nThu -> daily.cvd database is up-to-date (version: 1)\n"
                    "Fri Dec 25 08:00:00 2026 -> ClamAV update process started at Fri Dec 25 08:00:00 2026\nFri Dec 25 08:00:01 2026 -> ^Can't query current.cvd.clamav.net\n")
-    assert clam.last_log(log) == {"at": "Fri Dec 25 08:00:00 2026", "ok": False, "message": "Can't query current.cvd.clamav.net"}
+    last = clam.last_log(log)
+    assert time.strftime("%Y-%m-%d %H:%M", time.localtime(last["at"])) == "2026-12-25 08:00" and (last["ok"], last["message"]) == (False, "Can't query current.cvd.clamav.net")
 
 
 @pytest.mark.parametrize("mode,memory,expected", [("auto", 1900, False), ("auto", 3900, True), ("on", 1000, True), ("off", 64000, False)])

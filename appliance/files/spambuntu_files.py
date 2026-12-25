@@ -318,7 +318,13 @@ def exempted(cfg: dict, context: dict) -> set:
     return out
 
 
-def option(text: str, limit: int = 110) -> str:
+def _label(family: str) -> str:
+    """Nom de famille au fil d'une phrase : « programmes », « documents Office avec macros », « PDF actifs »."""
+    label = ft.FAMILIES[family][0]
+    return label if label[1].isupper() else label[0].lower() + label[1:]
+
+
+def option(text: str, limit: int = 170) -> str:
     """Texte sûr comme option d'un symbole Rspamd (il finit dans un en-tête)."""
     return re.sub(r"\s+", " ", re.sub(r"[\[\](){};,\x00-\x1f\x7f]", " ", ft.clean_name(text, limit * 2))).strip()[:limit]
 
@@ -328,6 +334,7 @@ class Decision:
         self.symbols: dict = {}
         self.action, self.reasons, self.strip = "allow", [], []
         self.verdict, self.score, self.threat, self.sha256 = "clean", 0, "", ""
+        self.path, self.per_path = "", {}       # fichier en cours d'examen ; action la plus forte demandée pour chaque fichier
 
     def symbol(self, name: str, text: str = "") -> None:
         options = self.symbols.setdefault(name, [])
@@ -344,6 +351,8 @@ class Decision:
         if action == "strip" and digest not in self.strip:
             self.strip.append(digest)
         self.reasons.append({"action": action, "text": reason})
+        if RANK[action] > RANK[self.per_path.get(self.path, "allow")]:
+            self.per_path[self.path] = action
         if RANK[action] > RANK[self.action]:
             self.action = action
         name = {"reject": "SPAMBUNTU_POLICY_REJECT_ATT", "quarantine": "SPAMBUNTU_POLICY_QUARANTINE_ATT", "tag": "SPAMBUNTU_POLICY_TAG_ATT", "strip": "SPAMBUNTU_FILE_STRIP"}[action]
@@ -374,11 +383,13 @@ def decide(roots: list, cfg: dict, engines: dict, context: dict | None = None) -
         for path, node in walk(root["node"]):
             if skip and path.startswith(skip[-1]):
                 continue
+            out.path = path
             if node["sha256"] and node["sha256"] in allowed:
                 out.symbol("SPAMBUNTU_HASH_ALLOWED", path)
                 skip.append(path + " › ")
                 continue
             _judge(out, node, path, cfg, engines, free, blocked, digest)
+        out.path = ft.clean_name(root["node"]["name"], 100) or "sans nom"
         if limit and root["node"]["size"] > limit and root["node"]["family"] not in free:
             out.policy(cfg["max_size_action"], f"{ft.clean_name(root['node']['name'], 60)} : {root['node']['size'] / MB:.1f} Mo ({cfg['max_size_mb']} Mo au plus)", digest)
     return out
@@ -407,7 +418,7 @@ def _judge(out: Decision, node: dict, path: str, cfg: dict, engines: dict, free:
         # L'extension autorisée ne vaut que pour un contenu de la même famille : pas pour un programme renommé, ni un .docx à macros.
         permitted = ext in cfg["allowed_extensions"] and not disguise and ft.EXT_FAMILY.get(ext, family) == family
         if not permitted:
-            out.policy(cfg["policy"].get(family, "allow"), f"{path} : {ft.FAMILIES[family][0].lower()}", digest)
+            out.policy(cfg["policy"].get(family, "allow"), f"{path} : {_label(family)}", digest)
         if ext and ext in cfg["blocked_extensions"]:
             out.policy(cfg["blocked_extensions_action"], f"{path} : extension .{ext} interdite", digest)
         lowered = node["name"].lower().replace("\\", "/").rsplit("/", 1)[-1]
@@ -469,7 +480,7 @@ def analyze_file(data: bytes, name: str, analyzer: Analyzer, text: str = "") -> 
 
 
 def _result(roots: list, analyzer: Analyzer, decision: Decision, started: float, incomplete: str) -> dict:
-    files = [_public(path, node) for root in roots for path, node in walk(root["node"])]
+    files = [{**_public(path, node), "action": decision.per_path.get(path, "allow")} for root in roots for path, node in walk(root["node"])]
     incomplete = incomplete or analyzer.budget.exhausted or next((f["skipped"] for f in files if f.get("skipped")), "")
     if incomplete:
         decision.symbol("SPAMBUNTU_FILE_INCOMPLETE", incomplete)

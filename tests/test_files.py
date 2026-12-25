@@ -371,7 +371,7 @@ def test_every_symbol_is_declared_everywhere():
     lua = (ROOT / "appliance/files/rspamd/spambuntu_files.lua").read_text(encoding="utf-8")
     listed = {f"SPAMBUNTU_{n}" for n in re.findall(r'"((?:FILE|YARA|HASH|CLAMAV|POLICY)_[A-Z_]+)"', lua)}
     code = (ROOT / "appliance/files/spambuntu_files.py").read_text(encoding="utf-8")
-    used = set(re.findall(r'"(SPAMBUNTU_[A-Z_]+[A-Z])"', code)) | {f"SPAMBUNTU_FILE_TYPE_{x}" for x in files.FAMILY_SYMBOLS.values()}
+    used = {n for n in re.findall(r'"(SPAMBUNTU_[A-Z_]+[A-Z])"', code) if not n.startswith("SPAMBUNTU_FILES")} | {f"SPAMBUNTU_FILE_TYPE_{x}" for x in files.FAMILY_SYMBOLS.values()}
     assert listed == declared and used <= declared
 
 

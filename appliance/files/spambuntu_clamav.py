@@ -157,7 +157,7 @@ def settings(directory: Path = CONF_DIR) -> dict:
 # --------------------------------------------------------------------------- état
 
 def last_log(path: Path = FRESHCLAM_LOG) -> dict:
-    """Dernière tentative de freshclam d'après son journal : {"at", "ok", "message"}."""
+    """Dernière tentative de freshclam d'après son journal : {"at" (secondes), "ok", "message"}."""
     try:
         with open(path, "rb") as fh:
             fh.seek(max(0, os.fstat(fh.fileno()).st_size - 32768))
@@ -170,7 +170,11 @@ def last_log(path: Path = FRESHCLAM_LOG) -> dict:
     block = lines[start:]
     errors = [re.sub(r"^.*?->\s*[!^*]?|^(?:ERROR|WARNING):\s*", "", line).strip(" !^*") for line in block if re.search(r"ERROR|-> ?!|Can't|failed", line, re.I)]
     done = any(re.search(r"up[- ]to[- ]date|updated \(version", line) for line in block)
-    return {"at": lines[start].split("started at", 1)[1].strip()[:40], "ok": done and not errors, "message": (errors[-1] if errors else "")[:200]}
+    try:
+        at = int(time.mktime(time.strptime(lines[start].split("started at", 1)[1].strip(), "%a %b %d %H:%M:%S %Y")))
+    except (ValueError, OverflowError):
+        at = 0
+    return {"at": at, "ok": done and not errors, "message": (errors[-1] if errors else "")[:200]}
 
 
 def _run(cmd, timeout: int = 60):

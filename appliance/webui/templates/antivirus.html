@@ -37,7 +37,7 @@
   {{ f.status_row(summary.level, summary.title, summary.detail) }}
   {% if clam.ok and clam.enabled %}
   {% if clam.manual.at %}{{ f.status_row('ok' if clam.manual.ok else 'error', 'Mise à jour demandée le ' ~ clam.manual.at|timestamp, clam.manual.message) }}{% endif %}
-  {% if clam.last.at %}{{ f.status_row('ok' if clam.last.ok else 'warn', 'Dernier passage automatique : ' ~ clam.last.at, 'Signatures à jour.' if clam.last.ok else (clam.last.message or 'En cours, ou interrompu.')) }}{% endif %}
+  {% if clam.last.at %}{{ f.status_row('ok' if clam.last.ok else 'warn', 'Dernier passage automatique le ' ~ clam.last.at|timestamp, 'Signatures à jour.' if clam.last.ok else (clam.last.message or 'En cours, ou interrompu.')) }}{% endif %}
   {% if not clam.updates %}{{ f.status_row('warn', 'Les mises à jour automatiques sont arrêtées', 'Des signatures anciennes ne reconnaissent pas les menaces récentes.') }}{% endif %}
   <form method="post" action="{{ url_for('antivirus_update') }}" class="actions">{{ f.csrf() }}
     <button type="submit"{% if clam.updating %} disabled{% endif %}>{{ icon('refresh') }}{{ 'Mise à jour en cours…' if clam.updating else 'Mettre à jour maintenant' }}</button></form>
@@ -46,7 +46,7 @@
 {% if clam.ok and clam.databases %}
 <div class="card tablecard"><div class="scroll"><table class="list">
   <thead><tr><th>Base</th><th>Version</th><th>Signatures</th><th>Publiée</th><th>Reçue</th></tr></thead>
-  <tbody>{% for b in clam.databases %}<tr><td class="mono">{{ b.name }}</td><td class="num">{{ b.version or '–' }}</td><td class="num">{{ b.signatures or '–' }}</td><td class="nowrap">{{ b.built|timestamp if b.built else '–' }}</td><td class="nowrap">{{ b.modified|timestamp }}</td></tr>{% endfor %}</tbody>
+  <tbody>{% for b in clam.databases %}<tr><td class="mono">{{ b.name }}</td><td class="num">{{ b.version or '–' }}</td><td class="num">{{ '{:,}'.format(b.signatures).replace(',', '\u202f') if b.signatures else '–' }}</td><td class="nowrap">{{ b.built|timestamp if b.built else '–' }}</td><td class="nowrap">{{ b.modified|timestamp }}</td></tr>{% endfor %}</tbody>
 </table></div></div>
 {% endif %}
 <form method="post" action="{{ url_for('antivirus_save', tab='signatures') }}" class="card form">{{ f.csrf() }}
