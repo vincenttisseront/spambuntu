@@ -55,12 +55,62 @@ un autre. Plusieurs workers peuvent être appairés : ils se partagent la file.
 La sauvegarde de l'appliance contient l'autorité interne et la liste des workers. Après une restauration sur une machine neuve qui
 reprend la même adresse IP, ils se reconnectent d'eux-mêmes ; avec une autre adresse, il faut les appairer de nouveau.
 
+### Mettre à jour les workers
+
+Un worker n'a pas internet : c'est la passerelle qui lui donne sa version. Mettez à jour la passerelle dans la console (page
+**Mises à jour**) ; chaque worker prend la même version dans les deux minutes. Si la passerelle revient à une version plus ancienne, il la suit aussi.
+
+* **Où le voir** : onglet **Workers** et page Mises à jour. *À jour*, *Pas à jour* (en attente, ou finit son analyse),
+  *Mise à jour en cours* ou *Échec de la mise à jour*, avec le motif.
+* **Analyse en cours** : le worker n'en prend pas de nouvelle et attend la fin de la sienne, 15 minutes au plus. Au-delà elle est interrompue
+  et la passerelle la confie de nouveau à un worker. Pendant l'installation, les fichiers attendent dans la file.
+* **À la demande** : décochez « Les workers suivent la version de la passerelle » (Réglages) ; un bouton par worker apparaît dans l'onglet.
+* **Version défectueuse** : le worker revient seul à sa version et l'onglet dit pourquoi. Il réessaie après 5 minutes, 15 minutes,
+  1 heure, 6 heures, puis une fois par jour ; tout de suite si la passerelle change de version ou si vous cliquez sur « Réessayer ».
+
+Le worker n'installe que ce que la passerelle a signé. Elle signe avec une clé que seul root peut lire ; le worker en reçoit la partie publique à
+l'appairage, et vérifie la signature, puis la taille et la somme de l'archive avant d'en ouvrir quoi que ce soit.
+
+Une mise à jour est gardée si les services du worker tournent, si son moteur d'analyse est toujours là et si la passerelle le voit au travail dans la nouvelle version.
+Le programme de l'ancienne version, encore en marche, interroge la passerelle de son côté et sert de témoin :
+
+| La passerelle répond au témoin | Elle voit la nouvelle version | Décision |
+| --- | --- | --- |
+| oui | oui | gardée |
+| oui | non, pendant deux minutes | la nouvelle version est en cause : retour à l'ancienne |
+| non | on ne peut pas savoir | coupure réseau : gardée si ses services tournent, contrôle fini au retour de la passerelle |
+
+**Paquets Ubuntu** : si une version demande un paquet absent du worker, rien n'est modifié et l'onglet donne la liste. Sur une machine Ubuntu 24.04 connectée :
+
+```bash
+apt-get download $(apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances PAQUET | grep '^\w' | sort -u)
+```
+
+Copiez les `.deb` sur le worker par SSH, lancez `sudo apt install ./*.deb`, puis « Réessayer la mise à jour ».
+
+**Workers installés avant cette fonction** (l'onglet dit qu'ils n'ont « encore jamais demandé de mise à jour ») : une seule fois, à la main. Mettez la passerelle à jour, puis :
+
+```bash
+# sur la passerelle
+sudo sh -c 'cat /var/lib/spambuntu/update/relay/*.tar.gz' > worker.tar.gz && scp worker.tar.gz admin@WORKER:
+# sur le worker
+mkdir version && tar xzf worker.tar.gz -C version && sudo bash version/*/install.sh --role sandbox
+```
+
+Appairez-le ensuite de nouveau, comme la première fois : c'est là qu'il reçoit la clé qui lui permet de vérifier les mises à jour. Dans l'onglet, son ancienne ligne
+ne répond plus : révoquez-la, puis retirez-la de la liste.
+
+**Ce que ce canal ne transporte pas** : les correctifs d'Ubuntu du worker et l'image de détonation (voir plus bas).
+
+Sur le worker : `sudo spambuntu-update node --now` fait la demande tout de suite, `sudo spambuntu-sandbox check` donne l'état et `journalctl -u spambuntu-sandbox-update` le détail.
+
 ## Réglages
 
 | Réglage | Par défaut | Effet |
 | --- | --- | --- |
 | Mode | Désactivée | Observation : sans effet sur le courrier. Application : les verdicts servent aux règles |
 | Courrier sortant | Non | Analyse aussi les messages de vos serveurs et des utilisateurs authentifiés |
+| Les workers suivent la version de la passerelle | Oui | Voir « Mettre à jour les workers » |
 | Détonation, types envoyés | Non, tous | Ouvre le port 8444 de la passerelle pour les workers |
 | Durée d'observation | 90 s | Temps laissé au fichier (quatre fois plus en émulation logicielle) |
 | Mots de passe cités dans le message | Oui | Essayés sur les archives protégées, effacés à la fin de l'analyse |

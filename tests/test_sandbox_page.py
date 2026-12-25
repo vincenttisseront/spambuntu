@@ -189,6 +189,9 @@ def test_workers_show_their_version_and_what_the_update_became(ui):
             assert words in html and not any(w in html for k, w in shown.items() if k != state) and "0.4.0-rc.1" in html and EVIL not in html
             assert ("mettre-a-jour" in html) == (state == "failed" or state == "pending" and not due)
             assert ("0.4.0-rc.2, modification f620152" in html) == (state != "current") and "dev.2026" not in html
+    ui.answers["workers"]["workers"] = [{**base, "id": 1, "update": "current", "update_due": True, "update_message": "Appairez-le de nouveau", "info": {**base["info"], "update": {"state": "failed"}}}]
+    html = text(ui, "/sandbox/workers")
+    assert "À jour" in html and "ne pourra pas suivre la prochaine version" in html and "Appairez-le de nouveau" in html
     seen = []
     ui.app.config["AUDIT_HOOK"] = None
     ui.app.config["AUDIT_RUNNER"] = lambda action, data: seen.extend(data["entries"]) or {"ok": True}

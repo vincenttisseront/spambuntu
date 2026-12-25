@@ -149,7 +149,7 @@ Ce qu'elle a reçu puis perdu avant de l'écrire est hors de portée de syslog. 
   déclenche une alerte ; l'essai suivant a lieu à la prochaine échéance. SMB n'est pas pris en charge.
 * **Machine neuve** : installez la même version ou une plus récente, connectez-vous avec le mot de passe initial, ouvrez le fichier, restaurez, reconnectez-vous avec vos
   comptes. En ligne de commande : `spambuntu-backup restore-file sauvegarde.sbk`. Avec la même adresse IP, les workers du sandbox se reconnectent sans nouvel appairage
-  (éléments « Sandbox », les réglages, et « Workers du sandbox », l'autorité et la liste). Un worker révoqué ici le reste, même si la sauvegarde est plus ancienne.
+  (éléments « Sandbox », les réglages, et « Workers du sandbox » : l'autorité, la liste et la clé qui signe leurs mises à jour). Un worker révoqué ici le reste, même si la sauvegarde est plus ancienne.
 
 Les comptes et les fichiers de l'appliance ne sont accessibles qu'aux rôles qui gèrent les administrateurs.
 
