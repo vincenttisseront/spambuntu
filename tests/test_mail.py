@@ -592,5 +592,5 @@ def test_a_command_that_never_answers_is_a_refusal_not_a_crash(monkeypatch):
     def slow(cmd, **kw):
         raise subprocess.TimeoutExpired(cmd, kw["timeout"])
     monkeypatch.setattr(mail.subprocess, "run", slow)
-    result = mail.Applier()._run(["postfix", "check"])
+    result = mail._run(["postfix", "check"])
     assert result.returncode and "postfix check" in result.stderr
