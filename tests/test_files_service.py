@@ -481,3 +481,33 @@ def test_yara_editor(console):
     every = [r["name"] for r in yr.catalogue()]
     console.client.post("/antivirus/yara", data={"csrf_token": console.token, "yara_enabled": "on", "yara_malicious": "quarantine", "yara_suspicious": "signal", "rules": every[1:]})
     assert console.request("antivirus")["yara_disabled"] == every[:1]
+
+
+def test_few_big_messages_are_held_in_memory_at_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(filed, "LOG_ROOT", tmp_path)
+    inside, peak, lock = [0], [0], threading.Lock()
+
+    class SlowPool:
+        def run(self, request, body, seconds):
+            with lock:
+                inside[0] += 1
+                peak[0] = max(peak[0], inside[0])
+            time.sleep(0.2)
+            with lock:
+                inside[0] -= 1
+            return {"ok": True, "enabled": False, "verdict": "clean", "action": "allow", "symbols": [], "strip": [], "count": 0}
+    server = filed.Server(("127.0.0.1", 0), SlowPool())
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    codes = []
+
+    def post():
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=30)
+        conn.request("POST", "/analyze", body=b"x" * (5 * 1024 * 1024))
+        codes.append(conn.getresponse().status)
+    threads = [threading.Thread(target=post) for _ in range(10)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    server.shutdown()
+    assert codes == [200] * 10 and peak[0] <= 4

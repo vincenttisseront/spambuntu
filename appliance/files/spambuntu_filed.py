@@ -38,6 +38,7 @@ MAX_BODY = 120 * 1024 * 1024
 WORKERS = max(2, min(4, os.cpu_count() or 2))
 WORKER_MEMORY = 1536 * 1024 * 1024
 LOG_ROOT = events.ROOT
+BIG = threading.BoundedSemaphore(4)     # gros messages en mémoire à la fois : vingt envois simultanés de 50 Mo faisaient tuer le service
 JOBS_PER_WORKER = 500                   # recyclage : limite l'effet d'une fuite de mémoire
 
 
@@ -258,7 +259,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._reply(400, {"ok": False, "error": "longueur manquante"})
         if not 0 <= length <= MAX_BODY:
             return self._reply(413, {"ok": False, "error": "message trop gros"})
-        body = self.rfile.read(length)
+        if length > 4 * 1024 * 1024:
+            with BIG:
+                return self._answer(self.rfile.read(length))
+        return self._answer(self.rfile.read(length))
+
+    def _answer(self, body: bytes):
         if self.path == "/analyze":
             context = clean_context(self.headers.get("X-Context", ""))
             result = self.server.pool.run({"op": "analyze", "context": context}, body, deadline_seconds())
