@@ -352,7 +352,7 @@ def test_report_button(portal):
 def console(auth, tmp_path):  # noqa: F811
     app, calls = auth.app, []
     (tmp_path / "conf.d").mkdir()
-    (tmp_path / "console").mkdir()
+    (tmp_path / "console").mkdir(exist_ok=True)
     app.config.update(CONF_DIR=str(tmp_path / "conf.d"), CONSOLE_DIR=str(tmp_path / "console"))
     clicks = [{"at": 1_800_000_000, "qid": "4ABCDEF123", "sender": "a@b.test", "rcpt": "=cmd|x@exemple.fr", "others": 0, "url": "https://mal.test/<x>", "host": "mal.test", "verdict": "malicious", "action": "block", "reasons": ["Motif"], "ip": ""}]
     answers = {"status": {"ok": True, "tools": {"qr": True, "pdf": True}, "feeds": [], "test_networks": []}, "portal": {"ok": True, "state": "ready", "message": "ok"}, "refresh": {"ok": True},

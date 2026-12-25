@@ -112,7 +112,6 @@ def register(app, kit):
             kit.flash("error", f"{done} message(s) {verb}, {len(errors)} refusé(s) : {errors[0]}")
         else:
             kit.flash("success", f"{done} message(s) {verb}")
-        kit.audit(f"quarantine.{action}", count=done)
         return redirect(url_for("quarantine_page", **back))
 
     @app.post("/quarantaine/<action>")
@@ -140,8 +139,7 @@ def register(app, kit):
                     return back_to_message(queue_id)
                 for rcpt in chosen:
                     args += ["--to", rcpt]
-        if tell(kit.quarantine(args)):
-            kit.audit(f"quarantine.{action}", qid=queue_id)
+        tell(kit.quarantine(args))                      # libérer et supprimer s'inscrivent eux-mêmes au journal d'audit
         return back_to_list()
 
     def message_route(rule: str, endpoint: str, permission: str):

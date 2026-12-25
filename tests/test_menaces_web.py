@@ -34,7 +34,7 @@ def site(mailweb, tmp_path, box, monkeypatch):  # noqa: F811
     monkeypatch.setattr(reports.quarantine, "_feed_rspamd", lambda *a: True)
     (tmp_path / "aistate").mkdir()
     (tmp_path / "aiconf").mkdir()
-    (tmp_path / "console").mkdir()
+    (tmp_path / "console").mkdir(exist_ok=True)
     conf = tmp_path / "ai.json"
     conf.write_text(json.dumps({"mode": "shadow", "endpoint": "https://ollama.test", "model_fast": "petit"}))
     mailweb.app.config.update(

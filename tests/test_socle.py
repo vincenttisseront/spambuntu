@@ -97,7 +97,7 @@ def test_a_refused_configuration_changes_nothing(demo):
 
 def test_requests_are_processed_and_reported(demo):
     console = demo.tmp / "console"
-    console.mkdir()
+    console.mkdir(exist_ok=True)
     (console / "demo-request.json").write_text(json.dumps({"enabled": True, "banner": "ok"}))
     (console / "inconnue-request.json").write_text("{}")
     assert config.process_requests(console, demo.applier, **demo.paths) == 0

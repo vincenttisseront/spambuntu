@@ -248,7 +248,7 @@ class Fields(html.parser.HTMLParser):
 def pageweb(mailweb, tmp_path):  # noqa: F811
     conf, console = tmp_path / "conf.d", tmp_path / "console"
     conf.mkdir()
-    console.mkdir()
+    console.mkdir(exist_ok=True)
     (tmp_path / "mail.json").write_text(json.dumps({**GOOD, "digest_enabled": True, "max_message_mb": 33, "verify_recipients": False}))
     tools = []
 

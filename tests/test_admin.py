@@ -645,7 +645,7 @@ def test_forbidden_forms_are_inactive_and_forbidden_links_hidden(auth):  # noqa:
     page = reader.get("/messagerie").get_data(as_text=True)
     assert '<fieldset class="readonly" disabled>' in page and "Votre rôle permet de consulter cette page" in page
     rules = reader.get("/regles").get_data(as_text=True)
-    assert re.search(r'href="/regles/nouvelle"[^>]* hidden>', rules) and not re.search(r'href="/quarantaine"[^>]* hidden>', rules)
+    assert not re.search(r'href="/regles/nouvelle"(?![^>]* hidden>)', rules) and not re.search(r'href="/quarantaine"[^>]* hidden>', rules)
     assert 'class="readonly" disabled' in reader.get("/quarantaine?vue=tout").get_data(as_text=True)
     assert 'action="/logout">\n        <input' in page                                       # sa déconnexion reste possible
     for path in ("/messagerie", "/regles", "/quarantaine", "/compte"):

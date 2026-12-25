@@ -42,7 +42,7 @@ def lab(tmp_path, monkeypatch):
     monkeypatch.setattr(events, "ROOT", tmp_path / "log")
     monkeypatch.setattr(events.emit, "__defaults__", (tmp_path / "log", None))
     (tmp_path / "dkim").mkdir()
-    (tmp_path / "console").mkdir()
+    (tmp_path / "console").mkdir(exist_ok=True)
     lab = Lab()
     lab.zone, lab.applied, lab.tmp = {}, [], tmp_path
     return lab

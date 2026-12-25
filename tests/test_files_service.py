@@ -372,7 +372,7 @@ def test_custom_rules_are_compiled_once_and_reach_the_engine(tmp_path, monkeypat
 
 @pytest.fixture
 def console(auth, tmp_path, monkeypatch):  # noqa: F811
-    (tmp_path / "conf.d").mkdir(), (tmp_path / "console").mkdir()
+    (tmp_path / "conf.d").mkdir(), (tmp_path / "console").mkdir(exist_ok=True)
     auth.app.config.update(CONF_DIR=str(tmp_path / "conf.d"), CONSOLE_DIR=str(tmp_path / "console"))
     cfg, engines = files.load_config(Path("/absent"))
     engines["yara"]["enabled"] = HAS_YARA
