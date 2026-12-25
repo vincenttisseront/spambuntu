@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Export SIEM · Spambuntu{% endblock %}
+{% block content %}
+<h1>Export SIEM</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<div class="split wide-left">
+<form method="post" action="{{ url_for('siem_save') }}" class="form">{{ f.csrf() }}
+<section class="card">
+  <h2>Destination</h2>
+  {{ f.toggle('enabled', 'Envoyer les événements à un SIEM', cfg.enabled, 'Splunk, Microsoft Sentinel, QRadar, Elastic, Graylog, Wazuh ou tout serveur syslog.') }}
+  <div class="grid">
+    {{ f.text('host', 'Serveur', cfg.host, placeholder='siem.exemple.fr') }}
+    {{ f.number('port', 'Port', cfg.port, 1, 65535) }}
+    {{ f.select('transport', 'Transport', m.TRANSPORTS.items(), cfg.transport) }}
+  </div>
+  <div data-show-if="transport=udp"><p class="banner warning">UDP ne signale pas les pertes : un événement envoyé pendant une coupure disparaît. Préférez TCP chiffré.</p></div>
+  <div data-show-if="transport=tcp"><p class="banner warning">Les événements contiennent des adresses et des motifs de rejet : sans TLS, ils circulent en clair sur le réseau.</p></div>
+  <div class="grid">
+    {{ f.select('format', 'Format', m.FORMATS.items(), cfg.format) }}
+    {{ f.select('framing', 'Découpage (TCP et TLS)', m.FRAMINGS.items(), cfg.framing) }}
+    {{ f.select('facility', 'Catégorie syslog', m.FACILITIES.items(), cfg.facility) }}
+  </div>
+</section>
+<section class="card">
+  <h2>Flux</h2>
+  {% for key, label in m.STREAMS.items() %}{{ f.check('streams', label, key in cfg.streams, key) }}{% endfor %}
+  <p class="hint-text">L'export commence à son activation, sans l'historique. Après une coupure du SIEM, il reprend là où il s'était arrêté.</p>
+</section>
+<section class="card" data-show-if="transport=tls">
+  <h2>Certificats</h2>
+  {{ f.lines('ca_pem', 'Autorité de certification privée', cfg.ca_pem, 'Au format PEM. Vide : les autorités publiques reconnues par Ubuntu. Le certificat du serveur est toujours vérifié.', 4, '-----BEGIN CERTIFICATE-----') }}
+  {{ f.lines('client_cert', 'Certificat client', cfg.client_cert, 'Facultatif, si le SIEM demande à Spambuntu de s\'authentifier.', 4, '-----BEGIN CERTIFICATE-----') }}
+  <div class="field"><label for="f-client_key">Clé du certificat client</label>
+    <textarea id="f-client_key" name="client_key" rows="3" spellcheck="false" autocomplete="off" placeholder="{{ 'Clé enregistrée : laisser vide pour la garder' if 'client_key' in state.secrets else '-----BEGIN PRIVATE KEY-----' }}"></textarea>
+    {% if 'client_key' in state.secrets %}<label class="check"><input type="checkbox" name="clear_client_key"> Effacer la clé enregistrée</label>{% endif %}</div>
+</section>
+{% if can('config.write') %}<section class="card">{{ f.save() }}</section>{% endif %}
+</form>
+<div>
+  <section class="card">
+    <h2>État</h2>
+    {% if not live.ok %}<p class="muted">{{ live.error }}</p>
+    {% elif not live.enabled %}{{ f.status_row('off', 'Export désactivé') }}
+    {% elif live.connected and live.running %}{{ f.status_row('ok', 'Connecté depuis le ' ~ (live.since|timestamp), (live.sent|string) ~ ' événement(s) envoyé(s)' ~ (', le dernier le ' ~ (live.last_event|timestamp) if live.last_event) ~ ('. ' ~ live.peer if live.peer)) }}
+    {% else %}{{ f.status_row('error', 'Non connecté', (live.error or 'Le service d\'export ne tourne pas.') ~ ' Les événements sont gardés et partiront à la reconnexion.') }}{% endif %}
+    {% if can('config.write') and cfg.enabled %}<form method="post" action="{{ url_for('siem_test') }}">{{ f.csrf() }}<div class="actions"><button type="submit">{{ icon('send') }}Envoyer un événement d'essai</button></div></form>{% endif %}
+  </section>
+  <section class="card" id="apercu">
+    <h2>Aperçu</h2>
+    <nav class="segmented" aria-label="Format de l'aperçu">{% for key, label in (('json', 'JSON'), ('cef', 'CEF')) %}<a href="{{ url_for('siem_page', exemple=key) }}#apercu" {% if key == shown %}class="active" aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+    {% for e in preview.events or [] %}<h3>{{ m.STREAMS[e.stream] }} <span class="muted small">{{ 'dernier événement réel' if e.real else 'exemple' }}</span></h3><pre class="notes">{{ e.text }}</pre>{% endfor %}
+  </section>
+</div>
+</div>
+{% endblock %}

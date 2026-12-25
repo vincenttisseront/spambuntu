@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Machine · Supervision · Spambuntu{% endblock %}
+{% block content %}
+<h1>Machine</h1>
+{{ f.tabs(tabs, tab) }}
+{% if not s.ok %}<div class="banner error" role="alert">{{ s.error }}</div>{% endif %}
+<div class="split">
+<section class="card">
+  <h2>Redémarrer ou arrêter</h2>
+  {% if can('system.write') %}
+  <p>Pendant l'interruption, les serveurs expéditeurs gardent le courrier et réessaient : rien n'est perdu si elle dure moins de quelques jours. Les messages en attente et en quarantaine sont conservés.</p>
+  <form method="post" action="{{ url_for('machine_action', action='reboot') }}" class="form">{{ f.csrf() }}
+    <label class="check"><input type="checkbox" name="confirm" required> Je confirme : le courrier n'est plus reçu pendant une à deux minutes.</label>
+    <button type="submit">{{ icon('refresh') }}Redémarrer la machine</button></form>
+  <form method="post" action="{{ url_for('machine_action', action='poweroff') }}" class="form form-actions">{{ f.csrf() }}
+    <label class="check"><input type="checkbox" name="confirm" required> Je confirme : il faudra rallumer la machine depuis l'hyperviseur ou sur place.</label>
+    <button type="submit" class="danger">Arrêter la machine</button></form>
+  {% else %}<p class="muted">Votre rôle ne permet pas de redémarrer la machine.</p>{% endif %}
+</section>
+<section class="card">
+  <h2>Fichier de diagnostic</h2>
+  <p>Une archive avec l'état des services, les réglages, les versions et les journaux récents, à joindre à une demande d'aide. Mots de passe, clés et jetons n'y figurent pas. Elle contient en revanche des adresses de messagerie et des noms de serveurs : transmettez-la avec précaution.</p>
+  {% if can('system.write') %}<form method="post" action="{{ url_for('diagnostic_create') }}">{{ f.csrf() }}<div class="actions"><button type="submit" class="primary">{{ icon('download') }}Créer et télécharger</button></div></form>{% else %}<p class="muted">Votre rôle ne permet pas de créer un diagnostic.</p>{% endif %}
+</section>
+</div>
+{% endblock %}

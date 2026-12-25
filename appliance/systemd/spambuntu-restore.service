@@ -1,0 +1,8 @@
+[Unit]
+Description=Spambuntu - restauration d'une sauvegarde
+# Démarrée par la console via sudo : la demande désigne une sauvegarde déjà ouverte et contrôlée, gardée par root.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-backup restore --from-request
+TimeoutStartSec=5min

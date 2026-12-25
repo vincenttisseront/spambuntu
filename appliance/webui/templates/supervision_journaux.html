@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Journaux · Supervision · Spambuntu{% endblock %}
+{% block content %}
+<h1>Journaux des services</h1>
+{{ f.tabs(tabs, tab) }}
+<form method="get" action="{{ url_for('logs_page') }}" class="filters card"><div class="filter-main">
+  <select name="service" aria-label="Service">{% for u, label in units %}<option value="{{ u }}" {% if u == unit %}selected{% endif %}>{{ label }}</option>{% else %}<option value="{{ unit }}">{{ unit }}</option>{% endfor %}</select>
+  <select name="lignes" aria-label="Nombre de lignes">{% for n in ('100', '200', '500', '1000') %}<option value="{{ n }}" {% if n == count %}selected{% endif %}>{{ n }} lignes</option>{% endfor %}</select>
+  <label class="search">{{ icon('search') }}<input type="search" name="q" value="{{ q }}" maxlength="100" placeholder="Filtrer les lignes" aria-label="Filtrer les lignes"></label>
+  <button type="submit" class="primary">Afficher</button></div></form>
+{% if not result.ok %}<div class="banner error" role="alert">{{ result.error }}</div>
+{% elif lines %}<pre class="log tall" tabindex="0" aria-label="Journal de {{ unit }}">{{ lines|join('\n') }}</pre>
+<p class="muted small">{{ lines|length }} ligne(s), source : {{ result.source }}. Les plus récentes sont en bas. Les jetons et mots de passe sont masqués.</p>
+{% else %}<section class="card empty">{{ 'Aucune ligne ne contient ce texte.' if q else 'Ce service n\'a rien écrit récemment.' }}</section>{% endif %}
+{% endblock %}

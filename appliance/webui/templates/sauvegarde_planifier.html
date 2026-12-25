@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Planifier · Sauvegarde · Spambuntu{% endblock %}
+{% block content %}
+<h1>Sauvegarde planifiée</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<div class="split wide-left">
+<form method="post" action="{{ url_for('backup_plan_save') }}" class="form">{{ f.csrf() }}
+<section class="card">
+  <h2>Planification</h2>
+  {{ f.toggle('enabled', 'Sauvegarder automatiquement', cfg.enabled, 'Toute la configuration, comptes et secrets compris, dans un fichier chiffré.') }}
+  <div class="grid">
+    {{ f.select('frequency', 'Fréquence', m.FREQUENCIES.items(), cfg.frequency) }}
+    <div data-show-if="frequency=weekly">{{ f.select('weekday', 'Jour', m.WEEKDAYS.items(), cfg.weekday|string) }}</div>
+    {{ f.number('hour', 'Heure', cfg.hour, 0, 23, unit='h') }}
+    {{ f.number('keep', 'Sauvegardes conservées', cfg.keep, 1, 365) }}
+  </div>
+  {{ f.secret('passphrase', 'Phrase secrète', 'passphrase' in state.secrets, 'Au moins ' ~ m.MIN_PASSPHRASE ~ ' caractères. Notez-la hors de l\'appliance : elle sera indispensable pour restaurer sur une machine neuve.') }}
+</section>
+<section class="card">
+  <h2>Destination</h2>
+  {{ f.select('target', 'Où garder les sauvegardes', m.TARGETS.items(), cfg.target, 'Une sauvegarde gardée sur la seule appliance disparaît avec elle.') }}
+  <div data-show-if="target=sftp">
+    <div class="grid">{{ f.text('sftp_host', 'Serveur', cfg.sftp_host, placeholder='sauvegardes.exemple.fr') }}{{ f.number('sftp_port', 'Port', cfg.sftp_port, 1, 65535) }}{{ f.text('sftp_user', 'Compte', cfg.sftp_user, placeholder='spambuntu') }}</div>
+    {{ f.text('sftp_path', 'Répertoire distant', cfg.sftp_path, 'Il doit exister. Vide : le répertoire d\'accueil du compte.', placeholder='/srv/sauvegardes/spambuntu') }}
+    {% if scanned %}
+    <div class="banner warning" role="alert"><strong>Est-ce bien votre serveur ?</strong> Comparez cette empreinte avec celle du serveur (<code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>), puis appliquez pour l'accepter.<p class="mono secret-key">{{ scanned.fingerprint }}</p></div>
+    <input type="hidden" name="sftp_host_key" value="{{ scanned.host_key }}">
+    {% else %}<input type="hidden" name="sftp_host_key" value="{{ cfg.sftp_host_key }}">{% if cfg.sftp_host_key %}<p class="muted small config-state">{{ icon('check') }}Clé du serveur acceptée. Elle sera redemandée si vous changez de serveur.</p>{% endif %}{% endif %}
+    {% if key.public_key %}<div class="field"><label for="cle">Clé publique de l'appliance</label><textarea id="cle" rows="3" readonly>{{ key.public_key }}</textarea><p class="hint-text">À ajouter au fichier <code>~/.ssh/authorized_keys</code> du compte SFTP. L'appliance ne connaît aucun mot de passe.</p></div>
+    {% elif key.error %}<div class="banner error">{{ key.error }}</div>{% else %}<p class="muted small">La clé publique de l'appliance s'affiche ici une fois le serveur indiqué.</p>{% endif %}
+  </div>
+  {% if can('config.write') %}{{ f.save('Accepter ce serveur et appliquer' if scanned else 'Appliquer') }}{% endif %}
+</section>
+</form>
+<section class="card">
+  <h2>Dernière sauvegarde</h2>
+  {% if local.state and local.state.at %}{{ f.status_row('ok' if local.state.ok else 'error', local.state.at|timestamp, local.state.message) }}{% else %}<p class="muted">Aucune pour le moment.</p>{% endif %}
+  <p class="muted small">{{ (local.planned or [])|length }} sauvegarde(s) sur l'appliance, à ouvrir ou télécharger dans <a href="{{ url_for('restore_page') }}">Restaurer</a>.</p>
+  {% if cfg.enabled and 'passphrase' in state.secrets %}<form method="post" action="{{ url_for('backup_now') }}">{{ f.csrf() }}<div class="actions"><button type="submit">Sauvegarder maintenant</button></div></form>{% endif %}
+</section>
+</div>
+{% endblock %}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Spambuntu - mesures et alertes
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-health collect
+TimeoutStartSec=3min
+Nice=10
+IOSchedulingClass=idle

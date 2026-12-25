@@ -1,7 +1,7 @@
 # Installé par install.sh dans /etc/sudoers.d/spambuntu-admin
 # Administration de la console. Chaque programme valide lui-même la demande reçue sur l'entrée standard (jamais de secret
-# dans les arguments). Les comptes exigent en plus un ticket signé, remis après une connexion complète.
-Cmnd_Alias SPAMBUNTU_ADMIN = \
+# dans les arguments). Les comptes et les sauvegardes exigent en plus un ticket signé, remis après une connexion complète.
+Cmnd_Alias SPAMBUNTU_ACCOUNTS = \
     /usr/local/sbin/spambuntu-accounts login, \
     /usr/local/sbin/spambuntu-accounts code, \
     /usr/local/sbin/spambuntu-accounts self, \
@@ -9,4 +9,32 @@ Cmnd_Alias SPAMBUNTU_ADMIN = \
     /usr/local/sbin/spambuntu-audit append, \
     /usr/local/sbin/spambuntu-audit list, \
     /usr/local/sbin/spambuntu-audit verify
-spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_ADMIN
+Cmnd_Alias SPAMBUNTU_HEALTH = \
+    /usr/local/sbin/spambuntu-health status, \
+    /usr/local/sbin/spambuntu-health status --fresh, \
+    /usr/local/sbin/spambuntu-health history --hours *, \
+    /usr/local/sbin/spambuntu-health queue, \
+    /usr/local/sbin/spambuntu-health queue-act, \
+    /usr/local/sbin/spambuntu-health queue-flush, \
+    /usr/local/sbin/spambuntu-health restart *, \
+    /usr/local/sbin/spambuntu-health logs * --lines *, \
+    /usr/local/sbin/spambuntu-health reboot, \
+    /usr/local/sbin/spambuntu-health poweroff, \
+    /usr/local/sbin/spambuntu-health diagnostic, \
+    /usr/local/sbin/spambuntu-alerts state, \
+    /usr/local/sbin/spambuntu-alerts test, \
+    /usr/local/sbin/spambuntu-siem status, \
+    /usr/local/sbin/spambuntu-siem test, \
+    /usr/local/sbin/spambuntu-siem preview --format *
+Cmnd_Alias SPAMBUNTU_BACKUP = \
+    /usr/bin/systemctl start --no-block spambuntu-restore.service, \
+    /usr/local/sbin/spambuntu-backup create, \
+    /usr/local/sbin/spambuntu-backup open, \
+    /usr/local/sbin/spambuntu-backup preview, \
+    /usr/local/sbin/spambuntu-backup list, \
+    /usr/local/sbin/spambuntu-backup fetch, \
+    /usr/local/sbin/spambuntu-backup delete, \
+    /usr/local/sbin/spambuntu-backup scheduled --now, \
+    /usr/local/sbin/spambuntu-backup sftp-key, \
+    /usr/local/sbin/spambuntu-backup sftp-scan
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_ACCOUNTS, SPAMBUNTU_HEALTH, SPAMBUNTU_BACKUP

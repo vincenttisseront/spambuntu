@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ 'Redémarrage' if action == 'reboot' else 'Arrêt' }} · Spambuntu{% endblock %}
+{% block content %}
+<section class="card empty">{{ icon('refresh' if action == 'reboot' else 'clock') }}
+  <h2 class="plain-title">{{ 'La machine redémarre' if action == 'reboot' else 'La machine s\'arrête' }}</h2>
+  <p>{{ 'La console répondra de nouveau dans une à deux minutes.' if action == 'reboot' else 'Rallumez-la depuis l\'hyperviseur ou sur place.' }}</p>
+  {% if action == 'reboot' %}<p><a class="btn" href="{{ url_for('health_page') }}">Ouvrir la supervision</a></p>{% endif %}
+</section>
+{% endblock %}

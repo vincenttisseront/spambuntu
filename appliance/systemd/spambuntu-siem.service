@@ -1,0 +1,32 @@
+[Unit]
+Description=Spambuntu - export des événements vers un SIEM
+After=network-online.target rspamd.service
+Wants=network-online.target
+
+[Service]
+# root en lecture seule : les journaux suivis appartiennent à des comptes différents. Le service n'écoute rien, ne lance rien et
+# n'écrit que son curseur. Export désactivé dans la console : il s'arrête aussitôt, sans erreur.
+Type=simple
+ExecStart=/usr/local/sbin/spambuntu-siem run
+Restart=on-failure
+RestartSec=10
+Environment=PYTHONDONTWRITEBYTECODE=1
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/spambuntu/siem
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

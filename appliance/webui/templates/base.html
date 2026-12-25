@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <script src="{{ url_for('static', filename='theme.js') }}"></script>
   <script src="{{ url_for('static', filename='form.js') }}" defer></script>
+  {% block head %}{% endblock %}
 </head>
 <body{% if portal and not user %} class="portal"{% endif %}>
 <a class="skip" href="#contenu">Aller au contenu</a>

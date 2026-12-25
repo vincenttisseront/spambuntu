@@ -1,0 +1,10 @@
+[Unit]
+Description=Sauvegarde planifiée de Spambuntu (l'heure est celle des réglages)
+
+[Timer]
+OnBootSec=15min
+OnCalendar=*-*-* *:05:00
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

@@ -210,7 +210,9 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
     @app.template_filter("size")
     def size_filter(value):
         n = int(value or 0)
-        return f"{n} o" if n < 1024 else (f"{n / 1024:.0f} Ko" if n < 1024 * 1024 else f"{n / 1024 / 1024:.1f} Mo")
+        if n < 1024:
+            return f"{n} o"
+        return f"{n / 1024:.0f} Ko" if n < 1024 ** 2 else f"{n / 1024 ** 2:.1f} Mo" if n < 1024 ** 3 else f"{n / 1024 ** 3:.1f} Go"
 
     @app.template_filter("timestamp")
     def timestamp_filter(value):

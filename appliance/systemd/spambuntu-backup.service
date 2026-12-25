@@ -1,0 +1,10 @@
+[Unit]
+Description=Spambuntu - sauvegarde planifiée
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-backup scheduled
+TimeoutStartSec=15min
+Nice=10
