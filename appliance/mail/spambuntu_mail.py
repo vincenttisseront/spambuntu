@@ -33,7 +33,7 @@ STATE_DIR = Path("/var/lib/spambuntu/mail")
 POSTFIX_DIR = Path("/etc/postfix/spambuntu")
 RSPAMD_DIR = Path("/etc/rspamd")
 REQUEST_MAX_AGE = 600
-REQUEST_MAX_BYTES = 1024 * 1024
+REQUEST_MAX_BYTES = 8 * 1024 * 1024     # règles et listes nommées comprises
 MAX_DOMAINS = 200
 MAX_NETWORKS = 50
 
@@ -53,7 +53,9 @@ DEFAULTS = {
     "vip": [],                          # dirigeants protégés : [{"name": "Jean Dupont", "address": "jean.dupont@exemple.fr"}]
     "brand_domains": [],                # domaines de marques à protéger en plus de la liste intégrée
     "rules": None,                      # règles de filtrage ordonnées (None : règles par défaut), voir spambuntu_rules
-    "lists": None,                      # listes de blocage et sûre : {"block": [...], "safe": [...]}
+    "rules_out": None,                  # règles du courrier sortant (None : aucune)
+    "rules_seen": None,                 # règles fournies déjà proposées à cette configuration (une règle supprimée ne revient pas)
+    "lists": None,                      # listes de blocage et sûre : {"block": [...], "safe": [...]}, listes nommées (spambuntu_lists)
 }
 LEGACY_FIELDS = ("dmarc_action",)       # ancien réglage DMARC : sert seulement à initialiser la règle inbound_dmarc
 
@@ -214,7 +216,10 @@ def validate(raw) -> dict:
     cfg["vip"] = _vip_list(cfg["vip"])
     cfg["brand_domains"] = _brand_list(cfg["brand_domains"])
     try:
-        cfg["rules"] = rulescfg.validate_rules(cfg["rules"], legacy_dmarc)
+        cfg["rules"] = rulescfg.validate_rules(rulescfg.free_reserved_names(cfg["rules"], cfg["rules_seen"]), legacy_dmarc)
+        cfg["rules"], cfg["rules_seen"] = rulescfg.merge_provided(cfg["rules"], cfg["rules_seen"])
+        cfg["rules_out"] = rulescfg.validate_outbound(cfg["rules_out"])
+        rulescfg.check_together(cfg["rules"], cfg["rules_out"], [d["name"] for d in cfg["domains"]])
         cfg["lists"] = rulescfg.validate_lists(cfg["lists"])
     except rulescfg.RulesError as exc:
         raise MailError(str(exc)) from None
@@ -258,9 +263,11 @@ def render_identity(cfg: dict) -> dict:
     # Le module DMARC ne décide plus : il ne fait qu'ajouter ses points. L'action (rejet, quarantaine...) est
     # celle de la règle « inbound_dmarc » du moteur de règles (page « Règles »).
     dmarc = "# Géré par Spambuntu : ne pas modifier\nactions = {\n}\n"
-    rules = rulescfg.render(cfg["rules"], cfg["lists"], th, cfg["quarantine_enabled"])
+    rules = rulescfg.render(cfg["rules"], cfg["lists"], th, cfg["quarantine_enabled"], cfg["rules_out"])
+    # « $ » : jamais interprété par le lecteur de configuration de Rspamd (variables). Compact : jusqu'à 400 règles et 10 000 entrées.
+    rules_json = json.dumps(rules, ensure_ascii=False, separators=(",", ":")).replace("$", "\\u0024")
     return {"rspamd-identity.json": json.dumps(identity, indent=2, ensure_ascii=False) + "\n", "rspamd-dmarc.conf": dmarc,
-            "rspamd-rules.json": json.dumps(rules, indent=2, ensure_ascii=False) + "\n"}
+            "rspamd-rules.json": rules_json + "\n"}
 
 
 def render(cfg: dict, system_hostname: str = "localhost.localdomain", tls: bool = False) -> dict:
@@ -540,6 +547,22 @@ def write_status(state_dir: Path, ok: bool, message: str) -> None:
                              "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, ensure_ascii=False))
 
 
+def record_rules(state_dir: Path, cfg: dict, previous: dict | None = None) -> None:
+    """Historique des règles (page « Règles », onglet Historique). Sans effet sur l'application en cas d'erreur.
+    `previous` : configuration remplacée, enregistrée d'abord si l'historique est vide (première modification après une mise à jour)."""
+    import spambuntu_rules_history as history
+    path = state_dir / history.FILE_NAME
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        known = history.load(path)
+        if not known and previous:
+            known = history.record([], previous, default="Avant la première modification")
+        versions = history.record(known, cfg, read_json(state_dir / "user" / history.NOTE_NAME))
+        if versions is not None:
+            write_atomic(path, json.dumps(versions, ensure_ascii=False), 0o640)
+            import grp
+            os.chown(path, -1, grp.getgrnam("spambuntu").gr_gid)
+
+
 def sections_overlay():
     """Rendu des sections (authentification, pièces jointes, digest...), ou None si le module n'est pas installé."""
     sys.path.insert(0, str(Path(os.path.abspath(__file__)).parent.parent / "config"))
@@ -568,11 +591,14 @@ def cmd_apply(args, applier: Applier | None = None, conf: Path = CONF_PATH, stat
         applier = Applier()
     if applier.overlay is None and not applier.root:
         applier.overlay = sections_overlay()
+    previous = None
     try:
         if args.from_request:
             if os.geteuid() != 0 and not applier.root:
                 raise MailError("Cette commande doit être exécutée en root")
             cfg = validate(read_request(state_dir / "user" / "mail-request.json"))
+            with contextlib.suppress(MailError):
+                previous = load_config(conf)
             write_atomic(conf, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", 0o640)
             with contextlib.suppress(OSError, KeyError):
                 import grp
@@ -587,6 +613,7 @@ def cmd_apply(args, applier: Applier | None = None, conf: Path = CONF_PATH, stat
         print(f"Erreur : {exc}", file=sys.stderr)
         return 1
     write_status(state_dir, True, "Configuration appliquée")
+    record_rules(state_dir, cfg, previous)
     print("Configuration de la messagerie appliquée")
     return 0
 

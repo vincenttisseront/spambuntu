@@ -17,10 +17,14 @@ import collections
 import datetime
 import gzip
 import json
+import os
 import re
 import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # exécuté avec python3 -I
+import spambuntu_engines as engines  # noqa: E402
 
 LOG_FILE = Path("/var/log/rspamd/rspamd.log")
 MAIL_LOG = Path("/var/log/mail.log")
@@ -84,10 +88,15 @@ def parse_line(line: str):
     record["symbols"] = [name for name, weight, _ in found if abs(float(weight)) >= 1.0][:10]
     record["sym_all"] = [{"name": n, "score": float(w), "options": o[:120]} for n, w, o in found][:80]
     record["time_ms"] = float(record["time_ms"] or 0)
-    applied = next((x["options"].split(";") for x in record["sym_all"] if x["name"] == "SPAMBUNTU_RULE"), [])
-    record["rule"] = applied[0] if applied and RULE_ID_RE.fullmatch(applied[0]) else ""        # règle de filtrage appliquée
-    record["folder"] = applied[1] if len(applied) > 1 and applied[1] not in ("-", "") else ""
-    record["class_scores"] = {k: int(v) for k, _, v in (o.partition(":") for o in applied[3:]) if k in CLASS_NAMES and v.isdigit()}
+    options = {n: [x for x in o.split(";") if x] for n, _, o in found if n in ("SPAMBUNTU_RULE", "SPAMBUNTU_RULE_SEEN")}
+    applied = engines.rule_options(options.get("SPAMBUNTU_RULE", []))
+    record["rule"] = applied["id"] if RULE_ID_RE.fullmatch(applied["id"]) else ""              # règle de filtrage appliquée
+    record["folder"] = applied.get("folder", "")
+    record["class_scores"] = {k: int(applied[k]) for k in CLASS_NAMES if applied.get(k, "").isdigit()}
+    record["effect"] = applied.get("do", "")                    # « discard » (supprimé sans avis) ou « redirect » : l'action seule ne le dit pas
+    seen = [o.partition(":")[::2] for o in options.get("SPAMBUNTU_RULE_SEEN", [])]
+    record["rules_with"] = [i for k, i in seen if k == "with" and RULE_ID_RE.fullmatch(i)]     # règles « poursuivre » satisfaites
+    record["rules_watched"] = [i for k, i in seen if k == "watch" and RULE_ID_RE.fullmatch(i)]  # règles en observation satisfaites
     return record
 
 
@@ -140,7 +149,8 @@ def summarize(records: list, hours: int, now: float | None = None) -> dict:
         "hours": hours, "total": len(records), "counts": {c: counts.get(c, 0) for c in CATEGORIES},
         "step": step, "timeline": buckets,
         "top_sender_domains": top(senders), "top_ips": top(ips), "top_symbols": top(symbols),
-        "rule_hits": dict(collections.Counter(r.get("rule", "") for r in records if r.get("rule"))),
+        "rule_hits": dict(collections.Counter(i for r in records for i in (r.get("rule"), *r.get("rules_with", ())) if i)),
+        "rule_watched": dict(collections.Counter(i for r in records for i in r.get("rules_watched", ()))),
         "oldest": records[0]["ts"] if records else None,
     }
 

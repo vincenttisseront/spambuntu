@@ -1,0 +1,6 @@
+[Unit]
+Description=Spambuntu - transmission des groupes à Rspamd
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-groups export

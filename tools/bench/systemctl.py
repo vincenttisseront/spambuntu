@@ -116,7 +116,7 @@ def log(name):
 def start(name):
     if active(name):
         return 0
-    if name.endswith(".timer"):
+    if name.endswith((".timer", ".path")):
         save(name, timer=True)
         return 0
     if special(name):

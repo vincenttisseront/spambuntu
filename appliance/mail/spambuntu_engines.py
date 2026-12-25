@@ -41,6 +41,27 @@ def parse(data: dict, origin: str) -> dict:
     return out
 
 
+def rule_options(options: list) -> dict:
+    """Options du symbole SPAMBUNTU_RULE -> {"id", "folder", "access", "do", "dir", "spam", "malware"...} (textes, non validés).
+
+    Depuis la 0.4.0 les options sont nommées (« folder:spam », « access:user », « spam:60 ») : Rspamd retire les options identiques d'un
+    symbole, leur position ne veut donc rien dire. La 0.3.0 écrivait « règle, dossier, accès, spam:60… », avec « - » pour un champ
+    vide ; un « - » répété, ou un dossier nommé comme l'accès, disparaissait. Les deux formes se lisent ici (journaux, messages en file)."""
+    out = {"id": options[0].strip() if options else ""}
+    legacy = []
+    for option in options[1:]:
+        name, sep, value = option.strip().partition(":")
+        if sep:
+            out.setdefault(name, value)
+        elif name:
+            legacy.append(name)
+    if legacy and "folder" not in out:
+        out["folder"] = "" if legacy[0] == "-" else legacy[0]
+        access = legacy[1] if len(legacy) > 1 else legacy[0]
+        out["access"] = access if access in ("user", "admin") else ""
+    return out
+
+
 @functools.lru_cache(maxsize=4)
 def declared(directory: Path = DIRECTORY) -> dict:
     """{symbole: déclaration} de tous les moteurs. Un symbole n'est déclaré qu'une fois."""
