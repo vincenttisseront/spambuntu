@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comptes, alias et quotas du nœud Boîtes de Spambuntu (Dovecot 2.4, Postfix).
+"""Comptes, alias et quotas du nœud Boîtes de Spambuntu (Dovecot 2.4, Postfix, SOGo).
 
   spambuntu-boxes init                 crée la configuration par défaut si elle n'existe pas (root)
   spambuntu-boxes apply                applique /etc/spambuntu/boxes.json : rend les fichiers, recharge (root)
@@ -41,6 +41,9 @@ REQUEST_NAME = "boxes-request.json"
 STATUS_NAME = "boxes-status.json"
 REQUEST_MAX_AGE = 600
 REQUEST_MAX_BYTES = 32 * 1024 * 1024    # garde-fou mémoire, pas une limite d'utilisateurs (plus de 100 000 comptes)
+
+# Copie des comptes dans la base du webmail (programme distinct : il s'exécute en root et relit boxes.json).
+WEBMAIL_SYNC = Path(__file__).resolve().with_name("spambuntu_boxes_sogo.py")
 
 DEFAULT_QUOTA_MB = 2048
 MAX_QUOTA_MB = 100 * 1024 * 1024        # 100 To
@@ -418,6 +421,8 @@ class Applier:
             if self.reload:
                 reloading = True
                 self._reload()
+                # En dernier : la copie est une transaction, elle n'a donc pas besoin de retour arrière.
+                self._check([sys.executable, "-I", str(WEBMAIL_SYNC), "sync"], "Mise à jour du webmail impossible")
         except BaseException as exc:
             failed = self._restore(saved, before)
             if reloading:

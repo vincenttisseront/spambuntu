@@ -1,0 +1,8 @@
+[Unit]
+Description=Spambuntu - fermeture des sessions du webmail inactives depuis 12 heures
+After=sogo.service
+
+[Service]
+Type=oneshot
+User=sogo
+ExecStart=/usr/sbin/sogo-tool expire-sessions 720

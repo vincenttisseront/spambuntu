@@ -4,11 +4,13 @@ Même principe que `../migrations/README.md`, mais exécutées uniquement sur un
 `boxes` (fichier `/etc/spambuntu/role`). Une installation neuve ne les marque pas comme faites : elles doivent
 être idempotentes.
 
-Une version qui modifie la configuration statique de Dovecot ou de Postfix (`appliance/boxes/dovecot`,
-`appliance/boxes/postfix`) doit fournir une migration :
+Une version qui modifie la configuration statique de Dovecot, de Postfix, de SOGo ou de nginx (`appliance/boxes/dovecot`,
+`postfix`, `sogo` ou `nginx`) doit fournir une migration :
 
 ```bash
 [ -z "${DESTDIR:-}" ] || exit 0
 bash /opt/spambuntu/current/boxes/configure.sh
-systemctl reload dovecot.service postfix.service
+systemctl daemon-reload
+systemctl reload dovecot.service postfix.service nginx.service
+systemctl restart sogo.service
 ```

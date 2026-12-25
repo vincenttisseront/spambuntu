@@ -1,5 +1,6 @@
 # Paquets Ubuntu du rôle « boxes » (nœud Boîtes) : installés par install.sh --role boxes.
-# Ni Rspamd ni Redis (le filtrage est fait par la passerelle), ni ActiveSync. SOGo : lot 3.
+# Ni Rspamd ni Redis (le filtrage est fait par la passerelle), ni
+# ActiveSync (sogo-activesync : jamais, exigence du projet). Ubuntu 26.04 : SOGo n'est plus fourni par la 24.04.
 python3
 python3-flask
 gunicorn
@@ -15,3 +16,8 @@ dovecot-imapd
 dovecot-lmtpd
 dovecot-sieve
 dovecot-managesieved
+# Webmail, agendas (CalDAV) et contacts (CardDAV), base locale, HTTPS ; memcached vient avec sogo
+sogo
+postgresql
+nginx
+memcached

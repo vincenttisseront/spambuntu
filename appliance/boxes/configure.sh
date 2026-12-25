@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pose la configuration statique du nœud Boîtes : Dovecot, Postfix et limites du noyau. Idempotent.
+# Pose la configuration statique du nœud Boîtes : Dovecot, Postfix, webmail (SOGo, nginx) et limites du noyau. Idempotent.
 #
 #   boxes/configure.sh             appelé par install.sh et par les migrations du rôle « boxes »
 #   DESTDIR=/chemin boxes/configure.sh   même chose dans une arborescence (tests)
@@ -60,6 +60,30 @@ elif [ -z "$D" ]; then
     echo "Erreur : Postfix n'est pas installé" >&2
     exit 1
 fi
+
+# --- Webmail : SOGo derrière nginx ---
+# Mot de passe de la base : créé une fois. spambuntu-boxes-sogo.service l'applique à PostgreSQL et génère sogo.conf avant
+# chaque démarrage de SOGo : les deux restent toujours d'accord, y compris après une restauration.
+install -d -m 0755 "$D/etc/sogo" "$D/etc/systemd/system/sogo.service.d"
+dbpass="$D/etc/spambuntu/sogo-db.password"
+if [ ! -s "$dbpass" ]; then
+    install -d -m 0750 "$D/etc/spambuntu"
+    (umask 077; openssl rand -hex 32 > "$dbpass")
+fi
+if [ -f "$D/etc/sogo/sogo.conf" ] && ! grep -q 'Géré par Spambuntu' "$D/etc/sogo/sogo.conf"; then
+    [ -e "$D/etc/sogo/sogo.conf.ubuntu" ] || cp -p "$D/etc/sogo/sogo.conf" "$D/etc/sogo/sogo.conf.ubuntu"
+fi
+install -m 0644 "$HERE/sogo/sogo.service.conf" "$D/etc/systemd/system/sogo.service.d/spambuntu.conf"
+
+install -d -m 0755 "$D/etc/nginx/sites-available" "$D/etc/nginx/sites-enabled"
+if [ -n "$D" ] || [ -e /proc/net/if_inet6 ]; then
+    install -m 0644 "$HERE/nginx/spambuntu-boxes.conf" "$D/etc/nginx/sites-available/spambuntu-boxes.conf"
+else                                                    # IPv6 désactivé dans le noyau : nginx refuserait de démarrer
+    grep -v 'listen \[::\]' "$HERE/nginx/spambuntu-boxes.conf" > "$D/etc/nginx/sites-available/spambuntu-boxes.conf"
+    chmod 0644 "$D/etc/nginx/sites-available/spambuntu-boxes.conf"
+fi
+ln -sfn ../sites-available/spambuntu-boxes.conf "$D/etc/nginx/sites-enabled/spambuntu-boxes.conf"
+rm -f "$D/etc/nginx/sites-enabled/default"              # page d'accueil d'Ubuntu (reste dans sites-available)
 
 # --- Noyau ---
 # Chaque client IMAP en attente (IDLE) consomme une instance inotify du compte « vmail » : la valeur par

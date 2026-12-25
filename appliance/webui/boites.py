@@ -25,7 +25,8 @@ import spambuntu_boxes as boxcfg
 import spambuntu_update as upd
 
 UNIT = "spambuntu-boxes-apply.service"
-SERVICES = (("dovecot", "Lecture du courrier (Dovecot)"), ("postfix", "Transport du courrier (Postfix)"))
+SERVICES = (("dovecot", "Lecture du courrier (Dovecot)"), ("postfix", "Transport du courrier (Postfix)"),
+            ("sogo", "Webmail, agendas et contacts (SOGo)"), ("nginx", "Accès web sécurisé (nginx)"))
 MAIL_DIR = "/var/vmail"
 STUCK_AFTER = 20        # secondes : une application dure bien moins ; au-delà, proposer de la relancer
 

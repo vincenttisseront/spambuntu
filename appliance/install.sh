@@ -360,7 +360,7 @@ install_mail() {
 }
 
 install_boxes() {
-    # Configuration statique de Dovecot et Postfix, puis configuration initiale des comptes (aucun domaine :
+    # Configuration statique de Dovecot, Postfix, SOGo et nginx, puis configuration initiale des comptes (aucun domaine :
     # rien n'est accepté tant que l'administrateur n'en a pas déclaré).
     DESTDIR="$D" bash "$SRC/boxes/configure.sh"
     [ -z "$D" ] || return 0
@@ -409,7 +409,9 @@ enable_services_sandbox() {
 enable_services_boxes() {
     [ -z "$D" ] || return 0
     systemctl enable spambuntu-boxes-firewall.service spambuntu-boxes-firewall.path \
-        spambuntu-webui.service spambuntu-update-check.timer dovecot.service postfix.service || true
+        spambuntu-webui.service spambuntu-update-check.timer dovecot.service postfix.service \
+        postgresql.service spambuntu-boxes-cache.service spambuntu-boxes-sessions.timer sogo.service nginx.service || true
+    systemctl disable memcached.service || true         # remplacé par spambuntu-boxes-cache (socket réservé à SOGo)
     if [ "$START" -eq 1 ] && have_systemd; then
         # Le pare-feu d'abord : le port 25 ne doit pas être joignable avant ses règles.
         systemctl restart spambuntu-boxes-firewall.service spambuntu-boxes-firewall.path
@@ -417,6 +419,10 @@ enable_services_boxes() {
         systemctl restart spambuntu-webui.service
         systemctl start spambuntu-update-check.timer
         systemctl restart dovecot.service postfix.service || true
+        systemctl stop memcached.service || true
+        systemctl start postgresql.service || true
+        systemctl restart spambuntu-boxes-cache.service sogo.service nginx.service || true
+        systemctl start spambuntu-boxes-sessions.timer
     fi
 }
 
@@ -471,7 +477,7 @@ elif [ "$ROLE" = boxes ]; then
     install_motd
     install_boxes
     enable_services
-    echo "Spambuntu $VERSION installé (rôle : boxes). Console : https://<adresse-ip>:8443 (certificat auto-signé)"
+    echo "Spambuntu $VERSION installé (rôle : boxes). Console : https://<adresse-ip>:8443, webmail : https://<adresse-ip>/ (certificat auto-signé)"
 else
     install_packages
     create_user

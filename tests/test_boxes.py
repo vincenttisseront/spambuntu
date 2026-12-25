@@ -267,7 +267,7 @@ def test_request_is_installed(node):
 
 
 @pytest.mark.parametrize("failure", ["postconf -e", "postfix check", "systemctl reload-or-restart dovecot",
-                                     "systemctl reload-or-restart postfix"])
+                                     "systemctl reload-or-restart postfix", f"{sys.executable} -I {boxes.WEBMAIL_SYNC} sync"])
 def test_failure_restores_everything(node, failure):
     assert node.submit(config()) == 0
     before = node.snapshot()

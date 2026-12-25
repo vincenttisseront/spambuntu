@@ -48,10 +48,12 @@ def test_boxes_role_installs_only_its_parts(boxes):
     _, dest, r = boxes
     assert "rôle : boxes" in r.stdout
     assert (dest / "etc/spambuntu/role").read_text() == "boxes\n"
-    units = {p.name for p in (dest / "etc/systemd/system").iterdir()}
+    units = {p.name for p in (dest / "etc/systemd/system").iterdir() if p.is_file()}
     assert units == {"spambuntu-webui.service", "spambuntu-update-check.service", "spambuntu-update-check.timer",
                      "spambuntu-update-apply.service", "spambuntu-update-rollback.service",
-                     "spambuntu-boxes-apply.service", "spambuntu-boxes-firewall.service", "spambuntu-boxes-firewall.path"}
+                     "spambuntu-boxes-apply.service", "spambuntu-boxes-firewall.service", "spambuntu-boxes-firewall.path",
+                     "spambuntu-boxes-sogo.service", "spambuntu-boxes-cache.service",
+                     "spambuntu-boxes-sessions.service", "spambuntu-boxes-sessions.timer"}
     wrappers = {p.name for p in (dest / "usr/local/sbin").iterdir()}
     assert wrappers == {"spambuntu-update", "spambuntu-passwd", "spambuntu-boxes", "spambuntu-boxes-firewall"}
     assert (dest / "etc/spambuntu/webui.json").is_file()
@@ -126,7 +128,8 @@ def test_packages():
     names = [line for line in (ROOT / "appliance/packages-boxes.txt").read_text().splitlines()
              if line and not line.startswith("#")]
     assert {"postfix", "dovecot-imapd", "dovecot-lmtpd", "dovecot-sieve", "nftables", "gunicorn"} <= set(names)
-    assert not [n for n in names if re.search(r"sogo|activesync|rspamd|redis|pop3", n)]
+    assert {"sogo", "postgresql", "nginx"} <= set(names)
+    assert not [n for n in names if re.search(r"activesync|rspamd|redis|pop3", n)]
 
 
 # ------------------------------------------------------------------ mises à jour
@@ -257,7 +260,7 @@ def test_sender_belongs_to_the_account_or_to_the_alias_targets(boxes):
 def test_firewall_opens_port_25_to_the_gateway_only():
     closed = fw.render()
     assert "policy drop" in closed and "dport 25 " not in closed
-    assert "tcp dport { 22, 465, 587, 993, 8443 } accept" in closed
+    assert "tcp dport { 22, 80, 443, 465, 587, 993, 8443 } accept" in closed
     assert "flush ruleset" not in closed
     assert "ip saddr 10.0.0.5 tcp dport 25 accept" in fw.render("10.0.0.5", ["10.0.0.5"])
     assert "ip6 saddr 2001:db8::5 tcp dport 25 accept" in fw.render("2001:db8::5", ["2001:db8::5"])

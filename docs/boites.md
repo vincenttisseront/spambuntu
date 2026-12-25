@@ -54,6 +54,37 @@ authentifié) -> relayhost = passerelle (qui signe DKIM). L'IP du nœud Boîtes 
   `dovecot_storage_version` décrit le format sur disque : ne le changer que dans une migration.
 - ISO : `tools/build-iso.sh --edition boites` (sur Ubuntu 26.04) ou `tools\make-iso.ps1 -Edition Boites` (Windows, Docker).
 
+## Webmail, agendas, contacts (lot 3)
+- Adresse : `https://<nœud>/` (redirigé vers `/SOGo/`), 80 redirige vers 443. nginx utilise `mail.crt` et `mail.key` ; après un
+  changement de certificat : `systemctl reload nginx dovecot postfix`.
+- CalDAV et CardDAV : `https://<nœud>/SOGo/dav/<adresse>/` (`Calendar/personal/`, `Contacts/personal/`) ; `/.well-known/caldav` et
+  `/.well-known/carddav` y mènent. Identifiant : l'adresse complète **en minuscules** (IMAP accepte les majuscules, pas SOGo).
+- `boxes/spambuntu_boxes_sogo.py init` (unité `spambuntu-boxes-sogo.service`, exigée par `sogo.service`, donc rejouée avant
+  chaque démarrage de SOGo) : génère `/etc/sogo/sogo.conf`, crée le rôle, la base et les tables avec un seul processus SOGo,
+  puis copie les comptes. Rien n'est créé pendant l'installation depuis l'ISO : PostgreSQL n'y tourne pas.
+- Comptes : `spambuntu-boxes apply` termine par `sync`, qui remplace en une transaction la table `spambuntu_users` (comptes actifs
+  seulement ; elle appartient à `postgres`, SOGo ne peut que la lire) et vide le cache : un compte désactivé perd aussitôt sa
+  session. Si PostgreSQL ne répond pas, l'application échoue et tout revient à l'état précédent.
+- Un alias qui ne mène qu'à un compte devient une identité d'envoi du webmail ; un alias partagé, non.
+- Mot de passe de la base : `/etc/spambuntu/sogo-db.password` (root 0600). `sogo.conf` et le rôle PostgreSQL en découlent.
+- Cache : `spambuntu-boxes-cache.service` (memcached sur un socket réservé à `sogo`) remplace le `memcached.service` d'Ubuntu.
+- Envoi depuis le webmail : port 587 local avec le compte de l'utilisateur, donc même contrôle d'expéditeur que les clients.
+- Filtres et réponse d'absence (avec dates) : ManageSieve local, script `~/sieve/sogo.sieve`. Un script activé par un autre
+  logiciel est remplacé quand l'utilisateur enregistre ses préférences dans le webmail.
+- Sessions inactives fermées après 12 heures ; 10 échecs de connexion bloquent le compte 5 minutes dans le webmail.
+- Nombre de processus : `PREFORK=` dans `/etc/default/sogo` (10 par défaut ; une requête à la fois par processus).
+- Limites connues : une invitation adressée à un collègue qui n'a encore jamais ouvert son agenda n'y est pas inscrite ; pas de
+  partage de dossiers de messagerie, de rappels par courriel ni de changement de mot de passe dans le webmail ; supprimer un
+  compte ne supprime ni ses messages ni ses agendas (`sogo-tool remove <adresse>`) : réutiliser l'adresse les rend au suivant.
+
+## À sauvegarder (pour le lot 6)
+- `/etc/spambuntu/` en entier (`boxes.json`, `tls/`, `sogo-db.password`, console), `/var/vmail/` (propriétaire 5000:5000 ; filtres
+  Sieve compris) et `runuser -u postgres -- pg_dump -Fc sogo`. Réglages locaux éventuels : `/etc/dovecot/spambuntu/local.d/`,
+  `/etc/default/sogo`. Tout le reste est régénéré.
+- Restauration (essayée pour la base) : `systemctl stop sogo` ; remettre `/etc/spambuntu` ; `systemctl start spambuntu-boxes-sogo` (crée le
+  rôle et la base) ; `runuser -u postgres -- pg_restore --clean --if-exists -d sogo < fichier` ; `spambuntu-boxes apply` ;
+  `systemctl start sogo`. `spambuntu_users` est dans la copie, avec les empreintes : `init` et `sync` la remplacent par `boxes.json`.
+
 ## Console (lot 4)
 - `webui/boites.py` (blueprint `boites`, gabarits `boites_*.html`) n'est chargé que si le rôle vaut `boxes`. Les pages de
   la passerelle y répondent 404 : une nouvelle page du nœud va dans ce blueprint, qui exige une session.

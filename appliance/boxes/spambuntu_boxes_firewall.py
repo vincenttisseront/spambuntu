@@ -25,7 +25,7 @@ WEBUI_ENV = Path("/etc/spambuntu/webui.env")
 NFT_CONF = Path("/etc/spambuntu/boxes-nftables.conf")
 DEFAULT_CONSOLE_PORT = 8443
 SSH_PORT = 22
-CLIENT_PORTS = (465, 587, 993)
+CLIENT_PORTS = (80, 443, 465, 587, 993)          # 80 : simple redirection vers 443
 GATEWAY_MARK = "# passerelle : "
 HOST_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 

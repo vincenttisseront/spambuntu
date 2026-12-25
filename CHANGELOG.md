@@ -20,7 +20,9 @@ console web de l'appliance au moment de proposer la mise à jour.
 - Rôle « Boîtes » (en préparation) : ISO séparée, sur Ubuntu 26.04 LTS (la passerelle et le sandbox restent en 24.04 ;
   l'archive de mise à jour est commune). Elle pose Dovecot 2.4 (IMAP, Sieve, quotas) et Postfix
   (réception réservée à la passerelle, envoi authentifié sur 465 et 587, expéditeur limité à ses propres adresses),
-  avec certificat, pare-feu et mises à jour. Le webmail suit.
+  avec certificat, pare-feu et mises à jour.
+- Nœud Boîtes : webmail, agendas (CalDAV) et contacts (CardDAV) avec SOGo, en HTTPS sur le port 443 (le port 80 y
+  redirige) ; filtres et réponse d'absence. Seuls les paquets d'Ubuntu sont utilisés, sans ActiveSync.
 - Console du nœud Boîtes : tableau de bord, comptes (quota, mot de passe, désactivation), alias, domaines et réglages,
   avec les lignes à recopier sur la passerelle. La console des passerelles ne change pas.
 
