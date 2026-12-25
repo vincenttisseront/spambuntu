@@ -294,10 +294,11 @@ def generic(name: str) -> bool:
 def explain(m: dict) -> list:
     """Pourquoi la passerelle a pris cette décision : phrases en français, de la plus déterminante à la moins."""
     out = []
-    if m["rule"]:
+    if m["category"] == "quarantined" and any(s["name"] == "SPAMBUNTU_SANDBOX_HOLD" for s in m.get("sym_all", [])):
+        out.append("Le sandbox a retenu ce message pour ouvrir sa pièce jointe dans une machine isolée.")
+    elif m["rule"]:
         verb = {"delivered": "livré", "tagged": "livré et marqué comme indésirable", "quarantined": "mis en quarantaine", "rejected": "rejeté", "deferred": "différé"}[m["category"]]
-        held = m["category"] == "quarantined" and any(s["name"] == "SPAMBUNTU_SANDBOX_HOLD" for s in m.get("sym_all", []))
-        out.append("Le sandbox a retenu ce message pour ouvrir sa pièce jointe dans une machine isolée." if held else f"La règle « {m['rule']} » a {verb} ce message.")
+        out.append(f"La règle « {m['rule']} » a {verb} ce message.")
     strong, names = [], {s["name"] for s in m.get("sym_all", [])}
     for s in m.get("sym_all", []):
         if model.detects(s["name"], s["score"]) and not (s["name"] == "SPAMBUNTU_AI" and any(n.startswith("SPAMBUNTU_AI_") for n in names)):

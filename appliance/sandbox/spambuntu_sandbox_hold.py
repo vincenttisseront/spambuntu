@@ -23,7 +23,6 @@ sys.path[:0] = [str(ROOT / "mail"), str(ROOT / "common")]           # exécuté 
 import spambuntu_holds as holds  # noqa: E402
 import spambuntu_quarantine as quarantine  # noqa: E402
 
-SYMBOL = "SPAMBUNTU_SANDBOX_HOLD"
 
 
 # La politique retire une pièce que la réécriture n'a pas retrouvée : le message ne doit pas partir avec elle.
@@ -43,7 +42,7 @@ def held_by_us(queue_id: str, run, index) -> dict:
         raise NotHeld("absent") from None
     head = run(["postcat", "-qh", queue_id])
     result = quarantine.headers_of(head.stdout[:quarantine.HEADER_BYTES]).get("x-spamd-result", "") if head.returncode == 0 else ""
-    if SYMBOL not in quarantine.symbols_of(result, 300):
+    if holds.SYMBOL not in quarantine.symbols_of(result, 300):
         raise NotHeld("autre motif")
     if item["folder"] != holds.PENDING:
         raise NotHeld("déjà classé par un administrateur")

@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 DIRECTORY = Path("/var/lib/spambuntu/mail/holds")
+SYMBOL = "SPAMBUNTU_SANDBOX_HOLD"
 PENDING, KEPT = "analyse", "sandbox"
 FOLDER_NAMES = {PENDING: "Analyse en cours", KEPT: "Retenu par le sandbox"}
 PENDING_REASON = "Analyse du sandbox en cours"              # motif du symbole SPAMBUNTU_SANDBOX_HOLD : sans objet une fois la décision prise

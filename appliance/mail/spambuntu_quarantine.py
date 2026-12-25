@@ -243,6 +243,8 @@ def record_of(env: dict, raw_head: bytes) -> dict:
     spamd = h.get("x-spamd-result", "")
     every = symbols_of(spamd, 200)
     flags, score, rule = ai_flags_of(every), score_of(spamd), rule_of(spamd)
+    if holds.SYMBOL in every and not rule.get("folder"):          # aucune règle n'a parlé (courrier sortant, surtout) : le sandbox le retient quand même
+        rule = {**rule, "folder": holds.PENDING, "access": "admin"}
     sender_header = decode_header(h.get("from", ""))
     from_addr = address_of(sender_header)
     return {

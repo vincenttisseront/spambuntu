@@ -667,6 +667,14 @@ def test_only_messages_held_by_the_sandbox_can_be_released(box):
     assert box.call("release", "ABCDEF12") == {"ok": True} and box.released == ["ABCDEF12"]
 
 
+def test_a_message_without_any_rule_is_released_too(box):
+    """Courrier sortant : Rspamd n'ajoute pas SPAMBUNTU_RULE, donc aucun dossier. Il resterait bloqué pour toujours."""
+    from spool import eml
+    box.add("SORTANT001", raw=eml(score=1.0, symbols=("SPAMBUNTU_SANDBOX_HOLD(0.00)[livrer]",), folder=""))
+    assert quarantine.lookup("SORTANT001", box, box.open)["folder_name"] == "Analyse en cours"
+    assert box.call("release", "SORTANT001") == {"ok": True} and box.released == ["SORTANT001"]
+
+
 def test_kept_messages_show_their_real_reason(box, tmp_path, monkeypatch):
     monkeypatch.setattr(holds, "DIRECTORY", tmp_path / "holds")
     waiting = quarantine.lookup("ABCDEF12", box, box.open)
