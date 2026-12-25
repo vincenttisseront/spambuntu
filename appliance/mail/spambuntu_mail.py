@@ -627,12 +627,19 @@ def lock(path: str = "/run/lock/spambuntu-config.lock"):
         yield
 
 
+def write_config(conf: Path, text: str) -> None:
+    write_atomic(conf, text, 0o640)
+    with contextlib.suppress(OSError, KeyError):
+        import grp
+        os.chown(conf, -1, grp.getgrnam("spambuntu").gr_gid)
+
+
 def cmd_apply(args, applier: Applier | None = None, conf: Path = CONF_PATH, state_dir: Path = STATE_DIR) -> int:
     if applier is None:
         applier = Applier()
     if applier.overlay is None and not applier.root:
         applier.overlay = sections_overlay()
-    previous = None
+    previous = replaced = None
     try:
         if args.from_request:
             if os.geteuid() != 0 and not applier.root:
@@ -640,16 +647,19 @@ def cmd_apply(args, applier: Applier | None = None, conf: Path = CONF_PATH, stat
             cfg = validate(read_request(state_dir / "user" / "mail-request.json"))
             with contextlib.suppress(MailError):
                 previous = load_config(conf)
-            write_atomic(conf, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", 0o640)
-            with contextlib.suppress(OSError, KeyError):
-                import grp
-                os.chown(conf, -1, grp.getgrnam("spambuntu").gr_gid)
+            with contextlib.suppress(OSError):
+                replaced = conf.read_text(encoding="utf-8")
+            write_config(conf, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
             with contextlib.suppress(OSError):
                 (state_dir / "user" / "mail-request.json").unlink()
         else:
             cfg = load_config(conf)
         applier.apply(cfg)
     except MailError as exc:
+        # Refusée par Postfix ou Rspamd : l'ancienne configuration revient aussi dans mail.json, sinon chaque réglage suivant
+        # d'une autre page échouerait à son tour pour la même raison.
+        if replaced is not None:
+            write_config(conf, replaced)
         write_status(state_dir, False, str(exc))
         print(f"Erreur : {exc}", file=sys.stderr)
         return 1

@@ -14,8 +14,11 @@ jobs:
         with:
           python-version: "3.12"
       - name: Dépendances de test
-        run: pip install flask pytest pyyaml dnspython defusedxml cryptography
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends lua5.1 7zip zbar-tools poppler-utils librsvg2-bin squashfs-tools
+          pip install flask pytest pyyaml dnspython defusedxml cryptography ldap3 qrcode pillow yara-python
       - name: shellcheck
-        run: shellcheck -S warning appliance/install.sh appliance/hooks/*.sh tools/*.sh
+        run: shellcheck -S warning appliance/install.sh appliance/hooks/*.sh appliance/hooks/migrations*/*.sh tools/*.sh tools/bench/bench.sh
       - name: Tests
         run: python -m pytest -q

@@ -108,7 +108,7 @@ def register(app, kit):
             categories=JOURNAL_CATEGORIES,
             windows=STATS_WINDOWS,
             threats=model.LABELS,
-            rule_ids=[r["id"] for r in kit.working_config()["rules"]],
+            rule_ids=[r["id"] for name in ("rules", "rules_out") for r in kit.working_config().get(name) or []],
         )
 
     @app.get("/journal/export.csv")
