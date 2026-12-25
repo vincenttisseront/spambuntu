@@ -1,9 +1,13 @@
 [Unit]
 Description=Spambuntu - pare-feu du nœud sandbox
 Documentation=file:///opt/spambuntu/current/sandbox/spambuntu_sandbox_node.py
-# Chargé avant le réseau : le worker ne doit jamais être joignable sans ses règles.
-Before=network-pre.target
+# Chargé avant le réseau : le worker ne doit jamais être joignable sans ses règles. Sans les dépendances par défaut, comme l'unité
+# nftables d'Ubuntu : attendre sysinit.target créerait un cycle avec cloud-init, que systemd romprait en sautant une unité.
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target shutdown.target
 Wants=network-pre.target
+Conflicts=shutdown.target
 ConditionPathExists=/etc/spambuntu/sandbox/nftables.conf
 
 [Service]
@@ -12,4 +16,4 @@ RemainAfterExit=yes
 ExecStart=/usr/sbin/nft -f /etc/spambuntu/sandbox/nftables.conf
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=sysinit.target
