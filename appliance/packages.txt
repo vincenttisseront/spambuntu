@@ -7,6 +7,8 @@ openssl
 sudo
 ca-certificates
 logrotate
+# Cloisonnement des services locaux (spambuntu-local)
+nftables
 # Passerelle de messagerie (0.2.0)
 postfix
 rspamd

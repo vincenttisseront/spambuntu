@@ -231,6 +231,7 @@ class Server(http.server.ThreadingHTTPServer):
         self.context.load_verify_locations(self.pki / "ca.crt")
         self.context.verify_mode = ssl.CERT_OPTIONAL            # exigé et comparé à la liste des workers requête par requête (sauf appairage)
         super().__init__(bind, Handler)
+        self.socket.settimeout(10)                                 # l'attente d'une connexion ne fige jamais la boucle (arrêt, réglages)
 
     def get_request(self):
         conn, address = self.socket.accept()

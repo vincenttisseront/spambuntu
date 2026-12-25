@@ -34,6 +34,7 @@ RELEASE_DIR = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(RELEASE_DIR / d) for d in ("portal", "common")]
 import portal_pages  # noqa: E402
 import spambuntu_tokens as tokens  # noqa: E402
+import spambuntu_weblog as weblog  # noqa: E402
 from portal_i18n import translate  # noqa: E402
 
 CONF_DIR = Path("/etc/spambuntu-portal")
@@ -159,6 +160,7 @@ class PortalKit:
 def create_app(conf_dir: str | None = None) -> Flask:
     app = Flask(__name__, static_folder=str(RELEASE_DIR / "webui" / "static"))
     app.config.update(TOOL_RUNNER=run_json_via_sudo, MAX_CONTENT_LENGTH=256 * 1024)
+    app.logger.addFilter(weblog.FILTER)
     kit = PortalKit(app, Path(conf_dir) if conf_dir else CONF_DIR)
     app.extensions["portail"] = kit
 

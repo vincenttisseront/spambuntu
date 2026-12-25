@@ -102,10 +102,14 @@ def special(name):
     return {"postfix.service": (["/usr/sbin/postfix", "start"], ["/usr/sbin/postfix", "stop"], ["/usr/sbin/postfix", "reload"])}.get(name)
 
 
+def remains(u):
+    return (u.get("Type") or ["simple"])[-1] == "oneshot" and (u.get("RemainAfterExit") or ["no"])[-1] == "yes"
+
+
 def active(name):
     if special(name):
         return subprocess.run(["/usr/sbin/postfix", "status"], capture_output=True).returncode == 0
-    return pid_alive(state(name).get("pid", 0)) or bool(state(name).get("timer"))
+    return pid_alive(state(name).get("pid", 0)) or bool(state(name).get("timer") or state(name).get("done"))
 
 
 def log(name):
@@ -145,6 +149,8 @@ def start(name):
             if r.returncode and not cmd.startswith("-"):
                 print(f"Job for {name} failed (journal : /var/log/bench/{name}.log)", file=sys.stderr)
                 return 1
+        if remains(u):
+            save(name, done=True)
         return 0
     p = subprocess.Popen(expand(u["ExecStart"][-1], env), env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log(name), stderr=log(name), preexec_fn=demote(u))
     time.sleep(0.7)
@@ -175,6 +181,11 @@ def stop(name):
     s = state(name)
     if s.get("timer"):
         save(name, timer=False)
+    if s.get("done"):
+        u = parse(name) or {}
+        for cmd in u.get("ExecStop", []):
+            subprocess.run(expand(cmd, environment(u)), stdin=subprocess.DEVNULL, stdout=log(name), stderr=log(name))
+        save(name, done=False)
     pid = s.get("pid", 0)
     if pid_alive(pid):
         for sig, wait in ((signal.SIGTERM, 60), (signal.SIGKILL, 20)):

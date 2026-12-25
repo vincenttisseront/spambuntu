@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -32,8 +33,11 @@ LISTS_OUT = Path("/var/lib/spambuntu/userlists/lists.tsv")
 ADDRESS_RE = re.compile(r"[A-Za-z0-9._%+=&'~-]{1,64}@[A-Za-z0-9.-]{1,253}")
 KINDS = ("safe", "block")
 HISTORY_DAYS = 90
-LINKS_PER_HOUR = 3                      # liens d'accès envoyés à une même adresse
-LINKS_TOTAL_PER_HOUR = 300
+# Liens d'accès, par heure. Le plafond général ne concerne que les adresses jamais vues (sans annuaire, on peut en inventer à l'infini) :
+# personne ne peut l'épuiser pour priver de lien les destinataires connus.
+LINKS_PER_HOUR = 3                      # envoyés à une même boîte
+LINKS_PER_CLIENT, LINKS_PER_LAN = 30, 100       # demandés depuis une même adresse IP ; privée : souvent un proxy pour tout le monde
+LINKS_UNKNOWN_PER_HOUR = 300
 MAX_USERS = 20000
 FREQUENCIES = ("all", "daily", "weekly", "never")
 
@@ -143,11 +147,25 @@ CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY AUTOINCREMENT, at RE
   decided REAL, comment TEXT NOT NULL DEFAULT '', notified INTEGER NOT NULL DEFAULT 0, approve INTEGER NOT NULL DEFAULT 0);
 CREATE UNIQUE INDEX IF NOT EXISTS requests_open ON requests (rcpt, qid) WHERE status = 'pending';
 CREATE TABLE IF NOT EXISTS links (at REAL NOT NULL, rcpt TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS link_clients (at REAL NOT NULL, client TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS link_clients_client ON link_clients (client);
+CREATE TABLE IF NOT EXISTS links_unknown (at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS seen (rcpt TEXT NOT NULL, qid TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (rcpt, qid));
 CREATE TABLE IF NOT EXISTS digests (rcpt TEXT PRIMARY KEY, at REAL NOT NULL, slot REAL NOT NULL, messages INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS runs (at REAL NOT NULL, kind TEXT NOT NULL, slot REAL, recipients INTEGER NOT NULL, messages INTEGER NOT NULL, failed INTEGER NOT NULL, detail TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
+
+
+def client_key(ip: str) -> tuple:
+    """(adresse comptée, demandes permises par heure). Une IPv6 compte pour son /64 : un poste en a des milliards."""
+    try:
+        address = ipaddress.ip_address(str(ip).split("%")[0])
+    except ValueError:
+        return "?", LINKS_PER_LAN
+    address = getattr(address, "ipv4_mapped", None) or address
+    key = str(address) if address.version == 4 else str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return key, LINKS_PER_CLIENT if address.is_global else LINKS_PER_LAN
 
 
 class Store:
@@ -264,11 +282,30 @@ class Store:
 
     # ------------------------------------------------------------------ demandes de lien par courriel
 
-    def allow_link(self, rcpt: str, now: float | None = None) -> bool:
-        now = now or time.time()
-        self.db.execute("DELETE FROM links WHERE at < ?", (now - 3600,))
-        if self.value("SELECT COUNT(*) FROM links WHERE rcpt = ?", rcpt.lower()) >= LINKS_PER_HOUR or self.value("SELECT COUNT(*) FROM links") >= LINKS_TOTAL_PER_HOUR:
+    def allow_client(self, ip: str, now: float | None = None) -> bool:
+        """Une demande de plus depuis cette adresse IP. Comptée avant de regarder la boîte demandée : la réponse ne révèle rien sur elle."""
+        now, (key, limit) = now or time.time(), client_key(ip)
+        self.db.execute("DELETE FROM link_clients WHERE at < ?", (now - 3600,))
+        if self.value("SELECT COUNT(*) FROM link_clients WHERE client = ?", key) >= limit:
             return False
+        self.db.execute("INSERT INTO link_clients VALUES (?, ?)", (now, key))
+        return True
+
+    def familiar(self, rcpt: str) -> bool:
+        """Boîte qui a déjà reçu un résumé ou utilisé son espace."""
+        return any(self.value(f"SELECT 1 FROM {table} WHERE rcpt = ? LIMIT 1", rcpt.lower()) for table in ("digests", "prefs", "actions"))
+
+    def allow_link(self, rcpt: str, now: float | None = None, known: bool = False) -> bool:
+        """`known` : boîte de l'annuaire."""
+        now = now or time.time()
+        for table in ("links", "links_unknown"):
+            self.db.execute(f"DELETE FROM {table} WHERE at < ?", (now - 3600,))
+        if self.value("SELECT COUNT(*) FROM links WHERE rcpt = ?", rcpt.lower()) >= LINKS_PER_HOUR:
+            return False
+        if not known and not self.familiar(rcpt):
+            if self.value("SELECT COUNT(*) FROM links_unknown") >= LINKS_UNKNOWN_PER_HOUR:
+                return False
+            self.db.execute("INSERT INTO links_unknown VALUES (?)", (now,))
         self.db.execute("INSERT INTO links VALUES (?, ?)", (now, rcpt.lower()))
         return True
 

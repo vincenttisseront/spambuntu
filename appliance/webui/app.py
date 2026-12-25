@@ -32,6 +32,7 @@ import spambuntu_accounts as accounts  # noqa: E402
 import spambuntu_ai as aicfg  # noqa: E402
 import spambuntu_audit as auditlog  # noqa: E402
 import spambuntu_update as upd  # noqa: E402
+import spambuntu_weblog as weblog  # noqa: E402
 
 import pages  # noqa: E402
 import rolefilter  # noqa: E402
@@ -108,6 +109,7 @@ def duration(seconds: float) -> str:
 def create_app(conf_path: str | None = None, update_conf: str | None = None) -> Flask:
     app = Flask(__name__)
     app.request_class = ConsoleRequest
+    app.logger.addFilter(weblog.FILTER)
     conf_path = conf_path or os.environ.get("SPAMBUNTU_WEBUI_CONF", DEFAULT_CONF)
     try:
         conf = json.loads(Path(conf_path).read_text(encoding="utf-8"))

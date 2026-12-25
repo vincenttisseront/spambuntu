@@ -166,6 +166,11 @@ def test_fresh_install_into_destdir_then_login(repo_copy, tmp_path):
     for unit in ("spambuntu-webui.service", "spambuntu-update-check.timer", "spambuntu-update-apply.service",
                  "spambuntu-update-rollback.service", "spambuntu-update-check.service"):
         assert (dest / "etc/systemd/system" / unit).is_file(), unit
+    rotation = (dest / "etc/logrotate.d/spambuntu").read_text(encoding="utf-8")
+    manifests = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "appliance/manifest.d").glob("*.conf") if "role gateway" in p.read_text(encoding="utf-8"))
+    stanzas = {path: f"{user}:{group}" for path, user, group in re.findall(r"^(\S+)/\*\.log \1/\*\.jsonl \{\n    su (\S+) (\S+)$", rotation, re.M)}
+    assert stanzas == {path: owner for owner, path in re.findall(r"^dir \d+ (\S+) (/var/log/spambuntu\S*)$", manifests, re.M)}
+    assert stanzas["/var/log/spambuntu/ai"] == "spambuntu-ai:spambuntu-ai" and stanzas["/var/log/spambuntu"] == "root:root" and rotation.count("copytruncate") == len(stanzas)
     sudoers = dest / "etc/sudoers.d/spambuntu-webui"
     assert oct(sudoers.stat().st_mode & 0o777) == "0o440"
     assert "NOPASSWD: SPAMBUNTU_UPDATE" in sudoers.read_text()
