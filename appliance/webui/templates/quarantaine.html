@@ -67,7 +67,7 @@
     <table class="list">
       <thead><tr>
         <th class="chk"><input type="checkbox" data-select-all aria-label="Tout sélectionner"></th>
-        <th>Niveau</th><th>Reçu</th><th>Expéditeur</th><th class="col-to">Destinataire</th><th>Objet</th><th>Score</th><th class="col-why">Motif</th><th class="act"></th>
+        <th class="col-level">Niveau</th><th class="col-date">Reçu</th><th>Expéditeur</th><th class="col-to">Destinataire</th><th>Objet</th><th>Score</th><th class="col-why">Motif</th><th class="act"></th>
       </tr></thead>
       <tbody>
       {% for m in messages %}
@@ -75,7 +75,7 @@
       <tr class="{{ 'risk-high' if risky else 'risk-ord' }}">
         <td class="chk">{% if not risky %}<input type="checkbox" name="queue_id" value="{{ m.id }}" data-row aria-label="Sélectionner {{ m.subject }}">{% endif %}</td>
         <td class="col-level">{% if risky %}<span class="pill risk-high">À examiner</span>{% else %}<span class="pill risk-ord">Ordinaire</span>{% endif %}{% if m.folder_name %}<div class="folder-line" title="Dossier {{ m.folder_name }} · règle {{ m.rule }}">{{ m.folder_name }}</div>{% endif %}</td>
-        <td class="nowrap num"{% if m.get('expires') %} title="Suppression automatique le {{ m.expires | timestamp }}"{% endif %}>{{ m.arrived | int | shortdate }}</td>
+        <td class="nowrap num col-date"{% if m.get('expires') %} title="Suppression automatique le {{ m.expires | timestamp }}"{% endif %}>{{ m.arrived | int | shortdate }}</td>
         <td class="trunc" title="{{ m.from or m.sender }}">{{ m.from or m.sender }}</td>
         <td class="trunc col-to" title="{{ m.recipients | join(', ') }}">{{ m.recipients[0] if m.recipients else '' }}{% set others = m.recipients|length - 1 + m.get('more_recipients', 0) %}{% if others > 0 %} <span class="muted">+{{ others }}</span>{% endif %}</td>
         <td class="trunc subj"><a href="{{ url_for('quarantine_detail', queue_id=m.id, **params()) }}">{{ m.subject or '(sans objet)' }}</a>{% if m.get('notes') %} <span class="note-mark" title="{{ m.notes }} note(s) d'analyse">{{ icon('message') }}<span class="sr-only">{{ m.notes }} note(s)</span></span>{% endif %}</td>

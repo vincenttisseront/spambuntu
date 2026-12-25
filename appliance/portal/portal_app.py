@@ -88,7 +88,9 @@ class PortalKit:
         return getattr(g, "lang", "") or request.accept_languages.best_match(["fr", "en"], default=default) or "fr"
 
     def t(self, text: str) -> str:
-        return translate(text, self.lang())
+        """Texte dans la langue de l'utilisateur ; en français, espace insécable avant « : ; ? ! »."""
+        lang = self.lang()
+        return re.sub(r" (?=[:;?!»](?:\s|$))|(?<=«) ", "\u00a0", text) if lang == "fr" else translate(text, lang)
 
     # ------------------------------------------------------------------ session d'un utilisateur
 

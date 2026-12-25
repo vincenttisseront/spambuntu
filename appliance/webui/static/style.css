@@ -541,6 +541,7 @@ table.list .folder-line { max-width: 7.5rem; overflow: hidden; text-overflow: el
 .indent { margin-left: 3.3rem; }
 .tile strong.tile-text { font-size: 1.05rem; line-height: 1.35; }
 .break { overflow-wrap: anywhere; }
+table.rules.roomy { min-width: 34rem; }
 .form fieldset { border: 0; padding: 0; margin: .9rem 0; min-width: 0; }
 .form legend { padding: 0; margin: 0 0 .4rem; font-weight: 500; }
 .check-row { display: flex; flex-wrap: wrap; gap: .3rem 1.4rem; }
@@ -570,7 +571,9 @@ iframe.mail-preview.mobile { width: 390px; max-width: 100%; margin: 0 auto; }
 .folders .icon { width: 1rem; height: 1rem; }
 .folders .count { color: var(--muted); font-variant-numeric: tabular-nums; }
 .folders .dot.risk { width: .5rem; height: .5rem; border-radius: 50%; background: var(--risk-high); }
-.note-mark { color: var(--muted); }
+.note-mark { color: var(--muted); position: relative; }
+.form [data-show-if] > h2 { margin-top: 1.5rem; }
+.form [data-show-if] > .grid, .form .indent + .grid { margin-top: 1rem; }
 .note-mark .icon { width: .9rem; height: .9rem; vertical-align: -.15em; }
 .note { border-bottom: 1px solid var(--line); padding: 0 0 .5rem; margin: 0 0 .6rem; }
 .note p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -600,13 +603,15 @@ iframe.mail-preview.mobile { width: 390px; max-width: 100%; margin: 0 auto; }
 .portal-name { font-weight: 700; font-size: 1.1rem; }
 .portal-who { margin-left: auto; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
 .portal-nav { border-bottom: 0; margin-bottom: 0; }
-.portal-nav a:first-child { padding-left: 0; }
+.portal-nav a { margin-bottom: 0; }
+.portal-nav a:first-child { margin-left: -.9rem; }
+.portal .facts dd { font: inherit; }
 .mail-search { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; }
 .mail-search input { flex: 1 1 14rem; min-width: 0; font: inherit; padding: .5rem .65rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--text); }
 .mail-search select { width: auto; }
 .mail-tools { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; margin: 0 0 .6rem; }
 .mail-tools .check { display: inline-flex; gap: .5rem; align-items: center; }
-.mail-tools .spacer { flex: 1; }
+.mail-tools .spacer { flex-basis: 100%; height: 0; }
 .mail-list { list-style: none; margin: 0 0 1rem; padding: 0; }
 .mail-list.card { padding: 0; overflow: hidden; }
 .mail-list li { display: flex; gap: .85rem; align-items: flex-start; padding: .8rem 1.1rem; border-bottom: 1px solid var(--line); }
@@ -615,7 +620,10 @@ iframe.mail-preview.mobile { width: 390px; max-width: 100%; margin: 0 auto; }
 .mail-list li > a, .mail-list li > div { flex: 1; min-width: 0; color: inherit; text-decoration: none; display: grid; gap: .1rem; }
 .mail-list li > a:hover .mail-subject { text-decoration: underline; }
 .mail-list li form { margin: 0; flex: none; }
+.mail-list.plain-list { margin-bottom: 0; }
 .mail-list.plain-list li { padding-left: 0; padding-right: 0; }
+.mail-list.plain-list li:last-child { padding-bottom: 0; }
+.form input[type=radio] { width: auto; }
 .mail-subject { font-weight: 600; overflow-wrap: anywhere; }
 p.mail-subject { margin: 0 0 .6rem; font-size: 1.05rem; }
 .mail-from { overflow-wrap: anywhere; }
@@ -627,7 +635,15 @@ p.mail-subject { margin: 0 0 .6rem; font-size: 1.05rem; }
 .radios label.check { margin: .35rem 0; }
 @media (max-width: 640px) {
   .indent { margin-left: 0; }
+  .segmented a { padding: .45rem .6rem; white-space: nowrap; }
+  table.list .col-level, table.list .col-date { display: none; }
+  .bulk .toolbar .spacer { display: none; }
+  .bulk .toolbar button { flex: 1 1 auto; }
   .portal-bar, .portal-nav { padding: 0 1rem; }
+  .portal-bar { padding-top: .6rem; }
+  .portal .facts { grid-template-columns: 1fr; gap: 0; }
+  .portal .facts dt { font-size: .85rem; }
+  .portal .facts dd { margin: 0 0 .6rem; }
   .portal-who { margin-left: 0; order: 3; flex-basis: 100%; padding-bottom: .6rem; }
   .portal-bar form { margin-left: auto; }
   .mail-list li { padding: .8rem .9rem; }

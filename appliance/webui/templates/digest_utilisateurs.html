@@ -35,7 +35,7 @@
 {% endfor %}
 </div>
 <section class="card"><h2>Dernières actions</h2>
-  {% if person.history %}<div class="scroll"><table class="rules"><thead><tr><th>Date</th><th>Action</th><th>Expéditeur</th><th>Origine</th></tr></thead><tbody>
+  {% if person.history %}<div class="scroll"><table class="rules roomy"><thead><tr><th>Date</th><th>Action</th><th>Expéditeur</th><th>Origine</th></tr></thead><tbody>
   {% for h in person.history %}<tr><td class="num nowrap">{{ h.at | timestamp }}</td><td>{{ acts.get(h.action, h.action) }}</td><td class="mono small">{{ h.sender }}</td><td>{{ {'resume': 'Résumé', 'portail': 'Portail', 'digest': 'Ancien lien', 'utilisateur': 'Ancien lien'}.get(h.via, h.via) }}</td></tr>{% endfor %}</tbody></table></div>
   {% else %}<p class="muted">Aucune action ces 90 derniers jours.</p>{% endif %}
 </section>

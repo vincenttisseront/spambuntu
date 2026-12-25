@@ -10,3 +10,6 @@ ca-certificates
 postfix
 rspamd
 redis-server
+# Digest et portail (0.4.0) : normalisation du logo déposé dans la console (PNG, JPEG ; SVG converti)
+python3-pil
+librsvg2-bin

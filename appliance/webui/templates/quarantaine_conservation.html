@@ -25,7 +25,7 @@
     <h2>Durée propre à un dossier</h2>
     <p class="muted small">Laissez vide pour appliquer la durée générale. Les dossiers viennent des <a href="{{ url_for('rules_page') }}">règles de filtrage</a>.</p>
     <div class="grid">
-      {% for d in folders %}<div class="field"><label for="f-jours_{{ d.id }}">{{ d.name }} <span class="muted small">{{ 'accessible au destinataire' if d.user_access else 'réservé' }}</span></label>
+      {% for d in folders %}<div class="field"><label for="f-jours_{{ d.id }}">{{ d.name }} <span class="muted small">{{ 'accessible' if d.user_access else 'réservé' }}</span></label>
         <div class="with-unit"><input id="f-jours_{{ d.id }}" name="jours_{{ d.id }}" type="number" min="1" max="365" value="{{ cfg.folders.get(d.id, '') }}" placeholder="{{ cfg.days if d.user_access else cfg.reserved_days }}"><span class="unit">jours</span></div></div>{% endfor %}
     </div>
   </div>

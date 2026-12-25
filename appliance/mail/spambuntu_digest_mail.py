@@ -326,7 +326,7 @@ def render_html(letter: Letter, cfg: dict, links: Links, logo_src: str = "") -> 
             else f'<span style="{FONT}font-size:17px;line-height:24px;font-weight:700;color:{INK};">{html.escape(name)}</span>')
     # Texte d'aperçu dans la liste des messages : évite « Voir tous mes messages… » comme premier texte visible.
     preview = clean(", ".join(clean(m["from"] or m["sender"], 40) for m in (letter.fresh or letter.old)[:3]), 120)
-    return f"""<!doctype html>
+    page = f"""<!doctype html>
 <html lang="{letter.lang}" xmlns="http://www.w3.org/1999/xhtml">
 <head>
 <meta charset="utf-8">
@@ -355,6 +355,12 @@ body {{ margin:0; padding:0; }}
 </body>
 </html>
 """
+    return _typography(page) if letter.lang == "fr" else page
+
+
+def _typography(page: str) -> str:
+    """Espace insécable avant « : ; ? ! » et dans les guillemets, pour qu'un signe ne passe pas seul à la ligne suivante."""
+    return re.sub(r"(?<=[\w>)»]) (?=[:;?!»](?:\s|<))|(?<=«) ", "&nbsp;", page)
 
 
 # --------------------------------------------------------------------------- texte

@@ -48,7 +48,7 @@
 <section class="card">
   <h2>Derniers envois</h2>
   {% if info and info.runs %}
-  <div class="scroll"><table class="rules"><thead><tr><th>Date</th><th>Origine</th><th class="r">Résumés</th><th class="r">Messages</th><th class="r">Échecs</th></tr></thead><tbody>
+  <div class="scroll"><table class="rules roomy"><thead><tr><th>Date</th><th>Origine</th><th class="r">Résumés</th><th class="r">Messages</th><th class="r">Échecs</th></tr></thead><tbody>
     {% for r in info.runs %}<tr><td class="num">{{ local(r.at) }}</td><td>{{ 'Planifié' if r.kind == 'scheduled' else 'Envoi immédiat' }}</td><td class="r num">{{ r.recipients }}</td><td class="r num">{{ r.messages }}</td><td class="r num{% if r.failed %} plus{% endif %}">{{ r.failed }}</td></tr>{% endfor %}
   </tbody></table></div>
   {% else %}<p class="muted">Aucun envoi pour l'instant.</p>{% endif %}
