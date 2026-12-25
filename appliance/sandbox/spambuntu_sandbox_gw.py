@@ -3,7 +3,7 @@
 
 Il n'écoute que si la détonation est activée. Les workers viennent chercher le travail ; la passerelle ne les joint jamais.
 
-  sans certificat   GET  /v1/ca        certificat de l'autorité (vérifié par le worker grâce au code d'appairage)
+  sans certificat   GET  /v1/ca        certificat de l'autorité et clé des versions (vérifiés par le worker grâce au code d'appairage)
                     POST /v1/pair      {code, csr, name} -> {cert, worker} : un code, un worker, 15 minutes
   avec certificat   POST /v1/lease     {état du worker} -> tâche {id, lease, sha256, name, kind, timeout…} ou 204
                     POST /v1/hello     {état du worker} : signale une panne sans demander de travail
@@ -22,6 +22,7 @@ distribue sans pouvoir ni la modifier ni en fabriquer une autre.
 """
 from __future__ import annotations
 
+import collections
 import contextlib
 import http.server
 import json
@@ -46,7 +47,8 @@ BIND = ("0.0.0.0", 8444)
 MAX_REPORT_BODY = reports.MAX_REPORT * 2 + reports.MAX_PREVIEW * 2      # JSON échappé et aperçu en base64
 MAX_SMALL_BODY = 16 * 1024
 POLL = 20                               # secondes d'attente d'une tâche avant de répondre « rien à faire »
-MAX_CONNECTIONS = 64
+MAX_CONNECTIONS, MAX_PER_HOST = 64, 24    # un worker en ouvre deux par analyse, huit analyses au plus : seul, il ne prend pas toute la place
+ANONYMOUS, LONGEST = 30, 1800             # durée totale d'une connexion, sans et avec certificat, quel que soit son débit
 RELAY = Path("/var/lib/spambuntu/update/relay")                     # écrit par root, lu ici
 UPDATE_STATUS = RELAY.parent / "status.json"                          # mise à jour de la passerelle elle-même
 UPDATE_STATES = ("", "current", "pending", "updating", "failed")
@@ -107,8 +109,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def setup(self):
         self.request.settimeout(15)
         self.request.do_handshake()                     # ici, dans le fil de la connexion : un client lent ne bloque pas les autres
+        self.fuse = threading.Timer(LONGEST if self.request.getpeercert(binary_form=True) else ANONYMOUS, self.cut)
+        self.fuse.daemon = True
+        self.fuse.start()
         super().setup()
         self.close_connection = True
+
+    def finish(self):
+        self.fuse.cancel()
+        super().finish()
+
+    def cut(self) -> None:
+        with contextlib.suppress(OSError):
+            socket.socket.shutdown(self.request, socket.SHUT_RDWR)      # sous TLS : réveille le fil bloqué en lecture ou en écriture
 
     def reply(self, code: int, payload: dict | None = None) -> None:
         body = b"" if payload is None else json.dumps(payload, ensure_ascii=False).encode()
@@ -146,7 +159,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         url = urllib.parse.urlsplit(self.path)
         try:
             if url.path == "/v1/ca":
-                return self.reply(200, {"ca": self.server.ca, "time": int(time.time())})
+                return self.reply(200, {"ca": self.server.ca, "relay": pki.relay_key(self.server.pki).decode("ascii"), "time": int(time.time())})
             if url.path not in ("/v1/sample", "/v1/update", "/v1/update/bundle"):
                 return self.reply(404, {"error": "Inconnu"})
             worker = self.worker()
@@ -216,8 +229,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise storage.StoreError(str(exc)) from None
         worker = self.store.add_worker(name, pki.fingerprint(cert), self.client_address[0])
         print(f"worker {worker} ({name}) appairé depuis {self.client_address[0]}", flush=True)
-        key = self.server.pki / "relay.pub"                                    # clé qui signe les versions transmises aux workers
-        return self.reply(200, {"cert": cert.decode("ascii"), "worker": worker, "relay": key.read_text(encoding="ascii") if key.is_file() else ""})
+        return self.reply(200, {"cert": cert.decode("ascii"), "worker": worker})
 
     # ------------------------------------------------------------------ travail
 
@@ -279,7 +291,7 @@ class Server(http.server.ThreadingHTTPServer):
         self.store, self.pki, self.stopping = store or storage.Store(), Path(directory), threading.Event()
         self.relay, self.trial = Path(relayed), Path(trial)
         self.ca = (self.pki / "ca.crt").read_text(encoding="ascii")
-        self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self.hosts, self.count = collections.Counter(), threading.Lock()        # connexions ouvertes par adresse
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.context.minimum_version = ssl.TLSVersion.TLSv1_3
         self.context.load_cert_chain(self.pki / "passerelle.crt", self.pki / "passerelle.key")
@@ -294,16 +306,30 @@ class Server(http.server.ThreadingHTTPServer):
         return self.context.wrap_socket(conn, server_side=True, do_handshake_on_connect=False), address
 
     def process_request(self, request, client_address):
-        if not self.slots.acquire(blocking=False):
+        host = client_address[0]
+        with self.count:
+            full = self.hosts[host] >= MAX_PER_HOST or self.hosts.total() >= MAX_CONNECTIONS
+            if not full:
+                self.hosts[host] += 1
+        if full:
             self.shutdown_request(request)
             return
-        super().process_request(request, client_address)
+        try:
+            super().process_request(request, client_address)
+        except RuntimeError:                                       # plus de fil disponible
+            self.leave(host)
+            raise
+
+    def leave(self, host: str) -> None:
+        with self.count:
+            self.hosts[host] -= 1
+            self.hosts += collections.Counter()                     # oublie les adresses sans connexion
 
     def process_request_thread(self, request, client_address):
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self.slots.release()
+            self.leave(client_address[0])
 
     def handle_error(self, request, client_address):
         kind, exc = sys.exc_info()[:2]

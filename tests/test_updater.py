@@ -329,6 +329,21 @@ def test_files_are_on_disk_before_the_switch_and_before_the_end(env, monkeypatch
     assert seen == [("0.1.0", True, "running"), ("0.2.0", True, "running")]
 
 
+def test_files_written_by_root_survive_a_power_loss(tmp_path, monkeypatch):
+    """Un fichier neuf (clé du relais, archive des workers) resterait vide, et ne serait jamais refait."""
+    real, synced = os.fsync, []
+    monkeypatch.setattr(upd.os, "fsync", lambda fd: (synced.append((os.fstat(fd).st_ino, os.fstat(fd).st_size)), real(fd)))
+    upd.write_bytes_atomic(tmp_path / "cle", b"abc", 0o600)
+    assert synced == [((tmp_path / "cle").stat().st_ino, 3)] and (tmp_path / "cle").stat().st_mode & 0o777 == 0o600
+
+
+def test_leftovers_of_a_power_loss_are_removed(env):
+    stale = env.opt / "releases/.staging-0.2.0-4242"
+    (stale / "x").mkdir(parents=True)
+    env.publish("0.2.0")
+    assert env.apply() == 0 and not stale.exists()
+
+
 def test_rollback_restores_previous_link(env):
     env.publish("0.2.0")
     assert env.apply() == 0

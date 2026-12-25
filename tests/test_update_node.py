@@ -22,7 +22,7 @@ import spambuntu_sandbox_worker as worker
 import spambuntu_sandboxctl as ctl
 import spambuntu_update as upd
 import spambuntu_update_node as node
-from conftest import HOOK, ROOT
+from conftest import HOOK, ROOT, gen_keypair
 from test_backup import PHRASE, sandbox_node as backup_node
 
 CAPS = {"engine": "qemu-tcg", "image": "i", "slots": 1, "memory_mb": 1024, "error": ""}
@@ -71,8 +71,7 @@ class Scene:
         self.gw_cfg = self.config("gw", tmp / "gw/etc")
         self.put("1.0.0")
         self.start()
-        code, secret = pki.new_code(pki.fingerprint((self.pki / "ca.crt").read_bytes()))
-        self.store.new_pairing(secret, "admin")
+        code = self.code()
         paths = sandbox_node.Paths(tmp / "w")
         sandbox_node.pair(f"127.0.0.1:{self.port}", code, "labo", paths=paths, firewall=False)
         self.folder = paths.conf_dir
@@ -85,6 +84,11 @@ class Scene:
         self.client = worker.Gateway("127.0.0.1", self.port, self.folder / "gateway-ca.crt", self.folder / "worker.crt", self.folder / "worker.key")
         self.service = Service(self)
         self.service.start()
+
+    def code(self) -> str:
+        code, secret = pki.new_code(pki.fingerprint((self.pki / "ca.crt").read_bytes()), pki.relay_key(self.pki))
+        self.store.new_pairing(secret, "admin")
+        return code
 
     def config(self, name, etc) -> upd.Config:
         base = self.tmp / name
@@ -184,6 +188,22 @@ def test_only_a_paired_worker_can_ask(scene):
     assert scene.client.request("GET", "/v1/update") == (204, b"")
 
 
+@pytest.mark.parametrize("where", ["/v1/ca", "/v1/pair"])
+def test_the_exposed_service_cannot_hand_its_own_signing_key_to_a_new_worker(scene, tmp_path, monkeypatch, where):
+    """Compromis, il détient la clé de l'autorité : seul le code d'appairage, fait par root, garantit la clé des versions."""
+    _, forged = gen_keypair(tmp_path / "pirate")
+    reply = gw.Handler.reply
+    monkeypatch.setattr(gw.Handler, "reply", lambda self, code, payload=None: reply(self, code, {**(payload or {}), "relay": forged.read_text()} if self.path == where else payload))
+    paths = sandbox_node.Paths(tmp_path / "neuf")
+    if where == "/v1/ca":
+        with pytest.raises(sandbox_node.NodeError, match="ne correspond pas"):
+            sandbox_node.pair(f"127.0.0.1:{scene.port}", scene.code(), "neuf", paths=paths, firewall=False)
+        assert not paths.relay_key.exists() and scene.store.pairing_state()["valid"]                               # rien n'a été envoyé
+    else:
+        sandbox_node.pair(f"127.0.0.1:{scene.port}", scene.code(), "neuf", paths=paths, firewall=False)
+        assert paths.relay_key.read_bytes() == (scene.pki / "relay.pub").read_bytes()
+
+
 # --------------------------------------------------------------------------- suivre la passerelle
 
 def test_the_worker_follows_up_and_down(scene):
@@ -198,6 +218,28 @@ def test_the_worker_follows_up_and_down(scene):
     assert scene.run() == 0 and scene.current() == "1.0.0"
     assert (scene.tmp / "hooks.log").read_text().splitlines()[-1] == "post from=1.1.0 to=1.0.0 rollback=1"             # ses fichiers système sont remis
     assert not list(scene.cfg.releases_dir.glob(".staging*")) and not (scene.cfg.state_dir / "download").exists()
+
+
+def test_an_old_signed_copy_cannot_bring_a_worker_back(scene, tmp_path, monkeypatch):
+    """Le service exposé peut avoir gardé une ancienne version, signée elle aussi. Un vrai retour arrière de la passerelle est signé de nouveau."""
+    scene.put("1.1.0")
+    old = shutil.copytree(scene.gw_cfg.relay_dir, tmp_path / "gardee")
+    scene.put("1.2.0")
+    assert scene.run() == 0 and scene.current() == "1.2.0"
+    fresh = shutil.copytree(scene.gw_cfg.relay_dir, tmp_path / "actuelle")
+    shutil.copytree(old, scene.gw_cfg.relay_dir, dirs_exist_ok=True)
+    assert scene.run(now=True) == 1 and scene.current() == "1.2.0" and "plus ancienne" in scene.state()["message"]
+    shutil.copytree(fresh, scene.gw_cfg.relay_dir, dirs_exist_ok=True)
+    with monkeypatch.context() as clock:
+        clock.setattr(upd.time, "time", lambda now=time.time: now() - 86400)                                       # horloge de la passerelle reculée
+        scene.put("1.1.0")
+    assert scene.run() == 0 and scene.current() == "1.1.0"
+    # réinstallée, avec la clé d'une sauvegarde et une horloge juste : un nouvel appairage suffit
+    state = scene.state()
+    (scene.cfg.state_dir / "node.json").write_text(json.dumps({**state, "serial": state["serial"] + 10**6}))
+    assert scene.run() == 1 and "de nouveau" in scene.state()["message"]
+    sandbox_node.pair(f"127.0.0.1:{scene.port}", scene.code(), "labo", paths=sandbox_node.Paths(scene.tmp / "w"), firewall=False)
+    assert scene.run() == 0 and scene.state()["state"] == "current"
 
 
 def test_the_setting_can_ask_for_a_request_per_worker(scene, monkeypatch):
@@ -391,12 +433,38 @@ def test_a_mute_worker_is_undone_once_the_gateway_is_back(scene):
     assert scene.run() == 0 and scene.current() == "1.0.0"
 
 
-def test_an_installation_cut_by_a_power_loss_is_undone_then_retried(scene):
+def cut_installation(scene) -> None:
     scene.put("1.1.0")
     release(scene.cfg.releases_dir / "1.1.0", "1.1.0")
     upd.set_link(scene.cfg.previous_link, "releases/1.0.0")
     upd.set_link(scene.cfg.current_link, "releases/1.1.0")
     node.Node(scene.cfg, scene.client).save(state="updating", version="1.1.0", message="Installation en cours")
+
+
+@pytest.mark.parametrize("trouble", ["muette", "sans clé"])
+def test_a_cut_installation_is_undone_even_if_the_gateway_cannot_help(scene, trouble):
+    cut_installation(scene)
+    if trouble == "muette":
+        scene.halt()
+    else:
+        (scene.folder / "relay.pub").unlink()
+    assert scene.run() == 1 and scene.current() == "1.0.0" and "interrompue" in scene.state()["message"]
+
+
+def test_a_rollback_cut_by_a_power_loss_is_finished(scene):
+    """Le lien est déjà revenu, pas les fichiers système (pare-feu compris) : la passerelle n'est peut-être plus joignable."""
+    scene.put("1.1.0")
+    node.Node(scene.cfg, scene.client).save(state="updating", version="1.1.0", message="Installation en cours")
+    upd.Progress(scene.cfg, "node", "1.0.0", "1.1.0").step("rollback", 95, "x")
+    status = scene.cfg.state_dir / "status.json"
+    status.write_text(json.dumps({**json.loads(status.read_text()), "pid": 1}))
+    scene.halt()
+    assert scene.run() == 1 and scene.current() == "1.0.0" and "interrompue" in scene.state()["message"] and scene.state()["version"] == "1.1.0"
+    assert (scene.tmp / "hooks.log").read_text().splitlines() == ["post from= to=1.0.0 rollback=1"]
+
+
+def test_an_installation_cut_by_a_power_loss_is_undone_then_retried(scene):
+    cut_installation(scene)
     assert scene.run() == 1 and scene.current() == "1.0.0" and "interrompue" in scene.state()["message"]
     assert scene.run(now=True) == 0 and scene.current() == "1.1.0"
 
