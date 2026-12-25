@@ -10,3 +10,5 @@ ca-certificates
 postfix
 rspamd
 redis-server
+# Envoi direct : contrôles DNS
+python3-dnspython

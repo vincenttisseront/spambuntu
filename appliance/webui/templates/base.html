@@ -1,5 +1,5 @@
 {% from "_icons.html" import icon %}
-{% set titles = {'index': 'Tableau de bord', 'quarantine': 'Quarantaine', 'journal': 'Journal', 'ai': 'Analyse IA', 'mail': 'Messagerie', 'rules': 'Règles de filtrage', 'update': 'Mises à jour'} %}
+{% set titles = {'index': 'Tableau de bord', 'quarantine': 'Quarantaine', 'journal': 'Journal', 'ai': 'Analyse IA', 'mail': 'Messagerie', 'send': 'Envoi direct', 'rules': 'Règles de filtrage', 'update': 'Mises à jour'} %}
 <!doctype html>
 <html lang="fr">
 <head>
@@ -29,6 +29,7 @@
       <a href="{{ url_for('ai_page') }}" {% if active == 'ai' %}class="active" aria-current="page"{% endif %}>{{ icon('ai') }}Analyse IA</a>
       <div class="nav-label">Opérations</div>
       <a href="{{ url_for('mail_page') }}" {% if active == 'mail' %}class="active" aria-current="page"{% endif %}>{{ icon('mail') }}Messagerie</a>
+      <a href="{{ url_for('send_page') }}" {% if active == 'send' %}class="active" aria-current="page"{% endif %}>{{ icon('mail') }}Envoi direct</a>
       <a href="{{ url_for('update_page') }}" {% if active == 'update' %}class="active" aria-current="page"{% endif %}>{{ icon('update') }}Mises à jour</a>
     </nav>
     <div class="sidebar-foot">

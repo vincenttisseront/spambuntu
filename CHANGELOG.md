@@ -6,6 +6,9 @@ console web de l'appliance au moment de proposer la mise à jour.
 ## [Non publié]
 
 ### Ajouté
+- Page « Envoi direct » : assistant en quatre étapes pour que la passerelle soit son propre MTA (clés DKIM par
+  domaine, enregistrements DNS à publier, contrôles du port 25, du PTR, des listes noires, de SPF, DKIM et DMARC,
+  activation refusée tant qu'un contrôle échoue).
 - Sandbox des pièces jointes, premier niveau (désactivé par défaut, modes « observation » puis « application ») :
   extraction bornée des pièces jointes et des liens, analyse statique (macros et DDE Office, JavaScript PDF,
   scripts, raccourcis, images disque, HTML smuggling, double extension, archives chiffrées ou imbriquées,

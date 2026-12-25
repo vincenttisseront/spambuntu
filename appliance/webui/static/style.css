@@ -490,3 +490,6 @@ table.list .folder-line { max-width: 7.5rem; overflow: hidden; text-overflow: el
   table.rules-table td.actionlist { min-width: 0; }
   table.rules-table td.sw, table.rules-table th.sw { width: 3rem; }
 }
+
+/* Enregistrements DNS : type et nom sur une ligne, la valeur se replie */
+table.journal.dns th:nth-child(-n+2), table.journal.dns td:nth-child(-n+2) { white-space: nowrap; width: 1%; }

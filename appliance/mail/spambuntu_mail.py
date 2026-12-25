@@ -35,6 +35,7 @@ REQUEST_MAX_AGE = 600
 REQUEST_MAX_BYTES = 1024 * 1024
 MAX_DOMAINS = 200
 MAX_NETWORKS = 50
+DKIM_DIR = Path("/var/lib/rspamd/dkim")
 
 DEFAULTS = {
     "hostname": "",
@@ -53,6 +54,9 @@ DEFAULTS = {
     "brand_domains": [],                # domaines de marques à protéger en plus de la liste intégrée
     "rules": None,                      # règles de filtrage ordonnées (None : règles par défaut), voir spambuntu_rules
     "lists": None,                      # listes de blocage et sûre : {"block": [...], "safe": [...]}
+    "direct_send": False,               # envoi direct par MX avec signature DKIM
+    "public_ip": "",                    # IPv4 publique de sortie
+    "dkim_selector": "",                # non vide : une clé DKIM est créée par domaine
 }
 LEGACY_FIELDS = ("dmarc_action",)       # ancien réglage DMARC : sert seulement à initialiser la règle inbound_dmarc
 
@@ -231,6 +235,23 @@ def validate(raw) -> dict:
             raise MailError("Un réseau de confiance ne peut pas être « tout internet »")
         nets.append(str(parsed))
     cfg["trusted_networks"] = nets
+
+    if cfg["public_ip"] != "":
+        try:
+            address = ipaddress.IPv4Address(cfg["public_ip"])
+        except ValueError:
+            raise MailError("Adresse IPv4 publique invalide") from None
+        if not address.is_global:
+            raise MailError("Cette adresse IP n'est pas publique")
+        cfg["public_ip"] = str(address)
+    selector = cfg["dkim_selector"]
+    if selector != "" and not (isinstance(selector, str) and re.fullmatch(_LABEL, selector)):
+        raise MailError("Sélecteur DKIM invalide")
+    cfg["dkim_selector"] = selector.lower()
+    if not isinstance(cfg["direct_send"], bool):
+        raise MailError("Option d'envoi direct invalide")
+    if cfg["direct_send"] and not (DOMAIN_RE.fullmatch(cfg["hostname"]) and cfg["public_ip"] and cfg["dkim_selector"]):
+        raise MailError("L'envoi direct exige un nom d'hôte complet, une IP publique et un sélecteur DKIM")
     return cfg
 
 
@@ -260,6 +281,21 @@ def render_identity(cfg: dict) -> dict:
     rules = rulescfg.render(cfg["rules"], cfg["lists"], th, cfg["quarantine_enabled"])
     return {"rspamd-identity.json": json.dumps(identity, indent=2, ensure_ascii=False) + "\n", "rspamd-dmarc.conf": dmarc,
             "rspamd-rules.json": json.dumps(rules, indent=2, ensure_ascii=False) + "\n"}
+
+
+def dkim_key_path(domain: str, selector: str) -> Path:
+    return DKIM_DIR / f"{domain}.{selector}.key"
+
+
+def render_dkim(cfg: dict) -> str:
+    head = "# Géré par Spambuntu : ne pas modifier\n"
+    if not (cfg["direct_send"] and cfg["domains"]):
+        return head + "enabled = false;\n"
+    blocks = "".join(
+        f'  "{d["name"]}" {{ selectors [ {{ path = "{dkim_key_path(d["name"], cfg["dkim_selector"]).as_posix()}"; '
+        f'selector = "{cfg["dkim_selector"]}"; }} ] }}\n' for d in cfg["domains"])
+    return (head + "enabled = true;\nsign_local = true;\nsign_authenticated = false;\nuse_domain = \"header\";\n"
+            "use_esld = false;\nallow_username_mismatch = true;\ntry_fallback = false;\ndomain {\n" + blocks + "}\n")
 
 
 def render(cfg: dict, system_hostname: str = "localhost.localdomain", tls: bool = False) -> dict:
@@ -298,6 +334,7 @@ def render(cfg: dict, system_hostname: str = "localhost.localdomain", tls: bool 
         "rspamd-redis.conf": '# Géré par Spambuntu : ne pas modifier\nservers = "127.0.0.1";\n',
     }
     files.update(render_identity(cfg))
+    files["rspamd-dkim_signing.conf"] = render_dkim(cfg)
     mynetworks = ["127.0.0.0/8", "[::1]/128", *cfg["trusted_networks"]]
     size = cfg["max_message_mb"] * 1024 * 1024
     postconf = {
@@ -333,6 +370,9 @@ def render(cfg: dict, system_hostname: str = "localhost.localdomain", tls: bool 
         "disable_vrfy_command": "yes",
         "smtpd_banner": "$myhostname ESMTP",
     }
+    if cfg["direct_send"]:
+        # Aucun relais ; IPv4 en premier, seule adresse couverte par le PTR et le SPF vérifiés.
+        postconf.update({"relayhost": "", "smtp_helo_name": "$myhostname", "smtp_address_preference": "ipv4"})
     return {"files": files, "postconf": postconf}
 
 
@@ -403,7 +443,33 @@ class Applier:
         out = self.run(["postconf", "-h", key])
         return out.stdout.strip() if out.returncode == 0 else ""
 
+    def ensure_dkim_keys(self, cfg: dict) -> None:
+        """Crée les clés manquantes (jamais écrasées) et publie la partie publique pour la console."""
+        selector = cfg["dkim_selector"]
+        if not selector:
+            return
+        for domain in (d["name"] for d in cfg["domains"]):
+            key = self.p(dkim_key_path(domain, selector))
+            if not key.is_file():
+                key.parent.mkdir(parents=True, exist_ok=True)
+                res = self.run(["openssl", "genrsa", "-out", str(key), "2048"])
+                if res.returncode != 0:
+                    key.unlink(missing_ok=True)
+                    raise MailError(f"Création de la clé DKIM de {domain} impossible : {res.stderr.strip()[:300]}")
+            if not self.root:
+                res = self.run(["chown", "root:_rspamd", str(key)])
+                if res.returncode != 0:
+                    raise MailError(f"Droits de la clé DKIM de {domain} : {res.stderr.strip()[:300]}")
+            if key.is_file():
+                os.chmod(key, 0o640)
+            res = self.run(["openssl", "pkey", "-in", str(key), "-pubout"])
+            if res.returncode != 0:
+                raise MailError(f"Clé DKIM de {domain} illisible : {res.stderr.strip()[:300]}")
+            public = "".join(line for line in res.stdout.splitlines() if not line.startswith("-----"))
+            write_atomic(self.p(STATE_DIR / "dkim" / f"{domain}.{selector}.pub"), public + "\n")
+
     def apply(self, cfg: dict) -> None:
+        self.ensure_dkim_keys(cfg)
         system_hostname = (Path(self.p(Path("/etc/hostname"))).read_text().strip()
                            if self.p(Path("/etc/hostname")).is_file() else "localhost.localdomain") or "localhost.localdomain"
         tls = self.p(TLS_DIR / "smtp.crt").is_file() and self.p(TLS_DIR / "smtp.key").is_file()
@@ -419,6 +485,7 @@ class Applier:
             "rspamd-identity.json": self.p(RSPAMD_DIR / "local.d" / "spambuntu-identity.json"),
             "rspamd-dmarc.conf": self.p(RSPAMD_DIR / "local.d" / "dmarc.conf"),
             "rspamd-rules.json": self.p(RSPAMD_DIR / "local.d" / "spambuntu-rules.json"),
+            "rspamd-dkim_signing.conf": self.p(RSPAMD_DIR / "local.d" / "dkim_signing.conf"),
         }
         before = {name: (path.read_text(encoding="utf-8") if path.is_file() else None) for name, path in targets.items()}
         old_conf = {key: self._postconf_get(key) for key in plan["postconf"]}

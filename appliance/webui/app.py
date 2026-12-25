@@ -31,6 +31,7 @@ import spambuntu_digest as digest  # noqa: E402
 import spambuntu_mail as mailcfg  # noqa: E402
 import spambuntu_quarantine as quarantine  # noqa: E402
 import spambuntu_rules as rulescfg  # noqa: E402
+import spambuntu_send as sendcheck  # noqa: E402
 import spambuntu_symbols as symdoc  # noqa: E402
 import listing  # noqa: E402
 import spambuntu_update as upd  # noqa: E402
@@ -190,6 +191,7 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
         UNIT_STARTER=start_unit_via_sudo,
         QUARANTINE_RUNNER=run_quarantine_via_sudo,
         STATS_RUNNER=run_stats_via_sudo,
+        SEND_CHECKER=sendcheck.run_checks,
         MAIL_CONF=os.environ.get("SPAMBUNTU_MAIL_CONF", "/etc/spambuntu/mail.json"),
         MAIL_STATE=os.environ.get("SPAMBUNTU_MAIL_STATE", "/var/lib/spambuntu/mail"),
         AI_CONF=os.environ.get("SPAMBUNTU_AI_CONF", str(aicfg.CONF_PATH)),
@@ -428,13 +430,81 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
         try:
             raw = parse_mail_form(request.form)
             base = working_config()
-            raw["rules"], raw["lists"] = base["rules"], base["lists"]          # le formulaire ne les contient pas : on les conserve
+            for kept in ("rules", "lists", "direct_send", "public_ip", "dkim_selector"):    # absents du formulaire : conservés
+                raw[kept] = base[kept]
             new = mailcfg.validate(raw)
         except mailcfg.MailError as exc:
             flash("error", f"Configuration refusée : {exc}")
             return redirect(url_for("mail_page"))
         submit_mail_config(new, "Configuration envoyée : application en cours…")
         return redirect(url_for("mail_page"))
+
+    # ------------------------------------------------------------------ envoi direct
+
+    def send_view(cfg: dict, results: list | None = None):
+        keys = sendcheck.read_public_keys(Path(app.config["MAIL_STATE"]),
+                                          [d["name"] for d in cfg["domains"]], cfg["dkim_selector"])
+        return render_template("envoi.html", active="send", cfg=cfg, records=sendcheck.records(cfg, keys),
+                               results=results, **rules_view_state())
+
+    def send_checks(cfg: dict) -> list:
+        keys = sendcheck.read_public_keys(Path(app.config["MAIL_STATE"]),
+                                          [d["name"] for d in cfg["domains"]], cfg["dkim_selector"])
+        return app.config["SEND_CHECKER"](cfg, keys)
+
+    def send_ready(cfg: dict) -> bool:
+        return bool(cfg["domains"] and cfg["hostname"] and cfg["public_ip"] and cfg["dkim_selector"])
+
+    def change_send(changes: dict, success: str) -> None:
+        try:
+            new = mailcfg.validate({**working_config(), **changes})
+        except mailcfg.MailError as exc:
+            flash("error", f"Configuration refusée : {exc}")
+            return
+        submit_mail_config(new, success)
+
+    @app.get("/envoi")
+    @login_required
+    def send_page():
+        return send_view(working_config())
+
+    @app.post("/envoi/preparer")
+    @login_required
+    def send_prepare():
+        if working_config()["direct_send"]:
+            flash("error", "Désactivez l'envoi direct avant de modifier ces réglages")
+        else:
+            change_send({name: (request.form.get(name) or "").strip() for name in ("hostname", "public_ip", "dkim_selector")},
+                        "Réglages envoyés : création des clés en cours…")
+        return redirect(url_for("send_page"))
+
+    @app.post("/envoi/verifier")
+    @login_required
+    def send_check():
+        cfg = working_config()
+        if not send_ready(cfg):
+            flash("error", "Terminez d'abord l'étape 1")
+            return redirect(url_for("send_page"))
+        return send_view(cfg, send_checks(cfg))
+
+    @app.post("/envoi/activer")
+    @login_required
+    def send_enable():
+        cfg = working_config()
+        if not send_ready(cfg):
+            flash("error", "Terminez d'abord l'étape 1")
+            return redirect(url_for("send_page"))
+        results = send_checks(cfg)
+        if sendcheck.blocking(results):
+            return send_view(cfg, results)
+        change_send({"direct_send": True}, "Activation de l'envoi direct en cours…")
+        return redirect(url_for("send_page"))
+
+    @app.post("/envoi/desactiver")
+    @login_required
+    def send_disable():
+        change_send({"direct_send": False}, "Désactivation en cours…")
+        return redirect(url_for("send_page"))
 
     # ------------------------------------------------------------------ règles de filtrage
 
