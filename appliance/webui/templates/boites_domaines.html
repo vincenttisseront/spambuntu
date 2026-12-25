@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_boites.html" import apply_banner %}
+{% block title %}Domaines · Spambuntu{% endblock %}
+{% block content %}
+<h1>Domaines</h1>
+{{ apply_banner(apply, csrf_token) }}
+{% if usage %}
+<div class="card tablecard scroll">
+  <table class="list">
+    <thead><tr><th>Domaine</th><th>Comptes</th><th>Alias</th><th class="act"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+    {% for name, n in usage.items() %}
+      <tr>
+        <td class="addr">{{ name }}</td><td class="num">{{ n.accounts }}</td><td class="num">{{ n.aliases }}</td>
+        <td class="act">
+          {% if n.accounts or n.aliases %}<button type="button" class="icon-btn" disabled title="Supprimez d'abord ses comptes et ses alias" aria-label="{{ name }} est utilisé">{{ icon('trash') }}</button>
+          {% else %}<form method="post" action="{{ url_for('boites.domain_delete', name=name) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="icon-btn danger" title="Supprimer" aria-label="Supprimer {{ name }}">{{ icon('trash') }}</button>
+          </form>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+<form method="post" action="{{ url_for('boites.domain_add') }}" class="card form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <h2>Ajouter un domaine</h2>
+  <label>Nom de domaine<input name="name" placeholder="exemple.fr" maxlength="253" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+  <p class="muted small">Le domaine doit aussi être déclaré sur la passerelle : voir <a href="{{ url_for('boites.settings_page') }}">Réglages</a>.</p>
+  <div class="actions"><button type="submit" class="primary">Ajouter</button></div>
+</form>
+{% endblock %}

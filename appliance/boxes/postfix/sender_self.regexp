@@ -1,0 +1,2 @@
+# Géré par Spambuntu : ne pas modifier. Chaque adresse appartient au compte du même nom.
+/^(.+)$/ ${1}

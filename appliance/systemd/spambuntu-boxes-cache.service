@@ -1,0 +1,22 @@
+[Unit]
+Description=Spambuntu - cache du webmail (memcached)
+# SOGo y garde des sessions et des empreintes : socket réservé au compte « sogo », rien sur le réseau, même local
+# (le memcached.service d'Ubuntu, ouvert à tous les comptes de la machine sur 127.0.0.1, est désactivé).
+
+[Service]
+User=sogo
+Group=sogo
+RuntimeDirectory=spambuntu-boxes-cache
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/memcached -m 64 -c 1024 -s /run/spambuntu-boxes-cache/memcached.sock -a 0600
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

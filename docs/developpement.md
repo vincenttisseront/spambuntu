@@ -101,7 +101,8 @@ au moindre refus, tout est restauré.
 Rien à ajouter dans `install.sh`. Une migration (`hooks/migrations/`) n'est utile que pour transformer des données ; elle ne réécrit
 jamais un fichier posé par l'installation. `updater/spambuntu_snapshot.py` garde les fichiers système avant une mise à jour et les
 remet lors d'un retour arrière : un nouveau fichier hors de `/opt/spambuntu` et `/etc/spambuntu*` s'ajoute à sa liste `SYSTEM`.
-Paquets : dépôts Ubuntu 24.04 uniquement (l'ISO les embarque pour une installation sans internet).
+Paquets : dépôts Ubuntu uniquement, 24.04 ou, pour le nœud Boîtes, 26.04 (l'ISO les embarque pour une installation sans internet). Le code
+commun aux deux (console, comptes, mises à jour) doit fonctionner avec Python 3.12 et 3.14.
 
 ## Console
 

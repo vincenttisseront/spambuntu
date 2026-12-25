@@ -5,7 +5,7 @@ La console tourne sous un utilisateur non privilégié : elle ne fait que dépos
 systemd dédiée via sudo. Tout ce qui touche au système est fait par ces unités, en root, après une nouvelle validation.
 
 Ce module ne contient que le socle (session, CSRF, en-têtes, connexion). Chaque page est un module de `pages/`,
-chargé automatiquement ; voir kit.py et docs/developpement.md. Sessions et limitation des tentatives : access.py.
+chargé automatiquement (nœud Boîtes : BOXES_PAGES et boites.py) ; voir kit.py et docs/developpement.md. Sessions et limitation des tentatives : access.py.
 Les comptes appartiennent à root : la console ne lit pas leurs secrets (admin/spambuntu_accounts.py).
 """
 from __future__ import annotations
@@ -44,6 +44,9 @@ except OSError:
     VERSION = "dev"
 
 DEFAULT_CONF = "/etc/spambuntu/webui.json"
+ROLE_FILE = "/etc/spambuntu/role"
+# Nœud Boîtes : les seules pages communes. Celles de la passerelle n'y sont pas chargées, donc n'y existent pas.
+BOXES_PAGES = ("administrateurs", "audit", "compte", "misesajour")
 CONSOLE_STATE = Path("/var/lib/spambuntu/console")         # sessions et blocages : seul répertoire propre à la console
 ANONYMOUS_MAX = 64 * 1024                                   # taille d'une requête sans session
 LOGIN_MAX_FAILURES = 8                                      # échecs d'une même adresse avant blocage (access.py)
@@ -60,6 +63,14 @@ class ConsoleRequest(Request):
         if not g.get("account"):
             return ANONYMOUS_MAX
         return current_app.config["MAX_CONTENT_LENGTH"] if self.mimetype == "multipart/form-data" else self.max_form_memory_size
+
+
+def read_role(path: str | None = None) -> str:
+    """Rôle de la machine. Fichier absent (installation antérieure aux rôles) ou illisible : passerelle."""
+    try:
+        return Path(path or os.environ.get("SPAMBUNTU_ROLE_FILE", ROLE_FILE)).read_text(encoding="utf-8").strip() or "gateway"
+    except (OSError, ValueError):
+        return "gateway"
 
 
 def start_unit_via_sudo(unit: str):
@@ -106,7 +117,7 @@ def duration(seconds: float) -> str:
     return f"{(seconds + 3599) // 3600} h" if seconds < 2 * 86400 else f"{seconds // 86400} jours"
 
 
-def create_app(conf_path: str | None = None, update_conf: str | None = None) -> Flask:
+def create_app(conf_path: str | None = None, update_conf: str | None = None, role: str | None = None) -> Flask:
     app = Flask(__name__)
     app.request_class = ConsoleRequest
     app.logger.addFilter(weblog.FILTER)
@@ -147,7 +158,7 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
     )
     refused: dict = {}                                       # adresses hors réseau autorisé déjà inscrites au journal
 
-    kit = Kit(app, secret)
+    kit = Kit(app, secret, role or read_role())
     kit.version = VERSION
     app.extensions["spambuntu"] = kit
 
@@ -359,6 +370,11 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
         session.clear()
         return redirect(url_for("login"))
 
-    for info in sorted(pkgutil.iter_modules(pages.__path__), key=lambda i: i.name):
-        importlib.import_module(f"pages.{info.name}").register(app, kit)
+    boxes = kit.role == "boxes"
+    for name in sorted(BOXES_PAGES if boxes else (info.name for info in pkgutil.iter_modules(pages.__path__))):
+        importlib.import_module(f"pages.{name}").register(app, kit)
+    if boxes:                                                # chargé seulement ici : la console d'une passerelle ne dépend pas de ce code
+        if str(RELEASE_DIR / "boxes") not in sys.path:
+            sys.path.insert(0, str(RELEASE_DIR / "boxes"))
+        importlib.import_module("boites").register(app, kit)
     return app

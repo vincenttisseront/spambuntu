@@ -40,6 +40,7 @@ liens, bannières et résumé sont désactivés ; l'analyse des liens et le cont
 | --- | --- | --- |
 | Passerelle | ISO, « Installer Spambuntu » | 4 processeurs, 6 à 8 Go de mémoire, 60 Go de disque |
 | Sandbox (facultatif) | même ISO, « Installer Spambuntu Sandbox » | 4 processeurs, 6 Go, virtualisation matérielle exposée |
+| Boîtes (facultatif, en préparation) | ISO « Boîtes » (Ubuntu 26.04), « Installer Spambuntu Boites » | comptes, webmail, agendas et contacts derrière la passerelle : [boîtes](docs/boites.md) |
 | IA (facultatif) | un serveur Ollama à vous, joint en HTTPS | selon le modèle, un GPU en pratique |
 
 Le découpage actuel et la suite prévue sont décrits dans [docs/architecture.md](docs/architecture.md).
@@ -81,7 +82,11 @@ tools/build-iso.sh                  # → dist/spambuntu-<version>-amd64.iso (+ 
 Ou, sans rien installer en local : onglet *Actions* → *ISO* → *Run workflow* (l'ISO, ~4 Go, est un
 artefact du workflow : elle dépasse la limite de 2 Gio des fichiers de release GitHub).
 
-C'est l'ISO officielle Ubuntu Server 24.04 (téléchargée, puis vérifiée par la signature GPG de
+Deux ISO : la passerelle et le sandbox reposent sur Ubuntu 24.04, le nœud Boîtes sur Ubuntu 26.04
+(`tools/build-iso.sh --edition boites` sur Ubuntu 26.04 ; sous Windows avec Docker Desktop, `.\tools\make-iso.ps1 -Edition Boites`
+ou `-Edition Toutes`). L'archive de mise à jour est la même partout.
+
+C'est l'ISO officielle Ubuntu Server (téléchargée, puis vérifiée par la signature GPG de
 `SHA256SUMS` et la somme SHA-256), à laquelle on ajoute la release Spambuntu, les paquets Ubuntu
 nécessaires (l'installation n'a pas besoin d'internet) et deux entrées de menu : passerelle, sandbox. Le script refuse de construire une ISO sans la clé
 publique de signature (`appliance/etc/update-pubkey.pem`) : une appliance sans elle refuserait

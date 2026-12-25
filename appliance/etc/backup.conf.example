@@ -1,0 +1,13 @@
+# Sauvegarde quotidienne du nœud Boîtes (/etc/spambuntu/backup.conf)
+
+[backup]
+# Dossier qui reçoit les sauvegardes : disque local ou partage déjà monté (NFS, SMB...). Un dossier par nœud.
+# Une copie gardée sur le disque des messages ne protège pas d'une panne de ce disque.
+destination = /var/backups/spambuntu-boites
+
+# Nombre de sauvegardes conservées. Chacune est complète : prévoir la place en conséquence.
+keep = 7
+
+# Point de montage du partage. S'il est renseigné et que le partage n'est pas monté, la sauvegarde échoue au lieu de
+# remplir le disque local.
+# mount_point = /mnt/sauvegarde

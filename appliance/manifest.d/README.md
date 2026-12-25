@@ -8,8 +8,8 @@ Une directive par ligne, champs séparés par des espaces, `#` pour un commentai
 
 | Directive | Effet |
 | --- | --- |
-| `role gateway` ou `role sandbox` | machine concernée par ce fichier (obligatoire, en premier) |
-| `user NOM RÉPERTOIRE [groupe,groupe]` | compte système sans shell ; les groupes supplémentaires doivent exister |
+| `role gateway`, `role sandbox` ou `role boxes` | machine concernée par ce fichier (obligatoire, en premier) |
+| `user NOM RÉPERTOIRE [groupe,groupe] [NUMÉRO]` | compte système sans shell ; les groupes supplémentaires doivent exister (`-` : aucun) ; numéro imposé si le compte possède des données à restaurer ailleurs |
 | `dir MODE UTILISATEUR:GROUPE CHEMIN` | répertoire |
 | `wrapper NOM CHEMIN.py` | commande `/usr/local/sbin/NOM` qui lance ce programme de la version active |
 | `lua ORDRE CHEMIN.lua` | module Rspamd chargé dans cet ordre ; `lua - CHEMIN.lua` installe une bibliothèque sans la charger |

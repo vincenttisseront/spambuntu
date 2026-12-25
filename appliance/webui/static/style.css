@@ -1367,3 +1367,14 @@ table.rules td.nowrap { white-space: nowrap; overflow-wrap: normal; }
   .proc-tree .depth-3, .proc-tree .depth-4, .proc-tree .depth-5, .proc-tree .depth-6 { margin-left: 3rem; }
   .pair-code { font-size: 1.05rem; }
 }
+
+/* ---------------------------------------------------------------- nœud Boîtes */
+.banner-action { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: space-between; }
+.toolbar-search { flex: 1 1 14rem; max-width: 24rem; padding: 0; }
+table.list td.addr { overflow-wrap: anywhere; }
+table.list td.addr a { font-weight: 500; text-decoration: none; }
+table.list td.addr a:hover { text-decoration: underline; }
+.row > .pill { flex: none; align-self: flex-start; white-space: nowrap; }
+.qr-row { margin-bottom: 1rem; display: flex; flex-wrap: wrap; gap: 1rem 1.5rem; align-items: flex-start; }
+.qr-row > div:last-child { flex: 1 1 16rem; }
+.qr-row ol { margin: 0 0 .75rem; padding-left: 1.25rem; }

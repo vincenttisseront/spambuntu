@@ -55,7 +55,22 @@ utilisateurs et une console où tout se règle.
 - **Annuaire** : synchronisation LDAP et Active Directory, avec garde-fous contre une réponse vide.
 - **Administration** : rôles, double authentification, sessions, connexion par annuaire, jetons d'API en lecture, journal d'audit chaîné.
 - **Exploitation** : supervision, alertes par courriel et webhook, export SIEM (JSON, CEF), sauvegarde chiffrée et planifiée.
-- **ISO** : deux installations avec un seul fichier, passerelle ou sandbox.
+- **ISO** : deux installations avec un seul fichier, passerelle ou sandbox ; une seconde ISO pour le nœud Boîtes.
+- **Envoi direct** : le contrôle DNS vérifie aussi le port 25 sortant, le nom de la passerelle, son nom inverse et les listes noires. Retirer
+  un relais sortant lance ces contrôles, avec le SPF et DKIM de chaque domaine : le relais est conservé tant qu'un point échoue, sauf si vous
+  passez outre.
+
+### Nœud Boîtes (nouveau rôle, en préparation)
+Une machine distincte, derrière la passerelle, qui héberge les boîtes aux lettres. ISO séparée, sur Ubuntu 26.04 LTS ; la passerelle et le
+sandbox restent en 24.04, et l'archive de mise à jour est commune. Paquets d'Ubuntu seulement, sans limite de comptes, sans ActiveSync.
+- **Courrier** : Dovecot 2.4 (IMAP, Sieve, quotas) et Postfix. Réception réservée à la passerelle ; envoi authentifié sur 465 et 587, limité
+  aux adresses du compte, puis remis à la passerelle, qui le signe.
+- **Webmail, agendas et contacts** : SOGo en HTTPS (CalDAV, CardDAV), filtres et réponse d'absence.
+- **Console** : comptes, alias, domaines, réglages, avec les lignes à recopier sur la passerelle ; administrateurs, double authentification
+  et journal d'audit, comme sur la passerelle.
+- **Mobiles** : profil iPhone et iPad par QR code ou lien signé valable 15 minutes, réglages pour Android. Aucun mot de passe n'y figure.
+- **Sauvegarde** : `spambuntu-boxes-backup`, chaque nuit, vers un dossier ou un partage monté, avec restauration et retour à l'état précédent
+  en cas d'échec. Ces sauvegardes ne sont pas chiffrées.
 
 ### Sécurité
 Deux relectures de sécurité, par des agents IA qui n'avaient pas écrit le code, ont précédé cette version. Les défauts trouvés ont
@@ -84,6 +99,7 @@ Deux relectures de sécurité, par des agents IA qui n'avaient pas écrit le cod
   l'antivirus et YARA.
 - Un message déjà livré ne peut pas être retiré d'une boîte aux lettres : la page Menaces alerte, l'administrateur agit.
 - Console et passerelle sont encore sur la même machine (voir `docs/architecture.md`).
+- Nœud Boîtes : ni annuaire LDAP, ni supervision, ni alertes, ni export SIEM dans sa console.
 
 ## [0.3.0] - 2026-11-11
 

@@ -30,7 +30,9 @@ jobs:
 
       - name: Tests
         run: |
-          pip install flask pytest
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends lua5.1 7zip zbar-tools poppler-utils librsvg2-bin squashfs-tools
+          pip install flask pytest pyyaml dnspython defusedxml cryptography ldap3 qrcode pillow yara-python
           python -m pytest -q
 
       - name: Construire l'archive

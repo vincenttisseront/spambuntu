@@ -11,7 +11,7 @@ import urllib.parse
 
 HIDDEN = "[jeton]"
 _START = r"(?<![\w./-])"                                                          # début d'une adresse, pas le milieu d'un chemin de fichier
-PATHS = re.compile(_START + r"(/(?:digest|mes-messages|a|e|signaler)/)[^/\s\]\"']+")   # le jeton est le premier élément
+PATHS = re.compile(_START + r"(/(?:digest|mes-messages|a|e|signaler|mobile)/)[^/\s\]\"']+")   # le jeton est le premier élément
 LINKS = re.compile(_START + r"(/l/)[^\s\]\"']+")                                        # site visité, puis jeton
 SIGNED = re.compile(r"[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{22,}(?![\w.-])")                # tout jeton signé, où qu'il soit
 

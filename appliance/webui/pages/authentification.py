@@ -11,6 +11,7 @@ from pathlib import Path
 
 from flask import abort, redirect, render_template, request, url_for
 
+import dnsreport
 import spambuntu_dkim as dkimkeys
 import spambuntu_dnscheck as dnscheck
 import spambuntu_mail as mailcfg
@@ -359,18 +360,11 @@ def register(app, kit):
     @app.post("/authentification/dns/controler")
     @kit.require("config.read")
     def auth_dns_check():
-        mail, cfg, names = kit.mail_config(), kit.load("auth"), domains()
-        stats = kit.tool("spambuntu-dmarc", ["rates"], 10)
-        hostname = mail["hostname"]
-        if not hostname:
-            with contextlib.suppress(OSError):
-                hostname = Path("/etc/hostname").read_text(encoding="utf-8").strip().lower()
-        ctx = {"hostname": hostname, "gateway_addresses": cfg["gateway_addresses"], "emits": bool(mail["trusted_networks"]), "keys": dkimkeys.load_keys(),
-               "report_address": cfg["report_address"] if auth.receives(cfg, names) else "", "rates": stats.get("rates", {}) if stats.get("ok") else {}, "resolver": cfg["dns_resolver"]}
+        names = domains()
         try:
-            result = app.config.get("DNS_CHECKER", dnscheck.run)(names, ctx)
+            result = dnsreport.run(app, kit)
             upd.write_json_atomic(console_file("dnscheck.json"), result, mode=0o600)
-            unknown = sum(1 for d in result["domains"].values() for c in d["checks"] if c.get("unknown"))
+            unknown = sum(1 for d in [*result["domains"].values(), result.get("sending") or {"checks": []}] for c in d["checks"] if c.get("unknown"))
             kit.flash("warning" if unknown else "success", f"Contrôle terminé, {unknown} point(s) sans réponse du DNS." if unknown else "Contrôle DNS terminé.")
         except dnscheck.DnsError as exc:
             kit.flash("error", f"Contrôle impossible : {exc}")

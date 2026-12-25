@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from flask import Response, abort, redirect, render_template, request, url_for
 
+import dnsreport
 import spambuntu_certs as certs
+import spambuntu_dnscheck as dnscheck
 from formrows import lines, points, rows
 from kit import config, form_bool, form_lines, form_text
 
@@ -147,6 +149,13 @@ def register(app, kit):
             return page("routage", {**current, "routes": routes}, str(exc), 422)
         return redirect(url_for("smtp_tab", tab="routage"))
 
+    def direct_blockers() -> list:
+        """Contrôles faits au moment de retirer le relais : sans eux, le courrier sortant serait refusé ou classé en indésirable."""
+        try:
+            return dnscheck.blockers(dnsreport.run(app, kit, emits=True, relay=""))
+        except dnscheck.DnsError as exc:
+            return [f"Contrôle impossible : {exc}"]
+
     @app.post("/connexion-smtp/routage/relais")
     @kit.require("config.write")
     def smtp_relay_save():
@@ -159,6 +168,12 @@ def register(app, kit):
         try:
             if relay["user"] and not password and (not stored or relay["host"].lower() != current["relay"]["host"] or "__clear__" in raw):
                 raise config.ConfigError("Saisissez le mot de passe du relais sortant : il n'est pas enregistré pour ce serveur")
+            smtp.validate({k: v for k, v in raw.items() if k != "__clear__"})
+            if current["relay"]["host"] and not relay["host"] and not form_bool(request.form, "force"):
+                blockers = direct_blockers()
+                if blockers:
+                    return page("routage", {**current, "relay": relay}, "Le relais sortant est conservé : la passerelle n'est pas prête à remettre elle-même le courrier.",
+                                422, blockers=blockers)
             kit.submit("smtp", raw)
         except config.ConfigError as exc:
             return page("routage", {**current, "relay": {**relay, "port": relay["port"]}}, str(exc), 422)

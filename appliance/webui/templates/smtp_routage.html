@@ -56,7 +56,7 @@
 
   <p class="muted">Par défaut, la passerelle remet elle-même le courrier sortant (envois de vos serveurs internes, digest, avis de non-remise). Indiquez un relais si votre opérateur ou un service d'envoi l'exige.</p>
   <div class="grid">
-    {{ f.text('relay_host', 'Serveur', cfg.relay.host, 'Laisser vide pour une remise directe.', placeholder='smtp.operateur.fr', mono=True) }}
+    {{ f.text('relay_host', 'Serveur', cfg.relay.host, 'Laisser vide pour une remise directe : retirer un relais lance d\'abord le contrôle du port 25, du nom inverse, des listes noires, du SPF et de DKIM.', placeholder='smtp.operateur.fr', mono=True) }}
     {{ f.number('relay_port', 'Port', cfg.relay.port, 1, 65535) }}
     {{ f.select('relay_tls', 'Chiffrement', smtp.ROUTE_TLS.items(), cfg.relay.tls) }}
   </div>
@@ -64,6 +64,9 @@
     {{ f.text('relay_user', 'Compte', cfg.relay.user, 'Laisser vide si le relais n\'en demande pas.') }}
     {{ f.secret('relay_password', 'Mot de passe', 'relay_password' in state.secrets) }}
   </div>
+  {% if blockers %}<div class="banner warning"><p>À corriger avant de retirer le relais (détails et enregistrements à publier : <a href="{{ url_for('auth_dns') }}">Contrôle DNS</a>) :</p>
+  <ul>{% for b in blockers %}<li>{{ b }}</li>{% endfor %}</ul></div>
+  {{ f.check('force', 'Retirer le relais malgré ces points', False) }}{% endif %}
   {{ f.save() }}
 </form>
 {% endblock %}

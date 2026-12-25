@@ -18,10 +18,11 @@ PY
 bash -n "$NEW/install.sh"
 
 # Dépendances système déclarées par la nouvelle version (ignorées avec DESTDIR, comme install.sh)
-pkgfile="packages.txt"
-if [ "$(cat "${DESTDIR:-}/etc/spambuntu/role" 2>/dev/null | tr -d '[:space:]' || true)" = sandbox ]; then
-    pkgfile="packages-sandbox.txt"                                # nœud sandbox : jeu de paquets réduit
-fi
+case "$(cat "${DESTDIR:-}/etc/spambuntu/role" 2>/dev/null | tr -d '[:space:]' || true)" in
+    sandbox) pkgfile="packages-sandbox.txt" ;;                    # nœud sandbox : jeu de paquets réduit
+    boxes) pkgfile="packages-boxes.txt" ;;                        # nœud Boîtes : Dovecot et SOGo, sans Rspamd
+    *) pkgfile="packages.txt" ;;
+esac
 if [ -z "${DESTDIR:-}" ] && [ -f "$NEW/$pkgfile" ]; then
     mapfile -t packages < <(grep -vE '^\s*(#|$)' "$NEW/$pkgfile")
     missing=()

@@ -1,4 +1,5 @@
-"""Contrôle DNS des domaines protégés : SPF, DKIM, DMARC, MX, MTA-STS, TLS-RPT, BIMI.
+"""Contrôle DNS des domaines protégés : SPF, DKIM, DMARC, MX, MTA-STS, TLS-RPT, BIMI ; et, si la passerelle remet elle-même le
+courrier sortant, ce que les destinataires vérifient de la machine : port 25, nom annoncé, nom inverse, listes noires.
 
 Lecture seule, sans privilège : la console l'appelle directement. `check_domain` renvoie, pour chaque point, un état
 (ok, warn, error, off), des explications et l'enregistrement exact à publier. Toutes les requêtes passent par `Resolver`,
@@ -11,6 +12,7 @@ import functools
 import ipaddress
 import json
 import re
+import socket
 import ssl
 import threading
 import time
@@ -679,14 +681,97 @@ def check_bimi(domain: str, resolver: Resolver, ctx: dict) -> dict:
     return _check("bimi", "BIMI", points, found=records)
 
 
+# --------------------------------------------------------------------------- envoi direct (aucun relais sortant)
+
+PROBE_DOMAINS = ("gmail.com", "outlook.com")
+BLOCKLISTS = (("zen.spamhaus.org", True), ("bl.spamcop.net", False))          # (zone, accepte les adresses IPv6)
+
+
+def smtp_banner(address: str, timeout: float = 4.0) -> str:
+    with socket.create_connection((address, 25), timeout=timeout) as sock:
+        return sock.recv(512).decode("ascii", "replace")
+
+
+def check_port25(resolver: Resolver, ctx: dict) -> dict:
+    """Une connexion réelle vers de grands destinataires, refermée sans rien envoyer."""
+    probe, tried = ctx.get("probe", smtp_banner), []
+    for domain in PROBE_DOMAINS:
+        try:
+            host = min((int(p) if p.isdigit() else 0, h.rstrip(".")) for p, _, h in (v.partition(" ") for v in resolver.query(domain, "MX")))[1]
+            address = next(str(a) for a in resolver.addresses(host) if a.version == 4)
+            if probe(address).startswith("220"):
+                return _check("port25", "Port 25 sortant", [_point("ok", f"Connexion établie avec {host}.")])
+            tried.append(f"{host} : réponse inattendue")
+        except (ValueError, StopIteration):
+            tried.append(f"{domain} : serveur introuvable dans le DNS")
+        except (OSError, DnsError) as exc:
+            tried.append(f"{domain} : {exc or type(exc).__name__}")
+    return _check("port25", "Port 25 sortant", [_point("error", f"Aucune connexion possible, le pare-feu ou l'opérateur bloque sans doute ce port ({' ; '.join(tried)}). "
+                                                                "Faites-le ouvrir, ou passez par un relais sortant.")])
+
+
+def check_host_name(resolver: Resolver, ctx: dict) -> dict:
+    """Le nom annoncé (HELO) mène à la passerelle, et l'adresse de la passerelle mène à un nom qui la confirme."""
+    title, hostname, points, recommended = "Nom de la passerelle", ctx.get("hostname", ""), [], []
+    public = [ip for ip in ctx.get("gateway_ips", []) if ip.is_global]
+    if "." not in hostname:
+        points.append(_point("error", "Le nom d'hôte n'est pas complet : renseignez-le dans Messagerie (exemple : mail.exemple.fr)."))
+    if not public:
+        points.append(_point("error", "Adresse publique de la passerelle inconnue : indiquez-la plus bas."))
+    known = resolver.addresses(hostname) if "." in hostname else []
+    for ip in public:
+        if "." in hostname and ip not in known:
+            points.append(_point("error", f"{hostname}, le nom annoncé aux destinataires, ne mène pas à {ip}."))
+            recommended.append(_record(hostname, str(ip), "A" if ip.version == 4 else "AAAA"))
+        name, confirmed = resolver.reverse(str(ip))
+        if confirmed and name == hostname:
+            points.append(_point("ok", f"{ip} et {hostname} se confirment l'un l'autre."))
+        elif confirmed:
+            points.append(_point("warn", f"Le nom inverse de {ip} est {name}, pas {hostname} : quelques destinataires demandent le même nom."))
+        else:
+            points.append(_point("error", f"{ip} " + (f"a pour nom inverse {name}, qui ne mène pas à cette adresse" if name else "n'a pas de nom inverse") + " : Gmail et Outlook refusent ce courrier."))
+            recommended.append(_record(ipaddress.ip_address(ip).reverse_pointer, f"{hostname}.", "PTR", "Se règle chez le fournisseur de l'adresse IP, pas dans votre zone."))
+    return _check("ptr", title, points, recommended=recommended)
+
+
+def check_blocklists(resolver: Resolver, ctx: dict) -> dict:
+    points = []
+    for ip in (i for i in ctx.get("gateway_ips", []) if i.is_global):
+        for zone, v6 in BLOCKLISTS:
+            if ip.version == 6 and not v6:
+                continue
+            answers = resolver.query(f"{ip.reverse_pointer.removesuffix('.in-addr.arpa').removesuffix('.ip6.arpa')}.{zone}", "A")
+            if not answers:
+                points.append(_point("ok", f"{ip} n'est pas dans {zone}."))
+            elif all(a.startswith("127.255.") for a in answers):               # refus de répondre : résolveur public, quota
+                points.append(_point("warn", f"{zone} refuse de répondre à ce résolveur : vérifiez {ip} sur son site, ou utilisez le résolveur local."))
+            else:
+                points.append(_point("error", f"{ip} est dans {zone} ({', '.join(answers[:5])}) : demandez son retrait sur le site de la liste."))
+    return _check("blocklists", "Listes noires", points or [_point("warn", "Non vérifié : adresse publique inconnue.")])
+
+
+SENDING = (("port25", "Port 25 sortant", check_port25), ("ptr", "Nom de la passerelle", check_host_name), ("blocklists", "Listes noires", check_blocklists))
+
+
+def blockers(result: dict) -> list:
+    """Ce qui empêche de passer à l'envoi direct : la machine, le SPF et la signature DKIM de chaque domaine. DMARC seul n'empêche rien."""
+    out = [f"{c['title']} : {p['text']}" for c in (result.get("sending") or {}).get("checks", []) for p in c["points"] if p["level"] == "error" or c.get("unknown")]
+    for domain, entry in result["domains"].items():
+        for c in entry["checks"]:
+            if (c["key"] == "spf" and (c["level"] == "error" or c.get("unknown"))) or (c["key"] == "dkim" and c["level"] in ("warn", "error")):
+                out += [f"{c['title']} de {domain} : {p['text']}" for p in c["points"] if p["level"] in ("warn", "error")][:2]
+    return out
+
+
 CHECKS = (("mx", "MX", check_mx), ("spf", "SPF", check_spf), ("dkim", "DKIM", check_dkim), ("dmarc", "DMARC", check_dmarc),
           ("mta_sts", "MTA-STS", check_mta_sts), ("tls_rpt", "TLS-RPT", check_tls_rpt), ("bimi", "BIMI", check_bimi))
 
 
 def run(domains: list, ctx: dict, resolver: Resolver | None = None, now: float | None = None) -> dict:
-    """Contrôle tous les domaines en parallèle. {"at", "domains": {domaine: {"level", "checks": [...]}}}.
+    """Contrôle tous les domaines en parallèle. {"at", "domains": {domaine: {"level", "checks": [...]}}, "sending": {…} ou None}.
 
-    ctx : hostname, gateway_ips (adresses publiques), emits (la passerelle envoie), keys (clés DKIM), report_address, rates."""
+    ctx : hostname, gateway_addresses (adresses publiques), emits (la passerelle envoie), relay (relais sortant : l'envoi direct n'est alors
+    pas contrôlé), keys (clés DKIM), report_address, rates."""
     resolver = resolver or Resolver(ctx.get("resolver", ""))
     ctx = dict(ctx)
     ips = [ipaddress.ip_address(i) for i in ctx.get("gateway_addresses", [])]
@@ -700,15 +785,17 @@ def run(domains: list, ctx: dict, resolver: Resolver | None = None, now: float |
     def one(job):
         domain, (key, title, function) = job
         try:
-            return domain, function(domain, resolver, ctx)
+            return domain, function(domain, resolver, ctx) if domain else function(resolver, ctx)
         except DnsError as exc:
             return domain, {**_check(key, title, [_point("warn", f"Non vérifié : {exc}")]), "unknown": True}
-    jobs = [(d, c) for d in domains for c in CHECKS]
-    out = {"at": int(now or time.time()), "gateway": [str(i) for i in ips], "hostname": ctx.get("hostname", ""), "domains": {d: {"checks": []} for d in domains}}
+    direct = bool(ctx.get("emits")) and not ctx.get("relay")
+    jobs = [("", c) for c in SENDING if direct] + [(d, c) for d in domains for c in CHECKS]
+    out = {"at": int(now or time.time()), "gateway": [str(i) for i in ips], "hostname": ctx.get("hostname", ""), "domains": {d: {"checks": []} for d in domains},
+           "sending": {"checks": []} if direct else None}
     with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
         for domain, result in pool.map(one, jobs):
-            out["domains"][domain]["checks"].append(result)
-    for entry in out["domains"].values():
+            (out["domains"][domain] if domain else out["sending"])["checks"].append(result)
+    for entry in [*out["domains"].values(), *([out["sending"]] if direct else [])]:
         entry["level"] = max((c["level"] for c in entry["checks"]), key=lambda x: ORDER[x], default="ok")
     return out
 

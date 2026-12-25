@@ -205,3 +205,17 @@ def test_a_damaged_state_file_signs_nothing(lab):
     for text in ("{", "[]", '{"keys": [{"domain": "exemple.fr"}, 3, {"domain": "a.fr", "selector": "x\\"; }", "type": "rsa", "state": "active", "public": "' + "A" * 50 + '"}]}'):
         (dkim.KEY_DIR / "keys.json").write_text(text)
         assert dkim.load_keys() == [] and dkim.active_keys(["a.fr", "exemple.fr"]) == {}
+
+
+def test_mail_of_a_boxes_node_is_signed_once_its_address_is_trusted(lab, monkeypatch):
+    """Lignes données par la console du nœud Boîtes (page Réglages), recopiées dans Messagerie : la passerelle signe pour lui, et pour lui seul."""
+    import spambuntu_config as config
+    import spambuntu_mail as mail
+    monkeypatch.setattr(dkim, "active_keys", lambda domains: {"exemple.fr": [{"selector": "gw1"}]})
+    section = config.get("dkim")
+
+    def signing(networks):
+        cfg = mail.validate({"domains": [{"name": "exemple.fr", "relay": "10.0.0.5:25"}], "trusted_networks": networks})
+        return section.render(section.validate({}), config.Context(mail=cfg, sections={}, postconf={})).files["/etc/rspamd/override.d/dkim_signing.conf"].text
+    assert '"10.0.0.5/32"' in signing(["10.0.0.5"]).split("sign_networks")[1].split("\n")[0]
+    assert "10.0.0.5" not in signing([]) and "['exemple.fr'] = true" in signing([])

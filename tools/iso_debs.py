@@ -6,7 +6,7 @@
 Les MANIFEST sont ceux de l'ISO Ubuntu (casper/*.manifest, format « diff » : lignes +nom<TAB>version).
 Ils servent à simuler l'installation sur un système identique à celui de l'ISO ; seuls les paquets
 qu'apt installerait réellement sont téléchargés (et vérifiés par apt, via la signature des dépôts Ubuntu).
-À exécuter sur Ubuntu 24.04 (le même suite que l'ISO).
+À exécuter sur la même version d'Ubuntu que l'ISO (contrôlé par build-iso.sh).
 """
 import argparse
 import re

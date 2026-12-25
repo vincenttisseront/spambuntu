@@ -1,0 +1,11 @@
+[Unit]
+Description=Spambuntu - base de données et comptes du webmail (nœud Boîtes)
+# Relancée à chaque démarrage de SOGo (dépendance de sogo.service). Sans effet si tout est déjà en place.
+Requires=postgresql.service
+After=postgresql.service local-fs.target
+ConditionPathExists=/opt/spambuntu/current/boxes/spambuntu_boxes_sogo.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/spambuntu/current/boxes/spambuntu_boxes_sogo.py init
+TimeoutStartSec=5min

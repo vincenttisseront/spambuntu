@@ -17,8 +17,9 @@ def register(app, kit):
     kit.nav("Système", "admins", "Administrateurs", "users", "admins_page", order=10, permission=RIGHT)
 
     def tabs():
-        return [("comptes", "Comptes", url_for("admins_page")), ("roles", "Rôles", url_for("roles_page")), ("sessions", "Sessions ouvertes", url_for("sessions_page")),
-                ("acces", "Règles d'accès", url_for("access_page")), ("annuaire", "Annuaire", url_for("login_directory_page")), ("jetons", "Jetons d'API", url_for("tokens_page"))]
+        found = [("comptes", "Comptes", url_for("admins_page")), ("roles", "Rôles", url_for("roles_page")), ("sessions", "Sessions ouvertes", url_for("sessions_page")),
+                 ("acces", "Règles d'accès", url_for("access_page"))]
+        return found if kit.role == "boxes" else [*found, ("annuaire", "Annuaire", url_for("login_directory_page")), ("jetons", "Jetons d'API", url_for("tokens_page"))]
 
     def render(template, tab, status=200, **ctx):
         view = kit.view.get()
@@ -187,6 +188,9 @@ def register(app, kit):
             return policy_view(raw, result.get("error"), 422)
         kit.flash("success", "Règles d'accès enregistrées.")
         return redirect(url_for("access_page"))
+
+    if kit.role == "boxes":                     # ni annuaire LDAP, ni API de supervision sur ce nœud
+        return
 
     # ------------------------------------------------------------------ connexion par annuaire
 

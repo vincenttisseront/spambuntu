@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import pagination %}
+{% from "_boites.html" import apply_banner %}
+{% block title %}Alias · Spambuntu{% endblock %}
+{% block content %}
+<h1>Alias</h1>
+{{ apply_banner(apply, csrf_token) }}
+{% if not total %}
+<section class="card empty">
+  {% if has_accounts %}<p>Aucun alias pour le moment. Un alias distribue le courrier d'une adresse vers un ou plusieurs comptes.</p>
+  <a class="btn primary" href="{{ url_for('boites.alias_new') }}">{{ icon('plus') }}Nouvel alias</a>
+  {% else %}<p>Créez un compte avant d'ajouter des alias.</p><a class="btn primary" href="{{ url_for('boites.accounts_page') }}">{{ icon('users') }}Comptes</a>{% endif %}
+</section>
+{% else %}
+<div class="toolbar-row">
+  <form method="get" class="filters toolbar-search" role="search">
+    <label class="search">{{ icon('search') }}<input type="search" name="q" value="{{ q }}" placeholder="Alias ou destination" aria-label="Rechercher un alias"></label>
+  </form>
+  <span class="spacer"></span>
+  <a class="btn primary" href="{{ url_for('boites.alias_new') }}">{{ icon('plus') }}Nouvel alias</a>
+</div>
+{% if aliases %}
+<div class="card tablecard scroll">
+  <table class="list">
+    <thead><tr><th>Alias</th><th>Destinations</th><th class="act"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+    {% for a in aliases %}
+      <tr>
+        <td class="addr"><a href="{{ url_for('boites.alias_edit', address=a.address) }}">{{ a.address }}</a></td>
+        <td class="addr">{{ a.targets[:3]|join(', ') }}{% if a.targets|length > 3 %} <span class="muted">et {{ a.targets|length - 3 }} de plus</span>{% endif %}</td>
+        <td class="act"><a class="btn icon-btn" href="{{ url_for('boites.alias_edit', address=a.address) }}" title="Modifier" aria-label="Modifier {{ a.address }}">{{ icon('pencil') }}</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{{ pagination(pager, url_for('boites.aliases_page', q=q or None, page=pager.page - 1), url_for('boites.aliases_page', q=q or None, page=pager.page + 1)) }}
+{% else %}<div class="card empty">Aucun alias ne correspond à « {{ q }} ». <a href="{{ url_for('boites.aliases_page') }}">Tout afficher</a></div>{% endif %}
+{% endif %}
+{% endblock %}

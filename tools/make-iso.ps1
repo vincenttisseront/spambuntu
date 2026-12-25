@@ -2,18 +2,24 @@
 .SYNOPSIS
   Construit l'ISO Spambuntu sous Windows 10/11 avec Docker Desktop (aucun outil Linux a installer).
 .DESCRIPTION
-  Lance Ubuntu 24.04 dans Docker, y installe xorriso & co, puis execute tools/build-iso.sh.
-  Premier lancement : telecharge ~3 Go (ISO Ubuntu, mise en cache dans le dossier de sortie) ;
-  prevoir ~15 Go de disque. L'image de detonation du noeud sandbox est construite au passage (5 a 10 minutes,
+  Lance Ubuntu dans Docker, y installe xorriso & co, puis execute tools/build-iso.sh. Deux ISO distinctes :
+    Passerelle (par defaut) : base Ubuntu 24.04, passerelle antispam et sandbox -> spambuntu-X.Y.Z-amd64.iso
+    Boites                  : base Ubuntu 26.04, messagerie et webmail          -> spambuntu-boites-X.Y.Z-amd64.iso
+    Toutes                  : les deux, l'une apres l'autre.
+  Premier lancement : telecharge ~3 Go par ISO (mise en cache dans le dossier de sortie) ;
+  prevoir ~15 Go de disque par ISO. L'image de detonation du noeud sandbox est construite avec l'ISO Passerelle (5 a 10 minutes,
   puis mise en cache ; aucun privilege particulier dans Docker) et copiee a cote de l'ISO : elle sert a mettre a
   jour un worker deja installe (spambuntu-sandbox image install). Le script refuse de construire sans appliance\etc\update-pubkey.pem.
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\tools\make-iso.ps1
+  .\tools\make-iso.ps1 -Edition Boites
   .\tools\make-iso.ps1 -OutDir D:\iso -CaCert C:\certs\proxy.pem
 .EXAMPLE
   .\tools\make-iso.ps1 -RefreshSandboxImage      # reconstruit l'image de detonation avec les derniers paquets Ubuntu
 #>
 param(
+    [ValidateSet('Passerelle', 'Boites', 'Toutes')]
+    [string]$Edition = 'Passerelle',
     [string]$OutDir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'),
     # Autorite de certification d'un proxy d'entreprise qui inspecte le HTTPS (fichier PEM)
     [string]$CaCert = '',
@@ -57,21 +63,32 @@ cd /work
 grep -rIl $'\r' . 2>/dev/null | xargs -r sed -i 's/\r$//'
 chmod +x tools/*.sh tools/*.py
 mkdir -p /out/.iso-cache
-if [[ -n ${REFRESH_SANDBOX_IMAGE:-} ]]; then rm -f /out/.iso-cache/sandbox-image-*.tar; fi
-ISO_CACHE=/out/.iso-cache tools/build-iso.sh ${NO_SANDBOX_IMAGE:+--no-sandbox-image} --output /out/spambuntu-amd64.iso
-if [[ -z ${NO_SANDBOX_IMAGE:-} ]]; then cp -f $(ls -t /out/.iso-cache/sandbox-image-*.tar | head -1) /out/spambuntu-sandbox-image.tar; fi
 VERSION=$(tr -d '[:space:]' < VERSION)
-mv -f /out/spambuntu-amd64.iso "/out/spambuntu-$VERSION-amd64.iso"
-(cd /out && sha256sum "spambuntu-$VERSION-amd64.iso" | tee "spambuntu-$VERSION-amd64.iso.sha256")
-rm -f /out/spambuntu-amd64.iso.sha256 /out/.proxy-ca.pem
+NAME=__NAME__-$VERSION-amd64.iso
+# Nom provisoire : une construction interrompue ne laisse pas d'ISO d'apparence complete.
+if [[ -n ${REFRESH_SANDBOX_IMAGE:-} && __EDITION__ == passerelle ]]; then rm -f /out/.iso-cache/sandbox-image-*.tar; fi
+ISO_CACHE=/out/.iso-cache tools/build-iso.sh --edition __EDITION__ ${NO_SANDBOX_IMAGE:+--no-sandbox-image} --output /out/en-cours.iso
+if [[ -z ${NO_SANDBOX_IMAGE:-} && __EDITION__ == passerelle ]]; then cp -f $(ls -t /out/.iso-cache/sandbox-image-*.tar | head -1) /out/spambuntu-sandbox-image.tar; fi
+mv -f /out/en-cours.iso "/out/$NAME"
+rm -f /out/en-cours.iso.sha256
+(cd /out && sha256sum "$NAME" | tee "$NAME.sha256")
 '@
 $envs = @()
 if ($NoSandboxImage) { $envs += @('-e', 'NO_SANDBOX_IMAGE=1') }
 if ($RefreshSandboxImage) { $envs += @('-e', 'REFRESH_SANDBOX_IMAGE=1') }
 $inner = $inner.Replace('__CA__', $ca).Replace("`r", '')
 
-Write-Host "Construction de l'ISO dans Docker (ubuntu:24.04)..." -ForegroundColor Cyan
-& docker run --rm @mounts @envs ubuntu:24.04 bash -c $inner
-if ($LASTEXITCODE -ne 0) { Fail "la construction a echoue (voir ci-dessus)." }
+$builds = @(
+    @{ Edition = 'passerelle'; Name = 'spambuntu'; Image = 'ubuntu:24.04' },
+    @{ Edition = 'boites'; Name = 'spambuntu-boites'; Image = 'ubuntu:26.04' }
+) | Where-Object { $Edition -eq 'Toutes' -or $_.Edition -eq $Edition }
+
+foreach ($b in $builds) {
+    $commands = $inner.Replace('__EDITION__', $b.Edition).Replace('__NAME__', $b.Name)
+    Write-Host "Construction de l'ISO $($b.Edition) dans Docker ($($b.Image))..." -ForegroundColor Cyan
+    & docker run --rm @mounts @envs $b.Image bash -c $commands
+    if ($LASTEXITCODE -ne 0) { Fail "la construction de l'ISO $($b.Edition) a echoue (voir ci-dessus)." }
+}
+Remove-Item (Join-Path $out '.proxy-ca.pem') -Force -ErrorAction SilentlyContinue
 Write-Host "Termine. ISO dans : $out" -ForegroundColor Green
 Get-ChildItem $out -Filter 'spambuntu-*-amd64.iso*' | Format-Table Name, Length -AutoSize

@@ -400,3 +400,23 @@ def test_certificate_refusal_is_immediate(pageweb):
     pytest.importorskip("cryptography")
     r = pageweb.post("/connexion-smtp/certificats/importer", {"cert": "bonjour", "key": "", "targets": "smtp"})
     assert r.status_code == 422 and "Aucun certificat" in r.get_data(as_text=True) and pageweb.request("tls") is None
+
+
+def test_the_relay_is_kept_while_direct_sending_is_not_ready(pageweb):
+    pageweb.store("smtp", RICH["smtp"], ("relay_password",))
+    seen, blocked = [], {"domains": {}, "sending": {"checks": [{"key": "port25", "title": "Port 25 sortant", "level": "error", "points": [{"level": "error", "text": "fermé"}]}]}}
+
+    def checker(names, ctx):
+        seen.append(ctx)
+        return blocked
+    pageweb.web.app.config["DNS_CHECKER"] = checker
+    empty = {"relay_host": "", "relay_port": "465", "relay_tls": "encrypt", "relay_user": "", "relay_password": ""}
+    refused = pageweb.post("/connexion-smtp/routage/relais", empty)
+    text = refused.get_data(as_text=True)
+    assert refused.status_code == 422 and "Port 25 sortant : fermé" in text and 'name="force"' in text and pageweb.request("smtp") is None
+    assert seen[0]["emits"] is True and seen[0]["relay"] == ""
+    assert pageweb.post("/connexion-smtp/routage/relais", {**empty, "force": "on"}).status_code == 302 and pageweb.request("smtp")["relay"]["host"] == ""
+    blocked["sending"]["checks"].clear()
+    assert pageweb.post("/connexion-smtp/routage/relais", empty).status_code == 302 and len(seen) == 2
+    pageweb.store("smtp", {})                                                # déjà en envoi direct : rien à contrôler
+    assert pageweb.post("/connexion-smtp/routage/relais", empty).status_code == 302 and len(seen) == 2

@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_boites.html" import apply_banner %}
+{% block title %}{{ alias.address if existing else 'Nouvel alias' }} · Spambuntu{% endblock %}
+{% block content %}
+<p class="back"><a class="btn" href="{{ url_for('boites.aliases_page') }}">{{ icon('arrow-left') }}Alias</a></p>
+<h1>{{ alias.address if existing else 'Nouvel alias' }}</h1>
+{{ apply_banner(apply, csrf_token) }}
+{% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+
+<form method="post" action="{{ url_for('boites.alias_update', address=alias.address) if existing else url_for('boites.alias_create') }}" class="card form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <h2>{{ alias.address if existing else 'Nouvel alias' }}</h2>
+  {% if not existing %}
+  <div class="grid">
+    <label>Identifiant<input name="local" value="{{ alias.local }}" placeholder="contact" maxlength="64" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    <label>Domaine<select name="domain">{% for d in domains %}<option value="{{ d }}" {% if d == alias.domain %}selected{% endif %}>@{{ d }}</option>{% endfor %}</select></label>
+  </div>
+  {% endif %}
+  <label>Destinations, une par ligne
+    <textarea name="targets" rows="6" required spellcheck="false" autocomplete="off" placeholder="prenom.nom@{{ domains[0] }}">{{ alias.targets_text }}</textarea></label>
+  <p class="muted small">Comptes ou alias de ce nœud uniquement. Chaque compte destinataire peut aussi envoyer avec l'adresse de l'alias.</p>
+  <div class="actions"><button type="submit" class="primary">{{ 'Enregistrer' if existing else "Créer l'alias" }}</button></div>
+</form>
+
+{% if existing %}
+<form method="post" action="{{ url_for('boites.alias_delete', address=alias.address) }}" class="card form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <h2>Supprimer l'alias</h2>
+  <p class="muted small">Le courrier envoyé à {{ alias.address }} sera refusé.</p>
+  <div class="actions"><button type="submit" class="danger">{{ icon('trash') }}Supprimer</button></div>
+</form>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,137 @@
+# Rôle « Boîtes » : plan et contrat entre les lots
+
+Pile : Dovecot (IMAP, LMTP, Sieve, quotas), Postfix (réception depuis la passerelle, soumission 465/587), SOGo
+(webmail, CalDAV, CardDAV). Paquets Ubuntu 26.04 LTS uniquement. Aucune limite d'utilisateurs, aucune licence tierce.
+ActiveSync (sogo-activesync) n'est pas installé. Le nœud Boîtes est une VM distincte de la passerelle, avec sa propre
+console (pilotage depuis la passerelle : plus tard).
+
+Base : le nœud Boîtes est en Ubuntu 26.04 (SOGo a été retiré de la 24.04) ; la passerelle et le sandbox restent en 24.04.
+`install.sh --role boxes` refuse un autre système. Le bundle de mise à jour est unique : le code commun (console, mises à
+jour) doit fonctionner avec Python 3.12 et 3.14. Un nœud Boîtes installé en 24.04 se réinstalle (jamais publié).
+
+Flux : Internet -> passerelle -> Boîtes (port 25, réservé à la passerelle). Sortant : client -> Boîtes (465/587,
+authentifié) -> relayhost = passerelle, qui signe avec la clé DKIM active du domaine (page Authentification) puis remet aux
+destinataires. Condition : l'IP du nœud Boîtes est dans les réseaux de confiance de la passerelle ; sans elle, ni relais ni signature.
+
+## Lots
+1. Socle : rôle `boxes` (ISO, install.sh, paquets, pare-feu, TLS, unités systemd, Dovecot/Postfix).
+2. Comptes : module `appliance/boxes/spambuntu_boxes.py` (comptes, alias, quotas) et sa ligne de commande.
+3. SOGo : webmail, agendas, contacts.
+4. Console du nœud Boîtes : comptes, alias, liaison avec la passerelle.
+5. Mobiles : profil de configuration iPhone et QR code.
+6. Sauvegarde et restauration.
+
+## Contrat
+- Rôle mémorisé dans `/etc/spambuntu/role` : `boxes`. Comptes, répertoires, commandes et unités : `manifest.d/50-boites.conf`.
+  Migrations propres : `hooks/migrations-boxes/`.
+- Configuration : `/etc/spambuntu/boxes.json` (root:spambuntu 0640)
+  `{"hostname": "", "gateway": "", "domains": ["exemple.fr"], "accounts": [{"address": "a@exemple.fr", "name": "",
+  "password_hash": "{ARGON2ID}...", "quota_mb": 2048, "enabled": true}], "aliases": [{"address": "x@exemple.fr",
+  "targets": ["a@exemple.fr"]}]}`
+- Commande `/usr/local/sbin/spambuntu-boxes` : `init [--no-reload]`, `apply [--from-request]`, `show` (sans les
+  empreintes). Demande de la console : `/var/lib/spambuntu/boxes/user/boxes-request.json`, unité
+  `spambuntu-boxes-apply.service`, état `boxes-status.json` (même principe que spambuntu_mail).
+- Fichiers générés par `apply` :
+  `/etc/dovecot/spambuntu/users` (passwd-file : `adresse:{HASH}::::::userdb_quota_storage_size=NM`),
+  `/etc/postfix/spambuntu/{vmailbox_domains,vmailbox,virtual}` (format texthash),
+  postconf `virtual_mailbox_domains`, `virtual_mailbox_maps`, `virtual_alias_maps`, `relayhost=[gateway]:25`, `myhostname`.
+- Le lot 1 pose la configuration statique : `virtual_transport=lmtp:unix:private/dovecot-lmtp`, SASL par Dovecot,
+  utilisateur `vmail`, messages dans `/var/vmail/<domaine>/<utilisateur>/`, passwd-file ci-dessus comme passdb/userdb,
+  TLS dans `/etc/spambuntu/tls/`.
+
+## Socle (lot 1)
+- `boxes/configure.sh` pose `dovecot.conf` (remplace celui d'Ubuntu, sans `conf.d` : aucun compte système) et les réglages
+  de `boxes/postfix/main.settings`. Réglages locaux de Dovecot : `/etc/dovecot/spambuntu/local.d/*.conf` (par exemple
+  `listen = *` si IPv6 est désactivé dans le noyau). Ces fichiers sont reposés à chaque mise à jour, puis les services redémarrés
+  (courte coupure, sessions du webmail fermées) ; un retour arrière remet ceux d'avant (`updater/spambuntu_snapshot.py`).
+- `vmail` a le numéro 5000. Messages dans `/var/vmail/<domaine>/<utilisateur>/Maildir`, filtres dans `sieve/`.
+- Certificat de messagerie : `/etc/spambuntu/tls/mail.crt` et `mail.key` (root, 0600), jamais écrasés.
+- IMAP 143 et ManageSieve 4190 n'écoutent que sur 127.0.0.1 (pour SOGo) ; `X-Spam: Yes` classe dans `Junk`.
+- Pare-feu : `spambuntu-boxes-firewall render|apply`, relancé à chaque changement de `boxes.json`. Port 25 fermé tant que
+  `gateway` est vide.
+- Cloisonnement local (`spambuntu-local`, comme sur la passerelle) : le compte de la console n'ouvre rien en local que le DNS. Le port 25
+  local est de confiance : sans cela, une console détournée enverrait au nom de n'importe qui et la passerelle signerait. `vmail` y a droit
+  (réponses d'absence et redirections Sieve).
+- 465/587 : un compte n'envoie que depuis son adresse ou un alias (table `virtual`) dont il est destinataire.
+
+- Dovecot 2.4 : syntaxe incompatible avec 2.3 (`%{user | domain}`, `quota_storage_size`, `sieve_script`...). Un quota de
+  compte est le champ `userdb_quota_storage_size` ; une livraison peut le dépasser une fois de 10 Mo (`quota_storage_grace`).
+  `dovecot_storage_version` décrit le format sur disque : ne le changer que dans une migration.
+- ISO : `tools/build-iso.sh --edition boites` (sur Ubuntu 26.04) ou `tools\make-iso.ps1 -Edition Boites` (Windows, Docker).
+
+## Webmail, agendas, contacts (lot 3)
+- Adresse : `https://<nœud>/` (redirigé vers `/SOGo/`), 80 redirige vers 443. nginx utilise `mail.crt` et `mail.key` ; après un
+  changement de certificat : `systemctl reload nginx dovecot postfix`.
+- CalDAV et CardDAV : `https://<nœud>/SOGo/dav/<adresse>/` (`Calendar/personal/`, `Contacts/personal/`) ; `/.well-known/caldav` et
+  `/.well-known/carddav` y mènent. Identifiant : l'adresse complète **en minuscules** (IMAP accepte les majuscules, pas SOGo).
+- `boxes/spambuntu_boxes_sogo.py init` (unité `spambuntu-boxes-sogo.service`, exigée par `sogo.service`, donc rejouée avant
+  chaque démarrage de SOGo) : génère `/etc/sogo/sogo.conf`, crée le rôle, la base et les tables avec un seul processus SOGo,
+  puis copie les comptes. Rien n'est créé pendant l'installation depuis l'ISO : PostgreSQL n'y tourne pas.
+- Comptes : `spambuntu-boxes apply` termine par `sync`, qui remplace en une transaction la table `spambuntu_users` (comptes actifs
+  seulement ; elle appartient à `postgres`, SOGo ne peut que la lire) et vide le cache : un compte désactivé perd aussitôt sa
+  session. Si PostgreSQL ne répond pas, l'application échoue et tout revient à l'état précédent.
+- Un alias qui ne mène qu'à un compte devient une identité d'envoi du webmail ; un alias partagé, non.
+- Mot de passe de la base : `/etc/spambuntu/sogo-db.password` (root 0600). `sogo.conf` et le rôle PostgreSQL en découlent.
+- Cache : `spambuntu-boxes-cache.service` (memcached sur un socket réservé à `sogo`) remplace le `memcached.service` d'Ubuntu.
+- Envoi depuis le webmail : port 587 local avec le compte de l'utilisateur, donc même contrôle d'expéditeur que les clients.
+- Filtres et réponse d'absence (avec dates) : ManageSieve local, script `~/sieve/sogo.sieve`. Un script activé par un autre
+  logiciel est remplacé quand l'utilisateur enregistre ses préférences dans le webmail.
+- Sessions inactives fermées après 12 heures ; 10 échecs de connexion bloquent le compte 5 minutes dans le webmail.
+- Nombre de processus : `PREFORK=` dans `/etc/default/sogo` (10 par défaut ; une requête à la fois par processus).
+- Limites connues : une invitation adressée à un collègue qui n'a encore jamais ouvert son agenda n'y est pas inscrite ; pas de
+  partage de dossiers de messagerie, de rappels par courriel ni de changement de mot de passe dans le webmail ; supprimer un
+  compte ne supprime ni ses messages ni ses agendas (`sogo-tool remove <adresse>`) : réutiliser l'adresse les rend au suivant.
+
+## Sauvegarde et restauration (lot 6)
+- `spambuntu-boxes-backup create | list | verify [SAUVEGARDE] | restore SAUVEGARDE [--yes]` (root ; `boxes/spambuntu_boxes_backup.py`).
+  SAUVEGARDE est un nom donné par `list` ou le chemin d'un dossier. `spambuntu-boxes-backup.timer` lance `create` chaque nuit vers 2 h 30.
+- Réglages : `/etc/spambuntu/backup.conf` (`destination`, `keep` = 7, `mount_point`). La destination par défaut,
+  `/var/backups/spambuntu-boites`, ne protège pas d'une panne de disque : utiliser un partage monté par `/etc/fstab` et renseigner
+  `mount_point` (la sauvegarde échoue s'il n'est pas monté). Partage SMB : options `uid=0,gid=0,file_mode=0600,dir_mode=0700`,
+  sinon elle est refusée. Un dossier de destination par nœud.
+- Contenu d'une sauvegarde (dossier `boites-<date UTC>/`, 0700, fichiers 0600) : `sogo.dump` (`pg_dump -Fc`), `fichiers.tar.gz`
+  (`/etc/spambuntu/`, `/var/vmail/`, `/etc/dovecot/spambuntu/local.d/`, `/etc/default/sogo`) et `manifest.json` (tailles, SHA-256).
+  Tout le reste est régénéré. Elle n'est PAS chiffrée et contient empreintes et clés privées : protéger la destination.
+- Chaque sauvegarde est complète (pas d'incrémental) : prévoir `keep` fois la taille des messages compressés. La messagerie reste
+  en service ; les dossiers sont relus jusqu'à ce qu'aucun message n'ait bougé. `create` relit l'archive avant de la valider ; la
+  rétention ne s'applique qu'après un succès et `create` s'arrête s'il reste moins de 512 Mo sur la destination.
+- Un message est identifié par son dossier ET son nom : une copie Dovecot porte le même nom dans un autre dossier.
+- Un lien dans `/etc/spambuntu` (certificat de certbot) est sauvegardé comme un fichier : le refaire après une restauration.
+- `restore` arrête la console, SOGo, Postfix et Dovecot, extrait et contrôle tout, puis remplace les données par renommage,
+  relance `spambuntu-boxes-sogo`, `pg_restore --clean --if-exists` (une transaction), `spambuntu-boxes apply` et les services. Un échec
+  remet l'état précédent. Après un succès, les anciennes données restent dans des dossiers `*avant-restauration-<date>` et dans
+  `/var/lib/spambuntu/backups/` (chemins affichés) : il faut donc la place des deux jeux, et les supprimer ensuite.
+- Machine neuve : installer la même version avec l'ISO Boîtes, monter le partage, puis `restore <chemin>`. Le mot de passe de la console
+  redevient celui de la sauvegarde. Adresse IP et nom de la machine ne sont pas restaurés, ni la file d'attente de Postfix.
+- Archive hostile : seuls les chemins des quatre racines sont admis ; doublons, liens physiques, périphériques et liens sortant de
+  la boîte sont refusés ; propriétaires et droits viennent de listes fermées ; la clé des mises à jour et celle du journal d'audit
+  de la machine sont conservées (le journal d'audit lui-même n'est pas sauvegardé). Le
+  manifeste détecte un dommage, pas une falsification : la base et la configuration sont restaurées avec les droits de `postgres` et
+  de root. Ne restaurer que ses propres sauvegardes.
+- Console : le tableau de bord lit `/var/lib/spambuntu/boxes/backup-status.json` (écrit par root) ; alerte après 48 heures. Aucune action.
+
+## Console (lot 4)
+- `webui/boites.py` (blueprint `boites`, gabarits `boites_*.html`) n'est chargé que si le rôle vaut `boxes`, avec les pages communes de
+  `BOXES_PAGES` (app.py) : Administrateurs (rôles, double authentification, règles d'accès), Journal d'audit, Mon compte, Mises à jour.
+  Les autres pages de la passerelle n'y sont pas chargées. Une nouvelle page du nœud va dans ce blueprint, avec `kit.require`.
+- Connexion par annuaire LDAP, jetons d'API, supervision, alertes et export SIEM n'existent pas sur ce nœud.
+- Chaque modification est inscrite au journal d'audit : adresse du compte, de l'alias ou nom du domaine, jamais de mot de passe ni d'empreinte.
+- Toute modification passe par `change(edit)` : verrou, demande en attente ou configuration installée, validation, dépôt en
+  0600, démarrage de l'unité. Une configuration illisible bloque les modifications (elle n'est jamais prise pour vide).
+- systemd ignore un démarrage demandé pendant que l'unité tourne : `apply --from-request` recommence donc tant qu'une
+  nouvelle demande est arrivée (pendant 60 s au plus). Il reste un très court instant entre la dernière vérification et
+  la fin de l'unité : la console propose de relancer l'application au bout de 20 secondes.
+
+## Mobiles (lot 5)
+- `webui/mobiles.py` ; page `/comptes/<adresse>/mobile` (session exigée) : QR code, lien et réglages Android.
+- `/mobile/<jeton>` est la SEULE page du nœud servie sans session (hors connexion et sonde). Jeton signé avec la clé de la
+  console, valable 15 minutes, qui ne porte que l'adresse. Compte supprimé ou désactivé, nom d'hôte vide, configuration
+  illisible, jeton faux ou expiré : même réponse 403. Le lien peut être ouvert plusieurs fois ; le journal
+  d'accès de la console le masque. Il ne donne que l'adresse, le nom affiché, le nom du serveur et les ports.
+- Le profil suppose IMAP 993, envoi 465 et SOGo sur `https://<nom d'hôte>/SOGo/dav/<adresse>/` (port 443, lot 3). Il n'est pas
+  signé (iOS affiche « Non signé ») et ne contient ni mot de passe ni certificat.
+- Certificat : l'auto-signé de l'installation (10 ans, sans usage « serverAuth ») ne remplit pas les exigences d'iOS
+  (825 jours au plus), même approuvé à la main. La page avertit tant que `mail.crt` ou `console.crt` n'est pas reconnu par
+  les autorités de la machine pour ce nom d'hôte. Une autorité privée ajoutée à la machine doit aussi l'être au téléphone.
+- Le téléphone doit joindre la console (port 8443) pour télécharger le profil, puis 993, 465 et 443.
+- QR code : `webui/qrsvg.py`, comme la double authentification (paquet `python3-qrcode`), SVG sans style ni script.

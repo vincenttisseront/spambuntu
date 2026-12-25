@@ -1,0 +1,337 @@
+"""Console du nœud Boîtes : pages par rôle, comptes, alias, domaines, réglages, mots de passe et demandes."""
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from test_webui import csrf, login, web  # noqa: F401 (« web » est une fixture)
+from werkzeug.security import generate_password_hash
+
+import app as webapp
+import spambuntu_mail as mailcfg
+from pages.messagerie import parse_mail_form
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "appliance" / "boxes"))
+import spambuntu_boxes as boxes  # noqa: E402
+
+SECRET = "Un mot de passe & très <secret>"
+
+
+def fake_hash(char="b"):
+    return f"{{ARGON2ID}}$argon2id$v=19$m=65536,t=3,p=1${char * 22}${char * 43}"
+
+
+BASE = {"hostname": "boites.exemple.fr", "gateway": "10.0.0.2", "domains": ["exemple.fr", "vide.fr"],
+        "accounts": [{"address": "jean@exemple.fr", "name": "Jean", "password_hash": fake_hash(), "quota_mb": 2048, "enabled": True},
+                     {"address": "zoe@exemple.fr", "name": "", "password_hash": fake_hash("c"), "quota_mb": 500, "enabled": False}],
+        "aliases": [{"address": "contact@exemple.fr", "targets": ["jean@exemple.fr"]}]}
+
+
+@pytest.fixture
+def node(env, tmp_path):
+    webui = tmp_path / "webui.json"
+    webui.write_text(json.dumps({"admin_user": "admin", "password_hash": generate_password_hash("correct horse battery"),
+                                 "secret_key": "k" * 32}))
+    application = webapp.create_app(str(webui), str(env.write_conf()), role="boxes")
+    conf, state = tmp_path / "boxes.json", tmp_path / "boxes"
+    conf.write_text(json.dumps(BASE))
+    started, hashed = [], []
+
+    def hasher(password):
+        hashed.append(password)
+        if len(password) < boxes.MIN_PASSWORD_CHARS:
+            raise boxes.BoxesError("Le mot de passe doit contenir au moins 10 caractères")
+        return fake_hash("n")
+
+    application.config.update(
+        TESTING=True, BOXES_CONF=str(conf), BOXES_STATE=str(state), PASSWORD_HASHER=hasher,
+        UNIT_STARTER=lambda unit: (started.append(unit), (True, ""))[1],
+        SERVICE_STATES=lambda: {"dovecot": "active", "postfix": "failed"}, NODE_ADDRESS=lambda gateway: "10.0.0.5")
+    client = application.test_client()
+    ns = SimpleNamespace(app=application, client=client, conf=conf, state=state, started=started, hashed=hashed,
+                         request=state / "user" / boxes.REQUEST_NAME)
+    ns.get = lambda path: client.get(path).get_data(as_text=True)
+    ns.sent = lambda: json.loads(ns.request.read_text())
+    return ns
+
+
+@pytest.fixture
+def admin(node):
+    assert login(node.client).status_code == 302
+    token = csrf(node.client, "/")
+    node.post = lambda path, **data: node.client.post(path, data={**data, "csrf_token": token})
+    return node
+
+
+def by_address(items, address):
+    return next(i for i in items if i["address"] == address)
+
+
+# ------------------------------------------------------------------ rôles
+
+def test_role_file(tmp_path, monkeypatch):
+    role = tmp_path / "role"
+    monkeypatch.setenv("SPAMBUNTU_ROLE_FILE", str(role))
+    assert webapp.read_role() == "gateway"
+    role.write_text("boxes\n")
+    assert webapp.read_role() == "boxes"
+
+
+def test_gateway_console_is_unchanged(web):  # noqa: F811
+    login(web.client)
+    items = {i.key for i in web.app.extensions["spambuntu"]._nav}
+    assert {"index", "quarantine", "auth", "smtp", "sandbox"} <= items and not {"accounts", "aliases", "domains", "settings"} & items
+    for path in ("/comptes", "/alias", "/domaines", "/reglages"):
+        assert web.client.get(path).status_code == 404
+
+
+def test_boxes_console_only_has_its_pages(admin):
+    html = admin.get("/")
+    assert re.findall(r'</svg>([^<]+)</a>', html.split("<nav")[1].split("</nav>")[0]) == [
+        "Tableau de bord", "Comptes", "Alias", "Domaines", "Réglages", "Administrateurs", "Journal d&#39;audit", "Mises à jour"]
+    for path in ("/quarantaine", "/journal", "/regles", "/ia", "/messagerie", "/authentification", "/connexion-smtp", "/supervision", "/sauvegarde", "/administrateurs/annuaire", "/administrateurs/jetons",
+                 "/digest/x", "/mes-messages/x"):
+        assert admin.client.get(path).status_code == 404, path
+    assert admin.client.post("/digest/x", headers={"X-CSRF-Token": csrf(admin.client, "/")}).status_code == 404
+    for path in ("/administrateurs", "/administrateurs/roles", "/administrateurs/sessions", "/administrateurs/acces", "/audit", "/compte"):
+        assert admin.client.get(path).status_code == 200, path
+    assert admin.client.get("/system/update").status_code == 200
+    assert admin.client.get("/api/update/status").status_code == 200
+    assert admin.client.get("/healthz").status_code == 200
+
+
+def test_every_boxes_route_requires_login_and_csrf(node):
+    rules = [r for r in node.app.url_map.iter_rules() if r.endpoint.startswith("boites.")
+             and r.endpoint != "boites.mobile_profile"]         # seule exception : lien signé, voir test_mobiles.py
+    assert len(rules) > 10
+    for rule in rules:
+        path = re.sub(r"<\w+>", "jean@exemple.fr", rule.rule)
+        if "GET" in rule.methods:
+            assert "/login" in node.client.get(path).headers["Location"]
+        else:
+            assert node.client.post(path).status_code == 403
+    token = csrf(node.client)                       # jeton valide, mais personne n'est connecté
+    assert "/login" in node.client.post("/domaines", data={"name": "x.fr", "csrf_token": token}).headers["Location"]
+    login(node.client)
+    assert node.client.post("/comptes/jean@exemple.fr/supprimer", data={"confirm": "on"}).status_code == 403
+    assert not node.request.exists() and not node.started
+
+
+def test_every_boxes_view_requires_a_permission(node):
+    kit = node.app.extensions["spambuntu"]
+    for endpoint, view in node.app.view_functions.items():
+        if endpoint not in {"static", "healthz", "login", "logout", "boites.mobile_profile"} | kit.public_endpoints:
+            assert getattr(view, "permission", None), endpoint
+    for rule in node.app.url_map.iter_rules():
+        if rule.endpoint.startswith("boites.") and "POST" in rule.methods:
+            assert node.app.view_functions[rule.endpoint].permission == "config.write", rule.endpoint
+
+
+def test_changes_are_audited_by_address_without_any_hash(admin):
+    events = []
+    admin.app.config["AUDIT_HOOK"] = lambda event, actor, detail: events.append((event, actor, detail))
+    admin.post("/comptes/nouveau", **new_account())
+    admin.post("/domaines", name="un.fr")
+    assert [(e, a, d["section"], d["fields"]) for e, a, d in events] == [
+        ("config.update", "admin", "boxes", ["comptes : ajouté marie.durand@exemple.fr"]), ("config.update", "admin", "boxes", ["domaines : ajouté un.fr"])]
+    assert "argon2" not in json.dumps(events).lower()
+
+
+def test_console_starts_without_the_packages_of_the_gateway(node):
+    """Le nœud Boîtes n'installe ni dnspython, ni ldap3, ni cryptography… : son code ne doit pas les importer."""
+    code = ("import sys\nfor name in ('dns', 'ldap3', 'cryptography', 'PIL', 'yaml', 'yara', 'defusedxml'): sys.modules[name] = None\n"
+            f"sys.path.insert(0, {str(webapp.RELEASE_DIR / 'webui')!r})\nimport app\n"
+            f"client = app.create_app({str(node.conf.parent / 'webui.json')!r}, None, 'boxes').test_client()\n"
+            "from pages import audit\naudit.describe({'event': 'config.update', 'detail': {'section': 'boxes', 'fields': ['x']}})\n"
+            "assert client.get('/healthz').status_code == 200 and client.get('/').status_code == 302\n")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+def test_pages_render_without_hash_nor_inline_style(admin):
+    for path in ("/", "/comptes", "/comptes?q=rien", "/comptes/nouveau", "/comptes/jean@exemple.fr/modifier",
+                 "/comptes/jean@exemple.fr/mobile", "/comptes/zoe@exemple.fr/mobile", "/alias", "/alias/nouveau",
+                 "/alias/contact@exemple.fr/modifier", "/domaines", "/reglages"):
+        r = admin.client.get(path)
+        html = r.get_data(as_text=True)
+        assert r.status_code == 200, path
+        assert "argon2id" not in html.lower(), path
+        assert not re.search(r"\sstyle=|<style|\son\w+=|<script(?! src=)", html), path
+        if path != "/":
+            assert r.headers["Cache-Control"] == "no-store"
+        assert "style-src 'self'" in r.headers["Content-Security-Policy"]
+
+
+# ------------------------------------------------------------------ comptes et mots de passe
+
+def new_account(**over):
+    return {"local": "Marie.Durand", "domain": "exemple.fr", "name": "Marie", "quota_mb": "1024", "enabled": "on",
+            "password": SECRET, "password2": SECRET, **over}
+
+
+def test_create_account_sends_full_config_with_hash_only(admin, capfd, caplog):
+    r = admin.post("/comptes/nouveau", **new_account())
+    assert r.status_code == 302
+    assert admin.hashed == [SECRET] and admin.started == ["spambuntu-boxes-apply.service"]
+    sent = admin.sent()
+    assert by_address(sent["accounts"], "marie.durand@exemple.fr") == {
+        "address": "marie.durand@exemple.fr", "name": "Marie", "password_hash": fake_hash("n"), "quota_mb": 1024, "enabled": True}
+    assert {k: sent[k] for k in ("hostname", "gateway", "domains", "aliases")} == {k: BASE[k] for k in ("hostname", "gateway", "domains", "aliases")}
+    assert sent["accounts"][:2] == BASE["accounts"]
+    assert stat.S_IMODE(admin.request.stat().st_mode) == 0o600
+    # Le mot de passe n'apparaît nulle part : ni fichiers, ni journaux, ni session, ni page suivante.
+    out = capfd.readouterr()
+    traces = [p.read_text() for p in admin.state.rglob("*") if p.is_file()] + [out.out, out.err, caplog.text, admin.get("/comptes")]
+    with admin.client.session_transaction() as sess:
+        traces.append(repr(dict(sess)))
+    assert not any("très" in t for t in traces)
+
+
+@pytest.mark.parametrize("over, message", [
+    ({"password2": "autre mot de passe"}, "pas identiques"),
+    ({"password": "court", "password2": "court"}, "au moins 10"),
+    ({"quota_mb": "beaucoup"}, "Quota invalide"),
+    ({"quota_mb": "0"}, "Quota invalide"),
+    ({"local": "jean"}, "en double"),
+    ({"local": "contact"}, "compte existant"),
+    ({"local": "a b"}, "invalide"),
+    ({"domain": "ailleurs.fr"}, "pas déclaré"),
+])
+def test_refused_account_keeps_the_form_but_not_the_password(admin, over, message):
+    r = admin.post("/comptes/nouveau", **new_account(**over))
+    html = r.get_data(as_text=True)
+    assert r.status_code == 422 and message in html and 'value="Marie"' in html
+    assert "très" not in html and "autre mot" not in html
+    assert not admin.request.exists() and not admin.started
+
+
+def test_edit_account_keeps_password_when_empty(admin):
+    admin.post("/comptes/jean@exemple.fr/modifier", name="Jean D.", quota_mb="4096", password="", password2="")
+    assert by_address(admin.sent()["accounts"], "jean@exemple.fr") == {
+        "address": "jean@exemple.fr", "name": "Jean D.", "password_hash": fake_hash(), "quota_mb": 4096, "enabled": False}
+    assert not admin.hashed
+    admin.post("/comptes/jean@exemple.fr/modifier", name="Jean", quota_mb="4096", enabled="on", password=SECRET, password2=SECRET)
+    assert by_address(admin.sent()["accounts"], "jean@exemple.fr")["password_hash"] == fake_hash("n")
+    # Une confirmation seule est une erreur de saisie, pas « mot de passe inchangé ».
+    assert admin.post("/comptes/jean@exemple.fr/modifier", name="Jean", quota_mb="1", password2=SECRET).status_code == 422
+    assert admin.post("/comptes/inconnu@exemple.fr/modifier", name="x", quota_mb="1").status_code == 404
+
+
+def test_delete_account(admin):
+    admin.post("/comptes/zoe@exemple.fr/supprimer")
+    assert "confirmation" in admin.get("/") and not admin.request.exists()
+    admin.post("/comptes/jean@exemple.fr/supprimer", confirm="on")
+    assert "contact@exemple.fr" in admin.get("/") and not admin.request.exists()
+    admin.post("/comptes/zoe@exemple.fr/supprimer", confirm="on")
+    assert [a["address"] for a in admin.sent()["accounts"]] == ["jean@exemple.fr"]
+
+
+def test_search_and_pagination(admin):
+    many = [{**BASE["accounts"][0], "address": f"u{i:03d}@exemple.fr"} for i in range(120)]
+    admin.conf.write_text(json.dumps({**BASE, "accounts": many, "aliases": []}))
+    assert "Page 1 / 3" in admin.get("/comptes")
+    assert "u119@exemple.fr" in admin.get("/comptes?page=3")
+    html = admin.get("/comptes?q=U007")
+    assert "u007@exemple.fr" in html and "u008@exemple.fr" not in html
+
+
+def test_real_hash_function_is_the_default(env, tmp_path):
+    webui = tmp_path / "w.json"
+    webui.write_text(json.dumps({"admin_user": "a", "password_hash": "x", "secret_key": "k"}))
+    application = webapp.create_app(str(webui), str(env.write_conf()), role="boxes")
+    assert application.config["PASSWORD_HASHER"] is boxes.hash_password
+
+
+# ------------------------------------------------------------------ alias, domaines, réglages
+
+def test_aliases(admin):
+    admin.post("/alias/nouveau", local="Equipe", domain="exemple.fr", targets="jean@exemple.fr, zoe@exemple.fr\ncontact@exemple.fr")
+    assert by_address(admin.sent()["aliases"], "equipe@exemple.fr")["targets"] == ["jean@exemple.fr", "zoe@exemple.fr", "contact@exemple.fr"]
+    r = admin.post("/alias/contact@exemple.fr/modifier", targets="equipe@exemple.fr")
+    assert r.status_code == 422 and "boucle" in r.get_data(as_text=True)
+    admin.post("/alias/contact@exemple.fr/supprimer")
+    assert "Retirez d" in admin.get("/")
+    admin.post("/alias/equipe@exemple.fr/supprimer")
+    assert admin.sent()["aliases"] == BASE["aliases"]
+
+
+def test_domains(admin):
+    admin.post("/domaines", name="Nouveau.FR")
+    assert admin.sent()["domains"] == ["exemple.fr", "vide.fr", "nouveau.fr"]
+    admin.post("/domaines/vide.fr/supprimer")
+    assert admin.sent()["domains"] == ["exemple.fr", "nouveau.fr"]
+    admin.post("/domaines/exemple.fr/supprimer")
+    assert "exemple.fr" in admin.sent()["domains"]
+    before = admin.sent()
+    admin.post("/domaines", name="pas un domaine")
+    assert "Modification refusée" in admin.get("/domaines") and admin.sent() == before
+
+
+def test_settings_and_gateway_instructions(admin):
+    html = admin.get("/reglages")
+    block, network = re.findall(r'<pre class="preview">(.*?)</pre>', html, re.S)
+    assert block.splitlines() == ["exemple.fr 10.0.0.5:25", "vide.fr 10.0.0.5:25"] and network == "10.0.0.5"
+    # Les lignes affichées sont acceptées telles quelles par la page Messagerie de la passerelle.
+    parsed = parse_mail_form({"domains": block, "trusted_networks": network, "tag": "6", "quarantine": "10", "reject": "15",
+                                     "max_message_mb": "50"})
+    cfg = mailcfg.validate(parsed)
+    assert cfg["domains"][0] == {"name": "exemple.fr", "relay": "10.0.0.5:25"}
+    admin.post("/reglages", hostname="Mail.exemple.fr", gateway="10.0.0.9")
+    sent = admin.sent()
+    assert (sent["hostname"], sent["gateway"], sent["accounts"]) == ("mail.exemple.fr", "10.0.0.9", BASE["accounts"])
+    admin.post("/reglages", hostname="x", gateway="127.0.0.1")
+    assert "boucle" in admin.get("/reglages")
+
+
+# ------------------------------------------------------------------ demandes
+
+def test_quick_changes_accumulate(admin):
+    admin.post("/domaines", name="un.fr")
+    admin.post("/domaines", name="deux.fr")
+    assert admin.sent()["domains"][-2:] == ["un.fr", "deux.fr"]
+
+
+def test_request_is_accepted_by_the_root_side(admin):
+    admin.post("/comptes/nouveau", **new_account())
+    data, _ = boxes.read_request(admin.request)
+    assert boxes.validate(data) == data
+
+
+def test_unreadable_configuration_blocks_every_change(admin):
+    admin.conf.write_text("{")
+    assert admin.client.get("/comptes").status_code == 500
+    r = admin.post("/domaines", name="un.fr")
+    assert r.status_code == 302 and "illisible" in admin.get("/")
+    assert not admin.request.exists() and not admin.started
+
+
+def test_unit_failure_withdraws_the_request(admin):
+    admin.app.config["UNIT_STARTER"] = lambda unit: (False, "sudo refusé")
+    admin.post("/domaines", name="un.fr")
+    assert "sudo refusé" in admin.get("/domaines") and not admin.request.exists()
+
+
+def test_stuck_then_expired_request(admin):
+    admin.post("/domaines", name="un.fr")
+    assert "en cours d" in admin.get("/")
+    old = time.time() - 60
+    os.utime(admin.request, (old, old))
+    assert "Relancer l" in admin.get("/")
+    admin.post("/application/relancer")
+    assert admin.started == ["spambuntu-boxes-apply.service"] * 2
+    old = time.time() - boxes.REQUEST_MAX_AGE - 5
+    os.utime(admin.request, (old, old))
+    assert "expirée" in admin.get("/") and not admin.request.exists()
+
+
+def test_last_failure_and_services_are_shown(admin):
+    (admin.state / "user").mkdir(parents=True)
+    boxes.write_status(admin.state, False, "Configuration Postfix refusée")
+    html = admin.get("/")
+    assert "Configuration Postfix refusée" in html and "En échec" in html and "Actif" in html
