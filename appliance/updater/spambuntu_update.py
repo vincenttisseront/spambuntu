@@ -1273,7 +1273,14 @@ def publish_relay(cfg: Config, pub: Path = RELAY_PUB) -> dict:
         write_bytes_atomic(pub, public)
     data = pack_release(here, version)
     digest = hashlib.sha256(data).hexdigest()
-    statement = json.dumps({"format": 1, "version": version, "commit": installed_commit(cfg), "sha256": digest, "size": len(data)}, sort_keys=True, separators=(",", ":"))
+    facts, said = {"format": 1, "version": version, "commit": installed_commit(cfg), "sha256": digest, "size": len(data)}, {}
+    with contextlib.suppress(ValueError, KeyError, TypeError):
+        said = json.loads(read_json(folder / "relay.json", {})["statement"])
+    # Numéro d'ordre : un worker refuse une déclaration plus ancienne que la dernière reçue, pourtant bien signée elle aussi. L'heure, pour
+    # qu'il avance encore après une réinstallation ; jamais moins que le précédent, si l'horloge recule.
+    serial = said.get("serial", 0)
+    facts["serial"] = serial if serial and {**facts, "serial": serial} == said else max(int(time.time()), serial + 1)
+    statement = json.dumps(facts, sort_keys=True, separators=(",", ":"))
     with tempfile.TemporaryDirectory(prefix="spambuntu-relay-") as work:
         text, sig = Path(work, "s"), Path(work, "s.sig")
         text.write_text(statement, encoding="ascii")

@@ -45,6 +45,7 @@ class Offer:
     version: str
     sha256: str
     size: int
+    serial: int
     install: bool
     requested: int
     worker: dict
@@ -70,11 +71,13 @@ class Node:
         self.folder = cfg.config_dir / "sandbox"
         self.key, self.path = self.folder / "relay.pub", cfg.state_dir / "node.json"
         self.state = {"state": "", "version": "", "message": "", "at": 0, "sha256": "", "failures": 0, "next": 0, "asked": 0, "unconfirmed": "", "doubts": 0,
+                      "serial": 0, "pairing": "",
                       **(upd.read_json(self.path, None) or {})}
         if gateway is None:
             conf = json.loads((self.folder / "worker.json").read_text(encoding="utf-8"))
             gateway = client.Gateway(conf["address"], int(conf["port"]), self.folder / "gateway-ca.crt", self.folder / "worker.crt", self.folder / "worker.key")
         self.gateway, self.engine = gateway, ""
+        self.pairing = hashlib.sha256((self.folder / "worker.crt").read_bytes()).hexdigest()       # nouveau à chaque appairage
 
     def save(self, **changes) -> None:
         """État lu par le service du worker, qui l'annonce à la passerelle. La date ne change qu'avec ce qui est affiché."""
@@ -124,9 +127,12 @@ class Node:
             if said["format"] != 1 or not re.fullmatch(r"[0-9A-Za-z.+-]{1,60}", said["version"]) or not re.fullmatch(r"[0-9a-f]{64}", said["sha256"]):
                 raise ValueError
             upd.version_key(said["version"])
-            return Offer(said["version"], said["sha256"], _integer(said["size"], 1, MAX_BYTES), data.get("install") is True, _integer(data.get("requested", 0)), data["worker"])
+            offer = Offer(said["version"], said["sha256"], _integer(said["size"], 1, MAX_BYTES), _integer(said.get("serial", 0)), data.get("install") is True, _integer(data.get("requested", 0)), data["worker"])
         except (ValueError, KeyError, TypeError):
             raise Untrusted("Déclaration de version illisible : cette passerelle est trop récente ou trop ancienne pour ce worker", claimed) from None
+        if self.state["pairing"] == self.pairing and offer.serial < self.state["serial"]:           # la passerelle peut revenir en arrière, pas être imitée
+            raise Untrusted("La passerelle présente une déclaration plus ancienne que la dernière reçue : elle est refusée. Si la passerelle a été réinstallée, appairez ce worker de nouveau", claimed)
+        return offer
 
     # ------------------------------------------------------------------ passage périodique
 
@@ -142,6 +148,7 @@ class Node:
             return self.go_back(current, f"L'installation de la version {upd.version_label(current)} a été interrompue")
         if offer is None:
             return 0
+        self.save(serial=offer.serial, pairing=self.pairing)
         if self.state["unconfirmed"] == current:
             return self.confirm(offer, current)
         if offer.version == current:

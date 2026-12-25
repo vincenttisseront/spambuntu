@@ -220,6 +220,28 @@ def test_the_worker_follows_up_and_down(scene):
     assert not list(scene.cfg.releases_dir.glob(".staging*")) and not (scene.cfg.state_dir / "download").exists()
 
 
+def test_an_old_signed_copy_cannot_bring_a_worker_back(scene, tmp_path, monkeypatch):
+    """Le service exposé peut avoir gardé une ancienne version, signée elle aussi. Un vrai retour arrière de la passerelle est signé de nouveau."""
+    scene.put("1.1.0")
+    old = shutil.copytree(scene.gw_cfg.relay_dir, tmp_path / "gardee")
+    scene.put("1.2.0")
+    assert scene.run() == 0 and scene.current() == "1.2.0"
+    fresh = shutil.copytree(scene.gw_cfg.relay_dir, tmp_path / "actuelle")
+    shutil.copytree(old, scene.gw_cfg.relay_dir, dirs_exist_ok=True)
+    assert scene.run(now=True) == 1 and scene.current() == "1.2.0" and "plus ancienne" in scene.state()["message"]
+    shutil.copytree(fresh, scene.gw_cfg.relay_dir, dirs_exist_ok=True)
+    with monkeypatch.context() as clock:
+        clock.setattr(upd.time, "time", lambda now=time.time: now() - 86400)                                       # horloge de la passerelle reculée
+        scene.put("1.1.0")
+    assert scene.run() == 0 and scene.current() == "1.1.0"
+    # réinstallée, avec la clé d'une sauvegarde et une horloge juste : un nouvel appairage suffit
+    state = scene.state()
+    (scene.cfg.state_dir / "node.json").write_text(json.dumps({**state, "serial": state["serial"] + 10**6}))
+    assert scene.run() == 1 and "de nouveau" in scene.state()["message"]
+    sandbox_node.pair(f"127.0.0.1:{scene.port}", scene.code(), "labo", paths=sandbox_node.Paths(scene.tmp / "w"), firewall=False)
+    assert scene.run() == 0 and scene.state()["state"] == "current"
+
+
 def test_the_setting_can_ask_for_a_request_per_worker(scene, monkeypatch):
     monkeypatch.setattr(sb, "load_config", lambda: {**sb.DEFAULTS, "workers_follow": False})
     scene.put("1.1.0")
