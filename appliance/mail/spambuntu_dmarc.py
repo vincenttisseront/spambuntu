@@ -308,7 +308,9 @@ def ingest(data: bytes, db, conf: dict, now: float | None = None) -> dict:
         message = email.message_from_bytes(data if len(data) <= MAX_MESSAGE else data[:65536], policy=email.policy.compat32)
         sender, subject = str(message.get("From", ""))[:300], str(message.get("Subject", ""))[:300]
         # Le premier en-tête est celui que la passerelle vient d'ajouter ; ceux de l'expéditeur sont plus bas.
-        verified = int("dmarc=pass" in str(message.get("Authentication-Results", "")).lower())
+        # « none » seul : message interne, remis par la passerelle elle-même ou par un réseau de confiance.
+        checked = " ".join(str(message.get("Authentication-Results", "")).lower().split())
+        verified = int("dmarc=pass" in checked or bool(re.fullmatch(r"[^;]+; none", checked)))
         if len(data) > MAX_MESSAGE:
             refused = ["message trop volumineux"]
         else:
@@ -325,7 +327,10 @@ def ingest(data: bytes, db, conf: dict, now: float | None = None) -> dict:
 # --------------------------------------------------------------------------- vues
 
 def source_key(ip: str, name: str | None, confirmed) -> str:
-    return dnscheck.org_domain(name) if name and confirmed else ip
+    """Domaine du nom inverse s'il est confirmé ; sinon le réseau voisin (/24 ou /64) : une ligne par adresse serait illisible."""
+    if name and confirmed:
+        return dnscheck.org_domain(name)
+    return str(ipaddress.ip_network((ip, 64 if ":" in ip else 24), strict=False))
 
 
 def _since(days: int, now: float) -> str:
@@ -333,7 +338,7 @@ def _since(days: int, now: float) -> str:
 
 
 def sources(db, since: str, domain: str = "") -> list:
-    """Sources d'envoi : regroupées par domaine du nom inverse quand il est confirmé, sinon par adresse."""
+    """Sources d'envoi regroupées (voir source_key), celles à traiter d'abord."""
     where, args = "reports.day >= ?", [since]
     if domain:
         where, args = where + " AND reports.domain = ?", [*args, domain]
@@ -347,7 +352,7 @@ def sources(db, since: str, domain: str = "") -> list:
         FROM records JOIN reports ON reports.id = records.report LEFT JOIN hosts ON hosts.ip = records.ip
         WHERE {where} GROUP BY records.ip ORDER BY total DESC LIMIT 5000""", args):  # noqa: S608 (condition fixe, valeurs liées)
         key = source_key(row["ip"], row["name"], row["confirmed"])
-        g = groups.setdefault(key, {"key": key, "named": key != row["ip"], "total": 0, "passed": 0, "spf": 0, "dkim": 0, "blocked": 0, "last": "", "ips": [],
+        g = groups.setdefault(key, {"key": key, "named": "/" not in key, "total": 0, "passed": 0, "spf": 0, "dkim": 0, "blocked": 0, "last": "", "ips": [],
                                     "ip_count": 0, "domains": set(), "auth_domains": set(), "name": ""})
         for field in ("total", "passed", "spf", "dkim", "blocked"):
             g[field] += row[field] or 0
@@ -421,7 +426,7 @@ def report_view(db, ident: int) -> dict:
 
 
 def classify(db, source: str, status: str, now: float | None = None) -> None:
-    if not re.fullmatch(r"[a-z0-9._:-]{1,253}", source):
+    if not re.fullmatch(r"[a-z0-9._:/-]{1,253}", source):
         raise ReportError("Source invalide")
     if status == "none":
         db.execute("DELETE FROM decisions WHERE source = ?", (source,))

@@ -368,20 +368,26 @@ def process_requests(console_dir: Path | None = None, applier_factory=None, **pa
             break
         for name in names:
             rounds += 1
-            request = console_dir / f"{name}-request.json"
+            request, applying = console_dir / f"{name}-request.json", console_dir / f"{name}-applying.json"
             try:
                 raw = mailcfg.read_request(request)
+                # Avant l'application : une demande déposée entre-temps reste à traiter. La demande en cours reste visible de
+                # la console, qui part d'elle pour la modification suivante (sinon deux enregistrements rapprochés s'écrasent).
                 with contextlib.suppress(OSError):
-                    request.unlink()                       # avant l'application : une demande déposée entre-temps reste à traiter
+                    os.replace(request, applying)
                 message = apply_section(name, raw, (applier_factory or mailcfg.Applier)(), **paths)
                 write_status(console_dir, name, True, message)
                 print(f"{name} : {message}")
             except (ConfigError, mailcfg.MailError) as exc:
                 with contextlib.suppress(OSError):
-                    request.unlink()
+                    if not applying.exists():
+                        request.unlink()
                 failed += 1
                 write_status(console_dir, name, False, str(exc))
                 print(f"{name} : {exc}", file=sys.stderr)
+            finally:
+                with contextlib.suppress(OSError):
+                    applying.unlink()
     return 1 if failed else 0
 
 

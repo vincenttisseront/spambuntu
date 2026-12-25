@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% from "_auth.html" import dns_record %}
+{% block title %}Signature DKIM · Spambuntu{% endblock %}
+{% macro target(k) %}{{ f.csrf() }}<input type="hidden" name="domain" value="{{ k.domain }}"><input type="hidden" name="selector" value="{{ k.selector }}">{% endmacro %}
+{% block content %}
+<h1>Signature DKIM</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+{% if tool_error %}<div class="banner error" role="alert">Les clés ne peuvent pas être lues : {{ tool_error }}.</div>{% endif %}
+
+{% if not trusted %}<div class="banner info">La passerelle signe le courrier que vos serveurs lui confient. Aucun réseau de confiance n'est déclaré : elle n'en reçoit pas.
+  <a href="{{ url_for('mail_page') }}">Déclarer vos serveurs dans Messagerie</a></div>{% endif %}
+{% if not cfg.enabled %}<div class="banner warning">La signature est désactivée : aucune clé n'est utilisée.</div>{% endif %}
+
+{% if not groups %}<section class="card empty">{{ icon('key') }}<p>Déclarez d'abord un domaine protégé dans <a href="{{ url_for('mail_page') }}">Messagerie</a>, puis créez sa clé ici.</p></section>{% endif %}
+
+{% for g in groups %}{% set gid = 'g' ~ loop.index %}
+<section class="card">
+  <h2 class="auth-title">{{ g.domain }} <span class="pill {{ g.level }}">{{ g.label }}</span>{% if not g.declared %} <span class="pill off">Domaine non déclaré</span>{% endif %}</h2>
+  {% for k in g['keys'] %}{% set uid = gid ~ 'k' ~ loop.index %}
+  <article class="auth-key">
+    <header>
+      <strong class="mono">{{ k.selector }}</strong><span class="pill {{ k.level }}">{{ k.state_label }}</span>
+      <span class="muted small">{{ 'RSA' if k.type == 'rsa' else 'Ed25519' }}{% if k.type == 'rsa' %} {{ k.bits }} bits{% endif %} · {{ 'importée' if k.imported else 'créée' }} le {{ k.created|timestamp }}{% if k.activated and k.state == 'active' %} · signe depuis le {{ k.activated|timestamp }}{% endif %}</span>
+    </header>
+    {% if k.missing_file %}<p class="small auth-note warn">{{ icon('alert') }}<span>Le fichier de la clé privée est absent : rien n'est signé avec elle. Supprimez-la et créez-en une autre.</span></p>{% endif %}
+    {% if k.type == 'rsa' and k.bits < 2048 %}<p class="small auth-note warn">{{ icon('alert') }}<span>Clé de {{ k.bits }} bits : trop courte, certains destinataires l'ignorent. Faites-la tourner vers 2048 bits.</span></p>{% endif %}
+    {% if k.old %}<p class="small auth-note">{{ icon('history') }}<span>Cette clé signe depuis plus de {{ cfg.rotate_months }} mois : une rotation est conseillée.</span></p>{% endif %}
+    {% if k.state in ('pending', 'active') %}
+      {% if k.dns %}<p class="small auth-note {{ {'ok': 'ok', 'error': ''}.get(k.dns.state, 'warn') }}">{{ icon('check' if k.dns.state == 'ok' else 'alert') }}<span>DNS : {{ k.dns.detail }} <span class="muted">({{ k.dns.at|timestamp }})</span></span></p>
+      {% elif k.state == 'pending' %}<p class="small">Publiez cet enregistrement chez votre hébergeur DNS.{% if cfg.auto_activate %} La clé signera toute seule dès qu'il sera visible (contrôle toutes les heures).{% endif %}</p>{% endif %}
+      {% if k.state == 'pending' or (k.dns and k.dns.state in ('missing', 'mismatch')) %}{{ dns_record(uid, k.name, k.record, zone=k.zone) }}
+      {% else %}<details><summary class="small">Enregistrement DNS</summary>{{ dns_record(uid, k.name, k.record, zone=k.zone) }}</details>{% endif %}
+    {% elif k.state == 'retired' %}<p class="small">Remplacée le {{ k.retired|timestamp }}. Laissez son enregistrement DNS publié jusqu'au {{ k.until|timestamp }} : des messages déjà partis sont encore en route.</p>
+    {% else %}<p class="small">La clé privée est effacée. Vous pouvez retirer <code>{{ k.name }}</code> de votre DNS ; cette ligne disparaîtra ensuite d'elle-même.</p>{% endif %}
+    <div class="actions">
+      {% if k.state in ('pending', 'active') %}<form method="post" action="{{ url_for('auth_dkim_action', action='verifier') }}">{{ target(k) }}<button type="submit" class="small-btn">{{ icon('refresh') }}Vérifier le DNS</button></form>{% endif %}
+      {% if k.state == 'pending' and k.declared %}<form method="post" action="{{ url_for('auth_dkim_action', action='activer') }}">{{ target(k) }}<button type="submit" class="primary small-btn">{{ icon('play') }}Activer</button></form>{% endif %}
+      {% if k.state == 'retired' and k.declared and not k.missing_file %}<form method="post" action="{{ url_for('auth_dkim_action', action='activer') }}">{{ target(k) }}<button type="submit" class="small-btn">{{ icon('history') }}Revenir à cette clé</button></form>{% endif %}
+      {% if k.state == 'active' and k.declared %}<form method="post" action="{{ url_for('auth_dkim_create') }}">{{ f.csrf() }}<input type="hidden" name="domain" value="{{ k.domain }}"><input type="hidden" name="type" value="{{ 'ed25519' if k.type == 'ed25519' else ('rsa' ~ ([k.bits, 2048]|max)) if k.bits in (1024, 2048, 3072, 4096) else 'rsa2048' }}"><button type="submit" class="small-btn">{{ icon('key') }}Préparer une rotation</button></form>{% endif %}
+      {% if k.state == 'active' %}<details class="auth-confirm"><summary class="btn small-btn">{{ icon('trash') }}Supprimer…</summary>
+        <form method="post" action="{{ url_for('auth_dkim_action', action='supprimer') }}">{{ target(k) }}<label class="check"><input type="checkbox" name="force" required> Le courrier de {{ k.domain }} ne sera plus signé avec cette clé</label><button type="submit" class="danger small-btn">Supprimer la clé active</button></form></details>
+      {% else %}<form method="post" action="{{ url_for('auth_dkim_action', action='supprimer') }}">{{ target(k) }}<button type="submit" class="danger small-btn">{{ icon('trash') }}Supprimer</button></form>{% endif %}
+    </div>
+  </article>
+  {% else %}<p class="muted">Aucune clé : le courrier sortant de ce domaine n'est pas signé par la passerelle.</p>
+  <form method="post" action="{{ url_for('auth_dkim_create') }}">{{ f.csrf() }}<input type="hidden" name="domain" value="{{ g.domain }}"><input type="hidden" name="type" value="rsa2048"><button type="submit" class="primary small-btn">{{ icon('plus') }}Créer une clé RSA 2048</button></form>{% endfor %}
+</section>
+{% endfor %}
+
+{% if domains %}
+<div class="lists-grid">
+<form method="post" action="{{ url_for('auth_dkim_create') }}" class="card form">{{ f.csrf() }}
+  <h2>Créer une clé</h2>
+  <div class="field"><label for="n-domain">Domaine</label><select id="n-domain" name="domain">{% for d in domains %}<option>{{ d }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="n-type">Type</label><select id="n-type" name="type">{% for key, label in key_types.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="n-selector">Sélecteur</label><input id="n-selector" name="selector" maxlength="63" placeholder="Choisi pour vous" autocomplete="off" spellcheck="false" aria-describedby="nh-selector"><p class="hint-text" id="nh-selector">Nom de la clé dans le DNS. La clé privée reste sur la passerelle et n'est jamais affichée.</p></div>
+  {{ f.save('Créer la clé') }}
+</form>
+<form method="post" action="{{ url_for('auth_dkim_import') }}" class="card form" enctype="multipart/form-data">{{ f.csrf() }}
+  <h2>Importer une clé existante</h2>
+  <div class="field"><label for="i-domain">Domaine</label><select id="i-domain" name="domain">{% for d in domains %}<option>{{ d }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="i-selector">Sélecteur</label><input id="i-selector" name="selector" maxlength="63" required autocomplete="off" spellcheck="false" placeholder="selector1"></div>
+  <div class="field"><label for="i-file">Clé privée (PEM, RSA ou Ed25519, sans mot de passe)</label><input id="i-file" name="key_file" type="file" accept=".pem,.key,.txt,.private"></div>
+  <details><summary class="small">Coller le contenu plutôt qu'un fichier</summary><textarea name="key_text" rows="4" spellcheck="false" autocomplete="off" aria-label="Clé privée au format PEM" placeholder="-----BEGIN PRIVATE KEY-----"></textarea></details>
+  {{ f.save('Importer la clé') }}
+</form>
+</div>
+{% endif %}
+
+<form method="post" action="{{ url_for('auth_dkim_save') }}" class="card form">{{ f.csrf() }}
+  <h2>Réglages de la signature</h2>
+  {{ f.toggle('enabled', 'Signer le courrier sortant', cfg.enabled, 'Messages remis par vos réseaux de confiance ou par un compte authentifié, dont l\'expéditeur affiché est un domaine qui a une clé active.') }}
+  {{ f.toggle('sign_subdomains', 'Signer aussi les sous-domaines', cfg.sign_subdomains, 'info@news.exemple.fr est signé avec la clé de exemple.fr, ce que DMARC accepte sauf en alignement strict.') }}
+  {{ f.toggle('auto_activate', 'Activer une clé dès qu\'elle est publiée', cfg.auto_activate, 'Contrôle toutes les heures. L\'ancienne clé du même type cesse alors de signer.') }}
+  <div class="grid">
+    {{ f.number('keep_days', 'Recouvrement après une rotation', cfg.keep_days, 2, 60, unit='jours', hint='Pendant ce temps, vous pouvez revenir à l\'ancienne clé.') }}
+    {{ f.number('rotate_months', 'Rappel de rotation après', cfg.rotate_months, 0, 60, unit='mois', hint='0 : pas de rappel.') }}
+  </div>
+  {{ f.save() }}
+</form>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='auth.js') }}" defer></script>{% endblock %}

@@ -18,9 +18,9 @@ ORDER = 40
 
 # (clé, famille, symbole Rspamd, action par défaut, points par défaut, différable, libellé, explication)
 RESULTS = (
-    ("spf_fail", "SPF", "R_SPF_FAIL", "score", 1.0, False, "Échec", "Le domaine interdit cette adresse IP (« -all »)."),
-    ("spf_softfail", "SPF", "R_SPF_SOFTFAIL", "none", 0.0, False, "Échec souple", "L'adresse n'est pas listée, le domaine reste indulgent (« ~all »)."),
-    ("spf_neutral", "SPF", "R_SPF_NEUTRAL", "none", 0.0, False, "Neutre", "Le domaine ne se prononce pas (« ?all »)."),
+    ("spf_fail", "SPF", "R_SPF_FAIL", "score", 1.0, False, "Échec", "Le domaine interdit cette adresse IP (« -all »)."),
+    ("spf_softfail", "SPF", "R_SPF_SOFTFAIL", "none", 0.0, False, "Échec souple", "L'adresse n'est pas listée, le domaine reste indulgent (« ~all »)."),
+    ("spf_neutral", "SPF", "R_SPF_NEUTRAL", "none", 0.0, False, "Neutre", "Le domaine ne se prononce pas (« ?all »)."),
     ("spf_none", "SPF", "R_SPF_NA", "none", 0.0, False, "Absent", "Le domaine ne publie pas de SPF."),
     ("spf_permerror", "SPF", "R_SPF_PERMFAIL", "none", 0.0, False, "Invalide", "L'enregistrement SPF du domaine est inutilisable (mal écrit, redirection cassée)."),
     ("spf_temperror", "SPF", "R_SPF_DNSFAIL", "none", 0.0, True, "Invérifiable", "Le DNS du domaine ne répond pas pour le moment."),
@@ -104,7 +104,7 @@ def _address(value, label: str) -> str:
     try:
         return str(ipaddress.ip_address(str(value).strip()))
     except ValueError:
-        raise ConfigError(f"{label} : adresse IP invalide « {str(value)[:60]} »") from None
+        raise ConfigError(f"{label} : adresse IP invalide « {str(value)[:60]} »") from None
 
 
 def validate(raw) -> dict:
@@ -153,7 +153,7 @@ def validate(raw) -> dict:
 # --------------------------------------------------------------------------- rendu
 
 def weights(cfg: dict) -> dict:
-    """{symbole Rspamd: poids}. Une action ferme garde les points d'origine ; « ne rien faire » vaut 0."""
+    """{symbole Rspamd: poids}. Une action ferme garde les points d'origine ; « ne rien faire » vaut 0."""
     out = {"DMARC_POLICY_REJECT": cfg["dmarc_reject_points"]}
     for key, _, symbol, _, points, _, _, _ in RESULTS:
         policy = cfg["policies"][key]

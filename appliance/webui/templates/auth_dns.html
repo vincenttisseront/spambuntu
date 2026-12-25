@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% from "_auth.html" import dns_record %}
+{% block title %}Contrôle DNS · Spambuntu{% endblock %}
+{% macro spf_tree(items) %}<ul class="auth-tree">{% for t in items %}<li><code>{{ t.term }}</code> <span class="muted small">{{ t.cost }} requête{{ 's' if t.cost > 1 }}</span>{% if t.children %}{{ spf_tree(t.children) }}{% endif %}</li>{% endfor %}</ul>{% endmacro %}
+{% block content %}
+<h1>Contrôle DNS</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+
+<div class="toolbar-row">
+  <form method="post" action="{{ url_for('auth_dns_check') }}">{{ f.csrf() }}{% if chosen %}<input type="hidden" name="domaine" value="{{ chosen }}">{% endif %}<button type="submit" class="primary"{% if not domains %} disabled{% endif %}>{{ icon('refresh') }}{{ 'Relancer le contrôle' if cache else 'Lancer le contrôle' }}</button></form>
+  {% if cache %}<span class="muted small">Dernier contrôle le {{ cache.at|timestamp }}{% if cache.gateway %} · passerelle : {{ cache.gateway|join(', ') }}{% else %} · adresse publique de la passerelle inconnue{% endif %}</span>{% endif %}
+</div>
+
+{% if not domains %}<section class="card empty">{{ icon('globe') }}<p>Déclarez d'abord un domaine protégé dans <a href="{{ url_for('mail_page') }}">Messagerie</a>.</p></section>
+{% elif not check %}<section class="card empty">{{ icon('globe') }}<p>Le contrôle vérifie ce que vos domaines publient : MX, SPF, DKIM, DMARC, MTA-STS, TLS-RPT et BIMI. Il ne modifie rien et dure quelques secondes.</p></section>
+{% else %}
+{% if results|length > 1 %}
+<section class="card tablecard"><div class="scroll"><table class="list auth-dns">
+  <thead><tr><th>Domaine</th>{% for c in check.checks %}<th>{{ c.title }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for name, d in results.items() %}<tr{% if name == chosen %} class="current"{% endif %}><td><a class="mono" href="{{ url_for('auth_dns', domaine=name) }}"{% if name == chosen %} aria-current="true"{% endif %}>{{ name }}</a></td>{% for c in d.checks %}<td><span class="auth-dot {{ c.level }}" title="{{ c.title }} : {{ levels[c.level]|lower }}"><span class="sr-only">{{ levels[c.level] }}</span></span></td>{% endfor %}</tr>{% endfor %}</tbody>
+</table></div></section>
+{% endif %}
+<h2 class="auth-domain mono">{{ chosen }}</h2>
+{% for c in check.checks %}{% set n = loop.index %}
+<section class="card auth-check">
+  <h2 class="auth-title">{{ c.title }} <span class="pill {{ c.level }}">{{ 'Non vérifié' if c.unknown else ('Sans objet' if c.key == 'dkim' and c.level == 'off' else levels[c.level]) }}</span></h2>
+  <ul class="auth-points-list">{% for p in c.points %}<li class="{{ p.level }}">{{ icon({'ok': 'check', 'off': 'help'}.get(p.level, 'alert')) }}<span>{{ p.text }}</span></li>{% endfor %}</ul>
+  {% if c.found %}<p class="muted small auth-label">Publié actuellement</p>{% for r in c.found %}<div class="dns-record">{{ r }}</div>{% endfor %}{% endif %}
+  {% if c.tree %}<details><summary class="small">Détail des {{ c.lookups }} requête{{ 's' if c.lookups > 1 }} DNS</summary>{{ spf_tree(c.tree) }}</details>{% endif %}
+  {% if c.recommended %}<p class="small auth-label"><strong>{{ 'À publier' if c.level != 'off' else 'Pour aller plus loin' }}</strong></p>
+  {% for r in c.recommended %}{{ dns_record('c%d-%d' % (n, loop.index), r.name, r.value, r.type, r.note, zone_line(r.name, r.value) if r.type == 'TXT' and r.value|length > 250 else '') }}{% endfor %}{% endif %}
+</section>
+{% endfor %}
+{% endif %}
+
+<form method="post" action="{{ url_for('auth_dns_save') }}" class="card form">{{ f.csrf() }}
+  <h2>Point de vue du contrôle</h2>
+  {{ f.lines('gateway_addresses', 'Adresses IP publiques de la passerelle', cfg.gateway_addresses, 'Utile derrière une traduction d\'adresse (NAT). Vide : l\'adresse du nom d\'hôte de la passerelle est utilisée.', 2, '203.0.113.10') }}
+  {{ f.text('dns_resolver', 'Serveur DNS à interroger', cfg.dns_resolver, 'Vide : celui de la passerelle. Si votre DNS interne ne donne pas les mêmes réponses qu\'internet, indiquez un résolveur public.', placeholder='9.9.9.9', mono=True) }}
+  {{ f.save() }}
+</form>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='auth.js') }}" defer></script>{% endblock %}

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Rapport de {{ r.org }} · Spambuntu{% endblock %}
+{% macro result(ok, domain, value) %}<span class="pill {{ 'ok' if ok else 'error' }}">{{ 'aligné' if ok else 'non aligné' }}</span>{% if domain or value %}<div class="muted small">{{ domain }}{% if value %} : {{ value }}{% endif %}</div>{% endif %}{% endmacro %}
+{% block content %}
+<p class="back"><a class="btn" href="{{ url_for('auth_reports') }}">{{ icon('arrow-left') }}Rapports DMARC</a></p>
+<h1>Rapport de {{ r.org }}</h1>
+<section class="card">
+  <h2>{{ r.org }} sur {{ r.domain }}</h2>
+  <dl class="facts">
+    <dt>Période</dt><dd>{{ r.begin|timestamp }} au {{ r.end|timestamp }}</dd>
+    <dt>Messages</dt><dd>{{ r.messages }}, dont {{ r.passed }} conforme{{ 's' if r.passed > 1 }}</dd>
+    <dt>Politique vue</dt><dd>p={{ r.p or '?' }}{% if r.sp %} sp={{ r.sp }}{% endif %} pct={{ r.pct }} adkim={{ r.adkim }} aspf={{ r.aspf }}</dd>
+    <dt>Contact</dt><dd>{{ r.email or 'non indiqué' }}</dd>
+    <dt>Identifiant</dt><dd>{{ r.report_id }}</dd>
+    <dt>Reçu</dt><dd>{{ r.received|timestamp }} {{ '(déposé dans la console)' if r.source == 'upload' else ('par courrier, émetteur authentifié' if r.verified else 'par courrier, émetteur non vérifié') }}</dd>
+  </dl>
+  <form method="post" action="{{ url_for('auth_report_delete', ident=r.id) }}">{{ f.csrf() }}<button type="submit" class="danger small-btn">{{ icon('trash') }}Supprimer ce rapport</button></form>
+</section>
+<section class="card tablecard"><div class="scroll"><table class="list auth-table">
+  <thead><tr><th>Adresse d'envoi</th><th class="r">Messages</th><th>From</th><th>SPF</th><th>DKIM</th><th>Traitement</th></tr></thead>
+  <tbody>{% for l in r.records %}<tr>
+    <td><span class="mono">{{ l.ip }}</span>{% if l.name %}<div class="muted small">{{ l.name }}{% if not l.confirmed %} (non confirmé){% endif %}</div>{% endif %}</td>
+    <td class="r num">{{ l.count }}</td><td class="mono small">{{ l.header_from }}</td>
+    <td>{{ result(l.spf, l.spf_domain, l.spf_result) }}</td><td>{{ result(l.dkim, l.dkim_domain, l.dkim_result) }}</td>
+    <td>{{ {'none': 'Livré', 'quarantine': 'Mis à l\'écart', 'reject': 'Refusé'}.get(l.disposition, l.disposition) }}{% if l.reason %}<div class="muted small">{{ l.reason }}</div>{% endif %}</td>
+  </tr>{% endfor %}</tbody>
+</table></div></section>
+{% if r.record_count > r.records|length %}<p class="muted small">{{ r.records|length }} lignes affichées sur {{ r.record_count }}.</p>{% endif %}
+{% endblock %}

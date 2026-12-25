@@ -1,0 +1,17 @@
+{# Éléments communs aux onglets DKIM et DNS. #}
+{% from "_icons.html" import icon %}
+
+{% macro copy(target, label='Copier') -%}
+<button type="button" class="small-btn auth-copy" data-copy="{{ target }}" hidden>{{ icon('copy') }}<span>{{ label }}</span></button>
+{%- endmacro %}
+
+{# Enregistrement DNS prêt à publier. `uid` : préfixe unique dans la page. #}
+{% macro dns_record(uid, name, value, type='TXT', note='', zone='') -%}
+<div class="auth-record">
+  <div class="auth-field"><span class="muted small">Nom</span><code id="{{ uid }}-n">{{ name }}</code>{{ copy(uid ~ '-n', 'Copier le nom') }}</div>
+  <div class="auth-field"><span class="muted small">Type</span><code>{{ type }}</code></div>
+  <div class="auth-field"><span class="muted small">Valeur</span><code id="{{ uid }}-v" class="pre">{{ value }}</code>{{ copy(uid ~ '-v', 'Copier la valeur') }}</div>
+  {% if note %}<p class="muted small">{{ note }}</p>{% endif %}
+  {% if zone %}<details><summary class="small">Votre hébergeur DNS refuse plus de 255 caractères ?</summary><div class="auth-field"><span class="muted small">Découpé</span><code id="{{ uid }}-z">{{ zone }}</code>{{ copy(uid ~ '-z', 'Copier la ligne') }}</div></details>{% endif %}
+</div>
+{%- endmacro %}

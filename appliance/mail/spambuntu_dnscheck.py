@@ -172,8 +172,12 @@ _QUALIFIERS = {"+": "pass", "-": "fail", "~": "softfail", "?": "neutral"}
 
 
 def parse_spf(record: str) -> dict:
-    """{"terms": [{"q", "mech", "value", "text"}], "redirect": str, "errors": [...]}"""
-    terms, errors, redirect = [], [], ""
+    """{"terms": [{"q", "mech", "value", "text"}], "redirect": str, "errors": [...], "invalid": [termes à retirer]}"""
+    terms, errors, invalid, redirect = [], [], [], ""
+
+    def refuse(reason: str, text: str) -> None:
+        errors.append(f"{reason} : « {text[:60]} »")
+        invalid.append(text)
     for text in record.split()[1:][:MAX_TERMS]:
         m = re.fullmatch(r"([+\-~?]?)([A-Za-z0-9]+)(?:([:/])(.*))?", text)
         if "=" in text and not (m and m.group(3)):
@@ -183,10 +187,10 @@ def parse_spf(record: str) -> dict:
                     errors.append("« redirect » apparaît deux fois")
                 redirect = value
             elif not re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]*", name):
-                errors.append(f"terme incompris : « {text[:60]} »")
+                refuse("terme incompris", text)
             continue
         if not m or m.group(2).lower() not in _SPF_KNOWN:
-            errors.append(f"terme incompris : « {text[:60]} »")
+            refuse("terme incompris", text)
             continue
         q, mech, sep, value = m.group(1) or "+", m.group(2).lower(), m.group(3), m.group(4) or ""
         if sep == "/":
@@ -197,16 +201,16 @@ def parse_spf(record: str) -> dict:
                 if net.version != (4 if mech == "ip4" else 6):
                     raise ValueError
             except ValueError:
-                errors.append(f"adresse invalide : « {text[:60]} »")
+                refuse("adresse invalide", text)
                 continue
         elif mech in ("include", "exists") and not value:
-            errors.append(f"domaine absent : « {text[:60]} »")
+            refuse("domaine absent", text)
             continue
         elif mech == "all" and value:
-            errors.append(f"« all » n'accepte pas de valeur : « {text[:60]} »")
+            refuse("« all » n'accepte pas de valeur", text)
             continue
         terms.append({"q": q, "mech": mech, "value": value, "text": text})
-    return {"terms": terms, "redirect": redirect, "errors": errors}
+    return {"terms": terms, "redirect": redirect, "errors": errors, "invalid": invalid}
 
 
 def _split_cidr(value: str, domain: str) -> tuple:
@@ -227,7 +231,8 @@ class Spf:
         self.record, self.count = "", 0
         self.tree: list = []
         self.all = None
-        self.parsed = {"terms": [], "redirect": "", "errors": []}
+        self.parsed = parse_spf("")
+        self.broken: list = []                              # termes de premier niveau à retirer
         records = [t for t in resolver.query(domain, "TXT") if re.match(r"v=spf1(\s|$)", t, re.I)]
         self.count = len(records)
         if records:
@@ -240,7 +245,7 @@ class Spf:
         where = "" if top else f"{domain} : "
         self.errors += [where + e for e in parsed["errors"]]
         if top:
-            self.parsed = parsed
+            self.parsed, self.broken = parsed, list(parsed["invalid"])
         out = []
         for term in parsed["terms"]:
             if term["mech"] == "all" and top:
@@ -251,7 +256,10 @@ class Spf:
             self.lookups += 1
             children = []
             if term["mech"] == "include":
+                errors = len(self.errors)
                 children = self._follow(term["value"], seen, where)
+                if top and not children and len(self.errors) > errors:
+                    self.broken.append(term["text"])
             elif "%" not in term["value"] and term["mech"] in ("a", "mx"):
                 host = _split_cidr(term["value"], domain)[0]
                 if not self.resolver.query(host, "A" if term["mech"] == "a" else "MX") and not (term["mech"] == "a" and self.resolver.query(host, "AAAA")):
@@ -285,7 +293,8 @@ class Spf:
         return self._walk(target, records[0], (*seen, target))
 
     def result(self, ip, domain: str | None = None, depth: int = 0) -> str:
-        """pass, fail, softfail, neutral, none ou permerror pour cette adresse (macros non évaluées)."""
+        """pass, fail, softfail, neutral, none ou permerror pour cette adresse (macros non évaluées ; « +all » ne compte pas
+        comme une autorisation : il sera retiré)."""
         domain = domain or self.domain
         records = [t for t in self.resolver.query(domain, "TXT") if re.match(r"v=spf1(\s|$)", t, re.I)]
         if not records:
@@ -295,6 +304,8 @@ class Spf:
         parsed = parse_spf(records[0])
         for term in parsed["terms"]:
             if self._matches(term, ip, domain, depth):
+                if term["mech"] == "all" and term["q"] == "+":
+                    return "neutral"
                 return _QUALIFIERS[term["q"]]
         if parsed["redirect"] and "%" not in parsed["redirect"]:
             return self.result(ip, parsed["redirect"].rstrip(".").lower(), depth + 1)
@@ -329,7 +340,7 @@ def _with_mechanism(record: str, mechanism: str) -> str:
 # --------------------------------------------------------------------------- résultats
 
 def _point(level: str, text: str) -> dict:
-    return {"level": level, "text": text}
+    return {"level": level, "text": text.replace("« ", "«\u00a0").replace(" »", "\u00a0»").replace(" %", "\u00a0%")}
 
 
 def _record(name: str, value: str, rtype: str = "TXT", note: str = "") -> dict:
@@ -365,13 +376,14 @@ def check_spf(domain: str, resolver: Resolver, ctx: dict) -> dict:
         points.append(_point("warn", f"{spf.lookups} requêtes DNS sur {SPF_LIMIT} permises : le prochain service ajouté peut rendre l'enregistrement invalide."))
     if spf.void > VOID_LIMIT:
         points.append(_point("error", f"{spf.void} noms cités n'existent pas ({VOID_LIMIT} au plus sont tolérés)."))
-    fixed = spf.record
+    removed = {*spf.broken, *(t["text"] for t in spf.parsed["terms"] if t["mech"] == "ptr")}
+    fixed = " ".join(p for p in spf.record.split() if p not in removed)
     if spf.all == "+":
         points.append(_point("error", "« +all » autorise le monde entier à envoyer pour votre domaine."))
         fixed = re.sub(r"(^|\s)\+?all(?=\s|$)", r"\1~all", fixed, flags=re.I)
     elif spf.all is None:
         points.append(_point("warn", "Pas de terme « all » : les adresses non listées ne sont pas refusées."))
-        fixed = f"{fixed.strip()} ~all"
+        fixed = f"{fixed} ~all"
     elif spf.all == "?":
         points.append(_point("warn", "« ?all » ne dit rien des adresses non listées : utilisez « ~all » ou « -all »."))
         fixed = re.sub(r"\?all(?=\s|$)", "~all", fixed, flags=re.I)
@@ -387,8 +399,13 @@ def check_spf(domain: str, resolver: Resolver, ctx: dict) -> dict:
                 fixed = _with_mechanism(fixed, f"ip{ip.version}:{ip}")
         elif gateway:
             points.append(_point("ok", f"La passerelle ({', '.join(str(ip) for ip in gateway)}) est autorisée."))
-    if fixed != spf.record and spf.count == 1:
-        recommended.append(_record(domain, fixed, note="Remplace l'enregistrement actuel."))
+    if fixed != " ".join(spf.record.split()) and spf.count == 1:
+        note = "Remplace l'enregistrement actuel."
+        if removed:
+            note += f" Termes retirés : {', '.join(sorted(removed))[:200]}."
+        if spf.lookups - sum(t["cost"] for t in spf.tree if t["term"] in removed) > SPF_LIMIT:
+            note += " Il dépasse encore la limite de requêtes : retirez aussi un service."
+        recommended.append(_record(domain, fixed, note=note))
     if not any(p["level"] in ("warn", "error") for p in points):
         points.insert(0, _point("ok", f"Enregistrement valide, {spf.lookups} requête{'s' if spf.lookups > 1 else ''} DNS sur {SPF_LIMIT}, politique « {spf.all}all »."))
     result = _check("spf", "SPF", points, found=[spf.record], recommended=recommended)
@@ -408,18 +425,18 @@ def compare_dkim(domain: str, selector: str, kind: str, public: str, resolver: R
     except DnsError as exc:
         return "error", str(exc)
     if not records:
-        return "missing", f"Rien n'est publié à {name}."
+        return "missing", f"rien n'est publié à {name}."
     if len(records) > 1:
         return "mismatch", f"{len(records)} enregistrements sont publiés à {name} : gardez-en un seul."
     tags = parse_tags(records[0])
     published = re.sub(r"\s+", "", tags.get("p", ""))
     if not published:
-        return "mismatch", "La clé publiée est vide : elle est révoquée."
+        return "mismatch", "la clé publiée est vide : elle est révoquée."
     if (tags.get("k") or "rsa").lower() != kind or published != public:
-        return "mismatch", "La clé publiée n'est pas celle de la passerelle."
+        return "mismatch", "la clé publiée n'est pas celle de la passerelle."
     if "y" in (tags.get("t") or "").lower().split(":"):
-        return "ok", "Publiée, mais en mode test (t=y) : retirez cette option."
-    return "ok", "Publiée et identique à la clé de la passerelle."
+        return "ok", "clé publiée, mais en mode test (t=y) : retirez cette option."
+    return "ok", "clé publiée, identique à celle de la passerelle."
 
 
 def check_dkim(domain: str, resolver: Resolver, ctx: dict) -> dict:
@@ -508,7 +525,8 @@ def check_dmarc(domain: str, resolver: Resolver, ctx: dict) -> dict:
     def proposal(p: str, note: str, **extra) -> None:
         recommended.append(_record(name, "; ".join(["v=DMARC1", f"p={p}", *(f"{k}={v}" for k, v in {**extra, **base}.items())]), note=note))
     ready = stats.get("total", 0) >= 100 and stats.get("days", 0) >= 14 and stats.get("rate", 0) >= 98
-    seen = (f"Sur {stats['days']} jour{'s' if stats['days'] > 1 else ''} de rapports, {stats['rate']:g} % de {stats['total']} messages sont conformes."
+    count_text = f"{stats.get('total', 0):,}".replace(",", "\u00a0")
+    seen = (f"Sur {stats['days']} jour{'s' if stats['days'] > 1 else ''} de rapports, {stats['rate']:g} % de ".replace(".", ",") + f"{count_text} messages sont conformes."
             if stats.get("total") else "Aucun rapport reçu pour l'instant.")
     if policy == "none":
         points.append(_point("warn", "p=none : la politique observe, elle ne protège pas. " + seen))
