@@ -138,7 +138,7 @@ passerelle : il ne prouve pas que le portail est ouvert depuis internet.
 * Un code QR dessiné avec des caractères, ou placé dans une image distante, n'est pas lu.
 * Un site écrit sans `http://` ni `www.` (« exemple.com/page ») n'est ni analysé ni réécrit, alors que certaines messageries le rendent
   cliquable.
-* Un formulaire inclus dans un message ne fonctionne plus une fois son adresse réécrite : les données saisies ne partent pas.
+* Un formulaire inclus dans un message ne fonctionne plus une fois son adresse réécrite : les données saisies n'atteignent pas le site.
 * L'adresse d'une image n'est pas réécrite : les pixels de suivi ne sont pas concernés.
 * Un message retenu puis libéré n'est pas réécrit, sauf si « Protéger aussi les messages retenus » est activé.
 
