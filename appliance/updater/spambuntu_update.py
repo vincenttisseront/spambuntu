@@ -864,7 +864,7 @@ def read_request(cfg: Config) -> str:
 
 def rollback_to(cfg: Config, p: Progress, target: Path, restore_previous, failed_dir=None, healthy=wait_healthy) -> None:
     version = (target / "VERSION").read_text().strip()
-    p.step("rollback", 95, f"Retour à la version {version}…")
+    p.step("rollback", 95, f"Retour à la version {version_label(version)}…")
     set_link(cfg.current_link, os.path.relpath(target, cfg.opt_dir))
     if restore_previous:
         set_link(cfg.previous_link, os.path.relpath(restore_previous, cfg.opt_dir))
@@ -955,7 +955,7 @@ def install_tree(cfg: Config, p: Progress, top: Path, target: str, healthy=wait_
             rollback_to(cfg, p, old_dir, prev_before, failed_dir=final, healthy=healthy)
         except Exception as rb_exc:  # noqa: BLE001
             raise UpdateError(f"Échec ({message}) puis échec du retour arrière ({rb_exc}) : intervention manuelle requise") from None
-        raise RolledBack(f"Échec de la mise à jour ({message}). Retour automatique à la version {current}.") from None
+        raise RolledBack(f"Échec de la mise à jour ({message}). Retour automatique à la version {version_label(current)}.") from None
 
 
 # --------------------------------------------------------------------------- commandes
@@ -979,15 +979,15 @@ def apply_update(cfg: Config, requested: str | None = None, from_request: bool =
             p.finish("success", f"Déjà à jour (version {current})")
             return 0
         if target == current:
-            raise UpdateError(f"La version {target} est déjà installée")
+            raise UpdateError(f"La version {version_label(target)} est déjà installée")
 
-        p.step("preflight", 5, f"Préparation de la mise à jour {current} → {target}…")
+        p.step("preflight", 5, f"Préparation de la mise à jour {version_label(current)} → {version_label(target)}…")
         if cfg.source == "releases" and not cfg.pubkey.is_file():
             raise UpdateError(f"Clé publique de signature absente ({cfg.pubkey}) : mise à jour refusée")
         check_space(cfg, release["size"])
         with workspace(cfg, target) as (work, staging):
             install_tree(cfg, p, (fetch_branch if cfg.source == "branch" else fetch_release)(cfg, p, release, work, staging), target)
-        p.finish("success", f"Mise à jour vers la version {target} terminée")
+        p.finish("success", f"Mise à jour vers la version {version_label(target)} terminée")
         return 0
     except RolledBack as exc:
         p.finish("rolled_back", str(exc))
@@ -1049,7 +1049,7 @@ def manual_rollback(cfg: Config) -> int:
         p = Progress(cfg, "rollback", current_version(cfg), prev_v)
         try:
             rollback_to(cfg, p, prev, restore_previous=cur)
-            p.finish("success", f"Retour à la version {prev_v} effectué")
+            p.finish("success", f"Retour à la version {version_label(prev_v)} effectué")
             return 0
         except Exception as exc:  # noqa: BLE001
             p.finish("failed", f"Échec du retour arrière : {exc}")

@@ -139,7 +139,7 @@ class Node:
             print(str(exc), file=sys.stderr)
             return 1
         if self.state["state"] == "updating" and self.state["version"] == current:       # machine arrêtée en pleine installation : hooks peut-être incomplets
-            return self.go_back(current, f"L'installation de la version {current} a été interrompue")
+            return self.go_back(current, f"L'installation de la version {upd.version_label(current)} a été interrompue")
         if offer is None:
             return 0
         if self.state["unconfirmed"] == current:
@@ -175,7 +175,7 @@ class Node:
             self.failed(offer.version, upd.explain(exc))
             return 1
         doubt = self.state["unconfirmed"]
-        message = f"Passé de la version {current} à la version {offer.version}" + (" ; contrôle à finir, la passerelle ne répondait pas" if doubt else "")
+        message = f"Passé de la version {upd.version_label(current)} à la version {upd.version_label(offer.version)}" + (" ; contrôle à finir, la passerelle ne répondait pas" if doubt else "")
         p.finish("success", message)
         self.save(state="current", version=offer.version, message=message, failures=0, next=0)
         return 0
@@ -186,7 +186,7 @@ class Node:
 
     def fetch(self, p: upd.Progress, offer: Offer, work: Path, staging: Path) -> Path:
         """Archive reçue, vérifiée et extraite. WorkerError : coupure ; UpdateError : contenu refusé."""
-        p.step("download", 8, f"Téléchargement de la version {offer.version} depuis la passerelle…")
+        p.step("download", 8, f"Téléchargement de la version {upd.version_label(offer.version)} depuis la passerelle…")
         bundle = work / "version.tar.gz"
         try:
             with open(bundle, "wb") as out:
@@ -202,7 +202,7 @@ class Node:
         upd.safe_extract(bundle, staging)
         top = staging / f"spambuntu-{offer.version}"
         if not (top / SELF).is_file():
-            raise upd.UpdateError(f"La version {offer.version} ne sait pas suivre celle de la passerelle : ce worker garde la sienne pour ne pas rester bloqué")
+            raise upd.UpdateError(f"La version {upd.version_label(offer.version)} ne sait pas suivre celle de la passerelle : ce worker garde la sienne pour ne pas rester bloqué")
         for name in upd.REQUIRED:
             if not (top / name).is_file():
                 raise upd.UpdateError(f"Fichier attendu absent de l'archive : {name}")
@@ -269,11 +269,11 @@ class Node:
                 seen = None
             now = time.monotonic()
             if stopped and now - start > STARTING:
-                raise upd.UpdateError(f"{stopped[0]} ne démarre pas en version {version}")
+                raise upd.UpdateError(f"{stopped[0]} ne démarre pas en version {upd.version_label(version)}")
             if seen is None:
                 if now - start > SILENCE and not stopped:
                     if self.probe_new() not in (0, UNREACHABLE):
-                        raise upd.UpdateError(f"La version {version} ne sait plus demander de mise à jour")
+                        raise upd.UpdateError(f"La version {upd.version_label(version)} ne sait plus demander de mise à jour")
                     p.log("La passerelle ne répond pas : les services tournent, le contrôle sera fini à son retour")
                     self.save(unconfirmed=version)
                     return
@@ -282,14 +282,14 @@ class Node:
                 if not stopped and told["version"] == version and 0 <= told["age"] <= now - start + STEP and (told["engine"] or not self.engine):
                     code = self.probe_new()
                     if code == 0:
-                        p.log(f"La passerelle voit ce worker au travail en version {version}")
+                        p.log(f"La passerelle voit ce worker au travail en version {upd.version_label(version)}")
                         return
                     if code != UNREACHABLE:
-                        raise upd.UpdateError(f"La version {version} ne sait plus demander de mise à jour")
+                        raise upd.UpdateError(f"La version {upd.version_label(version)} ne sait plus demander de mise à jour")
                 answered += now - last
                 if answered > PATIENCE:
                     raise upd.UpdateError("Aucun moteur d'analyse ne démarre avec cette version" if told["version"] == version and not told["engine"] else
-                                          f"La passerelle répond, mais n'a aucun contact avec ce worker en version {version}")
+                                          f"La passerelle répond, mais n'a aucun contact avec ce worker en version {upd.version_label(version)}")
             last = now
             self.sleep(STEP)
 
@@ -297,12 +297,12 @@ class Node:
         """Fin d'un contrôle de santé fait sans la passerelle : elle est de retour, voit-elle ce worker ?"""
         told = offer.worker
         if told["version"] == current and 0 <= told["age"] <= 90 and told["engine"]:
-            self.save(state="current", version=current, message=f"Version {current} confirmée par la passerelle", unconfirmed="", doubts=0)
+            self.save(state="current", version=current, message=f"Version {upd.version_label(current)} confirmée par la passerelle", unconfirmed="", doubts=0)
             return 0
         self.save(doubts=self.state["doubts"] + 1)
         if self.state["doubts"] < 3:
             return 0
-        return self.go_back(current, f"La passerelle est revenue, mais n'a aucun contact avec ce worker en version {current}")
+        return self.go_back(current, f"La passerelle est revenue, mais n'a aucun contact avec ce worker en version {upd.version_label(current)}")
 
     def go_back(self, current: str, message: str) -> int:
         previous = upd.previous_dir(self.cfg)
@@ -313,8 +313,8 @@ class Node:
         p = upd.Progress(self.cfg, "node", current, back)
         try:
             upd.rollback_to(self.cfg, p, previous, None, failed_dir=upd.current_dir(self.cfg), healthy=self.healthy)
-            p.finish("rolled_back", f"{message}. Retour automatique à la version {back}.")
-            self.failed(current, f"{message}. Retour automatique à la version {back}.")
+            p.finish("rolled_back", f"{message}. Retour automatique à la version {upd.version_label(back)}.")
+            self.failed(current, f"{message}. Retour automatique à la version {upd.version_label(back)}.")
         except Exception as exc:  # noqa: BLE001
             p.finish("failed", f"{message} ; échec du retour arrière : {upd.explain(exc)}")
             self.failed(current, f"{message} ; échec du retour arrière : {upd.explain(exc)}")

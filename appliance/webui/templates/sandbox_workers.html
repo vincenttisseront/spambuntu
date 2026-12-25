@@ -32,7 +32,7 @@
     {% if w.info.engine %}<dt>Moteur</dt><dd>{{ engines.get(w.info.engine, w.info.engine) }}</dd>{% endif %}
     {% if w.info.image %}<dt>Image de détonation</dt><dd>{{ w.info.image }}</dd>{% endif %}
     {% if w.info.slots %}<dt>Capacité</dt><dd>{{ w.info.slots }} analyse(s) à la fois, {{ w.info.memory_mb }} Mo chacune</dd>{% endif %}
-    {% if w.version %}<dt>Version</dt><dd class="wk-version">{{ w.version }}{% if not w.revoked %}
+    {% if w.version %}<dt>Version</dt><dd class="wk-version">{{ label(w.version) }}{% if not w.revoked %}
       {% if w.update == 'current' %}<span class="pill ok">À jour</span>{% elif w.update == 'updating' %}<span class="pill warn">Mise à jour en cours</span>{% elif w.update == 'failed' %}<span class="pill error">Échec de la mise à jour</span>{% elif w.update == 'pending' %}<span class="pill warn">Pas à jour</span>{% endif %}{% endif %}</dd>{% endif %}
     <dt>Analyses rendues</dt><dd>{{ w.done }}</dd>
     <dt>Appairé le</dt><dd>{{ w.created | timestamp }}</dd>

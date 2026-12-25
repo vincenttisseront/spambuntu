@@ -16,6 +16,7 @@ import listing
 import spambuntu_ai as aicfg
 import spambuntu_sandbox as sb
 import spambuntu_sandbox_report as reports
+import spambuntu_update as upd
 from kit import config, form_bool
 
 TOOL = "spambuntu-sandboxctl"
@@ -251,7 +252,7 @@ def register(app, kit):
     def workers_page(code=None):
         result = tool("workers")
         host = re.sub(r":\d+$", "", request.host) if not request.host.startswith("[") else request.host.split("]")[0] + "]"
-        return kit.no_store(render_template("sandbox_workers.html", tabs=tabs(), tab="workers", workers=result.get("workers", []), version=result.get("version", ""), follow=result.get("follow", True), pairing=result.get("pairing"), code=code, gateway=host,
+        return kit.no_store(render_template("sandbox_workers.html", tabs=tabs(), tab="workers", workers=result.get("workers", []), version=upd.version_label(str(result.get("version", ""))), label=upd.version_label, follow=result.get("follow", True), pairing=result.get("pairing"), code=code, gateway=host,
                                             error=None if result.get("ok") else result.get("error", "Le sandbox ne répond pas"), cfg=kit.load("sandbox"), engines=reports.ENGINES, **common))
 
     @app.get("/sandbox/workers")
