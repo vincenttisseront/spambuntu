@@ -37,14 +37,52 @@ def site(mailweb, tmp_path, box, monkeypatch):  # noqa: F811
     (tmp_path / "console").mkdir()
     conf = tmp_path / "ai.json"
     conf.write_text(json.dumps({"mode": "shadow", "endpoint": "https://ollama.test", "model_fast": "petit"}))
-    mailweb.app.config.update(AI_CONF=str(conf), AI_TOKEN=str(tmp_path / "ai.token"), AI_STATE=str(tmp_path / "aiconf"), CONSOLE_DIR=str(tmp_path / "console"), CONF_DIR=str(tmp_path / "conf.d"))
+    mailweb.app.config.update(
+        AI_CONF=str(conf),
+        AI_TOKEN=str(tmp_path / "ai.token"),
+        AI_STATE=str(tmp_path / "aiconf"),
+        CONSOLE_DIR=str(tmp_path / "console"),
+        CONF_DIR=str(tmp_path / "conf.d"),
+    )
     mailweb.calls = []
-    canned = {"models": {"ok": True, "models": [{"name": "petit", "size": 2 * 10**9, "parameters": "3B"}, {"name": "gros", "size": 9 * 10**9, "parameters": "14B"}]},
-              "example": {"ok": True, **ai.example(ai.validate({}), {"domains": ["exemple.fr"], "vip": []})}, "corrections": {"ok": True, "corrections": [{"id": "ab12", "t": 5, "category": "spam", "note": EVIL, "text": EVIL}]},
-              "evaluation": {"ok": True, "running": {"model": "petit", "done": 3, "total": 72}, "count": 36, "runs": [{"at": 5, "seconds": 60, "results": [
-                  {"model": "petit", "total": 1, "invalid": 0, "dangers": 1, "detected": 1, "safe": 0, "false_alarms": 0, "family": 1, "exact": 0, "latency_ms": 900, "aborted": False,
-                   "rows": [{"id": "x", "lang": "fr", "expected": "bec", "subject": EVIL, "got": "ceo_fraud", "confidence": 0.9}, {"id": "y", "lang": "en", "expected": "spam", "subject": "s", "got": "", "error": "Réponse non JSON"}]}]}]},
-              "senders": {"ok": True, "since": 5, "senders": 3, "domains": 2, "relations": 4, "ibans": 1, "bytes": 9000}, "check": {"ok": False, "error": "Appel impossible"}, "forget": {"ok": True}}
+    canned = {
+        "models": {"ok": True, "models": [{"name": "petit", "size": 2 * 10**9, "parameters": "3B"}, {"name": "gros", "size": 9 * 10**9, "parameters": "14B"}]},
+        "example": {"ok": True, **ai.example(ai.validate({}), {"domains": ["exemple.fr"], "vip": []})},
+        "corrections": {"ok": True, "corrections": [{"id": "ab12", "t": 5, "category": "spam", "note": EVIL, "text": EVIL}]},
+        "evaluation": {
+            "ok": True,
+            "running": {"model": "petit", "done": 3, "total": 72},
+            "count": 36,
+            "runs": [
+                {
+                    "at": 5,
+                    "seconds": 60,
+                    "results": [
+                        {
+                            "model": "petit",
+                            "total": 1,
+                            "invalid": 0,
+                            "dangers": 1,
+                            "detected": 1,
+                            "safe": 0,
+                            "false_alarms": 0,
+                            "family": 1,
+                            "exact": 0,
+                            "latency_ms": 900,
+                            "aborted": False,
+                            "rows": [
+                                {"id": "x", "lang": "fr", "expected": "bec", "subject": EVIL, "got": "ceo_fraud", "confidence": 0.9},
+                                {"id": "y", "lang": "en", "expected": "spam", "subject": "s", "got": "", "error": "Réponse non JSON"},
+                            ],
+                        }
+                    ],
+                }
+            ],
+        },
+        "senders": {"ok": True, "since": 5, "senders": 3, "domains": 2, "relations": 4, "ibans": 1, "bytes": 9000},
+        "check": {"ok": False, "error": "Appel impossible"},
+        "forget": {"ok": True},
+    }
 
     def runner(program, args, timeout=60):
         mailweb.calls.append((program, args))
@@ -144,7 +182,17 @@ def test_own_domain_is_never_blocked(site):
 
 
 def test_settings_keep_what_was_typed(site):
-    r = site.client.post("/menaces/reglages", data={"messages_days": "5", "aggregates_days": "400", "campaign_window_days": "14", "campaign_min": "3", "campaign_similarity": "60", "csrf_token": csrf(site.client, "/")})
+    r = site.client.post(
+        "/menaces/reglages",
+        data={
+            "messages_days": "5",
+            "aggregates_days": "400",
+            "campaign_window_days": "14",
+            "campaign_min": "3",
+            "campaign_similarity": "60",
+            "csrf_token": csrf(site.client, "/"),
+        },
+    )
     assert r.status_code == 422 and 'value="5"' in r.get_data(as_text=True)
     post(site, "/menaces/reglages", messages_days="60", aggregates_days="400", campaign_window_days="14", campaign_min="3", campaign_similarity="60")
     assert json.loads((site.console / "threats-request.json").read_text())["keep_subjects"] is False
@@ -154,7 +202,14 @@ def test_settings_keep_what_was_typed(site):
 
 def test_reports_queue_and_decision(site):
     ident = site.box.intake({"sender": "marie@exemple.fr"}, forward(attach=forward().replace(b"TR: suspect", EVIL.encode())))["id"]
-    site.box.analyze(ident, lambda *a: {"model": "m", "verdict": {"category": "phishing", "category_name": "Hameçonnage", "confidence": 0.9, "risky": True, "summary": EVIL, "evidence": [EVIL], "cited": [False]}}, lambda raw: ([], None))
+    site.box.analyze(
+        ident,
+        lambda *a: {
+            "model": "m",
+            "verdict": {"category": "phishing", "category_name": "Hameçonnage", "confidence": 0.9, "risky": True, "summary": EVIL, "evidence": [EVIL], "cited": [False]},
+        },
+        lambda raw: ([], None),
+    )
     assert "Dangereux" in get(site, "/signalements")
     get(site, f"/signalements/{ident}")
     assert site.client.post(f"/signalements/{ident}/decider", data={"decision": "peut-etre", "csrf_token": csrf(site.client, "/")}).status_code == 400
@@ -165,7 +220,16 @@ def test_reports_queue_and_decision(site):
 
 
 def test_reports_address_must_be_local(site):
-    form = {"addresses": "abuse@ailleurs.test", "max_per_sender_hour": "20", "max_per_hour": "300", "keep_days": "30", "reply_from": "", "reply_phishing": "a", "reply_spam": "b", "reply_legitimate": "c"}
+    form = {
+        "addresses": "abuse@ailleurs.test",
+        "max_per_sender_hour": "20",
+        "max_per_hour": "300",
+        "keep_days": "30",
+        "reply_from": "",
+        "reply_phishing": "a",
+        "reply_spam": "b",
+        "reply_legitimate": "c",
+    }
     r = site.client.post("/signalements/reglages", data={**form, "csrf_token": csrf(site.client, "/")})
     assert r.status_code == 422 and "aucun de vos domaines" in r.get_data(as_text=True)
 
@@ -195,8 +259,20 @@ def test_ai_form_covers_every_setting_and_tabs_do_not_erase_each_other(site, tmp
     post(site, "/ia/expediteurs", sender_mode="active", sender_retention_days="200", sender_warmup_days="3")
     first = json.loads(request.read_text())
     assert first["sender_mode"] == "active" and first["endpoint"] == "https://ollama.test"
-    form = {"mode": "active", "endpoint": "https://autre.test", "model_fast": "petit", "model_deep": "", "ambiguous_min": "2", "ambiguous_max": "11", "max_add": "5", "min_confidence": "70", "timeout_s": "20",
-            "max_calls_per_hour": "100", "trigger_vip": "on", "exclude_words": "paie\nsanté"}
+    form = {
+        "mode": "active",
+        "endpoint": "https://autre.test",
+        "model_fast": "petit",
+        "model_deep": "",
+        "ambiguous_min": "2",
+        "ambiguous_max": "11",
+        "max_add": "5",
+        "min_confidence": "70",
+        "timeout_s": "20",
+        "max_calls_per_hour": "100",
+        "trigger_vip": "on",
+        "exclude_words": "paie\nsanté",
+    }
     post(site, "/ia", **form)
     second = json.loads(request.read_text())
     assert second["sender_mode"] == "active" and second["sender_warmup_days"] == 3 and second["min_confidence"] == 0.7 and second["triggers"]["vip"] and not second["triggers"]["payment"]

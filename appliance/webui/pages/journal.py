@@ -19,7 +19,17 @@ JOURNAL_CATEGORIES = ("delivered", "tagged", "quarantined", "rejected", "deferre
 JOURNAL_QUERY_RE = re.compile(r"[\w@.+\-:\[\] ]{1,100}")
 FILTER_NAME_RE = re.compile(r"[^\x00-\x1f\x7f<>]{1,40}")
 MAX_SAVED = 20
-FLAGS = (("q", "--q"), ("sender", "--sender"), ("rcpt", "--rcpt"), ("ip", "--ip"), ("symbol", "--symbol"), ("filtre", "--rule"), ("action", "--action"), ("menace", "--threat"), ("pays", "--country"))
+FLAGS = (
+    ("q", "--q"),
+    ("sender", "--sender"),
+    ("rcpt", "--rcpt"),
+    ("ip", "--ip"),
+    ("symbol", "--symbol"),
+    ("filtre", "--rule"),
+    ("action", "--action"),
+    ("menace", "--threat"),
+    ("pays", "--country"),
+)
 
 
 def read_filters(args) -> tuple:
@@ -84,8 +94,22 @@ def register(app, kit):
         keep = lambda **over: url_filters(f, **over)                          # noqa: E731
         current = {k: str(v) for k, v in keep(page=1).items()}
         filters = [{**s, "active": s["params"] == current} for s in saved()]
-        return render_template("journal.html", active="journal", records=records, error=error, f=f, pager=pager, keep=keep, saved=filters, known=any(s["active"] for s in filters), capped=len(found) >= 500,
-                               categories=JOURNAL_CATEGORIES, windows=STATS_WINDOWS, threats=model.LABELS, rule_ids=[r["id"] for r in kit.working_config()["rules"]])
+        return render_template(
+            "journal.html",
+            active="journal",
+            records=records,
+            error=error,
+            f=f,
+            pager=pager,
+            keep=keep,
+            saved=filters,
+            known=any(s["active"] for s in filters),
+            capped=len(found) >= 500,
+            categories=JOURNAL_CATEGORIES,
+            windows=STATS_WINDOWS,
+            threats=model.LABELS,
+            rule_ids=[r["id"] for r in kit.working_config()["rules"]],
+        )
 
     @app.get("/journal/export.csv")
     @kit.require("journal.read")

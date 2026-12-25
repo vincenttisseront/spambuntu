@@ -39,16 +39,27 @@ def parse_ai_form(form) -> dict:
 
     lines = lambda name: [d.strip() for d in (form.get(name) or "").replace(",", "\n").splitlines() if d.strip()]          # noqa: E731
     data = {
-        "mode": form.get("mode", "off"), "endpoint": (form.get("endpoint") or "").strip(),
-        "model_fast": (form.get("model_fast") or "").strip(), "model_deep": (form.get("model_deep") or "").strip(),
-        "deep_when": form.get("deep_when", "doubt"), "vote": form.get("vote", "deep"),
-        "ambiguous_min": number("ambiguous_min", float), "ambiguous_max": number("ambiguous_max", float),
-        "max_add": number("max_add", float), "min_confidence": number("min_confidence", float) / 100 if "min_confidence" in form else aicfg.DEFAULTS["min_confidence"],
+        "mode": form.get("mode", "off"),
+        "endpoint": (form.get("endpoint") or "").strip(),
+        "model_fast": (form.get("model_fast") or "").strip(),
+        "model_deep": (form.get("model_deep") or "").strip(),
+        "deep_when": form.get("deep_when", "doubt"),
+        "vote": form.get("vote", "deep"),
+        "ambiguous_min": number("ambiguous_min", float),
+        "ambiguous_max": number("ambiguous_max", float),
+        "max_add": number("max_add", float),
+        "min_confidence": number("min_confidence", float) / 100 if "min_confidence" in form else aicfg.DEFAULTS["min_confidence"],
         **{name: number(name, int) for name in ("max_calls_per_hour", "timeout_s", "max_parallel", "max_message_kb", "similar_hours")},
         "triggers": {name: form.get("trigger_" + name) == "on" for name in aicfg.TRIGGERS},
-        "internal_domains": lines("internal_domains"), "exclude_domains": lines("exclude_domains"), "exclude_addresses": lines("exclude_addresses"), "exclude_groups": form.getlist("exclude_groups"),
-        "exclude_words": lines("exclude_words"), "respect_sensitivity": form.get("respect_sensitivity") == "on", "use_corrections": form.get("use_corrections") == "on",
-        "ca_pem": (form.get("ca_pem") or "").strip(), "token": form.get("token") or "",
+        "internal_domains": lines("internal_domains"),
+        "exclude_domains": lines("exclude_domains"),
+        "exclude_addresses": lines("exclude_addresses"),
+        "exclude_groups": form.getlist("exclude_groups"),
+        "exclude_words": lines("exclude_words"),
+        "respect_sensitivity": form.get("respect_sensitivity") == "on",
+        "use_corrections": form.get("use_corrections") == "on",
+        "ca_pem": (form.get("ca_pem") or "").strip(),
+        "token": form.get("token") or "",
         "clear_token": form.get("clear_token") == "on",
     }
     if data["ca_pem"] == "":
@@ -110,8 +121,20 @@ def register(app, kit):
 
     def settings_page(cfg=None, error=None, status=200, models=None, models_error=""):
         cfg = cfg or current()
-        return show("ia.html", "settings", status, cfg=cfg, error=error, models=models, models_error=models_error, token_set=Path(app.config["AI_TOKEN"]).exists(), ca_set=bool(cfg["ca_file"]),
-                    groups=directory_groups(), triggers=aicfg.TRIGGERS, vips=len(kit.mail_config()["vip"]))
+        return show(
+            "ia.html",
+            "settings",
+            status,
+            cfg=cfg,
+            error=error,
+            models=models,
+            models_error=models_error,
+            token_set=Path(app.config["AI_TOKEN"]).exists(),
+            ca_set=bool(cfg["ca_file"]),
+            groups=directory_groups(),
+            triggers=aicfg.TRIGGERS,
+            vips=len(kit.mail_config()["vip"]),
+        )
 
     @app.get("/ia")
     @kit.require("config.read")
@@ -141,7 +164,10 @@ def register(app, kit):
     @kit.require("config.write")
     def ai_test():
         result = kit.tool(TOOL, ["check"], timeout=100)
-        kit.flash("success" if result.get("ok") else "error", "Le serveur répond et respecte le format demandé" if result.get("ok") else f"Échec du test : {result.get('error') or 'pas de réponse'}")
+        kit.flash(
+            "success" if result.get("ok") else "error",
+            "Le serveur répond et respecte le format demandé" if result.get("ok") else f"Échec du test : {result.get('error') or 'pas de réponse'}",
+        )
         return redirect(url_for("ai_page"))
 
     # ------------------------------------------------------------------ qualité
@@ -165,8 +191,17 @@ def register(app, kit):
         data = kit.tool(TOOL, ["evaluation"])
         waiting = (state_dir() / "eval-request.json").exists()
         models = kit.tool(TOOL, ["models"], timeout=20) if current()["endpoint"] else {"ok": False, "error": "Aucun serveur n'est configuré"}
-        return show("ia_evaluation.html", "evaluation", error=None if data.get("ok") else data.get("error"), running=data.get("running"), waiting=waiting, runs=data.get("runs", []), count=data.get("count", 0),
-                    models=models.get("models") if models.get("ok") else None, models_error=models.get("error", ""))
+        return show(
+            "ia_evaluation.html",
+            "evaluation",
+            error=None if data.get("ok") else data.get("error"),
+            running=data.get("running"),
+            waiting=waiting,
+            runs=data.get("runs", []),
+            count=data.get("count", 0),
+            models=models.get("models") if models.get("ok") else None,
+            models_error=models.get("error", ""),
+        )
 
     @app.post("/ia/evaluation")
     @kit.require("config.write")
@@ -192,7 +227,13 @@ def register(app, kit):
     @kit.require("config.read")
     def ai_senders():
         stats = kit.tool(TOOL, ["senders"])
-        return show("ia_expediteurs.html", "senders", stats=stats if stats.get("ok") else None, error=None if stats.get("ok") else stats.get("error"), signals=[(c, *SENDER_TEXTS[c]) for c in senders.CODES])
+        return show(
+            "ia_expediteurs.html",
+            "senders",
+            stats=stats if stats.get("ok") else None,
+            error=None if stats.get("ok") else stats.get("error"),
+            signals=[(c, *SENDER_TEXTS[c]) for c in senders.CODES],
+        )
 
     @app.post("/ia/expediteurs")
     @kit.require("config.write")
@@ -203,7 +244,10 @@ def register(app, kit):
                 return redirect(url_for("ai_senders"))
             result = kit.tool(TOOL, ["senders", "--clear"])
             kit.audit("ai.senders.clear")
-            kit.flash("success" if result.get("ok") else "error", "Base effacée : la passerelle recommence à apprendre" if result.get("ok") else result.get("error") or "Effacement impossible")
+            kit.flash(
+                "success" if result.get("ok") else "error",
+                "Base effacée : la passerelle recommence à apprendre" if result.get("ok") else result.get("error") or "Effacement impossible",
+            )
             return redirect(url_for("ai_senders"))
         try:
             values = {"sender_mode": request.form.get("sender_mode", ""), **{k: int(request.form.get(k, "")) for k in SENDER_FIELDS[1:]}}
@@ -218,7 +262,13 @@ def register(app, kit):
     @kit.require("config.read")
     def ai_privacy():
         sample, corrections = kit.tool(TOOL, ["example"]), kit.tool(TOOL, ["corrections"])
-        return show("ia_confidentialite.html", "privacy", sample=sample if sample.get("ok") else None, error=None if sample.get("ok") else sample.get("error"), corrections=corrections.get("corrections", []))
+        return show(
+            "ia_confidentialite.html",
+            "privacy",
+            sample=sample if sample.get("ok") else None,
+            error=None if sample.get("ok") else sample.get("error"),
+            corrections=corrections.get("corrections", []),
+        )
 
     @app.post("/ia/exemples/supprimer")
     @kit.require("config.write")

@@ -274,8 +274,29 @@ EXPORT_HEADER = ("date", "résultat", "score", "expéditeur", "destinataires", "
 def export(records: list) -> str:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "threats"))
     from spambuntu_stix import to_csv
-    return to_csv(list(EXPORT_HEADER), ([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["ts"])), r["category"], f"{r['score']:.2f}", r["sender"], " ".join(r["rcpts"]), r["ip"], r.get("country", ""),
-                                         r.get("rule", ""), r.get("threat", ""), r.get("folder", ""), r["size"], r["qid"], r["mid"], " ".join(r["symbols"])] for r in records))
+
+    return to_csv(
+        list(EXPORT_HEADER),
+        (
+            [
+                time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["ts"])),
+                r["category"],
+                f"{r['score']:.2f}",
+                r["sender"],
+                " ".join(r["rcpts"]),
+                r["ip"],
+                r.get("country", ""),
+                r.get("rule", ""),
+                r.get("threat", ""),
+                r.get("folder", ""),
+                r["size"],
+                r["qid"],
+                r["mid"],
+                " ".join(r["symbols"]),
+            ]
+            for r in records
+        ),
+    )
 
 
 def main(argv=None) -> int:

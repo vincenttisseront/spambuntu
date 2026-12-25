@@ -30,7 +30,15 @@ def register(app, kit):
         data = kit.tool(TOOL, ["list", "--state", state])
         stats = data.get("stats") or {}
         decisions = [{"key": k, "name": name, "n": (stats.get("decisions") or {}).get(k, 0)} for k, name in reports.DECISIONS.items()]
-        return show("signalements.html", state, error=None if data.get("ok") else data.get("error"), items=data.get("reports", []), stats=stats, split=charts.bars(decisions), cfg=kit.load("reports"))
+        return show(
+            "signalements.html",
+            state,
+            error=None if data.get("ok") else data.get("error"),
+            items=data.get("reports", []),
+            stats=stats,
+            split=charts.bars(decisions),
+            cfg=kit.load("reports"),
+        )
 
     @app.get("/signalements/<int:rid>")
     @kit.require("quarantine.read")
@@ -74,7 +82,11 @@ def register(app, kit):
             text.append(error or ("expéditeur bloqué" if added else "expéditeur déjà bloqué"))
             kind = "warning" if error else kind
         kit.flash(kind, " ; ".join(text))
-        return redirect(url_for("threat_campaign", cid=result["campaign"])) if decision == "phishing" and result.get("campaign") and request.form.get("then") == "campaign" else redirect(url_for("reports_page"))
+        return (
+            redirect(url_for("threat_campaign", cid=result["campaign"]))
+            if decision == "phishing" and result.get("campaign") and request.form.get("then") == "campaign"
+            else redirect(url_for("reports_page"))
+        )
 
     # ------------------------------------------------------------------ réglages
 
@@ -92,8 +104,12 @@ def register(app, kit):
     @kit.require("config.write")
     def reports_settings_save():
         form = request.form
-        raw = {"addresses": form_lines(form, "addresses"), "reply_from": form_text(form, "reply_from"), **{k: form.get(k, "") for k in ("max_per_sender_hour", "max_per_hour", "keep_days", *(t[0] for t in TEMPLATES))},
-               **{k: form_bool(form, k) for k in ("accept_external", "auto_analyze", "learn", "reply_enabled")}}
+        raw = {
+            "addresses": form_lines(form, "addresses"),
+            "reply_from": form_text(form, "reply_from"),
+            **{k: form.get(k, "") for k in ("max_per_sender_hour", "max_per_hour", "keep_days", *(t[0] for t in TEMPLATES))},
+            **{k: form_bool(form, k) for k in ("accept_external", "auto_analyze", "learn", "reply_enabled")},
+        }
         domains = {d["name"] for d in kit.mail_config()["domains"]}
         try:
             config.get("reports").validate(raw)

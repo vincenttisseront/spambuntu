@@ -264,10 +264,31 @@ class Store:
         cur = self.db.execute(
             "INSERT OR IGNORE INTO messages(ts, key, qid, mid, ip, sender, domain, rcpts, category, action, score, lim, size, ms, rule, folder, country, classes, symbols, options, threat, engines) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (r["ts"], key, r["qid"] if r["qid"] != "undef" else "", r["mid"], r["ip"], r["sender"], r["sender"].rpartition("@")[2].lower(), " ".join(r["rcpts"]), CAT_CODE[r["category"]], r["action"],
-             r["score"], r["limit"], r["size"], int(r["time_ms"]), r["rule"], r["folder"], country or None,
-             json.dumps({k: v for k, v in r["class_scores"].items() if v}, separators=(",", ":")) if any(r["class_scores"].values()) else None, packed,
-             json.dumps(options, ensure_ascii=False, separators=(",", ":")) if options else None, threat or None, " ".join(engines) or None))
+            (
+                r["ts"],
+                key,
+                r["qid"] if r["qid"] != "undef" else "",
+                r["mid"],
+                r["ip"],
+                r["sender"],
+                r["sender"].rpartition("@")[2].lower(),
+                " ".join(r["rcpts"]),
+                CAT_CODE[r["category"]],
+                r["action"],
+                r["score"],
+                r["limit"],
+                r["size"],
+                int(r["time_ms"]),
+                r["rule"],
+                r["folder"],
+                country or None,
+                json.dumps({k: v for k, v in r["class_scores"].items() if v}, separators=(",", ":")) if any(r["class_scores"].values()) else None,
+                packed,
+                json.dumps(options, ensure_ascii=False, separators=(",", ":")) if options else None,
+                threat or None,
+                " ".join(engines) or None,
+            ),
+        )
         if not cur.rowcount:
             return 0
         hour, stopped = r["ts"] // 3600, r["category"] in model.STOPPED
@@ -315,9 +336,27 @@ class Store:
         rcpts = " ".join(str(r) for r in e["rcpts"][:20]) if isinstance(e.get("rcpts"), list) else None
         detail = json.dumps(e["detail"], ensure_ascii=False)[:4000] if isinstance(e.get("detail"), dict) else None
         found = self.find_message(text("qid", 25) or "", text("mid") or "", t)
-        cur = self.db.execute("INSERT OR IGNORE INTO events(t, key, engine, kind, qid, mid, sender, rcpts, verdict, score, threat, sha256, url, ms, detail, message) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                              (t, key, engine, text("kind", 40) or "", text("qid", 25), text("mid"), text("sender", 254), rcpts, text("verdict", 20), integer("score"), text("threat", 120), text("sha256", 64),
-                               text("url"), integer("ms"), detail, found["id"] if found else None))
+        cur = self.db.execute(
+            "INSERT OR IGNORE INTO events(t, key, engine, kind, qid, mid, sender, rcpts, verdict, score, threat, sha256, url, ms, detail, message) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                t,
+                key,
+                engine,
+                text("kind", 40) or "",
+                text("qid", 25),
+                text("mid"),
+                text("sender", 254),
+                rcpts,
+                text("verdict", 20),
+                integer("score"),
+                text("threat", 120),
+                text("sha256", 64),
+                text("url"),
+                integer("ms"),
+                detail,
+                found["id"] if found else None,
+            ),
+        )
         if not cur.rowcount:
             return 0
         if found and e.get("verdict") == "malicious" and t > found["ts"] + LATE and model.CATEGORIES[found["category"]] in ("delivered", "tagged"):
@@ -355,7 +394,10 @@ class Store:
                         continue
                     row = self.one("SELECT id FROM messages WHERE qid=? AND ts<=? ORDER BY ts DESC LIMIT 1", (m.group(4), when + 60))
                     if row:
-                        self.db.execute("UPDATE messages SET outcome=?, outcome_by=?, outcome_at=? WHERE id=?", ("released" if m.group(3) == "release" else "deleted", m.group(2)[:80], when, row["id"]))
+                        self.db.execute(
+                            "UPDATE messages SET outcome=?, outcome_by=?, outcome_at=? WHERE id=?",
+                            ("released" if m.group(3) == "release" else "deleted", m.group(2)[:80], when, row["id"]),
+                        )
                 self._at("quarantine", position)
 
     # ------------------------------------------------------------------ regroupement en campagnes
@@ -378,9 +420,12 @@ class Store:
         """Rattache chaque message récent au groupe dont il est le plus proche, ou en ouvre un."""
         touched: set = set()
         while True:
-            rows = self.all("SELECT p.id pid, p.data, m.id, m.ts, m.threat, m.country FROM prints p JOIN messages m ON m.qid=p.qid AND p.qid<>'' AND m.ts BETWEEN p.t-30 AND p.t+? AND m.cluster IS NULL "
-                            "UNION ALL SELECT p.id, p.data, m.id, m.ts, m.threat, m.country FROM prints p JOIN messages m ON m.mid=p.mid AND p.qid='' AND p.mid<>'' AND m.ts BETWEEN p.t-30 AND p.t+? AND m.cluster IS NULL "
-                            "ORDER BY 1 LIMIT ?", (MATCH_WINDOW, MATCH_WINDOW, BATCH))
+            rows = self.all(
+                "SELECT p.id pid, p.data, m.id, m.ts, m.threat, m.country FROM prints p JOIN messages m ON m.qid=p.qid AND p.qid<>'' AND m.ts BETWEEN p.t-30 AND p.t+? AND m.cluster IS NULL "
+                "UNION ALL SELECT p.id, p.data, m.id, m.ts, m.threat, m.country FROM prints p JOIN messages m ON m.mid=p.mid AND p.qid='' AND p.mid<>'' AND m.ts BETWEEN p.t-30 AND p.t+? AND m.cluster IS NULL "
+                "ORDER BY 1 LIMIT ?",
+                (MATCH_WINDOW, MATCH_WINDOW, BATCH),
+            )
             if not rows:
                 break
             with self.write():
@@ -405,8 +450,11 @@ class Store:
         best, best_score = None, 0.0
         if wanted:
             since = row["ts"] - self.cfg["campaign_window_days"] * 86400
-            for c in self.all(f"SELECT DISTINCT c.id, c.fp, c.links, c.files, c.subject FROM cluster_keys k JOIN clusters c ON c.id=k.id WHERE k.k IN ({','.join('?' * len(wanted))}) AND c.last>=? "
-                              "ORDER BY c.last DESC LIMIT 50", (*wanted, since)):
+            for c in self.all(
+                f"SELECT DISTINCT c.id, c.fp, c.links, c.files, c.subject FROM cluster_keys k JOIN clusters c ON c.id=k.id WHERE k.k IN ({','.join('?' * len(wanted))}) AND c.last>=? "
+                "ORDER BY c.last DESC LIMIT 50",
+                (*wanted, since),
+            ):
                 score = similar.similarity(fp, similar.unpack(json.loads(c["fp"])))
                 if score >= threshold and score > best_score:
                     best, best_score = c, score
@@ -437,7 +485,10 @@ class Store:
 
     def _look_back(self, cid: int) -> None:
         """Des messages d'un groupe reconnu dangereux ont-ils été livrés avant (ou malgré) cette reconnaissance ?"""
-        bad = self.one(f"SELECT count(*) n FROM messages WHERE cluster=? AND threat IN ({','.join('?' * len(model.SEVERE))}) AND category IN (2,3) AND coalesce(outcome,'')<>'released'", (cid, *model.SEVERE))["n"]
+        bad = self.one(
+            f"SELECT count(*) n FROM messages WHERE cluster=? AND threat IN ({','.join('?' * len(model.SEVERE))}) AND category IN (2,3) AND coalesce(outcome,'')<>'released'",
+            (cid, *model.SEVERE),
+        )["n"]
         if bad < 2:
             return
         for m in self.all("SELECT id FROM messages WHERE cluster=? AND category IN (0,1) LIMIT 200", (cid,)):
@@ -469,10 +520,29 @@ class Store:
         for item in (row["symbols"] or "").split():
             sid, _, weight = item.partition(":")
             weights.append((self._names.get(int(sid), "?"), float(weight)))
-        out = {"id": row["id"], "ts": row["ts"], "action": row["action"], "category": model.CATEGORIES[row["category"]], "score": row["score"], "qid": row["qid"] or "", "ip": row["ip"] or "", "user": "",
-               "sender": row["sender"] or "", "rcpts": (row["rcpts"] or "").split(), "size": row["size"], "mid": row["mid"] or "", "symbols": [n for n, w in weights if abs(w) >= 1][:10],
-               "rule": row["rule"] or "", "folder": row["folder"] or "", "class_scores": json.loads(row["classes"]) if row["classes"] else {}, "threat": row["threat"] or "",
-               "engines": (row["engines"] or "").split(), "country": row["country"] or "", "outcome": row["outcome"] or "", "campaign": row["cluster"]}
+        out = {
+            "id": row["id"],
+            "ts": row["ts"],
+            "action": row["action"],
+            "category": model.CATEGORIES[row["category"]],
+            "score": row["score"],
+            "qid": row["qid"] or "",
+            "ip": row["ip"] or "",
+            "user": "",
+            "sender": row["sender"] or "",
+            "rcpts": (row["rcpts"] or "").split(),
+            "size": row["size"],
+            "mid": row["mid"] or "",
+            "symbols": [n for n, w in weights if abs(w) >= 1][:10],
+            "rule": row["rule"] or "",
+            "folder": row["folder"] or "",
+            "class_scores": json.loads(row["classes"]) if row["classes"] else {},
+            "threat": row["threat"] or "",
+            "engines": (row["engines"] or "").split(),
+            "country": row["country"] or "",
+            "outcome": row["outcome"] or "",
+            "campaign": row["cluster"],
+        }
         if detail:
             options = {int(k): v for k, v in json.loads(row["options"]).items()} if row["options"] else {}
             out.update(limit=row["lim"], time_ms=row["ms"], outcome_by=row["outcome_by"] or "", outcome_at=row["outcome_at"],

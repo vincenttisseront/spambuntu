@@ -141,7 +141,9 @@ class Reports:
         mid = head["mid"] or mid
         digest = hashlib.sha256((mid or qid or "").encode() if (mid or qid) else raw).hexdigest()
         now = int(self.now())
-        found = self.one("SELECT * FROM reports WHERE digest=? AND state='new' ORDER BY t DESC LIMIT 1", (digest,)) or self.one("SELECT * FROM reports WHERE digest=? AND t>? ORDER BY t DESC LIMIT 1", (digest, now - 7 * 86400))
+        found = self.one("SELECT * FROM reports WHERE digest=? AND state='new' ORDER BY t DESC LIMIT 1", (digest,)) or self.one(
+            "SELECT * FROM reports WHERE digest=? AND t>? ORDER BY t DESC LIMIT 1", (digest, now - 7 * 86400)
+        )
         if found:
             fresh = self.db.execute("INSERT OR IGNORE INTO voices VALUES(?,?,?,?)", (found["id"], reporter, now, origin)).rowcount
             if fresh:
@@ -149,8 +151,23 @@ class Reports:
             if raw and not found["content"]:
                 self._keep(found["id"], raw)
             return {"id": found["id"], "known": True, "state": found["state"]}
-        cur = self.db.execute("INSERT INTO reports(t, reporter, origin, source, state, qid, mid, sender, from_name, subject, received, digest, partial, count) VALUES(?,?,?,?,'new',?,?,?,?,?,?,?,?,1)",
-                              (now, reporter, origin, source, qid, mid[:250], (head["sender"] or sender)[:254], head["from_name"][:120], head["subject"][:200], received, digest, int(partial)))
+        cur = self.db.execute(
+            "INSERT INTO reports(t, reporter, origin, source, state, qid, mid, sender, from_name, subject, received, digest, partial, count) VALUES(?,?,?,?,'new',?,?,?,?,?,?,?,?,1)",
+            (
+                now,
+                reporter,
+                origin,
+                source,
+                qid,
+                mid[:250],
+                (head["sender"] or sender)[:254],
+                head["from_name"][:120],
+                head["subject"][:200],
+                received,
+                digest,
+                int(partial),
+            ),
+        )
         self.db.execute("INSERT INTO voices VALUES(?,?,?,?)", (cur.lastrowid, reporter, now, origin))
         if raw:
             self._keep(cur.lastrowid, raw)
@@ -273,9 +290,39 @@ class Reports:
         return row
 
     def public(self, row) -> dict:
-        out = {k: row[k] for k in ("id", "t", "reporter", "origin", "source", "state", "qid", "mid", "sender", "from_name", "subject", "received", "verdict", "score", "analyzed", "decision", "decided_by", "decided_at",
-                                   "comment", "count", "replied")}
-        return {**out, "partial": bool(row["partial"]), "has_content": bool(row["content"]), "verdict_name": VERDICTS.get(row["verdict"] or "", ""), "decision_name": DECISIONS.get(row["decision"] or "", "")}
+        out = {
+            k: row[k]
+            for k in (
+                "id",
+                "t",
+                "reporter",
+                "origin",
+                "source",
+                "state",
+                "qid",
+                "mid",
+                "sender",
+                "from_name",
+                "subject",
+                "received",
+                "verdict",
+                "score",
+                "analyzed",
+                "decision",
+                "decided_by",
+                "decided_at",
+                "comment",
+                "count",
+                "replied",
+            )
+        }
+        return {
+            **out,
+            "partial": bool(row["partial"]),
+            "has_content": bool(row["content"]),
+            "verdict_name": VERDICTS.get(row["verdict"] or "", ""),
+            "decision_name": DECISIONS.get(row["decision"] or "", ""),
+        }
 
     def list(self, state: str, limit: int = 300) -> dict:
         order = "CASE verdict WHEN 'malicious' THEN 0 WHEN 'suspicious' THEN 1 ELSE 2 END, count DESC, t DESC" if state == "new" else "decided_at DESC"
@@ -286,7 +333,10 @@ class Reports:
         since = int(self.now()) - days * 86400
         decided = self.db.execute("SELECT decision, count(*) n, avg(decided_at-t) delay FROM reports WHERE state='done' AND decided_at>=? GROUP BY decision", (since,)).fetchall()
         total = sum(r["n"] for r in decided)
-        top = self.db.execute("SELECT v.reporter, count(*) n, sum(r.decision='phishing') good FROM voices v JOIN reports r ON r.id=v.report WHERE v.t>=? AND v.origin<>'external' GROUP BY 1 ORDER BY 3 DESC, 2 DESC LIMIT 5", (since,)).fetchall()
+        top = self.db.execute(
+            "SELECT v.reporter, count(*) n, sum(r.decision='phishing') good FROM voices v JOIN reports r ON r.id=v.report WHERE v.t>=? AND v.origin<>'external' GROUP BY 1 ORDER BY 3 DESC, 2 DESC LIMIT 5",
+            (since,),
+        ).fetchall()
         return {"days": days, "new": self.one("SELECT count(*) n FROM reports WHERE state='new'")["n"], "received": self.one("SELECT count(*) n FROM voices WHERE t>=?", (since,))["n"],
                 "decisions": {r["decision"]: r["n"] for r in decided}, "delay": int(sum((r["delay"] or 0) * r["n"] for r in decided) / total) if total else None,
                 "reporters": [dict(r) for r in top], "refused": self.one("SELECT count(*) n FROM refused WHERE t>=?", (since,))["n"]}
@@ -300,10 +350,27 @@ class Reports:
             s["detects"] = model.detects(s["name"], s["score"])
         voices = [dict(v) for v in self.db.execute("SELECT reporter, t, origin FROM voices WHERE report=? ORDER BY t LIMIT 50", (ident,))]
         origin = threat_row(row["qid"] or "", row["mid"] or "")
-        return {"report": {**self.public(row), "symbols": symbols, "ai": json.loads(row["ai"]) if row["ai"] else {}, "voices": voices,
-                           "preview": quarantine.content_preview(raw, quarantine.PREVIEW_CHARS) if raw else None, "headers": describe(raw) if raw else None,
-                           "gateway": {"ts": origin["ts"], "category": model.CATEGORIES[origin["category"]], "threat": model.LABELS.get(origin["threat"] or "", ""), "campaign": origin["cluster"], "ident": origin["qid"] or origin["mid"],
-                                       "rule": origin["rule"] or ""} if origin else None}, "reply": {"enabled": self.cfg["reply_enabled"], "possible": bool(self.reply_targets(row)), "address": self.cfg["addresses"][:1]}}
+        return {
+            "report": {
+                **self.public(row),
+                "symbols": symbols,
+                "ai": json.loads(row["ai"]) if row["ai"] else {},
+                "voices": voices,
+                "preview": quarantine.content_preview(raw, quarantine.PREVIEW_CHARS) if raw else None,
+                "headers": describe(raw) if raw else None,
+                "gateway": {
+                    "ts": origin["ts"],
+                    "category": model.CATEGORIES[origin["category"]],
+                    "threat": model.LABELS.get(origin["threat"] or "", ""),
+                    "campaign": origin["cluster"],
+                    "ident": origin["qid"] or origin["mid"],
+                    "rule": origin["rule"] or "",
+                }
+                if origin
+                else None,
+            },
+            "reply": {"enabled": self.cfg["reply_enabled"], "possible": bool(self.reply_targets(row)), "address": self.cfg["addresses"][:1]},
+        }
 
     # ------------------------------------------------------------------ décision
 
@@ -328,15 +395,30 @@ class Reports:
                 sent += (send or self._send)(self.compose(row, decision, address))
             done.append(f"{sent} réponse(s) envoyée(s)" if sent else "aucune réponse envoyée")
         now = int(self.now())
-        self.db.execute("UPDATE reports SET state='done', decision=?, decided_by=?, decided_at=?, comment=?, replied=? WHERE id=? AND state='new'", (decision, actor, now, comment[:300], sent, ident))
+        self.db.execute(
+            "UPDATE reports SET state='done', decision=?, decided_by=?, decided_at=?, comment=?, replied=? WHERE id=? AND state='new'",
+            (decision, actor, now, comment[:300], sent, ident),
+        )
         found = mark_threat(row, decision, actor, now)
-        events.emit("reports", "decision", qid=row["qid"] or "", mid=row["mid"] or "", sender=row["sender"] or "", verdict={"phishing": "malicious", "spam": "suspicious", "legitimate": "clean"}[decision],
-                    threat=decision, detail={"actor": actor, "reports": row["count"], "report": ident})
+        events.emit(
+            "reports",
+            "decision",
+            qid=row["qid"] or "",
+            mid=row["mid"] or "",
+            sender=row["sender"] or "",
+            verdict={"phishing": "malicious", "spam": "suspicious", "legitimate": "clean"}[decision],
+            threat=decision,
+            detail={"actor": actor, "reports": row["count"], "report": ident},
+        )
         return {"id": ident, "done": done, **found}
 
     def compose(self, row, decision: str, address: str) -> email.message.EmailMessage:
         domain = address.rpartition("@")[2]
-        values = {"date": time.strftime("%d/%m/%Y", time.localtime(row["t"])), "objet": _one_line(row["subject"] or "(sans objet)", 120), "expediteur": _one_line(row["sender"] or "inconnu", 120)}
+        values = {
+            "date": time.strftime("%d/%m/%Y", time.localtime(row["t"])),
+            "objet": _one_line(row["subject"] or "(sans objet)", 120),
+            "expediteur": _one_line(row["sender"] or "inconnu", 120),
+        }
         text = re.sub(r"\{(date|objet|expediteur)\}", lambda m: values[m.group(1)], self.cfg["reply_" + decision])
         msg = email.message.EmailMessage()
         msg["From"] = self.cfg["reply_from"] or f"securite@{domain}"
@@ -375,8 +457,17 @@ def describe(raw: bytes) -> dict:
     msg = email.message_from_bytes(raw[:262144])
     head = lambda name, n=300: quarantine.decode_header(str(msg.get(name, "")), n)             # noqa: E731
     name, address = email.utils.parseaddr(head("From"))
-    return {"from": head("From"), "from_name": _one_line(name, 120), "sender": address.lower()[:254], "subject": head("Subject", 200), "mid": head("Message-ID", 250).strip("<> "), "reply_to": head("Reply-To"),
-            "to": head("To"), "date": head("Date", 80), "received": [_one_line(r, 200) for r in msg.get_all("Received", [])[:6]]}
+    return {
+        "from": head("From"),
+        "from_name": _one_line(name, 120),
+        "sender": address.lower()[:254],
+        "subject": head("Subject", 200),
+        "mid": head("Message-ID", 250).strip("<> "),
+        "reply_to": head("Reply-To"),
+        "to": head("To"),
+        "date": head("Date", 80),
+        "received": [_one_line(r, 200) for r in msg.get_all("Received", [])[:6]],
+    }
 
 
 def attached(msg) -> tuple:
@@ -438,7 +529,10 @@ def mark_threat(row, decision: str, actor: str, now: int) -> dict:
             found = store.find_message(row["qid"] or "", row["mid"] or "")
             if found is not None:
                 label = {"phishing": "phishing", "spam": "spam", "legitimate": "legitimate"}[decision]
-                store.db.execute("INSERT INTO notes(message, t, kind, actor, data) VALUES(?,?,'label',?,?)", (found["id"], now, actor, json.dumps({"category": label, "note": "signalement"})))
+                store.db.execute(
+                    "INSERT INTO notes(message, t, kind, actor, data) VALUES(?,?,'label',?,?)",
+                    (found["id"], now, actor, json.dumps({"category": label, "note": "signalement"})),
+                )
                 if decision == "phishing" and model.CATEGORIES[found["category"]] in ("delivered", "tagged"):
                     store.alert(found["id"], "report", "reports", f"signalement {row['id']}", now)
                 return {"campaign": found["cluster"], "ident": found["qid"] or found["mid"]}
@@ -465,7 +559,18 @@ def rescan(raw: bytes, url: str = RSPAMD_URL) -> tuple:
 def ask_ai(raw: bytes, score, symbols: list, run=_run) -> dict:
     """Lecture par le LLM (compte spambuntu-ai) ; {"error"} si elle n'est pas possible."""
     try:
-        res = run(["/usr/local/sbin/spambuntu-ai", "analyze", "--force", "--symbols", ",".join(s["name"] for s in symbols)[:4000], *([f"--score={score}"] if score is not None else [])], raw[:4 * 1024 * 1024], 130)
+        res = run(
+            [
+                "/usr/local/sbin/spambuntu-ai",
+                "analyze",
+                "--force",
+                "--symbols",
+                ",".join(s["name"] for s in symbols)[:4000],
+                *([f"--score={score}"] if score is not None else []),
+            ],
+            raw[: 4 * 1024 * 1024],
+            130,
+        )
         data = json.loads(res.stdout or b"{}")
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return {"error": "programme d'analyse IA indisponible"}

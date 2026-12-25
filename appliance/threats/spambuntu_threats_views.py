@@ -62,13 +62,28 @@ def summary(store: Store, hours: int, now: float) -> dict:
     start, end, before = window(hours, now)
     counts, previous = totals(store, "cat", start, end), totals(store, "cat", before, start)
     oldest = store.one("SELECT min(h) h FROM hourly WHERE kind='cat'")["h"]
-    top = lambda kind, n=8: [{"name": k, "count": v} for k, v in collections.Counter(totals(store, kind, start, end)).most_common(n)]          # noqa: E731
-    threat_top = lambda column: rows(store.db.execute(f"SELECT {column} name, count(*) count FROM messages WHERE ts>=? AND threat IS NOT NULL AND {column}<>'' GROUP BY 1 ORDER BY 2 DESC LIMIT 8", (start,)))      # noqa: E731
+    top = lambda kind, n=8: [{"name": k, "count": v} for k, v in collections.Counter(totals(store, kind, start, end)).most_common(n)]  # noqa: E731
+    threat_top = lambda column: rows(
+        store.db.execute(
+            f"SELECT {column} name, count(*) count FROM messages WHERE ts>=? AND threat IS NOT NULL AND {column}<>'' GROUP BY 1 ORDER BY 2 DESC LIMIT 8", (start,)
+        )
+    )  # noqa: E731
     steps, step = buckets(hours, now)
-    return {"hours": hours, "total": sum(counts.values()), "counts": {c: counts.get(c, 0) for c in logs.CATEGORIES}, "previous": {c: previous.get(c, 0) for c in logs.CATEGORIES},
-            "previous_total": sum(previous.values()), "has_previous": oldest is not None and oldest * 3600 <= before + 3600, "step": step, "timeline": series(store, "cat", logs.CATEGORIES, hours, now),
-            "top_sender_domains": threat_top("domain"), "top_ips": threat_top("ip"), "top_symbols": top("symbol"), "rule_hits": totals(store, "rule", start, end),
-            "oldest": oldest * 3600 if oldest is not None else None}
+    return {
+        "hours": hours,
+        "total": sum(counts.values()),
+        "counts": {c: counts.get(c, 0) for c in logs.CATEGORIES},
+        "previous": {c: previous.get(c, 0) for c in logs.CATEGORIES},
+        "previous_total": sum(previous.values()),
+        "has_previous": oldest is not None and oldest * 3600 <= before + 3600,
+        "step": step,
+        "timeline": series(store, "cat", logs.CATEGORIES, hours, now),
+        "top_sender_domains": threat_top("domain"),
+        "top_ips": threat_top("ip"),
+        "top_symbols": top("symbol"),
+        "rule_hits": totals(store, "rule", start, end),
+        "oldest": oldest * 3600 if oldest is not None else None,
+    }
 
 
 def overview(store: Store, hours: int, now: float, vips=()) -> dict:
@@ -78,22 +93,51 @@ def overview(store: Store, hours: int, now: float, vips=()) -> dict:
     for r in store.all("SELECT engines FROM messages WHERE ts>=? AND threat IS NOT NULL AND outcome='released'", (start,)):
         released.update((r["engines"] or "").split())
     detected, alone = totals(store, "engine", start, end), totals(store, "alone", start, end)
-    engines = [{"key": k, "name": model.ENGINES[k], "detections": n, "alone": alone.get(k, 0), "released": released.get(k, 0)} for k, n in collections.Counter(detected).most_common() if k in model.ENGINES]
-    people = rows(store.db.execute("SELECT rcpt, sum(weight) weight, count(*) n, sum(weight>=8) severe, sum(1-stopped) missed FROM targets WHERE ts>=? GROUP BY rcpt ORDER BY 2 DESC, 3 DESC LIMIT ?", (start, TOP)))
+    engines = [
+        {"key": k, "name": model.ENGINES[k], "detections": n, "alone": alone.get(k, 0), "released": released.get(k, 0)}
+        for k, n in collections.Counter(detected).most_common()
+        if k in model.ENGINES
+    ]
+    people = rows(
+        store.db.execute(
+            "SELECT rcpt, sum(weight) weight, count(*) n, sum(weight>=8) severe, sum(1-stopped) missed FROM targets WHERE ts>=? GROUP BY rcpt ORDER BY 2 DESC, 3 DESC LIMIT ?",
+            (start, TOP),
+        )
+    )
     vips = {str(v).lower() for v in vips}
     for p in people:
         p["vip"] = p["rcpt"] in vips
-    top = lambda column, extra="": rows(store.db.execute(f"SELECT {column} name, count(*) n, sum(threat IN ({SEVERE_SQL})) severe FROM messages WHERE ts>=? AND threat IS NOT NULL AND coalesce({column},'')<>'' "          # noqa: E731
-                                                          f"GROUP BY 1 ORDER BY 2 DESC LIMIT ?{extra}", (start, TOP)))
+    top = lambda column, extra="": rows(
+        store.db.execute(
+            f"SELECT {column} name, count(*) n, sum(threat IN ({SEVERE_SQL})) severe FROM messages WHERE ts>=? AND threat IS NOT NULL AND coalesce({column},'')<>'' "  # noqa: E731
+            f"GROUP BY 1 ORDER BY 2 DESC LIMIT ?{extra}",
+            (start, TOP),
+        )
+    )
     clicks = [r for r in store.all("SELECT * FROM events WHERE engine='links' AND t>=?", (start,)) if is_click(r["engine"], dict(r))]
     sandbox = collections.Counter(r["verdict"] or "clean" for r in store.all("SELECT verdict FROM events WHERE engine='sandbox' AND t>=? AND verdict IS NOT NULL", (start,)))
-    blocked = [c for c in clicks if c["verdict"] in ("malicious", "suspicious")]
+    stopped_click = lambda c: (json.loads(c["detail"]).get("action", "") if c["detail"] else "") == "block" or not c["detail"] and c["verdict"] == "malicious"      # noqa: E731
+    blocked = [c for c in clicks if stopped_click(c)]
     clickers = collections.Counter((c["rcpts"] or "?").split()[0] for c in blocked)
-    return {"hours": hours, "types": [{"key": k, "name": v[0], "icon": v[2], "seen": seen.get(k, 0), "stopped": stopped.get(k, 0), "previous": was.get(k, 0)} for k, v in model.THREATS.items()],
-            "analysed": sum(totals(store, "cat", start, end).values()), "timeline": series(store, "threat", list(model.THREATS), hours, now), "step": buckets(hours, now)[1],
-            "engines": engines, "people": people, "senders": top("sender"), "domains": top("domain"), "countries": top("country"),
-            "clicks": {"total": len(clicks), "blocked": len(blocked), "people": clickers.most_common(5)}, "sandbox": dict(sandbox),
-            "alerts": store.one("SELECT count(*) n FROM alerts WHERE state='open'")["n"], "campaigns": len(campaigns(store, hours, now)["campaigns"]), **state(store)}
+    return {
+        "hours": hours,
+        "types": [
+            {"key": k, "name": v[0], "icon": v[2], "seen": seen.get(k, 0), "stopped": stopped.get(k, 0), "previous": was.get(k, 0)} for k, v in model.THREATS.items()
+        ],
+        "analysed": sum(totals(store, "cat", start, end).values()),
+        "timeline": series(store, "threat", list(model.THREATS), hours, now),
+        "step": buckets(hours, now)[1],
+        "engines": engines,
+        "people": people,
+        "senders": top("sender"),
+        "domains": top("domain"),
+        "countries": top("country"),
+        "clicks": {"total": len(clicks), "blocked": len(blocked), "people": clickers.most_common(5)},
+        "sandbox": dict(sandbox),
+        "alerts": store.one("SELECT count(*) n FROM alerts WHERE state='open'")["n"],
+        "campaigns": len(campaigns(store, hours, now)["campaigns"]),
+        **state(store),
+    }
 
 
 def state(store: Store) -> dict:
@@ -127,8 +171,20 @@ def _campaign(store: Store, c) -> dict:
         rcpts.update((m["rcpts"] or "").split())
         senders.add(m["sender"])
     threat = max(threats, key=lambda t: (model.SEVERITY[t] * threats[t], t)) if threats else ""
-    return {"id": c["id"], "subject": c["subject"] or "", "first": c["first"], "last": c["last"], "n": c["n"], "severe": c["severe"], "threat": threat, "threat_name": model.LABELS.get(threat, ""),
-            "fates": dict(fates), "delivered": fates["delivered"] + fates["tagged"] + fates["released"], "recipients": len(rcpts), "senders": len(senders)}
+    return {
+        "id": c["id"],
+        "subject": c["subject"] or "",
+        "first": c["first"],
+        "last": c["last"],
+        "n": c["n"],
+        "severe": c["severe"],
+        "threat": threat,
+        "threat_name": model.LABELS.get(threat, ""),
+        "fates": dict(fates),
+        "delivered": fates["delivered"] + fates["tagged"] + fates["released"],
+        "recipients": len(rcpts),
+        "senders": len(senders),
+    }
 
 
 def campaign(store: Store, cid: int, held=frozenset()) -> dict:
@@ -141,10 +197,23 @@ def campaign(store: Store, cid: int, held=frozenset()) -> dict:
         m["held"] = m["qid"] in held
     by_time = collections.Counter(m["ts"] // 3600 for m in messages)
     ioc = indicators(store, c, messages)
-    events = collections.Counter((e["engine"], e["threat"] or e["kind"]) for e in store.all("SELECT engine, kind, threat FROM events WHERE message IN (SELECT id FROM messages WHERE cluster=?) AND verdict IN ('malicious','suspicious') LIMIT 2000", (cid,)))
+    events = collections.Counter(
+        (e["engine"], e["threat"] or e["kind"])
+        for e in store.all(
+            "SELECT engine, kind, threat FROM events WHERE message IN (SELECT id FROM messages WHERE cluster=?) AND verdict IN ('malicious','suspicious') LIMIT 2000",
+            (cid,),
+        )
+    )
     recipients = collections.Counter(r for m in messages for r in m["rcpts"])
-    return {**info, "messages": messages, "timeline": [{"start": h * 3600, "n": n} for h, n in sorted(by_time.items())], "indicators": ioc, "detections": [{"engine": e, "threat": t, "n": n} for (e, t), n in events.most_common(12)],
-            "top_recipients": recipients.most_common(12), "held": sum(m["held"] for m in messages)}
+    return {
+        **info,
+        "messages": messages,
+        "timeline": [{"start": h * 3600, "n": n} for h, n in sorted(by_time.items())],
+        "indicators": ioc,
+        "detections": [{"engine": e, "threat": t, "n": n} for (e, t), n in events.most_common(12)],
+        "top_recipients": recipients.most_common(12),
+        "held": sum(m["held"] for m in messages),
+    }
 
 
 def indicators(store: Store, c, messages: list) -> list:
@@ -157,8 +226,17 @@ def indicators(store: Store, c, messages: list) -> list:
                          ("ip", collections.Counter(m["ip"] for m in messages if m["ip"]))):
         out += [{"kind": kind, "value": v, "count": n} for v, n in values.most_common(50) if not (kind == "domain" and v in ok)]
     out += [{"kind": "link", "value": v, "count": n} for v, n in sorted(json.loads(c["links"]).items(), key=lambda x: -x[1]) if v not in similar.COMMON_DOMAINS]
-    out += [{"kind": "file", "value": sha, "count": info[2], "type": info[0], "size": info[1]} for sha, info in sorted(json.loads(c["files"]).items(), key=lambda x: -x[1][2]) if info[1] >= 1024]
-    urls = collections.Counter(e["url"] for e in store.all("SELECT url FROM events WHERE url IS NOT NULL AND verdict='malicious' AND message IN (SELECT id FROM messages WHERE cluster=?) LIMIT 1000", (c["id"],)))
+    out += [
+        {"kind": "file", "value": sha, "count": info[2], "type": info[0], "size": info[1]}
+        for sha, info in sorted(json.loads(c["files"]).items(), key=lambda x: -x[1][2])
+        if info[1] >= 1024
+    ]
+    urls = collections.Counter(
+        e["url"]
+        for e in store.all(
+            "SELECT url FROM events WHERE url IS NOT NULL AND verdict='malicious' AND message IN (SELECT id FROM messages WHERE cluster=?) LIMIT 1000", (c["id"],)
+        )
+    )
     out += [{"kind": "url", "value": u, "count": n} for u, n in urls.most_common(30)]
     order = ("domain", "ip", "link", "url", "file", "sender")
     return sorted(out, key=lambda i: (order.index(i["kind"]), -i["count"]))
@@ -176,9 +254,28 @@ REASONS = {
 
 def alerts(store: Store, state_: str = "open", limit: int = 200) -> list:
     out = []
-    for a in store.all("SELECT a.*, m.id mid_, m.ts, m.qid, m.mid, m.sender, m.rcpts, m.threat, m.cluster, m.category FROM alerts a JOIN messages m ON m.id=a.message WHERE a.state=? ORDER BY a.t DESC LIMIT ?", (state_, limit)):
-        out.append({"id": a["id"], "t": a["t"], "reason": a["reason"], "text": REASONS.get(a["reason"], a["reason"]), "engine": a["engine"], "engine_name": model.ENGINES.get(a["engine"], ""), "detail": "" if a["reason"] == "campaign" else a["detail"],
-                    "ts": a["ts"], "ident": a["qid"] or a["mid"], "sender": a["sender"], "rcpts": (a["rcpts"] or "").split(), "campaign": a["cluster"], "acked_by": a["acked_by"] or "", "acked_at": a["acked_at"]})
+    for a in store.all(
+        "SELECT a.*, m.id mid_, m.ts, m.qid, m.mid, m.sender, m.rcpts, m.threat, m.cluster, m.category FROM alerts a JOIN messages m ON m.id=a.message WHERE a.state=? ORDER BY a.t DESC LIMIT ?",
+        (state_, limit),
+    ):
+        out.append(
+            {
+                "id": a["id"],
+                "t": a["t"],
+                "reason": a["reason"],
+                "text": REASONS.get(a["reason"], a["reason"]),
+                "engine": a["engine"],
+                "engine_name": model.ENGINES.get(a["engine"], ""),
+                "detail": "" if a["reason"] == "campaign" else a["detail"],
+                "ts": a["ts"],
+                "ident": a["qid"] or a["mid"],
+                "sender": a["sender"],
+                "rcpts": (a["rcpts"] or "").split(),
+                "campaign": a["cluster"],
+                "acked_by": a["acked_by"] or "",
+                "acked_at": a["acked_at"],
+            }
+        )
     return out
 
 
@@ -223,22 +320,49 @@ def message(store: Store, ident: str, held=frozenset()) -> dict:
     order = [*model.ENGINES, "other"]
     engines = [{"key": k, "name": model.ENGINES.get(k, "Autres contrôles"), "symbols": groups[k], "points": round(sum(s["score"] for s in groups[k]), 2),
                 "alert": any(s["detects"] for s in groups[k])} for k in order if k in groups]
-    events = [{**dict(e), "detail": json.loads(e["detail"]) if e["detail"] else {}, "engine_name": model.ENGINES.get(e["engine"], e["engine"]), "late": e["t"] > m["ts"] + 10}
-              for e in store.all("SELECT * FROM events WHERE message=? OR (qid=? AND qid<>'' AND t BETWEEN ? AND ?) ORDER BY t LIMIT 200", (m["id"], m["qid"], m["ts"] - 1800, m["ts"] + 90 * 86400))]
-    notes = [{"id": n["id"], "t": n["t"], "kind": n["kind"], "actor": n["actor"], **json.loads(n["data"])} for n in store.all("SELECT * FROM notes WHERE message=? ORDER BY t DESC LIMIT 20", (m["id"],))]
-    quoted = store.one("SELECT data FROM evidence WHERE ((qid=? AND qid<>'') OR (mid=? AND mid<>'')) AND t BETWEEN ? AND ? ORDER BY t DESC LIMIT 1", (m["qid"], m["mid"], m["ts"] - 1800, m["ts"] + 1800))
+    events = [
+        {**dict(e), "detail": json.loads(e["detail"]) if e["detail"] else {}, "engine_name": model.ENGINES.get(e["engine"], e["engine"]), "late": e["t"] > m["ts"] + 10}
+        for e in store.all(
+            "SELECT * FROM events WHERE message=? OR (qid=? AND qid<>'' AND t BETWEEN ? AND ?) ORDER BY t LIMIT 200",
+            (m["id"], m["qid"], m["ts"] - 1800, m["ts"] + 90 * 86400),
+        )
+    ]
+    notes = [
+        {"id": n["id"], "t": n["t"], "kind": n["kind"], "actor": n["actor"], **json.loads(n["data"])}
+        for n in store.all("SELECT * FROM notes WHERE message=? ORDER BY t DESC LIMIT 20", (m["id"],))
+    ]
+    quoted = store.one(
+        "SELECT data FROM evidence WHERE ((qid=? AND qid<>'') OR (mid=? AND mid<>'')) AND t BETWEEN ? AND ? ORDER BY t DESC LIMIT 1",
+        (m["qid"], m["mid"], m["ts"] - 1800, m["ts"] + 1800),
+    )
     cluster = store.one("SELECT * FROM clusters WHERE id=?", (row["cluster"],)) if row["cluster"] else None
     siblings = _campaign(store, cluster) if cluster and cluster["n"] >= store.cfg["campaign_min"] and cluster["threats"] else None
     delivery = logs.read_delivery(m["qid"], logs.MAX_HOURS, store.now()) if m["qid"] else []
-    return {"message": m, "threat_name": model.LABELS.get(m["threat"], ""), "explanation": explain(m), "engines": engines, "events": events, "evidence": json.loads(quoted["data"]) if quoted else [], "notes": notes, "campaign_info": siblings, "delivery": delivery,
-            "held": m["qid"] in held, "alerts": [{"id": a["id"], "t": a["t"], "text": REASONS.get(a["reason"], ""), "state": a["state"]} for a in store.all("SELECT * FROM alerts WHERE message=?", (m["id"],))]}
+    return {
+        "message": m,
+        "threat_name": model.LABELS.get(m["threat"], ""),
+        "explanation": explain(m),
+        "engines": engines,
+        "events": events,
+        "evidence": json.loads(quoted["data"]) if quoted else [],
+        "notes": notes,
+        "campaign_info": siblings,
+        "delivery": delivery,
+        "held": m["qid"] in held,
+        "alerts": [
+            {"id": a["id"], "t": a["t"], "text": REASONS.get(a["reason"], ""), "state": a["state"]} for a in store.all("SELECT * FROM alerts WHERE message=?", (m["id"],))
+        ],
+    }
 
 
 def facts(data: dict) -> list:
     """Faits d'une fiche transmis au LLM pour la note de synthèse : ni contenu, ni objet, ni adresse de destinataire."""
     m = data["message"]
-    out = [f"Décision de la passerelle : {m['category']} ; type de menace : {data['threat_name'] or 'aucune'} ; score {m['score']} pour un seuil de rejet de {m['limit']}.",
-           f"Domaine de l'expéditeur : {m['sender'].rpartition('@')[2] or 'inconnu'} ; pays : {m['country'] or 'inconnu'} ; nombre de destinataires : {len(m['rcpts'])}.", *data["explanation"]]
+    out = [
+        f"Décision de la passerelle : {m['category']} ; type de menace : {data['threat_name'] or 'aucune'} ; score {m['score']} pour un seuil de rejet de {m['limit']}.",
+        f"Domaine de l'expéditeur : {m['sender'].rpartition('@')[2] or 'inconnu'} ; pays : {m['country'] or 'inconnu'} ; nombre de destinataires : {len(m['rcpts'])}.",
+        *data["explanation"],
+    ]
     for e in data["engines"]:
         out += [f"{e['name']} : {s['text']}." for s in e["symbols"] if s["text"] and (s["detects"] or e["key"] in ("auth", "sender", "sandbox", "links"))][:4]
     for e in data["events"][:10]:
@@ -311,14 +435,34 @@ def like(text: str) -> str:
     return "%" + re.sub(r"([\\%_])", r"\\\1", text.strip().lower()) + "%"
 
 
-def search(store: Store, hours: int, now: float, *, query="", action="", sender="", rcpt="", ip="", symbol="", rule="", threat="", country="", min_score=None, max_score=None, limit=500) -> list:
+def search(
+    store: Store,
+    hours: int,
+    now: float,
+    *,
+    query="",
+    action="",
+    sender="",
+    rcpt="",
+    ip="",
+    symbol="",
+    rule="",
+    threat="",
+    country="",
+    min_score=None,
+    max_score=None,
+    limit=500,
+) -> list:
     """Même contrat que spambuntu_logs.search, sur toute la profondeur de la base."""
     where, args = ["ts>=?"], [int(now - hours * 3600)]
     add = lambda sql, *values: (where.append(sql), args.extend(values))                                    # noqa: E731
     if action:
         add("category=?", model.CATEGORIES.index(action))
     if query:
-        add("(lower(sender) LIKE ? ESCAPE '\\' OR lower(rcpts) LIKE ? ESCAPE '\\' OR lower(qid) LIKE ? ESCAPE '\\' OR lower(mid) LIKE ? ESCAPE '\\' OR ip LIKE ? ESCAPE '\\')", *[like(query)] * 5)
+        add(
+            "(lower(sender) LIKE ? ESCAPE '\\' OR lower(rcpts) LIKE ? ESCAPE '\\' OR lower(qid) LIKE ? ESCAPE '\\' OR lower(mid) LIKE ? ESCAPE '\\' OR ip LIKE ? ESCAPE '\\')",
+            *[like(query)] * 5,
+        )
     for value, column in ((sender, "sender"), (rcpt, "rcpts"), (ip, "ip")):
         if value:
             add(f"lower({column}) LIKE ? ESCAPE '\\'", like(value))

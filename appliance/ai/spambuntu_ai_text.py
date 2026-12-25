@@ -63,9 +63,13 @@ _STOP = frozenset("""
 bonjour bonsoir cher chere madame monsieur mme mr dear hello hi salut tous toutes all team et and le la les de du des un une the to a merci cordialement regards
 """.split())
 _NAME = r"[A-ZÀ-ÖØ-Þ][\wÀ-ÿ'’-]{1,30}"
-_GREETING = re.compile(rf"(?m)^(\s*(?:Bonjour|Bonsoir|Salut|Ch(?:er|ère|ers|ères)|Coucou|Hello|Hi|Dear|Hey|Good (?:morning|afternoon))[ ,]+(?:(?:Madame|Monsieur|Mme|M\.|Mr\.?|Mrs\.?|Ms\.?|Dr\.?|Maître|Me)[ ]+)?)({_NAME}(?:[ ]+{_NAME}){{0,2}})")
+_GREETING = re.compile(
+    rf"(?m)^(\s*(?:Bonjour|Bonsoir|Salut|Ch(?:er|ère|ers|ères)|Coucou|Hello|Hi|Dear|Hey|Good (?:morning|afternoon))[ ,]+(?:(?:Madame|Monsieur|Mme|M\.|Mr\.?|Mrs\.?|Ms\.?|Dr\.?|Maître|Me)[ ]+)?)({_NAME}(?:[ ]+{_NAME}){{0,2}})"
+)
 _TITLE = re.compile(rf"\b((?:Madame|Monsieur|Mme|Mlle|M\.|Mr\.?|Mrs\.?|Ms\.?|Dr\.?|Maître)[ ]+)({_NAME}(?:[ ]+{_NAME}){{0,2}})")
-_CLOSING = re.compile(r"(?im)^\s*(?:(?:bien )?(?:cordialement|sincèrement)|bien à (?:vous|toi)|(?:kind|best|warm)?\s*regards|sincerely|best|merci(?: d'avance)?|cdlt|amicalement|salutations(?: distinguées)?|thanks|thank you|yours)\b[^\n]{0,40}$")
+_CLOSING = re.compile(
+    r"(?im)^\s*(?:(?:bien )?(?:cordialement|sincèrement)|bien à (?:vous|toi)|(?:kind|best|warm)?\s*regards|sincerely|best|merci(?: d'avance)?|cdlt|amicalement|salutations(?: distinguées)?|thanks|thank you|yours)\b[^\n]{0,40}$"
+)
 _SIGNATURE = re.compile(rf"^\s*[-–—*]*\s*({_NAME}(?:[ ]+(?:de |du |le |van |von )?{_NAME}){{0,3}})\s*(?:[,|–-].*)?$")
 
 
@@ -96,8 +100,11 @@ class Redactor:
     PHONE = re.compile(r"(?<!\w)\+?\d[\d .()/-]{7,18}\d(?!\w)")
     IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
     BIGNUM = re.compile(r"\b\d{6,}\b")
-    STREET = re.compile(r"\b\d{1,4}\s?(?:bis|ter)?,?\s+(?:rue|avenue|av\.|boulevard|bd|place|chemin|impasse|allée|route|quai|cours|square)\s+[^\n,;.]{3,60}(?:[,\s]+\d{5}\s+[A-ZÀ-Þ][\w'’-]+(?:[ -][A-ZÀ-Þ][\w'’-]+)*)?"
-                        r"|\b\d{1,5}\s+(?:[A-Z][a-z]+\s){1,3}(?:Street|St\.|Avenue|Ave|Road|Rd|Lane|Drive|Boulevard|Blvd)\b", re.I)
+    STREET = re.compile(
+        r"\b\d{1,4}\s?(?:bis|ter)?,?\s+(?:rue|avenue|av\.|boulevard|bd|place|chemin|impasse|allée|route|quai|cours|square)\s+[^\n,;.]{3,60}(?:[,\s]+\d{5}\s+[A-ZÀ-Þ][\w'’-]+(?:[ -][A-ZÀ-Þ][\w'’-]+)*)?"
+        r"|\b\d{1,5}\s+(?:[A-Z][a-z]+\s){1,3}(?:Street|St\.|Avenue|Ave|Road|Rd|Lane|Drive|Boulevard|Blvd)\b",
+        re.I,
+    )
     CITY = re.compile(r"\b\d{5}\s+[A-ZÀ-Þ][\w'’-]{2,}(?:[ -][A-ZÀ-Þ][\w'’-]+){0,3}")
 
     def __init__(self, internal_domains=(), names=()):
@@ -179,7 +186,14 @@ class Redactor:
             marker = self._names.get(first) or next((v for k, v in self._names.items() if first.startswith(k)), "<NOM>")
             # Un mot tout en minuscules est un mot courant (« rose », « pierre ») sauf dans une adresse ou un nom de fichier.
             before, after = m.string[max(0, m.start() - 1):m.start()], m.string[m.end():m.end() + 1]
-            if m.group(0).islower() and not (before in tuple("._-@/") and before or after in tuple("._-@") and after and not after.isspace() and re.match(r"[._-]\w|@", m.string[m.end():m.end() + 2])):
+            if m.group(0).islower() and not (
+                before in tuple("._-@/")
+                and before
+                or after in tuple("._-@")
+                and after
+                and not after.isspace()
+                and re.match(r"[._-]\w|@", m.string[m.end() : m.end() + 2])
+            ):
                 return m.group(0)
             return marker
         return self._name_re.sub(swap, text)
@@ -222,7 +236,10 @@ def injection_hits(text: str) -> int:
 
 # ----------------------------------------------------------------------------- extraction
 
-_HIDDEN = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|pt|em|%)?\s*(?:;|$|!)|opacity\s*:\s*0(?:\.0+)?\s*(?:;|$|!)|max-height\s*:\s*0|mso-hide\s*:\s*all", re.I)
+_HIDDEN = re.compile(
+    r"display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|pt|em|%)?\s*(?:;|$|!)|opacity\s*:\s*0(?:\.0+)?\s*(?:;|$|!)|max-height\s*:\s*0|mso-hide\s*:\s*all",
+    re.I,
+)
 _VOID = frozenset(("br", "img", "hr", "input", "meta", "link", "area", "base", "col", "embed", "source", "track", "wbr"))
 
 

@@ -38,8 +38,11 @@ IBAN_PROBATION = 7 * 86400
 FREEMAIL = frozenset(("gmail.com", "outlook.com", "hotmail.com", "hotmail.fr", "outlook.fr", "live.fr", "live.com", "yahoo.com", "yahoo.fr", "orange.fr", "wanadoo.fr",
                       "free.fr", "sfr.fr", "laposte.net", "icloud.com", "me.com", "proton.me", "protonmail.com", "gmx.com", "gmx.fr", "bbox.fr", "aol.com"))
 REPLY_RE = re.compile(r"^\s*(?:re|ré|rép|aw|sv|antw)\s*(?:\[\d+\])?\s*:", re.I)
-BANK_CHANGE_RE = re.compile(r"(?:nouve(?:au|lles?)|chang(?:é|er|ement|ed|e)|mise? à jour|modifi\w+|new|updated?)\b[^.\n]{0,60}\b(?:rib|iban|coordonnées bancaires|compte bancaire|bank(?:ing)? (?:details|account|information))"
-                            r"|\b(?:rib|iban|coordonnées bancaires|bank(?:ing)? (?:details|account))\b[^.\n]{0,60}\b(?:nouve(?:au|lles?)|chang(?:é|er|ement|ed)|modifi\w+|mise? à jour|new|updated)", re.I)
+BANK_CHANGE_RE = re.compile(
+    r"(?:nouve(?:au|lles?)|chang(?:é|er|ement|ed|e)|mise? à jour|modifi\w+|new|updated?)\b[^.\n]{0,60}\b(?:rib|iban|coordonnées bancaires|compte bancaire|bank(?:ing)? (?:details|account|information))"
+    r"|\b(?:rib|iban|coordonnées bancaires|bank(?:ing)? (?:details|account))\b[^.\n]{0,60}\b(?:nouve(?:au|lles?)|chang(?:é|er|ement|ed)|modifi\w+|mise? à jour|new|updated)",
+    re.I,
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS senders(k BLOB PRIMARY KEY, d BLOB, first INTEGER, last INTEGER, n INTEGER, auth INTEGER, habits TEXT) WITHOUT ROWID;
@@ -139,7 +142,11 @@ class SenderBase:
             if rcpts and len(strangers) == len(rcpts):
                 if warm:
                     signal("FIRST_CONTACT", "Premier message de cette adresse à ce destinataire" if count else "Première fois que cette adresse écrit à votre organisation")
-                out["facts"].append("Premier contact entre cet expéditeur et ce destinataire." if warm else "La passerelle apprend encore les habitudes : l'ancienneté de l'expéditeur est inconnue.")
+                out["facts"].append(
+                    "Premier contact entre cet expéditeur et ce destinataire."
+                    if warm
+                    else "La passerelle apprend encore les habitudes : l'ancienneté de l'expéditeur est inconnue."
+                )
                 if count:
                     out["facts"].append(f"L'expéditeur est connu d'autres destinataires de l'organisation ({_about(count)}).")
             elif rcpts:
@@ -184,7 +191,13 @@ class SenderBase:
         if isinstance(hour, int) and count >= 20 and not any(hours[(hour + d) % 24] for d in range(-2, 3)):
             broken.append("heure inhabituelle")
         style = signature_style(parts.get("text", ""))
-        if count >= 10 and habits.get("sign") and style and self._h("g", style).hex()[:8] not in habits["sign"] and max(habits["sign"].values()) / max(1, sum(habits["sign"].values())) >= 0.8:
+        if (
+            count >= 10
+            and habits.get("sign")
+            and style
+            and self._h("g", style).hex()[:8] not in habits["sign"]
+            and max(habits["sign"].values()) / max(1, sum(habits["sign"].values())) >= 0.8
+        ):
             broken.append("signature différente")
         return broken
 

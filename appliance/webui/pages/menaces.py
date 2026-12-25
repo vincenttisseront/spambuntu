@@ -57,11 +57,31 @@ def register(app, kit):
         data = kit.tool(TOOL, ["overview", "--hours", hours])
         if not data.get("ok"):
             return show("menaces.html", "overview", error=data.get("error") or "Vue indisponible", data=None, hours=hours, periods=PERIOD_OF)
-        types = [{**t, "pct": round(t["stopped"] / t["seen"] * 100) if t["seen"] else None, "trend": charts.trend(t["seen"], t["previous"], data["since"] and data["since"] < data["timeline"][0]["start"] - hours * 1800)}
-                 for t in data["types"] if t["seen"] or t["key"] in model.SEVERE]
-        return show("menaces.html", "overview", error=None, data=data, hours=hours, periods=PERIOD_OF, types=types, chart=charts.columns(data["timeline"], SEVERE_SERIES, data["step"]), open_alerts=data["alerts"],
-                    people=charts.bars(data["people"], "weight"), engines=charts.bars(data["engines"], "detections"), domains=charts.bars(data["domains"]), senders=charts.bars(data["senders"]),
-                    countries=charts.bars(data["countries"]))
+        types = [
+            {
+                **t,
+                "pct": round(t["stopped"] / t["seen"] * 100) if t["seen"] else None,
+                "trend": charts.trend(t["seen"], t["previous"], data["since"] and data["since"] < data["timeline"][0]["start"] - hours * 1800),
+            }
+            for t in data["types"]
+            if t["seen"] or t["key"] in model.SEVERE
+        ]
+        return show(
+            "menaces.html",
+            "overview",
+            error=None,
+            data=data,
+            hours=hours,
+            periods=PERIOD_OF,
+            types=types,
+            chart=charts.columns(data["timeline"], SEVERE_SERIES, data["step"]),
+            open_alerts=data["alerts"],
+            people=charts.bars(data["people"], "weight"),
+            engines=charts.bars(data["engines"], "detections"),
+            domains=charts.bars(data["domains"]),
+            senders=charts.bars(data["senders"]),
+            countries=charts.bars(data["countries"]),
+        )
 
     # ------------------------------------------------------------------ campagnes
 
@@ -71,7 +91,16 @@ def register(app, kit):
         hours, kind = period(request.args) if "periode" in request.args else 168, request.args.get("type", "")
         kind = kind if kind in model.THREATS else ""
         data = kit.tool(TOOL, ["campaigns", "--hours", hours, *(["--threat", kind] if kind else [])])
-        return show("menaces_campagnes.html", "campaigns", error=None if data.get("ok") else data.get("error"), campaigns=data.get("campaigns", []), minimum=data.get("minimum", 3), hours=hours, periods=PERIOD_OF, kind=kind)
+        return show(
+            "menaces_campagnes.html",
+            "campaigns",
+            error=None if data.get("ok") else data.get("error"),
+            campaigns=data.get("campaigns", []),
+            minimum=data.get("minimum", 3),
+            hours=hours,
+            periods=PERIOD_OF,
+            kind=kind,
+        )
 
     def load_campaign(cid):
         data = kit.tool(TOOL, ["campaign", cid])
@@ -134,7 +163,12 @@ def register(app, kit):
             result = kit.quarantine(["delete", qid, "--actor", kit.actor(), *(["--learn"] if i < 3 else [])])
             done, failed = done + bool(result.get("ok")), failed + (not result.get("ok"))
         kit.audit("threat.delete", campaign=cid, count=done)
-        kit.flash("error" if failed or not ids else "success", f"{done} message(s) supprimé(s) de la quarantaine" + (f", {failed} en échec" if failed else "") if ids else "Aucun message de cette campagne n'est encore en quarantaine")
+        kit.flash(
+            "error" if failed or not ids else "success",
+            f"{done} message(s) supprimé(s) de la quarantaine" + (f", {failed} en échec" if failed else "")
+            if ids
+            else "Aucun message de cette campagne n'est encore en quarantaine",
+        )
         return redirect(url_for("threat_campaign", cid=cid))
 
     @app.get("/menaces/campagnes/<int:cid>/indicateurs.<kind>")
@@ -160,7 +194,19 @@ def register(app, kit):
         if not data.get("ok"):
             return show("menaces_message.html", "overview", 404, error=data.get("error") or "Message introuvable", ident=ident, d=None)
         ai = ai_reading(data)
-        return show("menaces_message.html", "overview", error=None, ident=ident, d=data, m=data["message"], ai=ai, timeline=timeline(data), info=schema, classes=rulescfg.CLASSES, categories=[(k, v[2]) for k, v in schema.CATEGORY_INFO.items()])
+        return show(
+            "menaces_message.html",
+            "overview",
+            error=None,
+            ident=ident,
+            d=data,
+            m=data["message"],
+            ai=ai,
+            timeline=timeline(data),
+            info=schema,
+            classes=rulescfg.CLASSES,
+            categories=[(k, v[2]) for k, v in schema.CATEGORY_INFO.items()],
+        )
 
     def message_action(command, success, *extra, timeout=150):
         ident = (request.form.get("ident") or "").strip()
@@ -253,7 +299,14 @@ def timeline(data: dict) -> list:
         elif d["component"] == "smtpd":
             out.append({"ts": d["ts"], "rank": 0, "title": "Reçu", "text": f"de {m['ip']}" if m["ip"] else ""})
     if m["outcome"] and m.get("outcome_at"):
-        out.append({"ts": m["outcome_at"], "rank": 4, "title": "Libéré de la quarantaine" if m["outcome"] == "released" else "Supprimé de la quarantaine", "text": f"par {m['outcome_by']}" if m["outcome_by"] else ""})
+        out.append(
+            {
+                "ts": m["outcome_at"],
+                "rank": 4,
+                "title": "Libéré de la quarantaine" if m["outcome"] == "released" else "Supprimé de la quarantaine",
+                "text": f"par {m['outcome_by']}" if m["outcome_by"] else "",
+            }
+        )
     return sorted(out, key=lambda x: (int(x["ts"]) if x.get("late") or x["rank"] == 4 else int(m["ts"]) + (x["rank"] if x["ts"] - m["ts"] < 5 else int(x["ts"] - m["ts"])) - 5, x["rank"]))
 
 
@@ -263,13 +316,38 @@ def ai_reading(data: dict) -> dict | None:
     if demanded:
         v = demanded["verdict"]
         cited = v.get("cited") or []
-        return {**v, "model": demanded["model"], "at": demanded["t"], "by": demanded["actor"], "points": demanded["points"], "demanded": True, "injection": demanded.get("injection"),
-                "evidence": [{"text": e, "cited": bool(cited[i]) if i < len(cited) else False} for i, e in enumerate(v["evidence"])], "readings": [(r["model"], r["category"], r["confidence"], r["ms"]) for r in demanded.get("readings", [])]}
+        return {
+            **v,
+            "model": demanded["model"],
+            "at": demanded["t"],
+            "by": demanded["actor"],
+            "points": demanded["points"],
+            "demanded": True,
+            "injection": demanded.get("injection"),
+            "evidence": [{"text": e, "cited": bool(cited[i]) if i < len(cited) else False} for i, e in enumerate(v["evidence"])],
+            "readings": [(r["model"], r["category"], r["confidence"], r["ms"]) for r in demanded.get("readings", [])],
+        }
     event = next((e for e in reversed(data["events"]) if e["engine"] == "ai" and e["kind"] == "verdict"), None)
     if event is None:
         return None
     d = event["detail"]
     readings = [m.groups() for m in re.finditer(r"([^;=]+)=(\w+):([\d.]+):(\d+)", str(d.get("readings", "")))]
-    return {"category": event["threat"], "confidence": (event["score"] or 0) / 100, "intent": d.get("intent", "none"), "technique": d.get("technique", "none"), "brand": d.get("brand", ""), "language": d.get("language", ""),
-            "summary": d.get("summary", ""), "model": d.get("model", ""), "at": event["t"], "points": d.get("points"), "mode": d.get("mode"), "cached": d.get("cached"), "trigger": d.get("trigger"), "injection": d.get("injection"),
-            "evidence": data.get("evidence", []), "readings": [(m.strip(), c, float(p), int(ms)) for m, c, p, ms in readings], "demanded": False}
+    return {
+        "category": event["threat"],
+        "confidence": (event["score"] or 0) / 100,
+        "intent": d.get("intent", "none"),
+        "technique": d.get("technique", "none"),
+        "brand": d.get("brand", ""),
+        "language": d.get("language", ""),
+        "summary": d.get("summary", ""),
+        "model": d.get("model", ""),
+        "at": event["t"],
+        "points": d.get("points"),
+        "mode": d.get("mode"),
+        "cached": d.get("cached"),
+        "trigger": d.get("trigger"),
+        "injection": d.get("injection"),
+        "evidence": data.get("evidence", []),
+        "readings": [(m.strip(), c, float(p), int(ms)) for m, c, p, ms in readings],
+        "demanded": False,
+    }

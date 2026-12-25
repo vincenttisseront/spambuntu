@@ -50,8 +50,15 @@ def bundle(campaign: dict, now: float | None = None) -> dict:
     author = {"type": "identity", "spec_version": "2.1", "id": ident("identity", "spambuntu"), "created": "2026-01-01T00:00:00.000Z", "modified": "2026-01-01T00:00:00.000Z",
               "name": "Spambuntu", "identity_class": "system"}
     common = {"spec_version": "2.1", "created_by_ref": author["id"], "created": _when(campaign["first"]), "modified": stamp}
-    main = {"type": "campaign", "id": ident("campaign", base), **common, "name": campaign["subject"] or f"Campagne {campaign['id']}",
-            "description": f"{campaign['threat_name']} : {campaign['n']} messages, {campaign['recipients']} destinataires.", "first_seen": _when(campaign["first"]), "last_seen": _when(max(campaign["last"], campaign["first"]))}
+    main = {
+        "type": "campaign",
+        "id": ident("campaign", base),
+        **common,
+        "name": campaign["subject"] or f"Campagne {campaign['id']}",
+        "description": f"{campaign['threat_name']} : {campaign['n']} messages, {campaign['recipients']} destinataires.",
+        "first_seen": _when(campaign["first"]),
+        "last_seen": _when(max(campaign["last"], campaign["first"])),
+    }
     objects = [author, main]
     for item in campaign["indicators"]:
         text = pattern(item["kind"], item["value"])
@@ -81,7 +88,11 @@ def to_csv(header: list, lines) -> str:
 def export(campaign: dict, kind: str) -> dict:
     name = f"campagne-{campaign['id']}"
     if kind == "csv":
-        return {"filename": name + ".csv", "mime": "text/csv; charset=utf-8", "content": to_csv(["type", "valeur", "messages"], ([KINDS[i["kind"]], i["value"], i["count"]] for i in campaign["indicators"]))}
+        return {
+            "filename": name + ".csv",
+            "mime": "text/csv; charset=utf-8",
+            "content": to_csv(["type", "valeur", "messages"], ([KINDS[i["kind"]], i["value"], i["count"]] for i in campaign["indicators"])),
+        }
     if kind == "stix":
         return {"filename": name + ".stix.json", "mime": "application/stix+json;version=2.1", "content": json.dumps(bundle(campaign), indent=2, ensure_ascii=False)}
     keep = ("id", "subject", "threat", "threat_name", "first", "last", "n", "recipients", "senders", "fates", "indicators")

@@ -22,17 +22,27 @@ import spambuntu_threats as cli  # noqa: E402
 import spambuntu_threats_store as storage  # noqa: E402
 import spambuntu_threats_views as views  # noqa: E402
 
-RULES = {"delivered": ("no action", "inbound_notspam;-;spam:4;malware:0;phish:0;impostor:0;bulk:0;", "F"), "phish": ("quarantine", "inbound_phish;hameconnage;admin;spam:40;malware:0;phish:85;impostor:0;bulk:0;", "T"),
-         "malware": ("quarantine", "inbound_malware;malware;admin;spam:4;malware:100;phish:0;impostor:0;bulk:0;", "T"), "spam": ("reject", "inbound_spam_definite;-;spam:100;malware:0;phish:0;impostor:0;bulk:0;", "T")}
-SYMBOLS = {"delivered": "R_SPF_ALLOW(-0.20){+ip4;},ASN(0.00){asn:1, ipnet:203.0.113.0/24, country:FR;}", "phish": "SPAMBUNTU_AI(4.20){Page imitée;},SPAMBUNTU_AI_PHISHING(0.00){},R_SPF_FAIL(1.00){-all;}",
-           "malware": "CLAM_VIRUS(4.00){Eicar;}", "spam": "RBL_SPAMHAUS(7.00){},BAYES_SPAM(8.00){100%;}"}
+RULES = {
+    "delivered": ("no action", "inbound_notspam;-;spam:4;malware:0;phish:0;impostor:0;bulk:0;", "F"),
+    "phish": ("quarantine", "inbound_phish;hameconnage;admin;spam:40;malware:0;phish:85;impostor:0;bulk:0;", "T"),
+    "malware": ("quarantine", "inbound_malware;malware;admin;spam:4;malware:100;phish:0;impostor:0;bulk:0;", "T"),
+    "spam": ("reject", "inbound_spam_definite;-;spam:100;malware:0;phish:0;impostor:0;bulk:0;", "T"),
+}
+SYMBOLS = {
+    "delivered": "R_SPF_ALLOW(-0.20){+ip4;},ASN(0.00){asn:1, ipnet:203.0.113.0/24, country:FR;}",
+    "phish": "SPAMBUNTU_AI(4.20){Page imitée;},SPAMBUNTU_AI_PHISHING(0.00){},R_SPF_FAIL(1.00){-all;}",
+    "malware": "CLAM_VIRUS(4.00){Eicar;}",
+    "spam": "RBL_SPAMHAUS(7.00){},BAYES_SPAM(8.00){100%;}",
+}
 
 
 def line(kind="delivered", qid="AAAAAA1", when=None, sender="a@partenaire.test", rcpt="marie@exemple.fr", mid=None, score=6.0):
     action, rule, flag = RULES[kind]
     stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(when or time.time() - 60))
-    return (f"{stamp} #1(normal) <abc>; task; rspamd_task_write_log: id: <{mid or qid + '@x.test'}>, qid: <{qid}>, ip: 203.0.113.9, from: <{sender}>, (default: {flag} ({action}): [{score:.2f}/15.00] "
-            f"[{SYMBOLS[kind]},SPAMBUNTU_RULE(0.00){{{rule}}}]), len: 900, time: 12.5ms, dns req: 1, digest: <d>, rcpts: <{rcpt}>, mime_rcpts: <{rcpt}>\n")
+    return (
+        f"{stamp} #1(normal) <abc>; task; rspamd_task_write_log: id: <{mid or qid + '@x.test'}>, qid: <{qid}>, ip: 203.0.113.9, from: <{sender}>, (default: {flag} ({action}): [{score:.2f}/15.00] "
+        f"[{SYMBOLS[kind]},SPAMBUNTU_RULE(0.00){{{rule}}}]), len: 900, time: 12.5ms, dns req: 1, digest: <d>, rcpts: <{rcpt}>, mime_rcpts: <{rcpt}>\n"
+    )
 
 
 class Env:
@@ -262,7 +272,12 @@ def test_retention(env):
 def test_exports(env):
     campaign(env)
     c = views.campaign(env.store, views.campaigns(env.store, 24, time.time())["campaigns"][0]["id"])
-    c["indicators"] += [{"kind": "sender", "value": "o'brien\\@evil.test", "count": 1}, {"kind": "sender", "value": "=cmd|'/c calc'!A1@evil.test", "count": 1}, {"kind": "domain", "value": "x] OR [a", "count": 1}, {"kind": "url", "value": "hxxps://piege.test/a", "count": 1}]
+    c["indicators"] += [
+        {"kind": "sender", "value": "o'brien\\@evil.test", "count": 1},
+        {"kind": "sender", "value": "=cmd|'/c calc'!A1@evil.test", "count": 1},
+        {"kind": "domain", "value": "x] OR [a", "count": 1},
+        {"kind": "url", "value": "hxxps://piege.test/a", "count": 1},
+    ]
     b = json.loads(stix.export(c, "stix")["content"])
     patterns = [o["pattern"] for o in b["objects"] if o["type"] == "indicator"]
     assert "[email-message:from_ref.value = 'o\\'brien\\\\@evil.test']" in patterns and "[url:value = 'https://piege.test/a']" in patterns and not any("OR [a" in p for p in patterns)
@@ -288,7 +303,14 @@ def test_cli_validates_and_answers_in_json(env, monkeypatch, capsys):
         return code, json.loads(capsys.readouterr().out)
     assert call("message", "AAAAAA1")[1]["held"] is True
     assert call("dashboard", "--hours", "999")[1]["todo"]["dangerous"] == 1
-    for bad in (("message", "a;b"), ("message", "INCONNU1"), ("ack", "5", "--actor", "admin"), ("ack", "5", "--actor", "a;b"), ("campaign", "77"), ("correct", "AAAAAA1", "--category", "gentil", "--actor", "a")):
+    for bad in (
+        ("message", "a;b"),
+        ("message", "INCONNU1"),
+        ("ack", "5", "--actor", "admin"),
+        ("ack", "5", "--actor", "a;b"),
+        ("campaign", "77"),
+        ("correct", "AAAAAA1", "--category", "gentil", "--actor", "a"),
+    ):
         code, data = call(*bad)
         assert code == 1 and data["error"]
     sent = []
@@ -297,7 +319,11 @@ def test_cli_validates_and_answers_in_json(env, monkeypatch, capsys):
         sent.append((cmd, stdin))
         if cmd[0] == "postcat":
             return subprocess.CompletedProcess(cmd, 0, b"Subject: x\n", b"")
-        answer = {"ok": True, "used": True, "model": "m", "verdict": {"category": "phishing", "confidence": 1, "evidence": []}, "assessment": {"points": 6}} if "analyze" in cmd else {"ok": True, "model": "m", "summary": "s", "risk": "high", "actions": []}
+        answer = (
+            {"ok": True, "used": True, "model": "m", "verdict": {"category": "phishing", "confidence": 1, "evidence": []}, "assessment": {"points": 6}}
+            if "analyze" in cmd
+            else {"ok": True, "model": "m", "summary": "s", "risk": "high", "actions": []}
+        )
         return subprocess.CompletedProcess(cmd, 0, json.dumps(answer).encode(), b"")
     monkeypatch.setattr(cli.read_message, "__defaults__", (fake,))
     monkeypatch.setattr(cli.ask_ai, "__defaults__", (fake,))

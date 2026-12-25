@@ -108,7 +108,9 @@ def run_request(request: dict, cfg: dict, token: str, directory: Path | None = N
         os.replace(tmp, path)
     results = []
     for index, model in enumerate(models):
-        step = lambda done, base=index * len(items): save({"at": started, "model": model, "done": base + done, "total": len(models) * len(items), "beat": int(time.time())})  # noqa: B023,E731
+        step = lambda done, base=index * len(items): save(
+            {"at": started, "model": model, "done": base + done, "total": len(models) * len(items), "beat": int(time.time())}
+        )  # noqa: B023,E731
         step(0)
         results.append(judge(cfg, token, model, items, chat, step))
     run = {"at": started, "seconds": int(time.time()) - started, "results": results}

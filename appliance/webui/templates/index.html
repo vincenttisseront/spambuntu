@@ -21,6 +21,7 @@
 {% if todo.dangerous and can('quarantine.read') %}{% set _ = items.append(('shield-alert', todo.dangerous, 'message dangereux retenu à examiner' if todo.dangerous == 1 else 'messages dangereux retenus à examiner', url_for('quarantine_page'))) %}{% endif %}
 {% if todo.alerts %}{% set _ = items.append(('bell', todo.alerts, 'message livré puis reconnu dangereux' if todo.alerts == 1 else 'messages livrés puis reconnus dangereux', url_for('threat_alerts'))) %}{% endif %}
 {% if todo.reports and can('quarantine.read') %}{% set _ = items.append(('flag', todo.reports, 'signalement à trier' if todo.reports == 1 else 'signalements à trier', url_for('reports_page'))) %}{% endif %}
+{% if todo.requests and requests_url %}{% set _ = items.append(('unlock', todo.requests, 'demande de libération en attente' if todo.requests == 1 else 'demandes de libération en attente', requests_url)) %}{% endif %}
 <section class="card todo" aria-labelledby="todo-title">
   <h2 id="todo-title">À traiter</h2>
   {% if items %}<ul class="todo-list">{% for ico, n, text, href in items %}<li><a href="{{ href }}">{{ icon(ico) }}<strong>{{ n|num }}</strong><span>{{ text }}</span>{{ icon('chev-right') }}</a></li>{% endfor %}</ul>

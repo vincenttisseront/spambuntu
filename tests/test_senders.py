@@ -175,7 +175,15 @@ def test_prints_are_private_and_anonymous(service):
 
 def test_analysis_is_reported_without_evidence_in_the_event_log(service, monkeypatch):
     service.conf_file.write_text(json.dumps({"mode": "shadow", "endpoint": "https://x.test", "model_fast": "m", "triggers": {}, "sender_mode": "off"}))
-    answer = {"category": "phishing", "confidence": 0.9, "intent": "link_click", "impersonation": False, "urgency_pressure": False, "evidence": ["à demain pour la réunion"], "summary": "Suspect."}
+    answer = {
+        "category": "phishing",
+        "confidence": 0.9,
+        "intent": "link_click",
+        "impersonation": False,
+        "urgency_pressure": False,
+        "evidence": ["à demain pour la réunion"],
+        "summary": "Suspect.",
+    }
     monkeypatch.setattr(ai.analyze, "__kwdefaults__", {**ai.analyze.__kwdefaults__})
     defaults = list(ai.analyze.__defaults__)
     defaults[4] = lambda *a: json.dumps(answer)                 # chat

@@ -12,7 +12,18 @@ import spambuntu_similarity as similar
 BASE = {"mode": "active", "endpoint": "https://ollama.example.test", "model_fast": "petit"}
 FRAUD = {"category": "ceo_fraud", "confidence": 0.9, "intent": "payment", "technique": "display_name", "language": "FR-fr", "brand": "", "impersonation": True,
          "urgency_pressure": True, "evidence": ["virement urgent"], "summary": "Fraude au président."}
-SAFE = {"category": "legitimate", "confidence": 0.95, "intent": "none", "technique": "none", "language": "fr", "brand": "", "impersonation": False, "urgency_pressure": False, "evidence": [], "summary": "Normal."}
+SAFE = {
+    "category": "legitimate",
+    "confidence": 0.95,
+    "intent": "none",
+    "technique": "none",
+    "language": "fr",
+    "brand": "",
+    "impersonation": False,
+    "urgency_pressure": False,
+    "evidence": [],
+    "summary": "Normal.",
+}
 
 
 def cfg(**kw):
@@ -20,7 +31,9 @@ def cfg(**kw):
 
 
 def mail(body="Bonjour Marie,\nMerci de faire un virement urgent.\n\nCordialement,\nPaul Lenoir", subject="Demande", sender="Hélène Martin <helene.martin@externe.test>", extra=""):
-    return (f"From: {sender}\nTo: Marie Dupont <marie.dupont@exemple.fr>\nSubject: {subject}\nMessage-ID: <a@externe.test>\n{extra}Content-Type: text/plain; charset=utf-8\n\n{body}\n").encode()
+    return (
+        f"From: {sender}\nTo: Marie Dupont <marie.dupont@exemple.fr>\nSubject: {subject}\nMessage-ID: <a@externe.test>\n{extra}Content-Type: text/plain; charset=utf-8\n\n{body}\n"
+    ).encode()
 
 
 class Chat:
@@ -122,11 +135,18 @@ def test_invented_evidence_lowers_confidence(tmp_path):
 
 # ------------------------------------------------------------------ quand analyser
 
-@pytest.mark.parametrize("trigger, kw", [
-    ("payment", {"raw": mail("Voici notre nouveau RIB")}), ("vip", {"context": {"rcpts": ["marie.dupont@exemple.fr"], "vip": [{"name": "M", "address": "marie.dupont@exemple.fr"}]}}),
-    ("vip", {"symbols": ["SPAMBUNTU_VIP_SPOOF"]}), ("auth_fail", {"symbols": ["DMARC_POLICY_QUARANTINE"]}), ("suspicious", {"symbols": ["SPAMBUNTU_SANDBOX_SUSPICIOUS", "MIME_BAD_EXTENSION"]}),
-    ("first_contact", {"context": {"signals": ["FIRST_CONTACT"]}}), ("habit", {"context": {"signals": ["THREAD_HIJACK"]}}),
-])
+@pytest.mark.parametrize(
+    "trigger, kw",
+    [
+        ("payment", {"raw": mail("Voici notre nouveau RIB")}),
+        ("vip", {"context": {"rcpts": ["marie.dupont@exemple.fr"], "vip": [{"name": "M", "address": "marie.dupont@exemple.fr"}]}}),
+        ("vip", {"symbols": ["SPAMBUNTU_VIP_SPOOF"]}),
+        ("auth_fail", {"symbols": ["DMARC_POLICY_QUARANTINE"]}),
+        ("suspicious", {"symbols": ["SPAMBUNTU_SANDBOX_SUSPICIOUS", "MIME_BAD_EXTENSION"]}),
+        ("first_contact", {"context": {"signals": ["FIRST_CONTACT"]}}),
+        ("habit", {"context": {"signals": ["THREAD_HIJACK"]}}),
+    ],
+)
 def test_triggers_apply_below_the_window(tmp_path, trigger, kw):
     raw = kw.pop("raw", mail("Bonjour, à demain pour la réunion."))
     assert not run(tmp_path, Chat(petit=SAFE), raw, score=0.2, **kw)["used"]
@@ -183,8 +203,12 @@ def test_deep_model_is_asked_when_told(tmp_path):
 # ------------------------------------------------------------------ messages quasi identiques
 
 def variant(i):
-    return mail(f"Bonjour client {i},\n\nVotre mot de passe expire dans {i + 2} heures. Pour garder l'accès à votre messagerie, confirmez votre identité sur la page sécurisée : "
-                f"https://p{i}.connexion.test/s?id={i * 7919}\nSans action de votre part, votre compte sera suspendu et vos messages seront perdus.", f"Votre mot de passe expire dans {i} h", f"Support {i} <n{i}@d{i}.test>")
+    return mail(
+        f"Bonjour client {i},\n\nVotre mot de passe expire dans {i + 2} heures. Pour garder l'accès à votre messagerie, confirmez votre identité sur la page sécurisée : "
+        f"https://p{i}.connexion.test/s?id={i * 7919}\nSans action de votre part, votre compte sera suspendu et vos messages seront perdus.",
+        f"Votre mot de passe expire dans {i} h",
+        f"Support {i} <n{i}@d{i}.test>",
+    )
 
 
 def test_a_campaign_costs_one_call(tmp_path):
@@ -234,7 +258,12 @@ def test_a_failure_is_not_cached_and_waiters_are_released(tmp_path):
 
 def test_corrections_are_short_anonymous_and_isolated(tmp_path):
     store = ai.Corrections(tmp_path)
-    store.add(mail("Bonjour Marie,\nLe virement mensuel du loyer part comme prévu le 5, rien à faire de votre côté.\nCordialement,\nPaul Lenoir"), "legitimate", "Bailleur habituel de Marie Dupont", ["exemple.fr"])
+    store.add(
+        mail("Bonjour Marie,\nLe virement mensuel du loyer part comme prévu le 5, rien à faire de votre côté.\nCordialement,\nPaul Lenoir"),
+        "legitimate",
+        "Bailleur habituel de Marie Dupont",
+        ["exemple.fr"],
+    )
     item = store.load()[0]
     assert "Marie" not in item["text"] + item["note"] and "Lenoir" not in item["text"] and len(item["text"]) <= 480
     with pytest.raises(ai.AIError):

@@ -979,7 +979,9 @@ def main(argv=None) -> int:
             return 0
         known = protected()
         if args.cmd == "correct":
-            item = Corrections().add(sys.stdin.buffer.read(4 * 1024 * 1024), args.category, args.note, {*cfg["internal_domains"], *known["domains"]}, [v.get("name", "") for v in known["vip"]])
+            item = Corrections().add(
+                sys.stdin.buffer.read(4 * 1024 * 1024), args.category, args.note, {*cfg["internal_domains"], *known["domains"]}, [v.get("name", "") for v in known["vip"]]
+            )
             out({"ok": True, "id": item["id"]})
             return 0
         token = read_token()

@@ -1,7 +1,7 @@
 """Tableau de bord : ce qui demande une action, volumes et tendances, menaces récentes, état des moteurs."""
 from __future__ import annotations
 
-from flask import render_template, request
+from flask import render_template, request, url_for
 
 import charts
 import spambuntu_ai as aicfg
@@ -17,7 +17,15 @@ ENGINES = (
     ("Authentification", "auth", "auth_page", ""), ("Réputation", "reputation", "reputation_page", ""), ("Pièces jointes", "attachments", "attachments_page", "attachments"),
     ("Antivirus", "antivirus", "antivirus_page", ""), ("Sandbox", "sandbox", "sandbox_page", "sandbox"), ("Liens", "links", "links_page", "links"),
 )
-STATES = {"off": ("off", "Arrêté"), "monitor": ("warn", "Observation"), "observe": ("warn", "Observation"), "shadow": ("warn", "Observation"), "active": ("ok", "Actif"), "enforce": ("ok", "Actif"), "on": ("ok", "Actif")}
+STATES = {
+    "off": ("off", "Arrêté"),
+    "monitor": ("warn", "Observation"),
+    "observe": ("warn", "Observation"),
+    "shadow": ("warn", "Observation"),
+    "active": ("ok", "Actif"),
+    "enforce": ("ok", "Actif"),
+    "on": ("ok", "Actif"),
+}
 
 
 def period(args) -> int:
@@ -81,12 +89,31 @@ def register(app, kit):
         data = kit.tool("spambuntu-threats", ["dashboard", "--hours", hours])
         ok = bool(data.get("ok"))
         stats = data.get("summary") if ok else None
-        base = dict(active="index", check=upd.read_check(kit.update_conf()), hours=hours, periods=PERIOD_OF, data=data if ok else None, stats=stats, engines=engine_states(kit, app, data.get("services", {})),
-                    domains=len(kit.mail_config()["domains"]))
+        base = dict(
+            active="index",
+            check=upd.read_check(kit.update_conf()),
+            hours=hours,
+            periods=PERIOD_OF,
+            data=data if ok else None,
+            stats=stats,
+            engines=engine_states(kit, app, data.get("services", {})),
+            domains=len(kit.mail_config()["domains"]),
+            requests_url=url_for("quarantine_requests") if "quarantine_requests" in app.view_functions else "",
+        )
         if not stats:
             return render_template("index.html", chart=None, trends={}, error=data.get("error"), **base)
         known, now, before = stats["has_previous"], stats["counts"], stats["previous"]
-        stopped = lambda c: c["quarantined"] + c["rejected"]                  # noqa: E731
-        trends = {"total": charts.trend(stats["total"], stats["previous_total"], known), "delivered": charts.trend(now["delivered"] + now["tagged"], before["delivered"] + before["tagged"], known),
-                  "stopped": charts.trend(stopped(now), stopped(before), known), "severe": charts.trend(data["threats"]["severe"], data["threats"]["severe_previous"], known)}
-        return render_template("index.html", chart=charts.columns(stats["timeline"], [s for s in VOLUMES if s[0] != "deferred" or now["deferred"]], stats["step"]), trends=trends, error=None, **base)
+        stopped = lambda c: c["quarantined"] + c["rejected"]  # noqa: E731
+        trends = {
+            "total": charts.trend(stats["total"], stats["previous_total"], known),
+            "delivered": charts.trend(now["delivered"] + now["tagged"], before["delivered"] + before["tagged"], known),
+            "stopped": charts.trend(stopped(now), stopped(before), known),
+            "severe": charts.trend(data["threats"]["severe"], data["threats"]["severe_previous"], known),
+        }
+        return render_template(
+            "index.html",
+            chart=charts.columns(stats["timeline"], [s for s in VOLUMES if s[0] != "deferred" or now["deferred"]], stats["step"]),
+            trends=trends,
+            error=None,
+            **base,
+        )

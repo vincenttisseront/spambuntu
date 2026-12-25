@@ -106,12 +106,29 @@ def vips() -> list:
         return []
 
 
+def waiting_requests(path: Path = Path("/var/lib/spambuntu/portal/state.db")) -> int:
+    """Demandes de libération déposées par les utilisateurs sur leur portail (0 si le portail n'en gère pas)."""
+    if not path.exists():
+        return 0
+    try:
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)
+        try:
+            return db.execute("SELECT count(*) FROM requests WHERE status='pending'").fetchone()[0]
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return 0
+
+
 def dashboard(store: Store, hours: int, now: float, held=None) -> dict:
     held = held_ids() if held is None else held
     waiting = 0
     for i in range(0, len(held), 400):
         chunk = sorted(held)[i:i + 400]
-        waiting += store.one(f"SELECT count(DISTINCT qid) n FROM messages WHERE qid IN ({','.join('?' * len(chunk))}) AND threat IN ({views.SEVERE_SQL}) AND ts>=?", (*chunk, now - 60 * 86400))["n"]
+        waiting += store.one(
+            f"SELECT count(DISTINCT qid) n FROM messages WHERE qid IN ({','.join('?' * len(chunk))}) AND threat IN ({views.SEVERE_SQL}) AND ts>=?",
+            (*chunk, now - 60 * 86400),
+        )["n"]
     recent, seen_groups = [], set()
     for r in store.all(f"SELECT * FROM messages WHERE ts>=? AND threat IN ({views.SEVERE_SQL}) ORDER BY ts DESC LIMIT 300", (now - 30 * 86400,)):
         group = r["cluster"] or f"m{r['id']}"
@@ -129,12 +146,24 @@ def dashboard(store: Store, hours: int, now: float, held=None) -> dict:
     except Exception:                    # noqa: BLE001 - le tableau de bord s'affiche même si les signalements sont illisibles
         pending = 0
     start, end, before = views.window(hours, now)
+    asked = waiting_requests()
     seen, was = views.totals(store, "threat", start, end), views.totals(store, "threat", before, start)
     severe = lambda t: sum(t.get(k, 0) for k in model.SEVERE)                    # noqa: E731
     missed = store.one(f"SELECT count(*) n FROM messages WHERE ts>=? AND threat IN ({views.SEVERE_SQL}) AND category IN (0,1)", (start,))["n"]
-    return {"summary": views.summary(store, hours, now), "recent": recent, "services": pings(),
-            "threats": {"severe": severe(seen), "severe_previous": severe(was), "types": {k: seen.get(k, 0) for k in model.THREATS}, "missed": missed},
-            "todo": {"held": len(held), "dangerous": waiting, "alerts": store.one("SELECT count(*) n FROM alerts WHERE state='open'")["n"], "reports": pending}, **views.state(store)}
+    return {
+        "summary": views.summary(store, hours, now),
+        "recent": recent,
+        "services": pings(),
+        "threats": {"severe": severe(seen), "severe_previous": severe(was), "types": {k: seen.get(k, 0) for k in model.THREATS}, "missed": missed},
+        "todo": {
+            "held": len(held),
+            "dangerous": waiting,
+            "requests": asked,
+            "alerts": store.one("SELECT count(*) n FROM alerts WHERE state='open'")["n"],
+            "reports": pending,
+        },
+        **views.state(store),
+    }
 
 
 def collect(store: Store) -> dict:
@@ -233,7 +262,14 @@ def run(args, store: Store, now: float) -> dict:
         found = ask_ai(["analyze", "--force", f"--score={m['score']}", "--symbols", ",".join(names)[:4000], *extra], raw)
         if not found.get("used"):
             raise StoreError("Aucun verdict : " + str(found.get("reason") or "réponse vide")[:200])
-        note = {"model": found["model"], "verdict": found["verdict"], "points": found["assessment"]["points"], "readings": found.get("readings", []), "injection": found.get("injection", False), "ms": found.get("ms", 0)}
+        note = {
+            "model": found["model"],
+            "verdict": found["verdict"],
+            "points": found["assessment"]["points"],
+            "readings": found.get("readings", []),
+            "injection": found.get("injection", False),
+            "ms": found.get("ms", 0),
+        }
         kind = "analysis"
     elif args.cmd == "note":
         found = ask_ai(["note"], json.dumps(views.facts(data), ensure_ascii=False).encode())

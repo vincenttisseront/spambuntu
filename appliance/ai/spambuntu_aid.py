@@ -200,9 +200,18 @@ def read_meta(headers) -> dict:
         symbols = {s: 1.0 for s in headers.get("X-Symbols", "").split(",") if SYMBOL_RE.fullmatch(s)}
     rcpts = [str(r)[:254].lower() for r in raw["rcpts"] if isinstance(r, str)][:50] if isinstance(raw.get("rcpts"), list) else []
     country = text("country", 2).upper()
-    return {"uid": re.sub(r"\W", "", text("uid", 64)), "qid": re.sub(r"\W", "", text("qid", 25)), "env_from": text("env_from", 254).lower(), "rcpts": rcpts,
-            "ip": text("ip", 45), "country": country if re.fullmatch(r"[A-Z]{2}", country) else "", "internal": raw.get("internal") is True, "rescan": raw.get("rescan") is True, "truncated": raw.get("truncated") is True,
-            "symbols": dict(list(symbols.items())[:200])}
+    return {
+        "uid": re.sub(r"\W", "", text("uid", 64)),
+        "qid": re.sub(r"\W", "", text("qid", 25)),
+        "env_from": text("env_from", 254).lower(),
+        "rcpts": rcpts,
+        "ip": text("ip", 45),
+        "country": country if re.fullmatch(r"[A-Z]{2}", country) else "",
+        "internal": raw.get("internal") is True,
+        "rescan": raw.get("rescan") is True,
+        "truncated": raw.get("truncated") is True,
+        "symbols": dict(list(symbols.items())[:200]),
+    }
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

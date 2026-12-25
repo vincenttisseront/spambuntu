@@ -10,8 +10,10 @@ import pytest
 import spambuntu_quarantine as quarantine
 import spambuntu_reports as reports
 
-ORIGINAL = (b"From: Banque <alerte@banque-verif.test>\nTo: marie@exemple.fr\nSubject: Compte suspendu\nMessage-ID: <o1@banque-verif.test>\nX-Spamd-Result: default: False [2.0 / 15.0];\n\tSPAM(2.0)[x]\n"
-            b"X-Spam: Yes\nContent-Type: text/plain; charset=utf-8\n\nCliquez https://banque-verif.test/login\n")
+ORIGINAL = (
+    b"From: Banque <alerte@banque-verif.test>\nTo: marie@exemple.fr\nSubject: Compte suspendu\nMessage-ID: <o1@banque-verif.test>\nX-Spamd-Result: default: False [2.0 / 15.0];\n\tSPAM(2.0)[x]\n"
+    b"X-Spam: Yes\nContent-Type: text/plain; charset=utf-8\n\nCliquez https://banque-verif.test/login\n"
+)
 
 
 class Clock:
@@ -114,7 +116,13 @@ def test_portal_can_only_report_its_own_messages(box, monkeypatch):
     out = box.submit("marie@exemple.fr", "AAAAAAAAAA1", "portail")
     assert out["message"].startswith("Merci") and box.show(out["id"])["report"]["has_content"]
     assert box.submit("marie@exemple.fr", "AAAAAAAAAA1", "portail")["known"]
-    for who, qid in (("paul@exemple.fr", "AAAAAAAAAA1"), ("marie@ailleurs.test", "AAAAAAAAAA1"), ("marie@exemple.fr", "../../etc"), ("marie@exemple.fr", "BBBBBBBBBB2"), ("a b", "AAAAAAAAAA1")):
+    for who, qid in (
+        ("paul@exemple.fr", "AAAAAAAAAA1"),
+        ("marie@ailleurs.test", "AAAAAAAAAA1"),
+        ("marie@exemple.fr", "../../etc"),
+        ("marie@exemple.fr", "BBBBBBBBBB2"),
+        ("a b", "AAAAAAAAAA1"),
+    ):
         with pytest.raises(reports.ReportError):
             box.submit(who, qid, "portail")
 
