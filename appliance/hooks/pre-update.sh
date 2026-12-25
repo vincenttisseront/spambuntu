@@ -35,4 +35,9 @@ if [ -z "${DESTDIR:-}" ] && [ -f "$NEW/$pkgfile" ]; then
     fi
 fi
 
+# Fichiers système de la version en place, pour pouvoir y revenir vraiment (voir updater/spambuntu_snapshot.py)
+if [ -n "${SPAMBUNTU_FROM:-}" ]; then
+    python3 -I "$NEW/updater/spambuntu_snapshot.py" save "$SPAMBUNTU_FROM" --root "${DESTDIR:-/}"
+fi
+
 echo "Contrôles préalables réussis"

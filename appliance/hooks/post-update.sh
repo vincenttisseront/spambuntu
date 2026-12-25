@@ -2,35 +2,53 @@
 # Exécuté APRÈS la bascule du lien « current », avant le redémarrage des services.
 # Un échec déclenche le retour arrière automatique.
 # Aussi exécuté depuis l'ancienne version lors d'un retour arrière (SPAMBUNTU_ROLLBACK=1) :
-# on ne rejoue alors que le rafraîchissement des unités, jamais les migrations.
+# on remet alors les fichiers système d'avant la mise à jour, sans défaire les migrations.
 set -euo pipefail
 
 NEW="${SPAMBUNTU_NEW_DIR:?SPAMBUNTU_NEW_DIR manquant}"
 
+if [ -n "${SPAMBUNTU_ROLLBACK:-}" ]; then
+    # Retour arrière : cette version reprend sa place. Ses fichiers système sont remis tels qu'ils étaient avant la mise à jour.
+    bash "$NEW/install.sh" --refresh
+    python3 -I "$NEW/updater/spambuntu_snapshot.py" restore "$(cat "$NEW/VERSION")" --root "${DESTDIR:-/}"
+    exit 0
+fi
+
+# Une version antérieure à la 0.4.0 ne sait pas remettre ses fichiers système : on le lui apprend avant de changer quoi que ce soit,
+# car c'est son propre post-update.sh qui sera exécuté en cas de retour arrière.
+old_hook="${SPAMBUNTU_OLD_DIR:-/nonexistent}/hooks/post-update.sh"
+if [ -f "$old_hook" ] && ! grep -q spambuntu_snapshot "$old_hook"; then
+    cat >> "$old_hook" <<'HOOK'
+
+# Ajouté par une version plus récente : remet les fichiers système d'avant la mise à jour.
+if [ -n "${SPAMBUNTU_ROLLBACK:-}" ]; then
+    python3 -I "${DESTDIR:-}/var/lib/spambuntu/backups/spambuntu_snapshot.py" restore "$(cat "$NEW/VERSION")" --root "${DESTDIR:-/}"
+fi
+HOOK
+fi
+
 # Unités systemd, sudoers, wrappers et clé publique de cette version
 bash "$NEW/install.sh" --refresh
 
-if [ -z "${SPAMBUNTU_ROLLBACK:-}" ]; then
-    done_file="${DESTDIR:-}/var/lib/spambuntu/migrations.done"
-    mkdir -p "$(dirname "$done_file")"
-    touch "$done_file"
-    shopt -s nullglob
-    role="$(cat "${DESTDIR:-}/etc/spambuntu/role" 2>/dev/null | tr -d '[:space:]' || true)"
-    migrations_dir="$NEW/hooks/migrations"                       # passerelle (rôle par défaut)
-    [ "$role" != sandbox ] || migrations_dir="$NEW/hooks/migrations-sandbox"
-    for migration in "$migrations_dir"/*.sh; do   # ordre alphabétique : 0001-xxx.sh, 0002-xxx.sh…
-        name="$(basename "$migration")"
-        if grep -qxF "$name" "$done_file"; then
-            continue
-        fi
-        echo "Migration $name"
-        bash "$migration"
-        echo "$name" >> "$done_file"
-    done
-    # Régénère les fichiers de Rspamd et de Postfix avec le code de cette version, puis relance ses services.
-    # Une configuration refusée fait échouer la mise à jour (retour arrière) ; un service lent ou absent, non.
-    if [ -z "${DESTDIR:-}" ]; then
-        [ "$role" = sandbox ] || /usr/local/sbin/spambuntu-config apply --no-reload
-        bash "$NEW/install.sh" --services
+done_file="${DESTDIR:-}/var/lib/spambuntu/migrations.done"
+mkdir -p "$(dirname "$done_file")"
+touch "$done_file"
+shopt -s nullglob
+role="$(cat "${DESTDIR:-}/etc/spambuntu/role" 2>/dev/null | tr -d '[:space:]' || true)"
+migrations_dir="$NEW/hooks/migrations"                       # passerelle (rôle par défaut)
+[ "$role" != sandbox ] || migrations_dir="$NEW/hooks/migrations-sandbox"
+for migration in "$migrations_dir"/*.sh; do   # ordre alphabétique : 0001-xxx.sh, 0002-xxx.sh…
+    name="$(basename "$migration")"
+    if grep -qxF "$name" "$done_file"; then
+        continue
     fi
+    echo "Migration $name"
+    bash "$migration"
+    echo "$name" >> "$done_file"
+done
+# Régénère les fichiers de Rspamd et de Postfix avec le code de cette version, puis relance ses services.
+# Une configuration refusée fait échouer la mise à jour (retour arrière) ; un service lent ou absent, non.
+if [ -z "${DESTDIR:-}" ]; then
+    [ "$role" = sandbox ] || /usr/local/sbin/spambuntu-config apply --no-reload
+    bash "$NEW/install.sh" --services
 fi

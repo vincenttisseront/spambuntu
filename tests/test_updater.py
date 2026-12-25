@@ -1,6 +1,7 @@
 import json
 import os
 import tarfile
+from pathlib import Path
 
 import pytest
 
@@ -428,3 +429,79 @@ def test_cli_check_and_version(env, capsys):
     assert capsys.readouterr().out.strip() == "0.1.0"
     assert upd.main(["--conf", str(env.conf), "status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["current"] == "0.1.0"
+
+
+# --------------------------------------------------------------------------- état du système (vrai retour arrière)
+
+def _snapshot():
+    import importlib.util
+    path = Path(__file__).resolve().parents[1] / "appliance/updater/spambuntu_snapshot.py"
+    spec = importlib.util.spec_from_file_location("spambuntu_snapshot", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_snapshot_puts_back_exactly_the_previous_system_files(tmp_path):
+    snap = _snapshot()
+
+    def put(name, text):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    loader = put("etc/rspamd/rspamd.local.lua", "v3")
+    put("etc/rspamd/local.d/actions.conf", "v3")
+    put("etc/spambuntu/mail.json", "avant")
+    put("etc/hostname", "passerelle")
+    wants = tmp_path / "etc/systemd/system/timers.target.wants"
+    wants.mkdir(parents=True)
+    (wants / "spambuntu-digest.timer").symlink_to("/etc/systemd/system/spambuntu-digest.timer")
+    assert snap.main(["save", "0.3.0", "--root", str(tmp_path)]) == 0
+    saved = tmp_path / "var/lib/spambuntu/backups/etat-0.3.0.tar.gz"
+    assert saved.stat().st_mode & 0o777 == 0o600                                    # contient des clés
+
+    loader.write_text("v4")
+    added = put("etc/rspamd/local.d/worker-normal.inc", "v4")                       # fichier arrivé avec la nouvelle version
+    unit = put("etc/systemd/system/spambuntu-filed.service", "v4")
+    config = put("etc/spambuntu/mail.json", "domaine ajouté depuis")
+    (tmp_path / "etc/hostname").write_text("autre")
+    assert snap.main(["restore", "0.3.0", "--root", str(tmp_path)]) == 0
+    assert loader.read_text() == "v3" and not added.exists() and not unit.exists()
+    assert (wants / "spambuntu-digest.timer").is_symlink()
+    assert config.read_text() == "domaine ajouté depuis"                            # la configuration de l'administrateur est gardée
+    assert (tmp_path / "etc/hostname").read_text() == "autre"                       # rien d'autre n'est touché
+    assert len(list((tmp_path / "var/lib/spambuntu/backups").glob("avant-retour-*.tar.gz"))) == 1
+
+
+def test_snapshot_returns_to_the_old_settings_when_the_old_version_refuses_the_new_ones(tmp_path, monkeypatch):
+    snap = _snapshot()
+    config = tmp_path / "etc/spambuntu/mail.json"
+    config.parent.mkdir(parents=True)
+    config.write_text("ancienne")
+    snap.main(["save", "0.3.0", "--root", str(tmp_path)])
+    config.write_text("nouvelle syntaxe")
+    monkeypatch.setattr(snap, "apply", lambda root: config.read_text() == "ancienne")
+    assert snap.main(["restore", "0.3.0", "--root", str(tmp_path)]) == 0
+    assert config.read_text() == "ancienne"
+
+
+def test_snapshot_ignores_a_truncated_archive(tmp_path):
+    snap = _snapshot()
+    (tmp_path / "etc/spambuntu").mkdir(parents=True)
+    (tmp_path / "etc/spambuntu/mail.json").write_text("x")
+    snap.main(["save", "0.3.0", "--root", str(tmp_path)])
+    import tarfile
+    with tarfile.open(tmp_path / "var/lib/spambuntu/backups/etat-0.3.0.tar.gz", "w:gz"):
+        pass
+    assert snap.main(["restore", "0.3.0", "--root", str(tmp_path)]) == 1
+    assert (tmp_path / "etc/spambuntu/mail.json").read_text() == "x"
+
+
+def test_no_migration_overwrites_a_file_owned_by_the_installer():
+    """Rejouée depuis la 0.3.0 après install.sh --refresh, une telle migration désactiverait tous les moteurs ajoutés depuis."""
+    import re
+    for script in (Path(__file__).resolve().parents[1] / "appliance/hooks").glob("migrations*/*.sh"):
+        code = "\n".join(line for line in script.read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("#"))
+        assert not re.search(r"/etc/rspamd|/etc/systemd/system|/usr/local/sbin/\S+\s*$|/etc/sudoers", re.sub(r"/usr/local/sbin/spambuntu-\S+ ", "", code)), script.name
