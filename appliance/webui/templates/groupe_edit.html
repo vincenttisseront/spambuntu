@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ 'Nouveau groupe' if creating else group.name }} · Spambuntu{% endblock %}
+{% block content %}
+<p class="back"><a class="btn" href="{{ url_for('groups_page') }}">{{ icon('arrow-left') }}Groupes</a></p>
+<h1>{{ 'Nouveau groupe' if creating else group.name }}</h1>
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<form method="post" action="{{ url_for('group_create') if creating else url_for('group_update', ident=group.id) }}" class="card form">{{ f.csrf() }}
+  <h2>{{ 'Nouveau groupe' if creating else group.name }}</h2>
+  <div class="grid">
+    {{ f.text('name', 'Nom', group.name, placeholder='Comptabilité', required=True) }}
+    {{ f.text('description', 'Description', group.description) }}
+  </div>
+  {{ f.lines('members', 'Membres', group.members, "Une adresse (marie@exemple.fr) ou un domaine avec ses sous-domaines (filiale.fr) par ligne. Vous pouvez coller une liste séparée par des virgules, ou des « Nom <adresse> » copiés de votre messagerie ; les doublons sont retirés.", 12, 'marie@exemple.fr\nfiliale.fr') }}
+  {% if not creating %}<p class="muted small">{{ group.members|length }} membre{{ 's' if group.members|length > 1 }} · identifiant <code>{{ group.id }}</code> ·
+    {% if used %}utilisé par {% for id in used %}<a class="rule-link" href="{{ url_for('rule_edit', rule_id=id) }}">{{ id }}</a>{{ ', ' if not loop.last }}{% endfor %}{% else %}aucune règle ne l'utilise{% endif %}</p>{% endif %}
+  <div class="actions">{% if can('config.write') %}<button type="submit" class="primary">{{ 'Créer le groupe' if creating else 'Enregistrer' }}</button>{% endif %}<a class="btn" href="{{ url_for('groups_page') }}">Annuler</a></div>
+</form>
+{% if not creating and can('config.write') %}
+<form method="post" action="{{ url_for('group_delete', ident=group.id) }}" data-confirm="Supprimer le groupe « {{ group.name }} » ?" data-confirm-label="Supprimer">{{ f.csrf() }}<button type="submit" class="small-btn danger"{% if used %} disabled title="Utilisé par {{ used|join(', ') }}"{% endif %}>{{ icon('trash') }}Supprimer ce groupe</button></form>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='rules.js') }}"></script>{% endblock %}

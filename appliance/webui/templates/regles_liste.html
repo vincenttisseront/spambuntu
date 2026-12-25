@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ item.name }} · Spambuntu{% endblock %}
+{% block content %}
+<h1>{{ item.name }}</h1>
+{{ f.tabs(tabs, tab) }}
+<p class="back"><a class="btn" href="{{ url_for('rules_lists') }}">{{ icon('arrow-left') }}Toutes les listes</a></p>
+{{ f.config_state(state) }}
+
+<section class="detail-head">
+  <div><p class="detail-title">{{ item.name }}</p>
+    <p class="muted small">{{ kind_label }} · {{ item.entries|length }} entrée{{ 's' if item.entries|length > 1 }} sur {{ max_entries }}
+      {% if used %} · utilisée par {% for id in used %}<a class="rule-link" href="{{ url_for('rule_edit', rule_id=id) }}">{{ id }}</a>{{ ', ' if not loop.last }}{% endfor %}{% else %} · aucune règle ne l'utilise{% endif %}</p></div>
+  <div class="actions head-actions">
+    <a class="btn small-btn" href="{{ url_for('rules_list_export', ident=item.id) }}">{{ icon('download') }}Exporter (CSV)</a>
+    {% if not item.builtin and can('config.write') %}<form method="post" action="{{ url_for('rules_list_delete', ident=item.id) }}" data-confirm="Supprimer la liste « {{ item.name }} » et ses entrées ?" data-confirm-label="Supprimer">{{ f.csrf() }}<button type="submit" class="small-btn danger">{{ icon('trash') }}Supprimer la liste</button></form>{% endif %}
+  </div>
+</section>
+
+{% if can('config.write') %}
+<div class="lists-grid">
+<form method="post" action="{{ url_for('rules_list_add', ident=item.id) }}" class="card form">{{ f.csrf() }}
+  <h2>Ajouter des entrées</h2>
+  {{ f.lines('entries', 'Entrées', '', 'Une par ligne. Un commentaire peut suivre après « # ».', 4, {'senders': 'client.fr  # partenaire historique', 'domains': 'concurrent.example', 'ip': '203.0.113.0/24', 'words': 'virement urgent'}.get(item.kind, 'pirate@evil.example  # campagne de juin')) }}
+  <div class="grid">
+    {{ f.text('comment', 'Commentaire') }}
+    {{ f.text('expires', 'Expire le', '', "Vide : jamais. L'entrée cesse d'agir à la fin de ce jour.", type='date') }}
+  </div>
+  <div class="actions"><button type="submit" class="primary">Ajouter</button></div>
+</form>
+<form method="post" action="{{ url_for('rules_list_import', ident=item.id) }}" enctype="multipart/form-data" class="card form">{{ f.csrf() }}
+  <h2>Importer un fichier CSV</h2>
+  <div class="field"><label for="f-file">Fichier</label><input id="f-file" type="file" name="file" accept=".csv,.txt,text/csv,text/plain" required aria-describedby="h-file">
+    <p class="hint-text" id="h-file">Colonnes : valeur ; commentaire ; expiration (31/01/2027). Seule la première est obligatoire.</p></div>
+  {{ f.select('mode', "Que faire des entrées actuelles ?", [('add', 'Les garder et ajouter celles du fichier'), ('replace', 'Les remplacer par celles du fichier')], 'add') }}
+  <div class="actions"><button type="submit">{{ icon('upload') }}Importer</button></div>
+</form>
+</div>
+{% endif %}
+
+<form method="get" class="card filters"><div class="filter-main">
+  <label class="search">{{ icon('search') }}<input type="search" name="q" value="{{ q }}" placeholder="Rechercher une entrée ou un commentaire" aria-label="Rechercher"></label>
+  <label class="check"><input type="checkbox" name="etat" value="expirees"{% if only %} checked{% endif %}> Expirées seulement</label>
+  <button type="submit">Rechercher</button>
+  <span class="muted small">{{ found }} résultat{{ 's' if found > 1 }}</span></div></form>
+
+{% if entries %}
+<form method="post" action="{{ url_for('rules_list_edit', ident=item.id, q=q or none, page=page if page > 1 else none) }}" class="form">{{ f.csrf() }}
+<section class="card tablecard"><div class="scroll"><table class="list entries-table">
+  <thead><tr><th>Entrée</th><th>Commentaire</th><th>Expire le</th><th class="chk">Retirer</th></tr></thead><tbody>
+  {% for e in entries %}
+    <tr class="{{ 'is-expired' if e.expired }}"><td class="mono">{{ e.value }}{% if e.expired %} <span class="pill warn">expirée</span>{% endif %}<input type="hidden" name="value_{{ loop.index0 }}" value="{{ e.value }}"></td>
+      <td><input name="comment_{{ loop.index0 }}" value="{{ e.comment }}" maxlength="120" autocomplete="off" aria-label="Commentaire de {{ e.value }}"></td>
+      <td><input type="date" name="expires_{{ loop.index0 }}" value="{{ e.expires }}" aria-label="Expiration de {{ e.value }}"></td>
+      <td class="chk"><input type="checkbox" name="del_{{ loop.index0 }}" aria-label="Retirer {{ e.value }}"></td></tr>
+  {% endfor %}
+  </tbody></table></div></section>
+  <div class="toolbar-row">
+    {% if can('config.write') %}<button type="submit" class="primary">Enregistrer cette page</button>{% endif %}
+    <span class="spacer"></span>
+    {% if pages > 1 %}{% if page > 1 %}<a class="btn small-btn" href="{{ url_for('rules_list', ident=item.id, q=q or none, etat='expirees' if only else none, page=page - 1) }}">{{ icon('chev-left') }}Précédente</a>{% endif %}
+    <span class="muted small">page {{ page }} sur {{ pages }}</span>{% if page < pages %}<a class="btn small-btn" href="{{ url_for('rules_list', ident=item.id, q=q or none, etat='expirees' if only else none, page=page + 1) }}">Suivante{{ icon('chev-right') }}</a>{% endif %}{% endif %}
+  </div>
+</form>
+{% if only and can('config.write') %}<form method="post" action="{{ url_for('rules_list_purge', ident=item.id) }}" data-confirm="Retirer toutes les entrées expirées ?" data-confirm-label="Retirer">{{ f.csrf() }}<button type="submit" class="small-btn">{{ icon('trash') }}Retirer toutes les entrées expirées</button></form>{% endif %}
+{% else %}
+<section class="card empty"><p>{{ 'Aucune entrée ne correspond.' if q or only else 'Cette liste est vide.' }}</p></section>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='rules.js') }}"></script>{% endblock %}

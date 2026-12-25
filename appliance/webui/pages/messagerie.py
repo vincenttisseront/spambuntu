@@ -67,7 +67,7 @@ def register(app, kit):
         try:
             raw = parse_mail_form(request.form)
             base = kit.working_config()
-            raw["rules"], raw["lists"] = base["rules"], base["lists"]          # le formulaire ne les contient pas : on les conserve
+            raw.update({k: base[k] for k in ("rules", "rules_out", "rules_seen", "lists")})   # absents du formulaire : on les conserve
             new = mailcfg.validate(raw)
         except mailcfg.MailError as exc:
             kit.flash("error", f"Configuration refusée : {exc}")

@@ -1,0 +1,10 @@
+[Unit]
+Description=Spambuntu - alertes des règles, toutes les deux minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

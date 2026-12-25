@@ -95,7 +95,7 @@ def test_legacy_dmarc_action_initializes_the_dmarc_rule(legacy, enabled, disposi
 def test_dmarc_rule_is_rendered_for_rspamd():
     rendered = json.loads(mail.render_identity(mail.validate(BASE))["rspamd-rules.json"])
     dmarc = next(r for r in rendered["rules"] if r["id"] == "inbound_dmarc")
-    assert dmarc["disposition"] == "reject" and dmarc["conditions"] == [{"field": "dmarc_reject", "op": "is", "value": True}]
+    assert dmarc["disposition"] == "reject" and dmarc["conditions"] == [{"t": "bool", "f": "dmarc_reject", "v": True}]      # condition traduite pour le moteur
     dmarc_conf = mail.render_identity(mail.validate(BASE))["rspamd-dmarc.conf"]
     assert "reject" not in dmarc_conf and "quarantine" not in dmarc_conf                      # plus d'action DMARC propre à Rspamd
 

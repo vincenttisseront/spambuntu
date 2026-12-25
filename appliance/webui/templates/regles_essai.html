@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Tester les règles · Spambuntu{% endblock %}
+{% macro condition(c, n=0) %}
+{% if c.inner %}<li class="{{ 'yes' if c.ok else 'no' }}"><span class="mark">{{ '✓' if c.ok else '✗' }}<span class="sr-only">{{ ' vraie : ' if c.ok else ' fausse : ' }}</span></span><div>
+  <span class="muted small">{{ 'une de ces conditions' if c.joiner == 'OU' else 'toutes ces conditions' }}</span><ul class="checks">{% for i in c.inner %}{{ condition(i) }}{% endfor %}</ul></div></li>
+{% else %}<li class="{{ 'yes' if c.ok else 'no' }}"><span class="mark">{{ '✓' if c.ok else '✗' }}<span class="sr-only">{{ ' vraie : ' if c.ok else ' fausse : ' }}</span></span><div>{{ c.text }}{% if c.seen %} <span class="seen">observé : <span class="mono">{{ c.seen }}</span></span>{% endif %}</div></li>{% endif %}
+{% endmacro %}
+{% block content %}
+<h1>Tester les règles</h1>
+{{ f.tabs(tabs, tab) }}
+{% if pending %}<div class="banner warning" role="status">Une modification est en cours d'application : l'essai porte sur les règles actuellement en service.</div>{% endif %}
+{{ f.form_error(error) }}
+
+{% if r %}
+<section class="detail-head verdict" id="resultat" tabindex="-1" data-autofocus>
+  <div><p class="muted small">Ce message serait</p>
+    <p class="detail-title">{{ r.decision.text }}</p>
+    {% if r.final %}<p>Règle <a class="rule-link" href="{{ url_for('rule_edit', rule_id=r.final.id) }}">{{ r.final.id }}</a> <span class="muted">({{ r.final.description }})</span></p>
+    {% elif r.known %}<p class="muted">Aucune règle {{ 'sortante ' if r.out }}ne s'applique : les seuils de score de Rspamd décident.</p>{% endif %}
+    {% if r.effects %}<ul class="bullets small">{% for e in r.effects %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+  </div>
+  <div class="verdict-side"><span class="pill big {{ r.decision.style }}">score {{ '%.1f' % r.score }} / {{ '%.0f' % r.limit }}</span>
+    <p class="muted small">{{ 'Courrier sortant' if r.out else 'Courrier entrant' }} · {{ r.size|size }} · {{ '%.1f' % r.seconds }} s</p></div>
+</section>
+{% if not r.known %}<div class="banner error" role="alert">Le moteur de règles n'a pas répondu : il est absent, en erreur, ou ce message vient de la passerelle elle-même (adresse 127.0.0.1). Seul le score est affiché.</div>{% endif %}
+{% if r.stale %}<div class="banner warning" role="status">Certaines règles ne sont pas encore chargées par le moteur : refaites l'essai dans quelques secondes.</div>{% endif %}
+
+<div class="detail essai">
+  <div>
+  <section class="card">
+    <h2>Règles évaluées</h2>
+    <ol class="trace">
+    {% for t in r.rules %}
+      <li class="trace-{{ t.state }}"><details{% if t.state in ('decides', 'applies', 'watched', 'loop') %} open{% endif %}>
+        <summary><span class="pill {{ t.style }}" title="{{ t.why }}">{{ t.label }}</span> <span class="rule-id mono">{{ t.rule.id }}</span> <span class="muted small">{{ t.rule.description }}</span></summary>
+        <div class="trace-body"><p class="muted small">{{ t.why }}</p>
+          {% if t.conditions|length > 1 %}<p class="muted small">{{ 'Toutes ces conditions doivent être vraies :' if t.joiner == 'ET' else 'Une de ces conditions suffit :' }}</p>{% endif %}
+          <ul class="checks">{% for c in t.conditions %}{{ condition(c) }}{% endfor %}</ul>
+          <ul class="bullets small">{% for a in t.actions %}<li>{{ a }}</li>{% endfor %}</ul>
+          <p class="small"><a href="{{ url_for('rule_edit', rule_id=t.rule.id) }}">Modifier cette règle</a></p></div></details></li>
+    {% else %}<li class="muted">Aucune règle {{ 'sortante' if r.out else '' }} à évaluer.</li>
+    {% endfor %}
+    </ol>
+  </section>
+  <section class="card">
+    <h2>Règles Rspamd déclenchées</h2>
+    <div class="scroll"><table class="rules"><thead><tr><th>Famille</th><th>Règle</th><th class="r">Points</th></tr></thead><tbody>
+    {% for s in r.symbols if s.score|abs >= 0.005 %}<tr><td><span class="pill fam">{{ s.category }}</span></td><td><code>{{ s.name }}</code>{% if s.text %}<br><span class="muted small">{{ s.text }}</span>{% endif %}{% if s.options %}<br><span class="small mono opts">{{ s.options }}</span>{% endif %}</td>
+      <td class="r num {{ 'plus' if s.score > 0 else 'minus' }}">{{ '%+.2f' % s.score }}</td></tr>{% else %}<tr><td colspan="3" class="muted">Aucune règle n'a modifié le score.</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% set neutral = r.symbols|selectattr('score', 'lt', 0.005)|selectattr('score', 'gt', -0.005)|list %}
+    {% if neutral %}<details><summary>{{ neutral|length }} règle(s) sans effet sur le score</summary><ul class="neutral">{% for s in neutral %}<li><code>{{ s.name }}</code>{% if s.text %} <span class="muted small">{{ s.text }}</span>{% endif %}{% if s.options %} <span class="small mono opts">{{ s.options }}</span>{% endif %}</li>{% endfor %}</ul></details>{% endif %}
+  </section>
+  </div>
+  <aside class="detail-aside">
+    {% if r.scores %}<section class="card"><h2>Scores par classe</h2><div class="classbars stacked">
+      {% for key, label in classes %}{% set v = r.scores.get(key, 0)|int %}<div class="classbar"><span class="cb-label">{{ label }}</span><progress class="{{ 'hot' if v >= 80 else ('warm' if v >= 50 else '') }}" max="100" value="{{ v }}" aria-label="{{ label }}">{{ v }}</progress><span class="cb-value">{{ v }}</span></div>{% endfor %}
+    </div></section>{% endif %}
+    <section class="card"><h2>Enveloppe de l'essai</h2><dl class="facts one">
+      <dt>Adresse IP</dt><dd>{{ r.env.ip }}{% if 'ip' in r.guessed %} <span class="muted small">{{ '(inconnue)' if r.env.ip == unknown_ip else '(déduite)' }}</span>{% endif %}</dd>
+      <dt>Nom du serveur</dt><dd>{{ r.env.hostname or '(aucun)' }}</dd>
+      <dt>Expéditeur</dt><dd>{{ r.env.sender or '(vide)' }}{% if 'sender' in r.guessed %} <span class="muted small">(déduit)</span>{% endif %}</dd>
+      <dt>Destinataires</dt><dd>{{ r.env.rcpts|join(', ') }}{% if 'rcpts' in r.guessed %} <span class="muted small">(déduits)</span>{% endif %}</dd></dl>
+      <p class="muted small">SPF, réputation et pays dépendent de l'adresse IP : indiquez celle du serveur d'envoi réel pour un résultat fidèle.</p></section>
+  </aside>
+</div>
+{% else %}
+<p class="muted hint">Analysez un message comme s'il venait d'arriver : la page montre les scores, chaque règle avec ses conditions vraies ou fausses, et la décision. Le message n'est ni livré, ni
+  conservé, ni appris ; il passe par tous les moteurs actifs, y compris le sandbox et l'IA.</p>
+{% endif %}
+
+<form method="post" action="{{ url_for('rules_test_run') }}" enctype="multipart/form-data" class="card form test-form">{{ f.csrf() }}
+  <h2>{{ 'Nouvel essai' if r else 'Message à tester' }}</h2>
+  <div class="test-grid">
+    <div>
+      <div class="field"><label for="f-file">Fichier .eml</label><input id="f-file" type="file" name="file" accept=".eml,.txt,message/rfc822,text/plain"{% if r and r.origin %} aria-describedby="h-file"{% endif %}>
+        {% if r and r.origin %}<p class="hint-text" id="h-file">Dernier essai : {{ r.origin }}. Choisissez-le à nouveau pour recommencer.</p>{% endif %}</div>
+      <div class="field wide-field"><label for="f-message">ou source complète du message</label>
+        <textarea id="f-message" name="message" rows="14" spellcheck="false" autocomplete="off" placeholder="{{ sample }}">{{ form.message }}</textarea>
+        <p class="hint-text">En-têtes compris (« Afficher la source » dans votre messagerie).</p></div>
+    </div>
+    <div>
+      {{ f.text('ip', "Adresse IP du serveur d'envoi", form.ip or '', "Une adresse d'un réseau de confiance fait évaluer les règles sortantes.", placeholder='203.0.113.10') }}
+      {{ f.text('sender', "Expéditeur d'enveloppe", form.sender or '', placeholder='expediteur@exemple.org') }}
+      {{ f.text('rcpts', 'Destinataires', form.rcpts or '', "Plusieurs adresses possibles, séparées par des virgules.", placeholder='marie@' ~ domain) }}
+      <details{% if form.helo or form.hostname or form.user %} open{% endif %}><summary>Plus de détails</summary>
+        {{ f.text('hostname', "Nom DNS du serveur d'envoi", form.hostname or '', placeholder='mail.exemple.org') }}
+        {{ f.text('helo', 'Nom annoncé (HELO)', form.helo or '', placeholder='mail.exemple.org') }}
+        {{ f.text('user', 'Compte authentifié', form.user or '', "Un compte fait évaluer les règles sortantes.", placeholder='marie') }}
+      </details>
+      <p class="muted small">Ce qui reste vide est repris des en-têtes du message.</p>
+    </div>
+  </div>
+  <div class="actions"><button type="submit" class="primary">{{ icon('play') }}Analyser</button></div>
+</form>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='rules.js') }}"></script>{% endblock %}

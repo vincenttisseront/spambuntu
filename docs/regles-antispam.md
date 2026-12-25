@@ -68,8 +68,9 @@ et analyse par un administrateur ». Spambuntu applique les deux :
 ## 6. Moteur de règles (page « Règles »)
 
 Le courrier est évalué par une liste **ordonnée** de règles ; la première règle qui s'applique décide, sauf les règles
-« Poursuivre », qui n'ajoutent que des en-têtes. Le moteur s'exécute dans Rspamd **après** l'analyse IA, donc voit
-toutes les règles déclenchées. Sans configuration lisible, il ne fait rien et les seuils de score restent seuls juges.
+« Poursuivre », qui n'ajoutent que leurs effets, et les règles en observation, seulement comptées. Le moteur s'exécute dans Rspamd
+**après** toutes les analyses. Sans configuration lisible, il ne fait rien et les seuils de score restent seuls juges.
+Guide de l'administrateur : [regles.md](regles.md).
 
 | Classe | Score 0-100 | Origine |
 |---|---|---|
@@ -79,23 +80,33 @@ toutes les règles déclenchées. Sans configuration lisible, il ne fait rien et
 | Usurpation et fraude | dirigeant (100), domaine imitateur / homoglyphes (90), nom d'affichage (60), DMARC « reject » (60), IA fraude au président (90), changement de coordonnées (70), cartes cadeaux (70)… | symboles Spambuntu + IA |
 | Courrier en masse | en-têtes de liste / `Precedence: bulk` (60), désabonnement (40) | symboles Rspamd |
 
-Conditions disponibles : les cinq scores, le score Rspamd brut, appartenance à la liste de blocage ou sûre, échec DMARC
-« reject », présence d'une règle Rspamd précise, adresse de l'expéditeur (contient / égale / se termine par), adresse d'un
-destinataire. Actions : livrer, marquer (`X-Spam: Yes`), mettre en quarantaine dans un **dossier**, rejeter, poursuivre.
+Correspondance avec les règles de politique d'une passerelle professionnelle :
+
+| Besoin | Spambuntu |
+|---|---|
+| Conditions sur l'expéditeur, le destinataire, les groupes, le contenu, les pièces, les liens, les verdicts, l'horaire | 45 champs, négation, blocs « (A ou B) et C » |
+| Dictionnaires, listes | listes nommées (expéditeurs, domaines, IP, mots), commentaire, expiration, CSV |
+| Fuite de données (DLP) | IBAN, carte bancaire, numéro de sécurité sociale (clés vérifiées), motif personnalisé, seuil |
+| Actions | livrer, marquer, quarantaine, rediriger, rejeter avec message, différer, supprimer, copie cachée, alerte, objet, bannière, retrait de pièces, en-têtes |
+| Courrier sortant | liste séparée, vide par défaut, trois modèles en observation |
+| Mise au point | page « Tester », observation, historique de 20 versions, export et import |
 
 Garde-fous :
-- `inbound_blocked`, `inbound_safe` et `inbound_notspam` ne se suppriment pas et leur condition est verrouillée ;
-  `inbound_notspam` est toujours active et toujours la dernière (elle livre ce qu'aucune règle n'a retenu).
+- `inbound_blocked`, `inbound_safe` et `inbound_notspam` ne se suppriment pas ; leur condition est verrouillée, comme celle des règles
+  `policy_…` et `user_…`. `inbound_notspam` est toujours active et toujours la dernière.
 - La **liste sûre exige une authentification** (DMARC validé ou SPF aligné) ; une adresse IP de la liste suffit. La liste
   de blocage n'exige rien. Une règle personnalisée qui livre d'après la seule adresse de l'expéditeur provoque un avertissement.
+- `user_safe` (liste sûre d'un destinataire) reste après les règles de logiciel malveillant, d'usurpation et d'hameçonnage.
 - Un dossier de quarantaine « accessible à l'utilisateur » ne rend **jamais** libérable un message portant un signal de
   danger (logiciel malveillant, hameçonnage, usurpation, score très élevé) : la règle ne peut que restreindre.
+- Redirection, copie et alerte vers un domaine extérieur : accord explicite par règle ; marque signée contre les boucles.
+- Expressions régulières : grammaire restreinte, longueur et nombre bornés ; texte examiné borné à 256 Ko.
 - Les en-têtes `X-Spambuntu-Rule` et `X-Spambuntu-Scores` envoyés par l'expéditeur sont toujours supprimés.
-- Le moteur Python (aperçu, tests) et le moteur Lua (Rspamd) sont vérifiés sur les mêmes cas de référence
-  (`tests/data/rules_golden.json`).
+- Le moteur Python (référence) et le moteur Lua (Rspamd) sont vérifiés sur les mêmes cas (`tests/data/rules_golden.json`) ; le banc
+  d'essai rejoue chaque condition et chaque action avec de vrais messages (`tools/bench/regles.py`).
 
-Limites : pas de suppression silencieuse (Rspamd 3.8 ne connaît pas l'action « discard » : utiliser le rejet), pas de
-listes personnelles par utilisateur, pas de classes « adulte » ni « suspect », pas d'antivirus ni de bac à sable.
+Limites : une décision vaut pour tous les destinataires d'un message ; le contenu des PDF et des documents Office n'est pas lu par les
+conditions de texte ; pas de classes « adulte » ni « suspect ».
 
 ## Prochaines règles envisagées
 

@@ -1,37 +1,58 @@
 {% extends "base.html" %}
+{% import "_forms.html" as f with context %}
 {% from "_icons.html" import icon %}
-{% block title %}Listes de blocage et sûre · Spambuntu{% endblock %}
+{% block title %}Listes · Spambuntu{% endblock %}
 {% block content %}
-<p class="back"><a class="btn" href="{{ url_for('rules_page') }}">{{ icon('arrow-left') }}Règles de filtrage</a></p>
 <h1>Listes de blocage et sûre</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.config_state(state) }}
 
-{% if pending %}<div class="banner warning" role="status">Une configuration est en cours d'application…</div>
-{% elif status %}
-<div class="banner {{ 'success' if status.ok else 'error' }}" role="status">
-  Dernière application ({{ status.at }}) : {{ status.message }}
-</div>
+<section class="card tablecard">
+  <div class="scroll"><table class="list lists-table">
+    <thead><tr><th>Liste</th><th>Contenu</th><th class="r">Entrées</th><th>Utilisée par</th><th class="act"><span class="sr-only">Opérations</span></th></tr></thead>
+    <tbody>
+    {% for l in lists %}
+      <tr><td><a class="list-name" href="{{ url_for('rules_list', ident=l.id) }}">{{ l.name }}</a></td><td class="small muted">{{ l.kind_label }}</td>
+        <td class="r num">{{ l.entries|length }}{% if l.expired %}<br><span class="pill warn">{{ l.expired }} expirée{{ 's' if l.expired > 1 }}</span>{% endif %}</td>
+        <td class="small">{% for id in l.used %}<a class="rule-link" href="{{ url_for('rule_edit', rule_id=id) }}">{{ id }}</a>{{ ', ' if not loop.last }}{% else %}<span class="muted">aucune règle</span>{% endfor %}</td>
+        <td class="act nowrap"><a class="btn icon-btn" href="{{ url_for('rules_list', ident=l.id) }}" title="Ouvrir" aria-label="Ouvrir la liste {{ l.name }}">{{ icon('pencil') }}</a></td></tr>
+    {% endfor %}
+    </tbody></table></div>
+</section>
+
+{% if can('config.write') %}
+<form method="post" action="{{ url_for('rules_list_create') }}" class="card form">{{ f.csrf() }}
+  <h2>Nouvelle liste</h2>
+  <div class="grid new-list">
+    {{ f.text('name', 'Nom', placeholder='Concurrents', required=True) }}
+    {{ f.select('kind', 'Contenu', kinds, 'senders') }}
+    <div class="field align-end"><button type="submit">{{ icon('plus') }}Créer la liste</button></div>
+  </div>
+  <p class="muted small">Une liste nommée sert dans les conditions des règles, avec l'opérateur « est dans la liste ».</p>
+</form>
 {% endif %}
 
-<form method="post" action="{{ url_for('rules_lists_save') }}" class="card form">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<form method="post" action="{{ url_for('rules_lists_save') }}" class="card form">{{ f.csrf() }}
+  <h2>Saisie rapide</h2>
   <p class="muted small">Une entrée par ligne : une adresse (<code>facturation@fournisseur.fr</code>), un domaine avec ses sous-domaines
-    (<code>fournisseur.fr</code>) ou une adresse / un réseau IP (<code>203.0.113.0/24</code>). Les lignes commençant par <code>#</code> sont ignorées.
-    Maximum {{ max_entries }} entrées par liste. Ces listes sont utilisées par les règles <code>inbound_blocked</code> et <code>inbound_safe</code>.</p>
+    (<code>fournisseur.fr</code>) ou une adresse / un réseau IP (<code>203.0.113.0/24</code>). Ce qui suit <code>#</code> est ignoré ici : pour un commentaire ou une date d'expiration, ouvrez la liste.
+    Maximum {{ max_entries }} entrées par liste.</p>
   <div class="lists-grid">
     <div>
-      <h2>Liste de blocage</h2>
-      <textarea name="block" rows="12" spellcheck="false" autocomplete="off" aria-label="Liste de blocage" placeholder="pourriel.example&#10;203.0.113.0/24">{{ block_text }}</textarea>
+      <h3>Liste de blocage</h3>
+      <textarea name="block" rows="10" spellcheck="false" autocomplete="off" aria-label="Liste de blocage" placeholder="pourriel.example&#10;203.0.113.0/24">{{ block_text }}</textarea>
       <p class="muted small">Un expéditeur de cette liste est refusé (règle <code>inbound_blocked</code>), sans autre contrôle. Le domaine de l'adresse
         d'enveloppe et celui de l'en-tête « From » sont comparés ; l'adresse IP du serveur émetteur aussi.</p>
     </div>
     <div>
-      <h2>Liste sûre</h2>
-      <textarea name="safe" rows="12" spellcheck="false" autocomplete="off" aria-label="Liste sûre" placeholder="partenaire.fr&#10;compta@client.fr">{{ safe_text }}</textarea>
+      <h3>Liste sûre</h3>
+      <textarea name="safe" rows="10" spellcheck="false" autocomplete="off" aria-label="Liste sûre" placeholder="partenaire.fr&#10;compta@client.fr">{{ safe_text }}</textarea>
       <p class="muted small"><strong>Un expéditeur sûr doit être authentifié</strong> : son message n'est livré sans analyse que si SPF aligné ou DMARC est
         validé, sinon une simple usurpation de son adresse contournerait le filtre. Une adresse IP ou un réseau de cette liste est digne de confiance sans
         condition (un serveur de votre partenaire, par exemple).</p>
     </div>
   </div>
-  <div class="actions"><button type="submit" class="primary">Enregistrer les listes</button><a class="btn" href="{{ url_for('rules_page') }}">Retour aux règles</a></div>
+  {% if can('config.write') %}<div class="actions"><button type="submit" class="primary">Enregistrer les listes</button></div>{% endif %}
 </form>
 {% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='rules.js') }}"></script>{% endblock %}

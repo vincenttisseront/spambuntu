@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Comparer les règles · Spambuntu{% endblock %}
+{% set KIND = {'added': ('Ajoutée', 'ok'), 'removed': ('Supprimée', 'error'), 'changed': ('Modifiée', 'warn'), 'moved': ('Déplacée', 'off')} %}
+{% block content %}
+<h1>Comparer les règles</h1>
+{{ f.tabs(tabs, tab) }}
+<p class="back"><a class="btn" href="{{ url_for('rules_history') }}">{{ icon('arrow-left') }}Historique</a></p>
+<section class="detail-head"><div>
+  {% if revision %}<p class="detail-title">Version du {{ revision.at|timestamp }}</p><p class="muted small">{{ revision.summary }}, par {{ revision.actor }}</p>
+  {% else %}<p class="detail-title">Import de règles</p><p class="muted small">{{ 'Les règles actuelles sont remplacées par celles du fichier.' if mode == 'replace' else 'Les règles du fichier s\'ajoutent aux règles actuelles.' }}{% if new_lists %} Listes ajoutées : {{ new_lists|join(', ') }}.{% endif %}</p>{% endif %}
+</div></section>
+{% if groups %}
+<p class="muted">Ce qui changerait par rapport aux règles actuelles :</p>
+{% for title, items in groups %}
+<section class="card"><h2>{{ title }}</h2>
+  {% for d in items %}
+  <div class="diff"><p class="diff-head"><span class="pill {{ KIND[d.kind][1] }}">{{ KIND[d.kind][0] }}</span> <span class="mono">{{ d.id }}</span></p>
+    {% if d.text %}<p class="small">{{ d.text }}</p>{% endif %}
+    {% if d.changes %}<dl class="diff-changes">{% for label, before, after in d.changes %}<dt>{{ label }}</dt><dd><del>{{ before }}</del> <span aria-hidden="true">→</span><span class="sr-only"> devient </span> <ins>{{ after }}</ins></dd>{% endfor %}</dl>{% endif %}</div>
+  {% endfor %}
+</section>
+{% endfor %}
+{% if can('config.write') %}
+{% if revision %}<form method="post" action="{{ url_for('rules_restore', version=revision.id) }}" data-confirm="Revenir aux règles du {{ revision.at|timestamp }} ?" data-confirm-label="Rétablir">{{ f.csrf() }}<button type="submit" class="primary">{{ icon('history') }}Rétablir cette version</button></form>
+{% else %}<form method="post" action="{{ url_for('rules_import') }}">{{ f.csrf() }}<input type="hidden" name="confirm" value="1"><input type="hidden" name="mode" value="{{ mode }}"><textarea name="payload" hidden>{{ payload }}</textarea>
+  <div class="actions"><button type="submit" class="primary">Importer ces règles</button><a class="btn" href="{{ url_for('rules_history') }}">Annuler</a></div></form>{% endif %}
+{% endif %}
+{% else %}
+<section class="card empty"><p>Aucune différence avec les règles actuelles.</p></section>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='rules.js') }}"></script>{% endblock %}

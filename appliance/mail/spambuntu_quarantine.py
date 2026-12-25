@@ -105,21 +105,18 @@ FOLDER_ID_RE = re.compile(r"[a-z0-9_]{1,30}")
 
 
 def rule_of(spamd_result: str) -> dict:
-    """Règle de filtrage appliquée au message (symbole SPAMBUNTU_RULE) : {"id", "folder", "access", "scores"} ou {}.
-    Options : identifiant, dossier (« - » sans quarantaine), accès (user/admin), puis un score par classe (« phish:80 »)."""
+    """Règle de filtrage appliquée au message (symbole SPAMBUNTU_RULE) : {"id", "folder", "access", "scores"} ou {}. Voir rule_options."""
     m = RULE_RE.search(spamd_result or "")
     if not m:
         return {}
     opts = [o.strip() for o in m.group(1).split(",")]
-    if len(opts) < 3 or not RULE_ID_RE.fullmatch(opts[0]):
+    if len(opts) < 2 or not RULE_ID_RE.fullmatch(opts[0]):
         return {}
-    scores = {}
-    for opt in opts[3:]:
-        name, _, value = opt.partition(":")
-        if name in ("spam", "malware", "phish", "impostor", "bulk") and value.isdigit() and int(value) <= 100:
-            scores[name] = int(value)
-    return {"id": opts[0], "folder": opts[1] if FOLDER_ID_RE.fullmatch(opts[1]) else "",
-            "access": opts[2] if opts[2] in ("user", "admin") else "", "scores": scores}
+    named = engines.rule_options(opts)
+    scores = {name: int(named[name]) for name in ("spam", "malware", "phish", "impostor", "bulk")
+              if named.get(name, "").isdigit() and int(named[name]) <= 100}
+    return {"id": opts[0], "folder": named["folder"] if FOLDER_ID_RE.fullmatch(named.get("folder", "")) else "",
+            "access": named["access"] if named.get("access") in ("user", "admin") else "", "scores": scores}
 
 
 def folder_names() -> dict:
@@ -127,7 +124,8 @@ def folder_names() -> dict:
     try:
         import spambuntu_mail as mailcfg
         import spambuntu_rules as rulescfg
-        return {f["id"]: f["name"] for f in rulescfg.folders(mailcfg.load_config()["rules"])}
+        cfg = mailcfg.load_config()
+        return {f["id"]: f["name"] for f in rulescfg.folders([*cfg["rules"], *cfg["rules_out"]])}
     except Exception:       # noqa: BLE001 - un nom de dossier absent ne doit jamais empêcher de lister la quarantaine
         return {}
 

@@ -1,0 +1,7 @@
+[Unit]
+Description=Spambuntu - alertes demandées par les règles de filtrage
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-rules-notify run
+TimeoutStartSec=2min
