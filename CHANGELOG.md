@@ -3,20 +3,71 @@
 Le contenu de la section d'une version est publié comme notes de release et affiché dans la
 console web de l'appliance au moment de proposer la mise à jour.
 
-## [Non publié]
+## [0.4.0] - 2026-12-25
 
-### Ajouté
-- Sandbox des pièces jointes, premier niveau (désactivé par défaut, modes « observation » puis « application ») :
-  extraction bornée des pièces jointes et des liens, analyse statique (macros et DDE Office, JavaScript PDF,
-  scripts, raccourcis, images disque, HTML smuggling, double extension, archives chiffrées ou imbriquées,
-  bombes de décompression), cache par empreinte, journal d'audit sans contenu. Les verdicts alimentent le
-  moteur de règles (classe « logiciel malveillant » : quarantaine réservée à l'administrateur).
-- Un seul ISO, deux installations : « Spambuntu — passerelle » et « Spambuntu — sandbox (worker de détonation) ».
-  Le rôle est mémorisé et conservé par les mises à jour ; le worker n'a pas de console web, son pare-feu refuse
-  tout sauf SSH et la passerelle, et `spambuntu-sandbox check` vérifie la virtualisation imbriquée (VMware).
+Cette version transforme le filtre en passerelle complète : onze moteurs, un sandbox sur machine dédiée, un portail pour les
+utilisateurs et une console où tout se règle.
+
+### À lire avant la mise à jour
+- Les **programmes, scripts, raccourcis, images disque et documents à macros** reçus partent désormais en quarantaine. Réglez la
+  page « Pièces jointes » si vos correspondants en envoient.
+- La quarantaine est **purgée après 30 jours** (page Quarantaine, Conservation). Les messages déjà retenus ont 7 jours de grâce.
+- ClamAV démarre si la machine a au moins 2,8 Go de mémoire ; il en occupe environ 1,3 Go et télécharge ses signatures.
+- Le portail des utilisateurs écoute sur le port 8445. Tous les administrateurs doivent se reconnecter à la console.
+- Vos règles gardent leur contenu et leur ordre ; huit règles fournies s'y ajoutent, sans effet tant qu'aucun moteur ne les demande.
+- La mise à jour installe de nouveaux paquets Ubuntu : l'appliance doit joindre les dépôts.
+
+### Moteurs d'analyse
+- **Authentification** : une action par résultat SPF, DKIM, DMARC et ARC, protection de vos propres domaines, exceptions,
+  transitaires ARC de confiance, signature DKIM sortante avec rotation des clés, contrôle de vos enregistrements DNS, rapports
+  DMARC reçus et envoyés.
+- **Pièces jointes** : politique par type réel de fichier, archives ouvertes (imbriquées, ou chiffrées quand le mot de passe est dans
+  le message), analyse sans exécution des macros VBA et Excel 4, objets OLE, PDF, raccourcis et OneNote, empreintes autorisées
+  ou bloquées, essai d'un fichier.
+- **Antivirus et YARA** : ClamAV, une cinquantaine de règles YARA fournies, et vos propres règles.
+- **Sandbox** : les fichiers sont ouverts dans une microVM jetable et sans réseau, sur une seconde machine installée avec la même
+  ISO et appairée par un code. Rapport avec comportements observés, techniques ATT&CK et indicateurs. Le message est retenu
+  jusqu'au verdict, ou livré avec une alerte ensuite.
+- **Liens** : domaines imitateurs, adresses trompeuses, codes QR (images et PDF), listes de menaces, exploration facultative des
+  pages, réécriture et contrôle au moment du clic.
+- **Bannières** : avertissement placé dans le message (expéditeur externe, premier contact, usurpation possible…), bouton de
+  signalement, mention légale sortante.
+- **Réputation** : listes DNS avec diagnostic, clé Spamhaus DQS, résolveur local, pays, âge des domaines, premier contact,
+  protection contre la récolte d'adresses, apprentissage bayésien.
+- **Analyse IA** : contexte de l'expéditeur, 17 catégories, déclencheurs et exclusions, seconde lecture, un seul appel par campagne,
+  évaluation du modèle sur vos messages triés.
+
+### Règles, quarantaine et utilisateurs
+- **Règles** : 45 types de condition, blocs imbriqués, redirection, copie, report, suppression, notification, préfixe d'objet, retrait
+  de pièce jointe ; règles sortantes ; mode observation ; page « Tester » ; historique avec retour ; import et export ; listes et groupes.
+- **Quarantaine** : index et recherche, demandes de libération, notes, conservation par dossier, reclassement.
+- **Résumé** : plusieurs horaires, jours fériés, contenu, actions autorisées, présentation, français et anglais, aperçu.
+- **Portail** : messages retenus, expéditeurs sûrs et bloqués, préférences ; accès par lien personnel signé.
+- **Signalements** : tri des messages signalés par les utilisateurs, avec apprentissage.
+- **Menaces** : personnes les plus visées, campagnes, alertes après livraison, efficacité des moteurs, export STIX.
+
+### Messagerie et administration
+- **Connexion SMTP** : profils, filtre d'entrée, limites, liste grise, contrebande SMTP neutralisée, routage avec secours, relais
+  authentifié, MTA-STS et DANE, certificats, file d'attente.
+- **Annuaire** : synchronisation LDAP et Active Directory, avec garde-fous contre une réponse vide.
+- **Administration** : rôles, double authentification, sessions, connexion par annuaire, jetons d'API en lecture, journal d'audit chaîné.
+- **Exploitation** : supervision, alertes par courriel et webhook, export SIEM (JSON, CEF), sauvegarde chiffrée et planifiée.
+- **ISO** : deux installations avec un seul fichier, passerelle ou sandbox.
 
 ### Corrigé
+- Une analyse IA de plus de 8 secondes faisait livrer le message **sans appliquer les règles**.
+- Une règle fondée sur le score de spam pouvait être ignorée quand deux scores étaient égaux.
+- Le verdict de l'analyse statique des pièces jointes n'arrivait jamais aux règles.
+- Les modules Rspamd n'étaient pas mis à jour avec l'appliance.
+- Le retour à la version précédente laissait en place les fichiers système de la version quittée.
+- Un réglage refusé par Postfix ou Rspamd restait dans la configuration et bloquait les suivants.
 - La console ne démarrait pas sur une installation neuve (module `spambuntu_ai` introuvable).
+
+### Limites connues
+- Le sandbox ouvre les fichiers sous Linux : il n'émule pas Windows. Un programme Windows est jugé par l'analyse statique,
+  l'antivirus et YARA.
+- Un message déjà livré ne peut pas être retiré d'une boîte aux lettres : la page Menaces alerte, l'administrateur agit.
+- Console et passerelle sont encore sur la même machine (voir `docs/architecture.md`).
 
 ## [0.3.0] - 2026-11-11
 
