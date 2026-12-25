@@ -30,7 +30,6 @@ SYMBOLS = {
     "link": ("SPAMBUNTU_URL_SUSPICIOUS", "SPAMBUNTU_URL_MALICIOUS", "SPAMBUNTU_URL_MALWARE"),
     "auth_fail": ("DMARC_POLICY_REJECT", "DMARC_POLICY_QUARANTINE", "DMARC_POLICY_SOFTFAIL", "SPAMBUNTU_AUTH_FAIL"),
 }
-NEW_DOMAIN_RE = re.compile(r"FRESH|NEW_?DOMAIN|DOMAIN_(?:NEW|RECENT|AGE|YOUNG)|YOUNG_DOMAIN")
 AUTHENTICATED = ("DMARC_POLICY_ALLOW", "R_DKIM_ALLOW", "R_SPF_ALLOW")
 LEVELS = {   # couleurs proposées : (fond, bordure, texte)
     "danger": ("#fef2f2", "#b91c1c", "#450a0a"), "warning": ("#fffbeb", "#b45309", "#451a03"),
@@ -80,13 +79,14 @@ def matches(banner: dict, meta: dict, first_contact) -> bool:
     if trigger == "external":
         return True
     if trigger == "first_contact":
-        return first_contact()
+        return "SPAMBUNTU_FIRST_CONTACT" in symbols or first_contact()
     if trigger == "spam":
         return meta.get("action") in ("add header", "rewrite subject")
     if trigger == "auth_fail":
         return bool(symbols & set(SYMBOLS[trigger])) or "R_SPF_FAIL" in symbols and "R_DKIM_ALLOW" not in symbols
     if trigger == "new_domain":
-        return any(NEW_DOMAIN_RE.search(s) and "URL" not in s for s in symbols)
+        domain = meta.get("from", "").rsplit("@", 1)[-1]                     # celui de l'expéditeur, pas d'un lien
+        return any(domain == d or domain.endswith("." + d) for d in meta.get("new_domains", ()))
     if trigger == "symbols":
         return bool(symbols & set(banner["values"]))
     if trigger == "senders":

@@ -6,6 +6,7 @@
   spambuntu-links refresh                                        actualise les listes de menaces
   spambuntu-links clicks [--q T] [--verdict V] [--days N] [--limit N] [--offset N]
   spambuntu-links check --url ADRESSE [--explore]                analyse un lien
+  spambuntu-links groups                                         root : relit l'annuaire pour les groupes protégés
 
 Lancé en root par sudo (console), il abandonne ses droits avant de lire la base ou d'ouvrir une connexion.
 """
@@ -94,10 +95,23 @@ def clicks(args) -> dict:
     return {"ok": True, "total": total, "clicks": rows, "counts": counts}
 
 
+def refresh_groups() -> dict:
+    """Lancé quand l'annuaire synchronisé change (spambuntu-links-groups.path)."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sys.path[:0] = [os.path.join(root, "config"), os.path.join(root, "mail")]
+    import spambuntu_config as config
+    section = config.get("links")
+    groups = config.load("links")["rewrite"]["apply_groups"]
+    if groups:
+        config.mailcfg.write_atomic(config.Path(section.GROUPS_CONF), json.dumps(section.group_members(groups), ensure_ascii=False) + "\n", 0o640)
+        os.chown(section.GROUPS_CONF, 0, pwd.getpwnam(ACCOUNT).pw_gid)
+    return {"ok": True, "groups": len(groups)}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="spambuntu-links", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("status", "portal", "refresh"):
+    for name in ("status", "portal", "refresh", "groups"):
         sub.add_parser(name)
     c = sub.add_parser("clicks")
     c.add_argument("--q", default="")
@@ -117,6 +131,8 @@ def main(argv=None) -> int:
         out = check_portal(url)
     elif args.cmd == "refresh":
         out = call("POST", "/refresh", {}, timeout=5)
+    elif args.cmd == "groups":
+        out = refresh_groups()
     elif args.cmd == "clicks":
         out = clicks(args)
     else:

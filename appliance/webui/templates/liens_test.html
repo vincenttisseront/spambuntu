@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Tester un lien · Spambuntu{% endblock %}
+{% block content %}
+<h1>Tester un lien</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}
+<form method="post" class="card form">{{ f.csrf() }}
+  <h2>Analyser une adresse</h2>
+  {{ f.text('url', 'Adresse du lien', url, 'Collez l\'adresse copiée du message (clic droit, « Copier l\'adresse du lien »).', placeholder='https://', mono=True) }}
+  {{ f.toggle('explore', 'Visiter la page', explore, 'La passerelle ouvre le lien, même si l\'exploration est désactivée : le site saura que l\'adresse a été ouverte.') }}
+  {{ f.save('Analyser') }}
+</form>
+{% if result %}
+{% set label, level = verdicts[result.verdict] %}
+<section class="card" aria-live="polite">
+  <h2>Résultat</h2>
+  <p><span class="pill big {{ level }}">{{ label }}</span> <span class="muted small">{{ result.score }} points sur 100 (suspect à partir de 40, dangereux à partir de 80)</span></p>
+  <dl class="facts">
+    <dt>Adresse comprise</dt><dd>{{ result.url }}</dd>
+    <dt>Site</dt><dd>{{ result.host }}{% if result.domain != result.host %} (domaine {{ result.domain }}){% endif %}</dd>
+    <dt>Déjà reçue</dt><dd>{{ 'dans ' ~ result.seen ~ ' message' ~ ('s' if result.seen > 1 else '') if result.seen else 'jamais' }}{% if result.trusted %}, site de confiance{% elif result.familiar %}, site habituel{% endif %}</dd>
+    {% if result.visit %}{% if result.visit.title %}<dt>Titre de la page</dt><dd>{{ result.visit.title }}</dd>{% endif %}
+    {% if result.visit.chain|length > 1 %}<dt>Redirections</dt><dd>{% for hop in result.visit.chain %}{{ hop }}{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}
+    {% if result.visit.note %}<dt>Visite</dt><dd>{{ result.visit.note }}</dd>{% endif %}
+    {% elif result.side_effect %}<dt>Exploration</dt><dd>ce lien ne serait jamais visité (désabonnement, confirmation ou usage unique)</dd>{% endif %}
+  </dl>
+  {% if result.signals %}
+  <table class="rules"><thead><tr><th>Signal</th><th class="r">Points</th></tr></thead><tbody>
+  {% for s in result.signals %}<tr><td>{{ s.text }}</td><td class="r num">{{ s.points }}</td></tr>{% endfor %}</tbody></table>
+  {% else %}<p class="muted">Aucune anomalie relevée{% if not result.visit %} dans l'adresse. La page elle-même n'a pas été visitée{% endif %}.</p>{% endif %}
+  {% if can('config.write') and not result.trusted %}
+  <div class="actions">
+    {% for list, text, ic, cls in (('blocked', 'Bloquer ' ~ result.domain, 'ban', 'danger'), ('trusted', 'Faire confiance à ' ~ result.domain, 'check', '')) %}
+    {% if result.domain not in cfg[list] %}<form method="post" action="{{ url_for('links_site') }}">{{ f.csrf() }}<input type="hidden" name="site" value="{{ result.domain }}"><input type="hidden" name="list" value="{{ list }}"><button type="submit" class="{{ cls }}">{{ icon(ic) }}{{ text }}</button></form>{% endif %}
+    {% endfor %}
+  </div>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

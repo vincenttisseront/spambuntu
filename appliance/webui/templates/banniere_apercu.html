@@ -1,0 +1,4 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Aperçu</title>
+<style>body{margin:0;padding:14px;background:#fff;color:#1f2937;font:14px/1.5 Arial,Helvetica,sans-serif}pre{margin:0;font:13px/1.5 Consolas,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}.err{color:#b91c1c}a{pointer-events:none}</style></head>
+<body>{% if error %}<p class="err">{{ error }}</p>{% elif text %}<pre>{{ body }}</pre>{% else %}{{ body | safe }}{{ sample | safe }}{% endif %}</body></html>

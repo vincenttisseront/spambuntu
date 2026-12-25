@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Listes de liens · Spambuntu{% endblock %}
+{% block content %}
+<h1>Listes de liens</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<form method="post" action="{{ url_for('links_lists_save') }}" class="form">{{ f.csrf() }}
+<div class="lists-grid">
+  <section class="card"><h2>Sites bloqués</h2>
+  {{ f.lines('blocked', 'Domaines', cfg.blocked, 'Un par ligne, sous-domaines compris. Un lien vers ces sites est dangereux, à la réception comme au clic.', rows=9, placeholder='site-frauduleux.com') }}</section>
+  <section class="card"><h2>Sites de confiance</h2>
+  {{ f.lines('trusted', 'Domaines', cfg.trusted, 'Un par ligne, sous-domaines compris. Ni signalés, ni visités. Vos propres domaines le sont déjà. N\'y mettez pas un service où chacun peut publier (stockage, formulaires).', rows=9, placeholder='partenaire.fr') }}</section>
+</div>
+<section class="card">
+  <h2>Listes de menaces</h2>
+  <p class="muted small">Listes d'adresses et de domaines dangereux, téléchargées régulièrement et consultées à la réception et au clic. Formats acceptés : une adresse ou un domaine par ligne, fichier hosts, CSV ; compressés ou non.</p>
+  {{ f.lines('feeds_urls', 'Adresses des listes', cfg.feeds.urls, 'Une par ligne, vingt au plus.', rows=4, placeholder='https://hole.cert.pl/domains/v2/domains.txt') }}
+  <div class="grid">
+  {{ f.number('feeds_hours', 'Actualiser toutes les', cfg.feeds.hours, 1, 168, unit='heures') }}
+  </div>
+  {{ f.toggle('feeds_private', 'Autoriser un miroir interne', cfg.feeds.private, 'Permet de télécharger une liste depuis un serveur de vos réseaux privés.') }}
+  <details><summary>Listes publiques connues</summary>
+    <ul class="links">{% for name, address, note in suggested %}<li><strong>{{ name }}</strong> : <span class="mono small">{{ address }}</span><br><span class="muted small">{{ note }}</span></li>{% endfor %}</ul>
+  </details>
+  {{ f.save('Enregistrer les listes') }}
+</section>
+</form>
+
+{% if cfg.feeds.urls %}
+<section class="card tablecard">
+  <div class="scroll"><table class="list stacked"><thead><tr><th>Liste</th><th>État</th><th>Entrées</th><th class="col-to">Dernière mise à jour</th></tr></thead><tbody>
+  {% for feed in service.feeds or [] %}
+  <tr><td title="{{ feed.name }}" class="trunc subj full">{{ feed.name }}</td>
+    <td>{% if feed.error %}<span class="pill error">En échec</span> <span class="muted small">{{ feed.error }}</span>{% elif feed.fetched %}<span class="pill ok">À jour</span>{% else %}<span class="pill off">En attente</span>{% endif %}</td>
+    <td class="num">{{ '{:,}'.format(feed.count).replace(',', ' ') }}<span class="muted only-small"> entrées</span></td><td class="col-to nowrap num">{{ feed.fetched | timestamp if feed.fetched else 'jamais' }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">{{ 'Premier téléchargement dans la minute qui suit l\'enregistrement.' if service.ok else 'Le service des liens ne répond pas.' }}</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+<form method="post" action="{{ url_for('links_refresh') }}" class="actions">{{ f.csrf() }}<button type="submit"{% if service.refreshing %} disabled{% endif %}>{{ icon('refresh') }}{{ 'Actualisation en cours…' if service.refreshing else 'Actualiser maintenant' }}</button></form>
+{% endif %}
+{% endblock %}

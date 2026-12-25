@@ -32,7 +32,7 @@ MAX_TEXT_PART = 4 * 1024 * 1024
 CODES = {
     "blocked": (100, "Site bloqué par l'administrateur"),
     "feed": (100, "Adresse présente dans une liste de menaces"),
-    "known_bad": (100, "Adresse déjà reconnue dangereuse dans un autre message"),
+    "known_bad": (100, "Adresse déjà reconnue dangereuse"),
     "homoglyph": (80, "Le nom du site imite {0} avec des lettres d'un autre alphabet"),
     "mixed_script": (50, "Le nom du site mélange plusieurs alphabets"),
     "lookalike_own": (80, "Le nom du site imite votre domaine {0}"),

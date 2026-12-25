@@ -53,6 +53,7 @@ local function fate(task)
   return conf.rewrite_held and "hold" or nil, action
 end
 
+-- Renvoie (problème ou nil, pièce à retirer introuvable ?).
 local function apply(task, body, headers)
   local size = tonumber(headers["x-json-length"] or "")
   if not size or size <= 0 or size > #body then return "réponse illisible" end
@@ -73,6 +74,7 @@ local function apply(task, body, headers)
                        "pieces:" .. tostring(res.stripped or 0))
   end
   task:set_milter_reply(next(add) and { remove_headers = remove, add_headers = add } or { remove_headers = remove })
+  return nil, (tonumber(res.missing) or 0) > 0
 end
 
 local id = rspamd_config:register_symbol({
@@ -103,10 +105,18 @@ local id = rspamd_config:register_symbol({
       opaque_body = true,
       headers = { ["X-Meta"] = lib.meta(task, { action = action, strip = strip, banner = banner, subject_prefix = prefix, held = what == "hold" }) },
       callback = function(err, code, body, headers)
-        local problem = err or (code ~= 200 and "code " .. tostring(code)) or nil
+        local problem, missing = err or (code ~= 200 and "code " .. tostring(code)) or nil, false
         if not problem then
-          local good, result = pcall(apply, task, body, headers)
-          problem = not good and result or result
+          local good, result, absent = pcall(apply, task, body, headers)
+          problem, missing = result, good and absent
+          if not good then problem = "erreur : " .. tostring(result) end
+        end
+        if missing then
+          -- L'analyse demande de retirer une pièce que la réécriture ne retrouve pas : réessayer n'y changerait rien, l'administrateur tranche.
+          rspamd_logger.errx(task, "spambuntu_rewrite : pièce à retirer introuvable, message mis en quarantaine")
+          task:insert_result("SPAMBUNTU_REWRITE_ERROR", 0.0, "pièce à retirer introuvable")
+          task:set_pre_result({ action = "quarantine", message = "piece_introuvable", module = "spambuntu_rewrite", priority = 100 })
+          return
         end
         if problem then
           rspamd_logger.errx(task, "spambuntu_rewrite : message non modifié (%s)", problem)

@@ -39,6 +39,7 @@ class Result:
     subject: bool = False
     stripped: list = field(default_factory=list)
     disclaimer: bool = False
+    missing: int = 0                                   # pièces à retirer introuvables dans le message
     kept: str = ""                                     # raison pour laquelle le contenu est resté intact
 
     @property
@@ -170,7 +171,7 @@ class Rewriter:
     def _in_scope(self, links: dict) -> bool:
         """Réécriture limitée à certains destinataires : un seul destinataire concerné suffit (le message est commun à tous)."""
         rcpts = [r for r in self.meta.get("rcpts", ()) if not bn.listed(r, links.get("exclude_recipients", ()))]
-        return bool(rcpts) and (links.get("apply_to", "all") == "all" or any(bn.listed(r, links.get("apply_domains", ())) or r in links.get("members", ()) for r in rcpts))
+        return bool(rcpts) and (links.get("apply_to", "all") == "all" or any(bn.listed(r, (*links.get("apply_domains", ()), *links.get("members", ()))) for r in rcpts))
 
     # ------------------------------------------------------------------ texte et HTML
 
@@ -352,12 +353,18 @@ class Rewriter:
         wanted = {str(s).lower() for s in self.meta.get("strip", ())}
         if not wanted:
             return
+        found = set()
         for part in self.root.walk():
             if part.children and part.ctype != "message/rfc822" or any(start <= part.start < end for start, end, _ in self.edits):
                 continue
             content = part.decoded()
-            if hashlib.sha256(content).hexdigest() not in wanted:
+            # Une pièce en texte n'a pas la même empreinte selon la fin de ligne ou la dernière ligne retenue par le moteur d'analyse.
+            flat = content.replace(b"\r\n", b"\n")
+            forms = [content] if part.cte == "base64" else [content, flat, flat.replace(b"\n", b"\r\n"), content.rstrip(b"\r\n"), flat.rstrip(b"\n"), content + b"\r\n", flat + b"\n"]
+            match = wanted & {hashlib.sha256(f).hexdigest() for f in forms}
+            if not match:
                 continue
+            found |= match
             name = part.filename or "sans nom"
             size = f"{len(content) / 1024:.0f} Ko" if len(content) >= 1024 else f"{len(content)} octets"
             text = (f"La pièce jointe « {name} » ({size}) a été retirée de ce message par la passerelle de messagerie,\nconformément à la politique de sécurité de votre organisation.\n"
@@ -371,6 +378,7 @@ class Rewriter:
                 self.edits += [(a, b, b"") for a, b in mime.header_span(part, header)]
             self.edits.append((part.body, part.end, qp_encode(text.replace("\n", self.nl.decode()).encode("utf-8"), self.nl)))
             self.result.stripped.append(name)
+        self.result.missing = len(wanted - found)
 
     def _disclaimer(self, cfg: dict) -> str:
         """Mention légale du domaine de l'expéditeur (« * » : tous vos domaines), pour un message envoyé vers l'extérieur."""

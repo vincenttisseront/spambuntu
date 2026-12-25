@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Liens · Spambuntu{% endblock %}
+{% block content %}
+<h1>Protection des liens</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+
+{% if cfg.rewrite.enabled and portal.state in ('error', 'unset') %}
+<div class="notice" role="alert">{{ icon('alert') }}<div><strong>Les liens réécrits ne s'ouvriront pas.</strong> {{ portal.message }} Tant que ce n'est pas corrigé, désactivez la réécriture ci-dessous.</div></div>
+{% endif %}
+
+<section class="card" aria-label="État">
+  <h2>État</h2>
+  {% if service.ok %}{{ f.status_row('ok' if cfg.mode == 'enforce' else ('warn' if cfg.mode == 'monitor' else 'off'),
+      {'enforce': 'Analyse active', 'monitor': 'Analyse en observation', 'off': 'Analyse désactivée'}[cfg.mode],
+      {'enforce': 'Les liens dangereux pèsent sur la décision des règles.', 'monitor': 'Les verdicts sont visibles dans le journal, sans effet sur la livraison.', 'off': 'Aucun lien n\'est examiné à la réception.'}[cfg.mode]) }}
+  {% else %}{{ f.status_row('error', 'Service des liens arrêté', 'Le courrier est livré sans analyse ni réécriture. Relancez spambuntu-linkd.service.') }}{% endif %}
+  {% if service.ok and not (service.tools.qr and service.tools.pdf) %}{{ f.status_row('warn', 'Codes QR ou PDF non lus', 'Installez les paquets zbar-tools et poppler-utils.') }}{% endif %}
+  {% if service.test_networks %}{{ f.status_row('error', 'Mode d\'essai : réseaux internes accessibles', 'La variable SPAMBUNTU_LINKD_TEST_NETS est définie dans l\'unité du service. À retirer en production.') }}{% endif %}
+  {{ f.status_row('ok' if cfg.explore.enabled else 'off', 'Exploration des liens ' ~ ('active' if cfg.explore.enabled else 'désactivée'), 'La passerelle ouvre les pages à la place du destinataire.' if cfg.explore.enabled else 'Seule l\'adresse des liens est examinée, jamais leur page.') }}
+  {{ f.status_row('ok' if cfg.rewrite.enabled else 'off', 'Réécriture et contrôle au clic ' ~ ('actifs' if cfg.rewrite.enabled else 'désactivés')) }}
+  {{ f.status_row({'ready': 'ok', 'certificate': 'warn', 'error': 'error', 'unknown': 'warn'}.get(portal.state, 'off'), 'Portail des liens', portal.message) }}
+</section>
+
+<form method="post" action="{{ url_for('links_save') }}" class="form">{{ f.csrf() }}
+<section class="card">
+  <h2>Analyse à la réception</h2>
+  {{ f.select('mode', 'Mode', [('off', 'Désactivée'), ('monitor', 'Observation : verdict visible, aucun effet'), ('enforce', 'Active : le verdict compte')], cfg.mode,
+     'Commencez par l\'observation quelques jours : le journal montre les verdicts, vous complétez la liste des sites de confiance, puis vous activez.') }}
+  <div data-show-if="mode=enforce">
+    <div class="grid">
+    {{ f.select('policy_malicious', 'Lien dangereux', policy, cfg.policy.malicious, 'Un lien dangereux donne aussi 90 points d\'hameçonnage : la règle « Hameçonnage » s\'applique.') }}
+    {{ f.select('policy_suspicious', 'Lien suspect', policy, cfg.policy.suspicious, 'Un lien suspect donne 40 points d\'hameçonnage.') }}
+    </div>
+  </div>
+  {{ f.toggle('scan_qr', 'Lire les codes QR et les PDF', cfg.scan_qr, 'Images jointes ou incorporées et trois premières pages des PDF : un code QR y cache souvent un lien d\'hameçonnage.') }}
+</section>
+
+<section class="card">
+  <h2>Exploration des pages</h2>
+  <p class="muted small">La passerelle suit les redirections et lit la page d'arrivée : formulaire de mot de passe, marque imitée, fichier téléchargé, CAPTCHA, code masqué. Elle ne contacte jamais vos réseaux internes et n'ouvre jamais un lien de désabonnement, de confirmation ou à usage unique.</p>
+  {{ f.toggle('explore_enabled', 'Explorer les liens', cfg.explore.enabled, 'Ajoute jusqu\'à la durée réglée ci-dessous à la réception d\'un message. Les sites visités voient l\'adresse IP de la passerelle.') }}
+  <div data-show-if="explore_enabled=on">
+    <div class="grid">
+    {{ f.select('explore_which', 'Liens visités', [('suspicious', 'Seulement ceux qui ont une anomalie'), ('unknown', 'Anomalies et sites peu connus'), ('all', 'Tous, sauf sites de confiance')], cfg.explore.which) }}
+    {{ f.number('explore_max_links', 'Liens par message', cfg.explore.max_links, 1, 20) }}
+    {{ f.number('explore_timeout', 'Durée maximale', cfg.explore.timeout, 2, 15, unit='secondes') }}
+    {{ f.number('explore_max_file_mb', 'Fichier téléchargé, taille maximale', cfg.explore.max_file_mb, 1, 30, unit='Mo') }}
+    </div>
+    {{ f.toggle('explore_scan_files', 'Analyser les fichiers téléchargés', cfg.explore.scan_files, 'Un fichier proposé directement par un lien passe par l\'analyse des pièces jointes (antivirus, YARA).') }}
+    {{ f.toggle('explore_ai', 'Demander l\'avis de l\'IA sur la page', cfg.explore.ai, 'Seulement si l\'analyse IA est active. Le texte de la page est anonymisé comme un message et compte dans le même budget horaire.') }}
+    {{ f.lines('explore_exclude', 'Sites jamais visités', cfg.explore.exclude, 'Un domaine par ligne, sous-domaines compris.', rows=3) }}
+    {{ f.text('explore_agent', 'Navigateur annoncé (User-Agent)', cfg.explore.agent, 'Vide : un Chrome récent sous Windows. Certains sites d\'hameçonnage se cachent des robots déclarés.') }}
+  </div>
+  <details{% if cfg.proxy or cfg.deny_networks %} open{% endif %}><summary>Sortie vers internet</summary>
+    {{ f.text('proxy', 'Proxy sortant', cfg.proxy, 'http://nom:port. Le proxy doit accepter CONNECT vers les ports 80 et 443, avec une adresse IP comme destination.', placeholder='http://proxy.exemple.fr:3128', mono=True) }}
+    {{ f.secret('proxy_auth', 'Identifiant du proxy', 'proxy_auth' in state.secrets, 'Sous la forme utilisateur:motdepasse.') }}
+    {{ f.lines('deny_networks', 'Réseaux jamais contactés', cfg.deny_networks, 'En plus des réseaux privés, toujours refusés : vos plages d\'adresses publiques, par exemple.', rows=3, placeholder='198.51.100.0/24') }}
+  </details>
+</section>
+
+<section class="card">
+  <h2>Réécriture et contrôle au clic</h2>
+  <p class="muted small">Dans les messages livrés, chaque lien passe par le portail, qui le revérifie au moment du clic : un site devenu dangereux après la livraison est bloqué. Le nom du vrai site reste lisible dans l'adresse.</p>
+  {{ f.toggle('rewrite_enabled', 'Réécrire les liens des messages reçus', cfg.rewrite.enabled, 'Le message est modifié : la signature DKIM d\'origine ne correspond plus. Si votre serveur de messagerie revérifie DKIM, faites-lui accepter la passerelle.') }}
+  {{ f.text('portal_url', 'Adresse du portail', cfg.portal_url, ('Vide : ' ~ portal_default ~ ', réglée sur la page Portail. ' if portal_default else '') ~ 'Vos utilisateurs doivent pouvoir l\'ouvrir de partout, y compris depuis leur téléphone.', placeholder=portal_default or 'https://liens.exemple.fr:8445', mono=True) }}
+  <div data-show-if="rewrite_enabled=on">
+    {{ f.select('rewrite_which', 'Liens réécrits', [('all', 'Tous'), ('untrusted', 'Tous, sauf vos domaines et les sites de confiance'), ('unknown', 'Seulement les sites peu connus')], cfg.rewrite.which,
+       'Un site est « connu » quand il est apparu dans au moins cinq messages depuis plus de trente jours, sans jamais être jugé dangereux.') }}
+    {{ f.lines('rewrite_exclude', 'Sites jamais réécrits', cfg.rewrite.exclude, 'Un domaine par ligne : visioconférence, outils internes…', rows=3) }}
+    {{ f.select('rewrite_apply_to', 'Destinataires protégés', [('all', 'Tous'), ('selection', 'Une partie')], cfg.rewrite.apply_to) }}
+    <div data-show-if="rewrite_apply_to=selection">
+      {{ f.lines('rewrite_apply_domains', 'Domaines ou adresses', cfg.rewrite.apply_domains, rows=3, placeholder='exemple.fr') }}
+      {% if groups %}<fieldset class="field plain-set"><legend>Groupes de l'annuaire</legend><div class="check-list">{% for ident, name in groups %}{{ f.check('rewrite_apply_groups', name, ident in cfg.rewrite.apply_groups, ident) }}{% endfor %}</div></fieldset>
+      {% else %}{% for ident in cfg.rewrite.apply_groups %}<input type="hidden" name="rewrite_apply_groups" value="{{ ident }}">{% endfor %}{% endif %}
+      <p class="hint-text">Un message envoyé à plusieurs personnes est réécrit pour toutes dès que l'une d'elles est protégée.</p>
+    </div>
+    {{ f.lines('rewrite_exclude_recipients', 'Destinataires exclus', cfg.rewrite.exclude_recipients, 'Adresses ou domaines, un par ligne.', rows=2) }}
+    {{ f.toggle('keep_invites', 'Laisser les invitations d\'agenda intactes', cfg.keep_invites, 'Évite de gêner Outlook, Teams ou Google Agenda. Leurs liens restent analysés à la réception.') }}
+    {{ f.toggle('rewrite_signed', 'Réécrire aussi les messages signés', cfg.rewrite_signed, 'Attention : la signature S/MIME ou PGP devient invalide. Un message chiffré n\'est jamais modifié.') }}
+    {{ f.toggle('rewrite_held', 'Protéger aussi les messages retenus', cfg.rewrite.held, 'Les liens d\'un message mis en quarantaine sont réécrits à l\'avance : il reste protégé si quelqu\'un le libère. L\'original n\'est plus conservé à l\'identique.') }}
+  </div>
+  <h2 class="plain-title">Au moment du clic</h2>
+  <div class="grid">
+  {{ f.select('click_malicious', 'Lien dangereux', [('block', 'Bloquer'), ('warn', 'Avertir')], cfg.click.malicious) }}
+  {{ f.select('click_suspicious', 'Lien suspect', [('warn', 'Avertir'), ('block', 'Bloquer'), ('open', 'Ouvrir sans avertir')], cfg.click.suspicious) }}
+  {{ f.select('click_fallback', 'Service d\'analyse arrêté', [('warn', 'Avertir'), ('open', 'Ouvrir'), ('block', 'Bloquer')], cfg.click.fallback) }}
+  </div>
+  {{ f.toggle('click_allow_continue', 'Permettre de continuer après un avertissement', cfg.click.allow_continue, 'La page montre la vraie adresse et les motifs ; le choix de continuer est inscrit au journal.') }}
+  {{ f.toggle('click_explore', 'Visiter la page au moment du clic', cfg.click.explore, 'Si l\'exploration est active. La visite est reprise si elle date de moins de dix minutes.') }}
+  <div class="grid">
+  {{ f.number('click_timeout', 'Attente maximale', cfg.click.timeout, 2, 15, unit='secondes') }}
+  {{ f.select('click_log', 'Journal des clics', [('full', 'Qui, quand, quelle adresse'), ('anonymous', 'Sans destinataire : site et verdict'), ('off', 'Aucun')], cfg.click.log) }}
+  {{ f.number('click_keep_days', 'Conservation', cfg.click.keep_days, 1, 730, unit='jours') }}
+  </div>
+  {{ f.toggle('click_log_ip', 'Noter l\'adresse IP du poste', cfg.click.log_ip, 'Le journal des clics contient des données personnelles : informez vos utilisateurs et fixez une durée de conservation justifiée.') }}
+</section>
+
+<section class="card">
+  <h2>Pièces à retirer</h2>
+  {{ f.select('strip_failure', 'Si le service est arrêté quand une pièce doit être retirée', [('defer', 'Différer le message : l\'expéditeur réessaie'), ('deliver', 'Livrer le message avec la pièce')], cfg.strip_failure,
+     'Concerne les pièces que la page Pièces jointes ou une règle demande de retirer. Tous les autres messages sont livrés normalement.') }}
+  {{ f.save() }}
+</section>
+</form>
+{% endblock %}

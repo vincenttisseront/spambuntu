@@ -58,7 +58,15 @@ class Service:
         self.refreshing = threading.Lock()
 
     def cfg(self) -> dict:
-        return lk.load_config(self.conf)
+        cfg = lk.load_config(self.conf)
+        groups = (cfg.get("rewrite") or {}).get("apply_groups")
+        if groups:                                                           # membres écrits à part : l'annuaire change sans que les réglages changent
+            try:
+                members = json.loads(self.conf.with_name("groups.json").read_text(encoding="utf-8"))
+                cfg["rewrite"]["members"] = [m for g in groups for m in members.get(g, ())]
+            except (OSError, ValueError, AttributeError, TypeError):
+                cfg["rewrite"]["members"] = []
+        return cfg
 
     def key(self) -> bytes:
         try:
@@ -157,7 +165,11 @@ class Service:
         note = visit.error or visit.skipped
         self.store.record_page(link.url, codes, final, note)
         if lk.verdict_of(codes) == "malicious":
-            self.store.mark_bad(link.url, lk.describe(codes)[0])
+            reason, last = lk.describe(codes)[0], lk.parse_url(final)
+            direct = last is None or lk.url_key(last) == lk.url_key(link.url)
+            self.store.mark_bad(link.url, reason, family=direct)
+            if not direct:                                                   # la page d'arrivée est la vraie coupable
+                self.store.mark_bad(last, reason, family=True)
         return {"final": final, "note": note, "cached": False, "title": visit.title, "chain": visit.chain}
 
     # ------------------------------------------------------------------ réécriture
@@ -175,7 +187,7 @@ class Service:
             self.emit("links", "rewrite", qid=meta.get("qid", ""), mid=meta.get("mid", ""), sender=meta.get("from", ""), rcpts=meta.get("rcpts", []),
                       detail={"liens": result.links, "banniere": result.banner, "objet": result.subject, "pieces": ", ".join(result.stripped), "mention": result.disclaimer})
         return {"ok": True, "changed": result.changed, "headers": result.headers, "links": result.links, "banner": result.banner, "stripped": len(result.stripped),
-                "kept": result.kept}, result.raw if result.changed else b""
+                "kept": result.kept, "missing": result.missing}, result.raw if result.changed else b""
 
     # ------------------------------------------------------------------ clic
 
@@ -337,16 +349,9 @@ def _post(address: tuple, path: str, body: bytes, headers: dict, timeout: float)
         conn.close()
 
 
-def as_message(name: str, data: bytes) -> bytes:
-    """Fichier téléchargé, présenté comme une pièce jointe : les moteurs d'analyse n'acceptent que des messages."""
-    safe = re.sub(r"[^\w.-]", "_", name, flags=re.ASCII)[:80] or "fichier"
-    return (f'From: liens@localhost\r\nSubject: fichier\r\nMIME-Version: 1.0\r\nContent-Type: application/octet-stream; name="{safe}"\r\n'
-            f'Content-Disposition: attachment; filename="{safe}"\r\nContent-Transfer-Encoding: base64\r\n\r\n').encode("ascii") + base64.encodebytes(data)
-
-
 def scan_with_filed(data: bytes, name: str) -> tuple:
     """(verdict, menace) du service des pièces jointes ; ("", "") s'il ne répond pas."""
-    result = _post(FILED, "/analyze", as_message(name, data), {"Content-Type": "message/rfc822"}, 15)
+    result = _post(FILED, "/test", data, {"X-Name": base64.b64encode(name.encode("utf-8", "replace")).decode("ascii"), "Content-Type": "application/octet-stream"}, 20)
     verdict = result.get("verdict", "")
     return (verdict if verdict in ("malicious", "suspicious", "clean") else ""), str(result.get("threat") or result.get("explanation") or "")[:100]
 

@@ -97,9 +97,10 @@ class Store:
                     ON CONFLICT(h) DO UPDATE SET explored=excluded.explored, page=excluded.page, final=excluded.final, note=excluded.note""",
                  lk.url_key(url), url.host, now, now, now, json.dumps(codes, ensure_ascii=False), final[:2000], note[:200])
 
-    def mark_bad(self, url: lk.Url, reason: str) -> None:
-        """Adresse reconnue dangereuse : vaut pour tous les messages, et pour la même page avec d'autres paramètres (un par victime)."""
-        keys = [lk.url_key(url)] + ([lk.digest(f"{url.netloc}{url.path}")] if len(url.path) > 1 and url.query else [])
+    def mark_bad(self, url: lk.Url, reason: str, family: bool = False) -> None:
+        """Adresse reconnue dangereuse, pour tous les messages. `family` : la même page avec d'autres paramètres aussi (un par victime) ;
+        jamais pour une redirection, dont la page sert à tout le monde (« google.com/url »)."""
+        keys = [lk.url_key(url)] + ([lk.digest(f"{url.netloc}{url.path}")] if family and len(url.path) > 1 and url.query and not lk.redirect_target(url) else [])
         for h in keys:
             self.run("INSERT OR REPLACE INTO bad VALUES(?,?,?)", h, self.now(), reason[:200])
 
@@ -162,9 +163,9 @@ class Store:
             args += [like, like, like, q]
         condition = " AND ".join(where)
         total = self.one(f"SELECT count(*) FROM clicks WHERE {condition}", *args)[0]
-        rows = self.all(f"SELECT at, qid, sender, rcpt, others, url, verdict, action, reasons, ip FROM clicks WHERE {condition} ORDER BY id DESC LIMIT ? OFFSET ?", *args, limit, offset)
-        names = ("at", "qid", "sender", "rcpt", "others", "url", "verdict", "action", "reasons", "ip")
-        return total, [{**dict(zip(names, r)), "reasons": json.loads(r[8] or "[]")} for r in rows]
+        rows = self.all(f"SELECT at, qid, sender, rcpt, others, url, host, verdict, action, reasons, ip FROM clicks WHERE {condition} ORDER BY id DESC LIMIT ? OFFSET ?", *args, limit, offset)
+        names = ("at", "qid", "sender", "rcpt", "others", "url", "host", "verdict", "action", "reasons", "ip")
+        return total, [{**dict(zip(names, r)), "reasons": json.loads(r[9] or "[]")} for r in rows]
 
     # ------------------------------------------------------------------ listes de menaces
 

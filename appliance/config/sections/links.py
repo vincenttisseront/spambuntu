@@ -19,7 +19,8 @@ SECRETS = ("proxy_auth",)
 LINKD_CONF, LINKD_KEY = "/etc/spambuntu-links/links.json", "/etc/spambuntu-links/links.key"
 PORTAL_CONF, PORTAL_KEY = "/etc/spambuntu-portal/links.json", "/etc/spambuntu-portal/links.key"
 RSPAMD_CONF = "/etc/rspamd/local.d/spambuntu-links.json"
-MANAGED = (LINKD_CONF, LINKD_KEY, PORTAL_CONF, PORTAL_KEY, RSPAMD_CONF)
+GROUPS_CONF = "/etc/spambuntu-links/groups.json"
+MANAGED = (LINKD_CONF, LINKD_KEY, GROUPS_CONF, PORTAL_CONF, PORTAL_KEY, RSPAMD_CONF)
 MASTER_KEY = Path("/etc/spambuntu-portal/portal.key")
 
 ACTIONS = ("none", "tag", "quarantine", "reject")
@@ -162,16 +163,22 @@ def link_key(master: Path | None = None) -> str:
     return hmac.new(secret, b"spambuntu-liens-v1", hashlib.sha256).hexdigest() if len(secret) >= 32 else ""
 
 
-def group_members(groups: list) -> list:
-    """Adresses des membres des groupes choisis (annuaire), au moment de l'application."""
+def group_members(groups: list) -> dict:
+    """{groupe: membres (adresses ou domaines)} d'après l'annuaire. Réécrit par « spambuntu-links groups » quand l'annuaire change."""
     if not groups:
-        return []
+        return {}
     sys.path.append(str(Path(__file__).resolve().parents[2] / "common"))
     try:
         import spambuntu_directory as directory
-        return sorted({m.lower() for g in groups for m in directory.members(g)})[:50000]
-    except Exception:                                    # noqa: BLE001 - annuaire absent ou illisible : aucun membre
-        return []
+    except ImportError:
+        return {g: [] for g in groups}
+    out = {}
+    for group in groups:
+        try:
+            out[group] = sorted(m.lower() for m in directory.members(group))[:50000]
+        except Exception:                                # noqa: BLE001 - annuaire illisible : groupe vide
+            out[group] = []
+    return out
 
 
 def render(cfg, ctx):
@@ -184,7 +191,7 @@ def render(cfg, ctx):
     service = {
         "mode": cfg["mode"], "policy": cfg["policy"], "scan_qr": cfg["scan_qr"], "trusted": cfg["trusted"], "blocked": cfg["blocked"],
         "explore": cfg["explore"], "proxy": cfg["proxy"], "proxy_auth": cfg["proxy_auth"], "deny_networks": cfg["deny_networks"], "feeds": cfg["feeds"],
-        "portal_url": portal, "rewrite": {**cfg["rewrite"], "members": group_members(cfg["rewrite"]["apply_groups"])},
+        "portal_url": portal, "rewrite": cfg["rewrite"],
         "rewrite_signed": cfg["rewrite_signed"], "keep_invites": cfg["keep_invites"], "click": cfg["click"],
         "own_domains": ctx.domains, "brand_domains": ctx.mail["brand_domains"], "banners": banners,
     }
@@ -196,6 +203,8 @@ def render(cfg, ctx):
     page = {"fallback": cfg["click"]["fallback"], "allow_continue": cfg["click"]["allow_continue"], "timeout": cfg["click"]["timeout"]}
     dump = lambda data: json.dumps(data, indent=1, ensure_ascii=False) + "\n"  # noqa: E731
     files = {LINKD_CONF: File(dump(service), 0o640, "root:spambuntu-linkd"), RSPAMD_CONF: File(dump(engine)), PORTAL_CONF: File(dump(page), 0o640, "root:spambuntu-portal")}
+    if cfg["rewrite"]["apply_groups"]:
+        files[GROUPS_CONF] = File(dump(group_members(cfg["rewrite"]["apply_groups"])), 0o640, "root:spambuntu-linkd")
     if key:
         files[LINKD_KEY] = File(key + "\n", 0o640, "root:spambuntu-linkd")
         files[PORTAL_KEY] = File(key + "\n", 0o640, "root:spambuntu-portal")
