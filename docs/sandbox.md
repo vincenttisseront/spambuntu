@@ -74,7 +74,24 @@ un autre. Plusieurs workers peuvent être appairés : ils se partagent la file.
   Au terme du délai, ou si l'analyse échoue, il est livré ou gardé selon votre réglage.
 
 Seuls les fichiers jamais vus font attendre. Avec « livrer à l'échéance », un message n'est pas retenu quand aucun worker ne
-répond. Une panne du sandbox ne bloque jamais le courrier. Un message libéré à la main pendant l'analyse est laissé tranquille.
+répond. Une panne du sandbox ne bloque jamais le courrier.
+
+Votre décision l'emporte : un message que vous libérez, supprimez ou déplacez pendant l'analyse n'est plus touché. Si vous l'avez
+libéré et que sa pièce se révèle dangereuse, la page Menaces vous alerte. Un arrêt de la passerelle ne consomme pas le délai : au
+redémarrage, les workers ont encore trois minutes (ou la durée de rétention, si elle est plus courte). Un message dont l'analyse a été
+perdue, après la restauration d'une sauvegarde par exemple, est traité comme au terme du délai.
+
+Le destinataire n'est pas informé d'un message en cours d'analyse. Il ne le voit, ou n'est compté « bloqué », qu'une fois gardé.
+
+### Avec les pièces jointes et les menaces
+
+* **Empreinte autorisée** dans Pièces jointes : le sandbox n'analyse plus ce fichier. Pour une archive, autorisez l'empreinte de l'archive.
+* **Pièce retirée** par la politique : elle n'est ni ouverte, ni attendue ; le reste du message suit son cours.
+* **Type accepté** (politique ou exception) : le type seul ne rend plus le fichier suspect. Son contenu et son comportement restent jugés.
+* « Tester un fichier » rappelle le verdict du sandbox quand il a déjà ouvert ce fichier.
+* Page **Menaces** : un message libéré compte comme livré, une pièce jugée dangereuse compte comme logiciel malveillant, et un verdict
+  tombé après la livraison ouvre une alerte.
+* Le courrier **sortant** passe aussi par le sandbox et peut être retenu, alors que Pièces jointes ne contrôle que le courrier entrant.
 
 ## Ce qui est observé, et ce qui ne l'est pas
 

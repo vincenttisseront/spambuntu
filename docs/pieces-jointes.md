@@ -72,7 +72,7 @@ ClamAV, YARA, les fichiers piégés, les empreintes ni les noms trompeurs.**
 
 Une empreinte **interdite** agit sur le fichier où qu'il soit, y compris dans une archive. Une empreinte **autorisée**
 dispense le fichier de tout contrôle, ClamAV compris (elle est transmise à ClamAV dans `spambuntu-autorisees.sfp`) :
-réservez-la aux fausses alertes que vous avez vérifiées. Un résultat de ClamAV déjà en mémoire peut subsister 30 minutes.
+sandbox aussi. Réservez-la aux fausses alertes que vous avez vérifiées. Un résultat de ClamAV déjà en mémoire peut subsister 30 minutes.
 
 ### Analyse
 
