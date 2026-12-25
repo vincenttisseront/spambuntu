@@ -41,7 +41,11 @@ def prepare():
     open("/etc/systemd/system/spambuntu-linkd.service.d/banc.conf", "w").write("[Service]\nEnvironment=SPAMBUNTU_LINKD_TEST_NETS=203.0.113.0/24\n")
     if run("pgrep", "-f", "fakeweb.py").returncode:
         subprocess.Popen(["python3", "/bench/fakeweb.py"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    run("systemctl", "restart", "spambuntu-linkd")
+    run("systemctl", "stop", "spambuntu-linkd")
+    for path in [*glob.glob("/var/lib/spambuntu/links/*"), "/var/log/spambuntu/links/events.jsonl", "/bench/web-bascule"]:           # mémoire vierge
+        if os.path.exists(path):
+            os.unlink(path)
+    run("systemctl", "start", "spambuntu-linkd")
     time.sleep(0.5)
 
 
@@ -286,6 +290,35 @@ Content-Transfer-Encoding: base64
     apply("banners", **{**BANNERS, "disclaimers": [{"domain": "exemple.fr", "text": "Exemple SA, 1 rue de l'Été.\nMessage confidentiel.", "enabled": True}]})
     raw, _, _ = send(headers("sortant", sender="Marie <marie@exemple.fr>", to="client@expediteur.test") + "Bonjour http://site-sain.test/s\n", sender="marie@exemple.fr", ip="10.20.0.1", rcpts=("marie@exemple.fr", "paul@exemple.fr"))
     ok("message interne : ni bannière, ni lien réécrit, ni mention", raw and "EXTERNE" not in text_of(raw) and "http://site-sain.test/s" in text_of(raw) and "confidentiel" not in text_of(raw))
+
+    config = json.load(open("/etc/spambuntu/mail.json"))
+    json.dump({**config, "trusted_networks": ["10.20.0.0/24"]}, open("/etc/spambuntu/mail.json", "w"))
+    run("spambuntu-mail", "apply")
+    open("/etc/postfix/spambuntu/transport", "a").write("client.test smtp:[127.0.0.1]:2525\n")
+    run("sh", "-c", "mkdir -p /var/lib/rspamd/dkim && cd /var/lib/rspamd/dkim && openssl genrsa -out banc.key 2048 2>/dev/null && chown -R _rspamd:_rspamd . && chmod 640 banc.key")
+    public = "".join(run("openssl", "rsa", "-in", "/var/lib/rspamd/dkim/banc.key", "-pubout").stdout.splitlines()[1:-1])
+    zone = json.load(open("/bench/zone.json"))
+    zone["banc._domainkey.exemple.fr"] = {"TXT": [f"v=DKIM1; k=rsa; p={public}"]}
+    json.dump(zone, open("/bench/zone.json", "w"))
+    signing = "/etc/rspamd/override.d/dkim_signing.conf"
+    open(signing, "w").write('enabled = true; sign_local = true; sign_authenticated = true; use_domain = "header"; allow_username_mismatch = true;\n'
+                             'domain { exemple.fr { selector = "banc"; path = "/var/lib/rspamd/dkim/banc.key"; } }\n')
+    run("systemctl", "reload", "rspamd"), run("postfix", "reload")
+    time.sleep(1)
+    raw, answer, _ = send(headers("devis", "text/plain; charset=us-ascii", "7bit", sender="Marie <marie@exemple.fr>", to="client@client.test") + "Voici le devis http://site-sain.test/devis\n",
+                          sender="marie@exemple.fr", ip="10.20.0.1", rcpts=("client@client.test",))
+    ok("message sortant : mention légale ajoutée, liens intacts", raw and "1 rue de l'Été." in text_of(raw) and "http://site-sain.test/devis" in text_of(raw) and "EXTERNE" not in text_of(raw), answer)
+    try:
+        import dkim
+        ok("message sortant : la signature DKIM porte sur le message modifié", raw and b"DKIM-Signature" in raw and dkim.verify(raw, dnsfunc=lambda name, timeout=5: f"v=DKIM1; k=rsa; p={public}".encode()))
+    except ImportError:
+        print("      (python3-dkim absent : signature non vérifiée)")
+    raw2, _, _ = send(headers("suite", "text/plain; charset=utf-8", sender="Marie <marie@exemple.fr>", to="client@client.test") + "Merci.\n> " + text_of(raw or b"").replace("\n", "\n> ") + "\n",
+                      sender="marie@exemple.fr", ip="10.20.0.1", rcpts=("client@client.test",))
+    ok("réponse qui cite déjà la mention : pas de doublon", raw2 and text_of(raw2).count("Message confidentiel") == 1)
+    os.unlink(signing)
+    json.dump(config, open("/etc/spambuntu/mail.json", "w"))
+    run("spambuntu-mail", "apply")
 
     print("== service arrêté")
     run("systemctl", "stop", "spambuntu-linkd")

@@ -327,7 +327,8 @@ def digest(text: str) -> bytes:
 def defang(text: str) -> str:
     """Adresse neutralisée pour les journaux : ni cliquable, ni ouverte par erreur."""
     m = re.match(r"(?is)http(s?)://([^/?#]*)(.*)", text or "")
-    return f"hxxp{m.group(1).lower()}://{m.group(2).replace('.', '[.]')}{m.group(3)}" if m else (text or "")
+    text = f"hxxp{m.group(1).lower()}://{m.group(2).replace('.', '[.]')}{m.group(3)}" if m else text or ""
+    return re.sub(r"(?i)http(s?)(://|%3a%2f%2f)", r"hxxp\1\2", text)           # adresse imbriquée dans une redirection
 
 
 # --------------------------------------------------------------------------- ressemblances
