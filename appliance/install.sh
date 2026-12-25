@@ -59,6 +59,12 @@ if [ "$MODE" = fresh ] && [ -f "$ETC/role" ] && [ "$(tr -d '[:space:]' < "$ETC/r
     die "cette machine est déjà installée avec le rôle « $(tr -d '[:space:]' < "$ETC/role") » : réinstallez-la pour changer de rôle"
 fi
 
+# Le nœud Boîtes exige Ubuntu 26.04 (SOGo, Dovecot 2.4) ; la passerelle et le sandbox restent en 24.04.
+if [ "$ROLE" = boxes ] && [ -z "$D" ] && [ "$MODE" = fresh ]; then
+    ubuntu="$(. /etc/os-release 2>/dev/null; echo "${ID:-}-${VERSION_ID:-}")"
+    [ "$ubuntu" = ubuntu-26.04 ] || die "le rôle « boxes » demande Ubuntu 26.04 LTS (système trouvé : $ubuntu)"
+fi
+
 own() { [ -n "$D" ] || chown "$@"; }                     # pas de chown dans un DESTDIR
 mkd() { install -d -m "$1" "$3"; own "$2" "$3"; }         # mkd MODE USER:GROUP CHEMIN
 have_systemd() { [ -z "$D" ] && [ -d /run/systemd/system ]; }

@@ -1,6 +1,6 @@
 # Sandbox des pièces jointes
 
-Un seul ISO, deux installations : **passerelle** (antispam) et **sandbox** (worker de détonation, VM Linux sous VMware avec virtualisation imbriquée, `vhv.enable = TRUE`).
+Un seul ISO (Ubuntu 24.04), deux installations : **passerelle** (antispam) et **sandbox** (worker de détonation, VM Linux sous VMware avec virtualisation imbriquée, `vhv.enable = TRUE`).
 
 ## Premier niveau (passerelle, livré)
 `spambuntu-sandboxd` (127.0.0.1:11341, compte `spambuntu-sandboxd`) reçoit le message de Rspamd (module `spambuntu_sandbox.lua`, post-filtre), extrait pièces jointes et liens (bornés, en mémoire, rien n'est exécuté), applique l'analyse statique et renvoie un verdict `none|clean|suspicious|malicious` avec explication. Les empreintes SHA-256 sont mises en cache (24 h par défaut).

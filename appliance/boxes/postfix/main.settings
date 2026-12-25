@@ -15,7 +15,8 @@ local_recipient_maps =
 virtual_transport = lmtp:unix:private/dovecot-lmtp
 recipient_delimiter = +
 mailbox_size_limit = 0
-# Dovecot 2.3 n'accepte pas les adresses internationalisées en LMTP : les refuser d'emblée plutôt qu'après coup.
+# Les comptes n'ont que des adresses ASCII, et Dovecot n'annonce pas les adresses internationalisées en LMTP : les refuser
+# d'emblée plutôt qu'après coup.
 smtputf8_enable = no
 
 # Port 25. La passerelle n'est volontairement PAS dans mynetworks : elle ne peut que livrer aux domaines

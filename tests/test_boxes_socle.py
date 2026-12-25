@@ -152,8 +152,30 @@ def test_boxes_seed_and_iso_entry():
     assert "--role boxes" in commands and "SPAMBUNTU_PASSWORD_FILE=/root/spambuntu-console-password.txt" in commands
     script = (ROOT / "tools/build-iso.sh").read_text(encoding="utf-8")
     assert "Installer Spambuntu Boites" in script and "packages-boxes.txt" in script
-    assert 'WITH_BOXES="$WITH_SANDBOX"' in script                       # jamais dans les ISO de test automatisé
     assert script.count("spambuntu-autoinstall-boxes") >= 5              # noyau, contrôle, md5, copie, aide
+
+
+def _build_iso(repo, *args, **env):
+    return subprocess.run(["bash", str(repo / "tools/build-iso.sh"), *args], capture_output=True, text=True, cwd=repo,
+                          env={**os.environ, **env})
+
+
+def test_each_iso_edition_has_its_ubuntu_base(repo_copy):  # noqa: F811
+    r = _build_iso(repo_copy, "--edition", "autre")
+    assert r.returncode != 0 and "édition inconnue" in r.stderr
+    for edition, wrong, series in (("boites", "24.04.5", "26.04"), ("passerelle", "26.04.1", "24.04")):
+        r = _build_iso(repo_copy, "--edition", edition, UBUNTU_ISO_VERSION=wrong)
+        assert r.returncode != 0 and f"demande Ubuntu {series}" in r.stderr
+    ps1 = (ROOT / "tools/make-iso.ps1").read_text(encoding="utf-8")
+    assert "Edition = 'boites'; Name = 'spambuntu-boites'; Image = 'ubuntu:26.04'" in ps1
+    assert "Edition = 'passerelle'; Name = 'spambuntu'; Image = 'ubuntu:24.04'" in ps1
+    assert ps1.isascii()                                                # Windows PowerShell 5 lit ce fichier en ANSI
+
+
+def test_boxes_role_requires_ubuntu_26_04():
+    script = (ROOT / "appliance/install.sh").read_text(encoding="utf-8")
+    assert '[ "$ubuntu" = ubuntu-26.04 ] || die' in script
+    assert script.index("ubuntu-26.04 ]") < script.index("install_packages()")      # avant toute modification
 
 
 # ------------------------------------------------------------------ Dovecot et Postfix
@@ -163,17 +185,26 @@ def test_dovecot_accepts_only_the_generated_accounts():
     active = "\n".join(line for line in conf.splitlines() if not line.lstrip().startswith("#"))
     assert not re.search(r"\bpam\b", active) and "conf.d" not in active
     assert active.count("/etc/dovecot/spambuntu/users") == 2
-    assert "ssl = required" in active and "disable_plaintext_auth = yes" in active
+    assert "ssl = required" in active and "auth_allow_cleartext = no" in active
+    assert active.lstrip().startswith("dovecot_config_version = 2.4")       # exigé en tête par Dovecot 2.4
+    # Restes de la syntaxe 2.3 : refusés, ou ignorés sans bruit, par la 2.4.
+    assert not re.search(r"%[A-Za-z]{1,2}\b|\bplugin \{|quota_rule|mail_location|service_count|= <", active)
 
 
-@pytest.mark.skipif(shutil.which("doveconf") is None, reason="dovecot absent")
+def _dovecot_24():
+    if shutil.which("doveconf") is None or shutil.which("dovecot") is None:
+        return False
+    return subprocess.run(["dovecot", "--version"], capture_output=True, text=True).stdout.startswith("2.4")
+
+
+@pytest.mark.skipif(not _dovecot_24(), reason="Dovecot 2.4 absent (Ubuntu 26.04)")
 def test_dovecot_configuration_is_accepted(boxes, tmp_path):
     _, dest, _ = boxes
     tls = dest / "etc/spambuntu/tls"
     conf = tmp_path / "dovecot.conf"
     conf.write_text((dest / "etc/dovecot/dovecot.conf").read_text().replace("/etc/spambuntu/tls", str(tls)))
     r = run(["doveconf", "-n", "-c", str(conf)])
-    assert "home=/var/vmail/%Ld/%Ln" in r.stdout and "Error" not in r.stderr
+    assert "home = /var/vmail/%{user | domain | lower}/%{user | username | lower}" in r.stdout and "Error" not in r.stderr
 
 
 @pytest.mark.skipif(shutil.which("sievec") is None, reason="pigeonhole absent")

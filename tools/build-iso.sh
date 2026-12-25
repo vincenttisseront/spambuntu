@@ -1,21 +1,25 @@
 #!/usr/bin/env bash
-# Construit l'ISO d'installation de Spambuntu à partir de l'ISO officielle Ubuntu Server 24.04.
+# Construit l'ISO d'installation de Spambuntu à partir de l'ISO officielle Ubuntu Server.
 #
-#   tools/build-iso.sh [--base ISO] [--output FICHIER.iso] [--work RÉPERTOIRE]
+#   tools/build-iso.sh [--edition passerelle|boites] [--base ISO] [--output FICHIER.iso] [--work RÉPERTOIRE]
 #                      [--pubkey FICHIER.pem] [--online-install] [--ci-test]
+#
+# Deux éditions, car les rôles n'ont pas la même base Ubuntu (même release Spambuntu dans les deux) :
+#   passerelle (par défaut)  Ubuntu 24.04 : passerelle antispam et nœud sandbox   -> spambuntu-X.Y.Z-amd64.iso
+#   boites                   Ubuntu 26.04 : nœud Boîtes (SOGo a été retiré de la 24.04) -> spambuntu-boites-X.Y.Z-amd64.iso
 #
 # L'ISO produite est l'ISO Ubuntu inchangée, plus :
 #   /spambuntu/                 la release Spambuntu (bundle + dépôt apt embarqué des paquets manquants)
-#   /spambuntu-autoinstall/     la configuration d'installation de la passerelle (autoinstall, voir iso/user-data)
-#   /spambuntu-autoinstall-sandbox/   celle du nœud sandbox (voir iso/user-data-sandbox ; absente des ISO -CITEST)
-#   /spambuntu-autoinstall-boxes/     celle du nœud Boîtes (voir iso/user-data-boxes ; absente des ISO -CITEST)
-#   et trois entrées de menu GRUB : « Installer Spambuntu » (par défaut, passerelle antispam),
-#   « Installer Spambuntu Boites » (messagerie : comptes, IMAP, soumission) et
-#   « Installer Spambuntu Sandbox » (worker de détonation). Même ISO, trois installations.
+#   /spambuntu-autoinstall/     configuration d'installation de la passerelle (autoinstall, voir iso/user-data)
+#   /spambuntu-autoinstall-sandbox/   celle du nœud sandbox (iso/user-data-sandbox ; absente des ISO -CITEST)
+#   /spambuntu-autoinstall-boxes/     celle du nœud Boîtes (iso/user-data-boxes) : seule présente dans l'édition boites
+#   et une entrée de menu GRUB par rôle : « Installer Spambuntu » (passerelle antispam, par défaut) et « Installer
+#   Spambuntu Sandbox » (worker de détonation), ou « Installer Spambuntu Boites » (messagerie, webmail, agendas).
 # Au démarrage, l'installateur Ubuntu demande confirmation avant d'effacer le disque et crée le compte
 # administrateur ; Spambuntu est ensuite installé (sans accès à internet si l'ISO embarque ses paquets).
 #
-# Prérequis (Ubuntu 24.04) : xorriso, gnupg, curl, python3, dpkg-dev, apt (accès aux dépôts Ubuntu).
+# Prérequis : xorriso, gnupg, curl, python3, dpkg-dev, apt (accès aux dépôts Ubuntu), sur la MÊME version d'Ubuntu que
+# l'ISO (24.04 ou 26.04 selon l'édition) : les paquets embarqués viennent des dépôts de la machine de construction.
 #
 # La clé publique de signature (appliance/etc/update-pubkey.pem) est OBLIGATOIRE : sans elle,
 # une appliance installée refuserait toute mise à jour. --pubkey permet d'utiliser une autre clé
@@ -28,8 +32,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-UBUNTU_ISO_VERSION="${UBUNTU_ISO_VERSION:-24.04.5}"
-UBUNTU_ISO_BASE_URL="${UBUNTU_ISO_BASE_URL:-https://releases.ubuntu.com/${UBUNTU_ISO_VERSION%.*}}"
+EDITION=passerelle
 CACHE="${ISO_CACHE:-$ROOT/.iso-cache}"
 BASE=""
 OUTPUT=""
@@ -43,16 +46,27 @@ die() { echo "Erreur : $*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
+        --edition) EDITION="${2:?}"; shift 2 ;;
         --base) BASE="${2:?}"; shift 2 ;;
         --output) OUTPUT="${2:?}"; shift 2 ;;
         --work) WORK="${2:?}"; shift 2 ;;
         --pubkey) PUBKEY="${2:?}"; CUSTOM_PUBKEY=1; shift 2 ;;
         --online-install) EMBED_DEBS=0; shift ;;
         --ci-test) CI_TEST=1; shift ;;
-        -h | --help) sed -n '2,25p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h | --help) sed -n '2,31p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) die "option inconnue : $1" ;;
     esac
 done
+
+case "$EDITION" in
+    passerelle) SERIES=24.04; NAME=spambuntu; UBUNTU_ISO_VERSION="${UBUNTU_ISO_VERSION:-24.04.5}" ;;
+    boites) SERIES=26.04; NAME=spambuntu-boites; UBUNTU_ISO_VERSION="${UBUNTU_ISO_VERSION:-26.04.1}"
+        CACHE="$CACHE/$SERIES"                  # chaque base a son fichier SHA256SUMS
+        [ "$CI_TEST" -eq 0 ] || die "--ci-test n'existe que pour l'édition passerelle" ;;
+    *) die "édition inconnue : « $EDITION » (attendu : passerelle ou boites)" ;;
+esac
+case "$UBUNTU_ISO_VERSION" in "$SERIES" | "$SERIES".*) ;; *) die "l'édition $EDITION demande Ubuntu $SERIES (UBUNTU_ISO_VERSION=$UBUNTU_ISO_VERSION)" ;; esac
+UBUNTU_ISO_BASE_URL="${UBUNTU_ISO_BASE_URL:-https://releases.ubuntu.com/$SERIES}"
 
 [ -f "$PUBKEY" ] || die "clé publique de signature introuvable ($PUBKEY). Générez-la avec tools/gen-signing-key.sh puis commitez appliance/etc/update-pubkey.pem"
 grep -q 'BEGIN PUBLIC KEY' "$PUBKEY" || die "$PUBKEY n'est pas une clé publique PEM"
@@ -63,11 +77,16 @@ for tool in xorriso gpg curl python3 sha256sum; do
 done
 [ "$EMBED_DEBS" -eq 0 ] || command -v dpkg-scanpackages >/dev/null 2>&1 || die "outil manquant : dpkg-scanpackages (paquet dpkg-dev)"
 
+if [ "$EMBED_DEBS" -eq 1 ]; then
+    host="$(. /etc/os-release; echo "${VERSION_ID:-}")"
+    [ "$host" = "$SERIES" ] || die "l'édition $EDITION se construit sur Ubuntu $SERIES (ici : ${host:-inconnu}), par exemple dans un conteneur ubuntu:$SERIES"
+fi
+
 VERSION="$(tr -d '[:space:]' < VERSION)"
 SUFFIX=""
 [ "$CUSTOM_PUBKEY" -eq 0 ] || SUFFIX="-TEST"
 [ "$CI_TEST" -eq 0 ] || SUFFIX="-CITEST"
-OUTPUT="${OUTPUT:-$ROOT/dist/spambuntu-${VERSION}${SUFFIX}-amd64.iso}"
+OUTPUT="${OUTPUT:-$ROOT/dist/$NAME-${VERSION}${SUFFIX}-amd64.iso}"
 mkdir -p "$(dirname "$OUTPUT")" "$CACHE"
 
 # --- 1. ISO Ubuntu de base, vérifiée (signature GPG de la liste des sommes, puis SHA-256) ---------
@@ -104,7 +123,7 @@ PAYLOAD="$WORK/payload"
 SEED="$WORK/seed"
 SEED_SANDBOX="$WORK/seed-sandbox"
 SEED_BOXES="$WORK/seed-boxes"
-mkdir -p "$PAYLOAD" "$SEED" "$WORK/extract"
+mkdir -p "$PAYLOAD" "$WORK/extract"
 
 # --- 3. Release Spambuntu (même archive que celle de la release GitHub) ---------------------------------
 "$ROOT/tools/build-bundle.sh" "$WORK/bundle" >/dev/null
@@ -116,25 +135,29 @@ fi
 cmp -s "$PUBKEY" "$PAYLOAD/etc/update-pubkey.pem" || die "clé publique de la release différente de celle de l'ISO"
 
 # --- 4. Paquets Ubuntu manquants (dépôt apt embarqué) ---------------------------------------------------
+LISTINGS=("$ROOT/appliance/packages.txt" "$ROOT/appliance/packages-sandbox.txt")
+[ "$EDITION" = passerelle ] || LISTINGS=("$ROOT/appliance/packages-boxes.txt")
 if [ "$EMBED_DEBS" -eq 1 ]; then
     xorriso -osirrox on -indev "$BASE" \
         -extract /casper/ubuntu-server-minimal.manifest "$WORK/minimal.manifest" \
         -extract /casper/ubuntu-server-minimal.ubuntu-server.manifest "$WORK/server.manifest" >/dev/null 2>&1 \
         || die "manifestes introuvables dans l'ISO de base"
     python3 -B "$ROOT/tools/iso_debs.py" "$WORK/minimal.manifest" "$WORK/server.manifest" \
-        --packages "$ROOT/appliance/packages.txt" "$ROOT/appliance/packages-sandbox.txt" \
-        "$ROOT/appliance/packages-boxes.txt" --out "$PAYLOAD/debs"
+        --packages "${LISTINGS[@]}" --out "$PAYLOAD/debs"
 fi
 
 # --- 5. Configuration d'installation et GRUB ----------------------------------------------------------
-cp "$ROOT/iso/meta-data" "$SEED/meta-data"
-cp "$ROOT/iso/user-data" "$SEED/user-data"
+WITH_GATEWAY=1 WITH_SANDBOX=1 WITH_BOXES=0
+[ "$CI_TEST" -eq 0 ] || WITH_SANDBOX=0        # les ISO de test automatisé ne contiennent que la passerelle
+[ "$EDITION" = passerelle ] || { WITH_GATEWAY=0; WITH_SANDBOX=0; WITH_BOXES=1; }
+if [ "$WITH_GATEWAY" -eq 1 ]; then
+    mkdir -p "$SEED"
+    cp "$ROOT/iso/meta-data" "$SEED/meta-data"
+    cp "$ROOT/iso/user-data" "$SEED/user-data"
+fi
 KERNEL_ARGS='ds=nocloud\;s=/cdrom/spambuntu-autoinstall/'
 KERNEL_ARGS_SANDBOX='ds=nocloud\;s=/cdrom/spambuntu-autoinstall-sandbox/'
 KERNEL_ARGS_BOXES='ds=nocloud\;s=/cdrom/spambuntu-autoinstall-boxes/'
-WITH_SANDBOX=1
-[ "$CI_TEST" -eq 0 ] || WITH_SANDBOX=0        # les ISO de test automatisé ne contiennent que la passerelle
-WITH_BOXES="$WITH_SANDBOX"
 if [ "$WITH_SANDBOX" -eq 1 ]; then
     mkdir -p "$SEED_SANDBOX"
     cp "$ROOT/iso/meta-data" "$SEED_SANDBOX/meta-data"
@@ -159,14 +182,16 @@ chmod u+w "$WORK/grub.orig"
     echo 'set menu_color_normal=white/black'
     echo 'set menu_color_highlight=black/light-gray'
     echo
-    echo "menuentry \"Installer Spambuntu $VERSION\" {"
-    echo '    set gfxpayload=keep'
-    echo "    linux /casper/vmlinuz $KERNEL_ARGS ---"
-    echo '    initrd /casper/initrd'
-    echo '}'
-    echo
+    if [ "$WITH_GATEWAY" -eq 1 ]; then
+        echo "menuentry \"Installer Spambuntu $VERSION\" {"
+        echo '    set gfxpayload=keep'
+        echo "    linux /casper/vmlinuz $KERNEL_ARGS ---"
+        echo '    initrd /casper/initrd'
+        echo '}'
+        echo
+    fi
     if [ "$WITH_BOXES" -eq 1 ]; then
-        echo "menuentry \"Installer Spambuntu Boites $VERSION (messagerie : comptes et IMAP)\" {"
+        echo "menuentry \"Installer Spambuntu Boites $VERSION (messagerie, webmail, agendas)\" {"
         echo '    set gfxpayload=keep'
         echo "    linux /casper/vmlinuz $KERNEL_ARGS_BOXES ---"
         echo '    initrd /casper/initrd'
@@ -200,7 +225,9 @@ if [ -f "$WORK/md5sum.orig" ]; then
         grep -v -F -e ' ./boot/grub/grub.cfg' "$WORK/md5sum.orig"
         (cd "$WORK" && md5sum ./grub.cfg | sed 's| \./grub.cfg| ./boot/grub/grub.cfg|')
         (cd "$PAYLOAD" && find . -type f -print0 | sort -z | xargs -0 md5sum | sed 's| \./| ./spambuntu/|')
-        (cd "$SEED" && find . -type f -print0 | sort -z | xargs -0 md5sum | sed 's| \./| ./spambuntu-autoinstall/|')
+        if [ "$WITH_GATEWAY" -eq 1 ]; then
+            (cd "$SEED" && find . -type f -print0 | sort -z | xargs -0 md5sum | sed 's| \./| ./spambuntu-autoinstall/|')
+        fi
         if [ "$WITH_SANDBOX" -eq 1 ]; then
             (cd "$SEED_SANDBOX" && find . -type f -print0 | sort -z | xargs -0 md5sum | sed 's| \./| ./spambuntu-autoinstall-sandbox/|')
         fi
@@ -212,11 +239,11 @@ fi
 
 # --- 7. Reconstruction de l'ISO (secteurs de démarrage BIOS + UEFI d'origine rejoués) ---------------
 rm -f "$OUTPUT"
-VOLID="SPAMBUNTU_${VERSION//[^0-9A-Za-z]/_}"
+VOLID="$(tr 'a-z-' 'A-Z_' <<<"$NAME")_${VERSION//[^0-9A-Za-z]/_}"
 args=(-indev "$BASE" -outdev "$OUTPUT" -volid "${VOLID:0:32}" -boot_image any replay
       -map "$WORK/grub.cfg" /boot/grub/grub.cfg
-      -map "$PAYLOAD" /spambuntu
-      -map "$SEED" /spambuntu-autoinstall)
+      -map "$PAYLOAD" /spambuntu)
+[ "$WITH_GATEWAY" -eq 0 ] || args+=(-map "$SEED" /spambuntu-autoinstall)
 [ "$WITH_SANDBOX" -eq 0 ] || args+=(-map "$SEED_SANDBOX" /spambuntu-autoinstall-sandbox)
 [ "$WITH_BOXES" -eq 0 ] || args+=(-map "$SEED_BOXES" /spambuntu-autoinstall-boxes)
 [ ! -f "$WORK/md5sum.txt" ] || args+=(-map "$WORK/md5sum.txt" /md5sum.txt)

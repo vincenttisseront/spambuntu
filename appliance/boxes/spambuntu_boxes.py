@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comptes, alias et quotas du nœud Boîtes de Spambuntu (Dovecot + Postfix).
+"""Comptes, alias et quotas du nœud Boîtes de Spambuntu (Dovecot 2.4, Postfix).
 
   spambuntu-boxes init                 crée la configuration par défaut si elle n'existe pas (root)
   spambuntu-boxes apply                applique /etc/spambuntu/boxes.json : rend les fichiers, recharge (root)
@@ -275,7 +275,7 @@ def render_users(cfg: dict) -> str:
     """
     return "".join(
         f"{a['address']}:{a['password_hash'] if a['enabled'] else LOCKED_HASH}"
-        f"::::::userdb_quota_rule=*:storage={a['quota_mb']}M\n" for a in cfg["accounts"])
+        f"::::::userdb_quota_storage_size={a['quota_mb']}M\n" for a in cfg["accounts"])
 
 
 def render(cfg: dict, system_hostname: str = "localhost.localdomain") -> dict:

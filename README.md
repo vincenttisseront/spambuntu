@@ -54,13 +54,18 @@ Disposition sur l'appliance :
 ## Générer l'ISO d'installation
 
 ```bash
-tools/build-iso.sh                  # → dist/spambuntu-0.1.1-amd64.iso (+ .sha256)
+tools/build-iso.sh                  # sur Ubuntu 24.04 → dist/spambuntu-0.1.1-amd64.iso (+ .sha256)
+tools/build-iso.sh --edition boites # sur Ubuntu 26.04 → dist/spambuntu-boites-0.1.1-amd64.iso
 ```
+
+Deux ISO : la passerelle et le sandbox reposent sur Ubuntu 24.04, le nœud Boîtes sur Ubuntu 26.04. Sous Windows, avec
+Docker Desktop : `.\tools\make-iso.ps1`, avec `-Edition Boites` ou `-Edition Toutes` pour le nœud Boîtes. L'archive de
+mise à jour est la même partout.
 
 Ou, sans rien installer en local : onglet *Actions* → *ISO* → *Run workflow* (l'ISO, ~4 Go, est un
 artefact du workflow : elle dépasse la limite de 2 Gio des fichiers de release GitHub).
 
-C'est l'ISO officielle Ubuntu Server 24.04 (téléchargée, puis vérifiée par la signature GPG de
+C'est l'ISO officielle Ubuntu Server (téléchargée, puis vérifiée par la signature GPG de
 `SHA256SUMS` et la somme SHA-256), à laquelle on ajoute la release Spambuntu, les quelques paquets
 Ubuntu qui manquent (Flask, gunicorn, openssl, sudo : l'installation n'a pas besoin d'internet) et
 une entrée de menu « Installer Spambuntu ». Le script refuse de construire une ISO sans la clé

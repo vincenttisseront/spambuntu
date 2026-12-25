@@ -1,7 +1,7 @@
 #cloud-config
-# Installation d'un nœud BOÎTES Spambuntu (messagerie : comptes, IMAP, soumission) : « autoinstall » d'Ubuntu Server.
+# Installation d'un nœud BOÎTES Spambuntu (messagerie, webmail, agendas) : « autoinstall » d'Ubuntu Server.
 #
-# Même ISO que la passerelle antispam, autre entrée de menu. Le disque n'est effacé qu'après confirmation
+# ISO de l'édition « boites » (Ubuntu 26.04), distincte de celle de la passerelle (24.04). Le disque n'est effacé qu'après confirmation
 # explicite (le paramètre noyau « autoinstall » n'est pas passé). Le compte administrateur, le nom de la machine
 # et le réseau (adresse fixe recommandée) sont saisis pendant l'installation : aucun mot de passe par défaut.
 autoinstall:

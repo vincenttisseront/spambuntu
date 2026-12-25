@@ -2,14 +2,20 @@
 .SYNOPSIS
   Construit l'ISO Spambuntu sous Windows 10/11 avec Docker Desktop (aucun outil Linux a installer).
 .DESCRIPTION
-  Lance Ubuntu 24.04 dans Docker, y installe xorriso & co, puis execute tools/build-iso.sh.
-  Premier lancement : telecharge ~3 Go (ISO Ubuntu, mise en cache dans le dossier de sortie) ;
-  prevoir ~12 Go de disque. Le script refuse de construire sans appliance\etc\update-pubkey.pem.
+  Lance Ubuntu dans Docker, y installe xorriso & co, puis execute tools/build-iso.sh. Deux ISO distinctes :
+    Passerelle (par defaut) : base Ubuntu 24.04, passerelle antispam et sandbox -> spambuntu-X.Y.Z-amd64.iso
+    Boites                  : base Ubuntu 26.04, messagerie et webmail          -> spambuntu-boites-X.Y.Z-amd64.iso
+    Toutes                  : les deux, l'une apres l'autre.
+  Premier lancement : telecharge ~3 Go par ISO (mise en cache dans le dossier de sortie) ;
+  prevoir ~12 Go de disque par ISO. Le script refuse de construire sans appliance\etc\update-pubkey.pem.
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\tools\make-iso.ps1
+  .\tools\make-iso.ps1 -Edition Boites
   .\tools\make-iso.ps1 -OutDir D:\iso -CaCert C:\certs\proxy.pem
 #>
 param(
+    [ValidateSet('Passerelle', 'Boites', 'Toutes')]
+    [string]$Edition = 'Passerelle',
     [string]$OutDir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'),
     # Autorite de certification d'un proxy d'entreprise qui inspecte le HTTPS (fichier PEM)
     [string]$CaCert = ''
@@ -48,16 +54,27 @@ cd /work
 grep -rIl $'\r' . 2>/dev/null | xargs -r sed -i 's/\r$//'
 chmod +x tools/*.sh tools/*.py
 mkdir -p /out/.iso-cache
-ISO_CACHE=/out/.iso-cache tools/build-iso.sh --output /out/spambuntu-amd64.iso
 VERSION=$(tr -d '[:space:]' < VERSION)
-mv -f /out/spambuntu-amd64.iso "/out/spambuntu-$VERSION-amd64.iso"
-(cd /out && sha256sum "spambuntu-$VERSION-amd64.iso" | tee "spambuntu-$VERSION-amd64.iso.sha256")
-rm -f /out/spambuntu-amd64.iso.sha256 /out/.proxy-ca.pem
+NAME=__NAME__-$VERSION-amd64.iso
+# Nom provisoire : une construction interrompue ne laisse pas d'ISO d'apparence complete.
+ISO_CACHE=/out/.iso-cache tools/build-iso.sh --edition __EDITION__ --output /out/en-cours.iso
+mv -f /out/en-cours.iso "/out/$NAME"
+rm -f /out/en-cours.iso.sha256
+(cd /out && sha256sum "$NAME" | tee "$NAME.sha256")
 '@
 $inner = $inner.Replace('__CA__', $ca).Replace("`r", '')
 
-Write-Host "Construction de l'ISO dans Docker (ubuntu:24.04)..." -ForegroundColor Cyan
-& docker run --rm @mounts ubuntu:24.04 bash -c $inner
-if ($LASTEXITCODE -ne 0) { Fail "la construction a echoue (voir ci-dessus)." }
+$builds = @(
+    @{ Edition = 'passerelle'; Name = 'spambuntu'; Image = 'ubuntu:24.04' },
+    @{ Edition = 'boites'; Name = 'spambuntu-boites'; Image = 'ubuntu:26.04' }
+) | Where-Object { $Edition -eq 'Toutes' -or $_.Edition -eq $Edition }
+
+foreach ($b in $builds) {
+    $commands = $inner.Replace('__EDITION__', $b.Edition).Replace('__NAME__', $b.Name)
+    Write-Host "Construction de l'ISO $($b.Edition) dans Docker ($($b.Image))..." -ForegroundColor Cyan
+    & docker run --rm @mounts $b.Image bash -c $commands
+    if ($LASTEXITCODE -ne 0) { Fail "la construction de l'ISO $($b.Edition) a echoue (voir ci-dessus)." }
+}
+Remove-Item (Join-Path $out '.proxy-ca.pem') -Force -ErrorAction SilentlyContinue
 Write-Host "Termine. ISO dans : $out" -ForegroundColor Green
 Get-ChildItem $out -Filter 'spambuntu-*-amd64.iso*' | Format-Table Name, Length -AutoSize

@@ -188,8 +188,8 @@ def test_render_matches_contract():
     plan = boxes.render(boxes.validate(config(accounts=[account(quota_mb=500), account("b@exemple.fr")],
                                               aliases=[alias("x@exemple.fr", "a@exemple.fr", "b@exemple.fr")])))
     assert plan["files"] == {
-        "users": f"a@exemple.fr:{HASH}::::::userdb_quota_rule=*:storage=500M\n"
-                 f"b@exemple.fr:{HASH}::::::userdb_quota_rule=*:storage=2048M\n",
+        "users": f"a@exemple.fr:{HASH}::::::userdb_quota_storage_size=500M\n"
+                 f"b@exemple.fr:{HASH}::::::userdb_quota_storage_size=2048M\n",
         "vmailbox_domains": "exemple.fr OK\n",
         "vmailbox": "a@exemple.fr exemple.fr/a/\nb@exemple.fr exemple.fr/b/\n",
         "virtual": "x@exemple.fr a@exemple.fr, b@exemple.fr\n",
@@ -204,7 +204,7 @@ def test_render_matches_contract():
 
 def test_disabled_account_cannot_login_but_still_receives():
     files = boxes.render(boxes.validate(config(accounts=[account(enabled=False)])))["files"]
-    assert files["users"] == f"a@exemple.fr:{boxes.LOCKED_HASH}::::::userdb_quota_rule=*:storage=2048M\n"
+    assert files["users"] == f"a@exemple.fr:{boxes.LOCKED_HASH}::::::userdb_quota_storage_size=2048M\n"
     assert HASH not in files["users"] and boxes.valid_hash(boxes.LOCKED_HASH)
     assert files["vmailbox"].startswith("a@exemple.fr ")
 

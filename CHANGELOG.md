@@ -14,10 +14,11 @@ console web de l'appliance au moment de proposer la mise à jour.
   scripts, raccourcis, images disque, HTML smuggling, double extension, archives chiffrées ou imbriquées,
   bombes de décompression), cache par empreinte, journal d'audit sans contenu. Les verdicts alimentent le
   moteur de règles (classe « logiciel malveillant » : quarantaine réservée à l'administrateur).
-- Un seul ISO, deux installations : « Spambuntu — passerelle » et « Spambuntu — sandbox (worker de détonation) ».
+- Une ISO, deux installations : « Spambuntu — passerelle » et « Spambuntu — sandbox (worker de détonation) ».
   Le rôle est mémorisé et conservé par les mises à jour ; le worker n'a pas de console web, son pare-feu refuse
   tout sauf SSH et la passerelle, et `spambuntu-sandbox check` vérifie la virtualisation imbriquée (VMware).
-- Rôle « Boîtes » (en préparation) : troisième installation de l'ISO, qui pose Dovecot (IMAP, Sieve, quotas) et Postfix
+- Rôle « Boîtes » (en préparation) : ISO séparée, sur Ubuntu 26.04 LTS (la passerelle et le sandbox restent en 24.04 ;
+  l'archive de mise à jour est commune). Elle pose Dovecot 2.4 (IMAP, Sieve, quotas) et Postfix
   (réception réservée à la passerelle, envoi authentifié sur 465 et 587, expéditeur limité à ses propres adresses),
   avec certificat, pare-feu et mises à jour. Le webmail suit.
 - Console du nœud Boîtes : tableau de bord, comptes (quota, mot de passe, désactivation), alias, domaines et réglages,

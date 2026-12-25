@@ -1,9 +1,13 @@
 # Rôle « Boîtes » : plan et contrat entre les lots
 
 Pile : Dovecot (IMAP, LMTP, Sieve, quotas), Postfix (réception depuis la passerelle, soumission 465/587), SOGo
-(webmail, CalDAV, CardDAV). Paquets Ubuntu 24.04 uniquement. Aucune limite d'utilisateurs, aucune licence tierce.
+(webmail, CalDAV, CardDAV). Paquets Ubuntu 26.04 LTS uniquement. Aucune limite d'utilisateurs, aucune licence tierce.
 ActiveSync (sogo-activesync) n'est pas installé. Le nœud Boîtes est une VM distincte de la passerelle, avec sa propre
 console (pilotage depuis la passerelle : plus tard).
+
+Base : le nœud Boîtes est en Ubuntu 26.04 (SOGo a été retiré de la 24.04) ; la passerelle et le sandbox restent en 24.04.
+`install.sh --role boxes` refuse un autre système. Le bundle de mise à jour est unique : le code commun (console, mises à
+jour) doit fonctionner avec Python 3.12 et 3.14. Un nœud Boîtes installé en 24.04 se réinstalle (jamais publié).
 
 Flux : Internet -> passerelle -> Boîtes (port 25, réservé à la passerelle). Sortant : client -> Boîtes (465/587,
 authentifié) -> relayhost = passerelle (qui signe DKIM). L'IP du nœud Boîtes est un réseau de confiance de la passerelle.
@@ -26,7 +30,7 @@ authentifié) -> relayhost = passerelle (qui signe DKIM). L'IP du nœud Boîtes 
   empreintes). Demande de la console : `/var/lib/spambuntu/boxes/user/boxes-request.json`, unité
   `spambuntu-boxes-apply.service`, état `boxes-status.json` (même principe que spambuntu_mail).
 - Fichiers générés par `apply` :
-  `/etc/dovecot/spambuntu/users` (passwd-file : `adresse:{HASH}::::::userdb_quota_rule=*:storage=NM`),
+  `/etc/dovecot/spambuntu/users` (passwd-file : `adresse:{HASH}::::::userdb_quota_storage_size=NM`),
   `/etc/postfix/spambuntu/{vmailbox_domains,vmailbox,virtual}` (format texthash),
   postconf `virtual_mailbox_domains`, `virtual_mailbox_maps`, `virtual_alias_maps`, `relayhost=[gateway]:25`, `myhostname`.
 - Le lot 1 pose la configuration statique : `virtual_transport=lmtp:unix:private/dovecot-lmtp`, SASL par Dovecot,
@@ -44,6 +48,11 @@ authentifié) -> relayhost = passerelle (qui signe DKIM). L'IP du nœud Boîtes 
 - Pare-feu : `spambuntu-boxes-firewall render|apply`, relancé à chaque changement de `boxes.json`. Port 25 fermé tant que
   `gateway` est vide.
 - 465/587 : un compte n'envoie que depuis son adresse ou un alias (table `virtual`) dont il est destinataire.
+
+- Dovecot 2.4 : syntaxe incompatible avec 2.3 (`%{user | domain}`, `quota_storage_size`, `sieve_script`...). Un quota de
+  compte est le champ `userdb_quota_storage_size` ; une livraison peut le dépasser une fois de 10 Mo (`quota_storage_grace`).
+  `dovecot_storage_version` décrit le format sur disque : ne le changer que dans une migration.
+- ISO : `tools/build-iso.sh --edition boites` (sur Ubuntu 26.04) ou `tools\make-iso.ps1 -Edition Boites` (Windows, Docker).
 
 ## Console (lot 4)
 - `webui/boites.py` (blueprint `boites`, gabarits `boites_*.html`) n'est chargé que si le rôle vaut `boxes`. Les pages de
