@@ -42,6 +42,17 @@ local function digests(task, ...)
   return table.concat(out, ",")
 end
 
+-- Même définition que les règles et les pièces jointes : « out » pour vos serveurs (réseaux de confiance, adresses privées) et les
+-- utilisateurs authentifiés ; nil pour les messages de la passerelle elle-même (résumés, alertes), jamais analysés ; « in » sinon.
+local function direction(task)
+  if task:get_user() then return "out" end
+  local ip = task:get_from_ip()
+  if not ip or not ip:is_valid() then return "in" end
+  local text = tostring(ip)
+  if text:match("^127%.") or text == "::1" then return nil end
+  return ip:is_local() and "out" or "in"
+end
+
 -- Une pièce autre que du texte affiché ? (le tri fin est fait par le service)
 local function has_attachment(task)
   for _, part in ipairs(task:get_parts() or {}) do
@@ -59,7 +70,8 @@ local id = rspamd_config:register_symbol({
   priority = 8,
   flags = "nostat",
   callback = function(task)
-    if not has_attachment(task) then return end
+    local way = direction(task)
+    if not way or not has_attachment(task) then return end
     rspamd_http.request({
       task = task,
       url = BASE .. "/analyze",
@@ -71,6 +83,7 @@ local id = rspamd_config:register_symbol({
         ["X-From"] = header_safe(addresses(task:get_from("smtp"))),
         ["X-Rcpt"] = header_safe(addresses(task:get_recipients("smtp"))),
         ["X-Mid"] = header_safe(task:get_message_id()),
+        ["X-Direction"] = way,                                                        -- le réglage « courrier sortant » est relu par le service
         ["X-Skip"] = digests(task, "spambuntu_strip", "spambuntu_files_allowed"),     -- jamais livrée, ou empreinte autorisée
         ["X-Accepted"] = digests(task, "spambuntu_files_accepted"),                   -- type accepté : seul le comportement compte
       },
@@ -153,7 +166,7 @@ rspamd_config:register_symbol({
   end,
 })
 
-for _, sym in ipairs({ "MALICIOUS", "SUSPICIOUS", "CLEAN", "ERROR", "MONITOR", "URL_MALICIOUS", "URL_SUSPICIOUS" }) do
+for _, sym in ipairs({ "MALICIOUS", "SUSPICIOUS", "PHISHING", "CLEAN", "ERROR", "MONITOR", "URL_MALICIOUS", "URL_SUSPICIOUS" }) do
   rspamd_config:register_symbol({ name = "SPAMBUNTU_SANDBOX_" .. sym, type = "virtual", parent = id, score = 0.0,
                                   description = "Sandbox : " .. sym:lower() })
 end

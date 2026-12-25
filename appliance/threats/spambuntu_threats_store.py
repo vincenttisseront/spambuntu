@@ -368,15 +368,15 @@ class Store:
             return 1
         after = engine == "sandbox" and e.get("kind") == "late_verdict"               # le sandbox sait déjà que le message est parti
         if engine == "sandbox":
-            self._sandbox(found, str(e.get("kind")), e.get("verdict"))
-        arrived = model.CATEGORIES[found["category"]] in ("delivered", "tagged") or after and (found["outcome"] == "released" or (e.get("detail") or {}).get("delivered") is True)
+            self._sandbox(found, str(e.get("kind")), e.get("verdict"), "phish" if isinstance(e.get("detail"), dict) and e["detail"].get("class") == "phish" else "malware")
+        arrived = model.CATEGORIES[found["category"]] in ("delivered", "tagged") or after and (found["outcome"] == "released" or isinstance(e.get("detail"), dict) and e["detail"].get("delivered") is True)
         if arrived and (after or e.get("verdict") == "malicious" and t > found["ts"] + LATE):
             click = is_click(engine, e)
             self.alert(found["id"], "click" if click else "late", engine, text("threat", 120) or text("url") or "", int(t))
         return 1
 
-    def _sandbox(self, row, kind: str, verdict) -> None:
-        """Suite d'une analyse : le message mis en attente est finalement livré, ou une pièce se révèle dangereuse."""
+    def _sandbox(self, row, kind: str, verdict, threat: str) -> None:
+        """Suite d'une analyse : le message mis en attente est finalement livré, ou une pièce se révèle dangereuse (`threat` : de quelle nature)."""
         counts: dict = {}
         mark, category = str(self._symbol(HOLD)), model.CATEGORIES[row["category"]]
 
@@ -390,7 +390,7 @@ class Store:
         elif kind in ("keep", "late_verdict") and verdict in ("suspicious", "malicious") and row["threat"] not in model.SEVERE:
             before, stopped, old = (row["engines"] or "").split(), kind == "keep", row["threat"]
             engines = sorted({*before, "sandbox"})
-            self.db.execute("UPDATE messages SET threat='malware', engines=? WHERE id=?", (" ".join(engines), row["id"]))
+            self.db.execute("UPDATE messages SET threat=?, engines=? WHERE id=?", (threat, " ".join(engines), row["id"]))
             if old:
                 bump("threat", old, -1)
                 if category in model.STOPPED and f" {mark}:" not in (row["symbols"] or ""):
@@ -401,12 +401,12 @@ class Store:
                 bump("engine", engine)
             if len(engines) == 1:
                 bump("alone", engines[0])
-            bump("threat", "malware")
+            bump("threat", threat)
             if stopped:
-                bump("stop", "malware")
+                bump("stop", threat)
             self.db.execute("DELETE FROM targets WHERE message=?", (row["id"],))
             self.db.executemany("INSERT INTO targets VALUES(?,?,?,?,?)",
-                                [(row["ts"], rcpt.lower()[:254], row["id"], model.SEVERITY["malware"], int(stopped)) for rcpt in (row["rcpts"] or "").split()])
+                                [(row["ts"], rcpt.lower()[:254], row["id"], model.SEVERITY[threat], int(stopped)) for rcpt in (row["rcpts"] or "").split()])
             if row["cluster"]:
                 self.db.execute("UPDATE clusters SET threats=threats+?, severe=severe+1 WHERE id=?", (int(not old), row["cluster"]))
                 self._look_back(row["cluster"])

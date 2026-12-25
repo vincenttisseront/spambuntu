@@ -44,6 +44,7 @@ GROUPS = {
 }
 DEFAULTS = {
     "mode": "off",
+    "outbound": False,                  # aussi le courrier de vos serveurs et des utilisateurs authentifiés (sinon : entrant seulement, comme les pièces jointes)
     "eligible_types": list(GROUPS),
     "max_file_mb": 20,
     "max_parts": 30,
@@ -70,7 +71,7 @@ CHOICES = {"mode": MODES, "hold": ("deliver", "hold"), "hold_expired": ("deliver
 LIMITS = {"max_file_mb": (1, 100), "max_parts": (1, 100), "max_archive_depth": (0, 3), "max_archive_members": (1, 1000),
           "max_expand_mb": (1, 500), "suspicious_at": (1, 100), "malicious_at": (1, 100), "cache_ttl_hours": (1, 168),
           "detonate_seconds": (30, 300), "hold_minutes": (1, 60), "report_days": (1, 365), "sample_days": (0, 30)}
-LABELS = {"max_file_mb": "Taille maximale d'une pièce", "max_parts": "Nombre de pièces", "max_archive_depth": "Profondeur des archives", "max_archive_members": "Fichiers par archive",
+LABELS = {"outbound": "Courrier sortant", "max_file_mb": "Taille maximale d'une pièce", "max_parts": "Nombre de pièces", "max_archive_depth": "Profondeur des archives", "max_archive_members": "Fichiers par archive",
           "max_expand_mb": "Taille décompressée", "suspicious_at": "Seuil « suspect »", "malicious_at": "Seuil « malveillant »", "cache_ttl_hours": "Durée du cache",
           "detonate_seconds": "Durée d'observation", "hold_minutes": "Durée de rétention", "report_days": "Conservation des rapports", "sample_days": "Conservation des fichiers",
           "mode": "Mode", "hold": "Rétention", "hold_expired": "Sans verdict à temps", "hold_keep": "Verdict qui garde le message", "eligible_types": "Types analysés",
@@ -82,6 +83,7 @@ SYMBOLS = {
     "clean": "SPAMBUNTU_SANDBOX_CLEAN",
     "error": "SPAMBUNTU_SANDBOX_ERROR",
 }
+PHISHING = "SPAMBUNTU_SANDBOX_PHISHING"           # remplace « malicious » et « suspicious » quand la pièce est un faux formulaire de connexion
 URL_SYMBOLS = {"malicious": "SPAMBUNTU_SANDBOX_URL_MALICIOUS", "suspicious": "SPAMBUNTU_SANDBOX_URL_SUSPICIOUS"}
 
 
@@ -543,8 +545,16 @@ def fuse(part_scores: list[int]) -> int:
     return min(100, risky[0] + 10 * (len(risky) - 1))
 
 
-def symbols_for(verdict: str) -> list[str]:
+def symbols_for(verdict: str, threat: str = "malware") -> list[str]:
+    if threat == "phish" and verdict in ("malicious", "suspicious"):
+        return [PHISHING]
     return [SYMBOLS[verdict]] if verdict in SYMBOLS else []
+
+
+def threat_of(findings: list[dict]) -> str:
+    """Nature de la menace selon l'analyse statique : le constat le plus lourd décide."""
+    worst = max(findings, key=lambda f: f["points"], default={"code": ""})
+    return "phish" if worst["code"] == "html_credentials" else "malware"
 
 
 def explain(findings: list[dict], verdict: str) -> str:
@@ -606,6 +616,6 @@ def analyze_message(raw: bytes, cfg: dict | None = None, cache: VerdictCache | N
     verdict = verdict_for(score, cfg) if ex["parts"] else "none"
     if verdict == "clean" and not any(e["analyzed"] for e in parts_out):
         verdict = "none"
-    return {"mode": cfg["mode"], "verdict": verdict, "score": score, "symbols": symbols_for(verdict),
+    return {"mode": cfg["mode"], "verdict": verdict, "score": score, "symbols": symbols_for(verdict, threat_of(findings)), "threat": threat_of(findings),
             "explanation": explain(findings, verdict), "findings": findings, "parts": parts_out, "urls": ex["urls"], "cached": cached,
             "truncated": ex["truncated"]}

@@ -71,6 +71,16 @@ def init(directory: Path = DIRECTORY, group: str = "spambuntu-sandbox-gw") -> bo
     return True
 
 
+def verify(directory: Path = DIRECTORY) -> None:
+    """Ces quatre fichiers forment-ils une autorité utilisable ? PkiError sinon (sauvegarde abîmée ou incomplète)."""
+    try:
+        for name in ("ca", "passerelle"):
+            ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(directory / f"{name}.crt", directory / f"{name}.key", password="")        # la clé va avec le certificat
+        _openssl("verify", "-CAfile", str(directory / "ca.crt"), "-verify_hostname", SERVER_NAME, str(directory / "passerelle.crt"))
+    except (OSError, ssl.SSLError, PkiError):
+        raise PkiError("L'autorité des workers est incomplète ou incohérente") from None
+
+
 def sign(public_key: bytes, subject: str, extensions: str, directory: Path = DIRECTORY) -> bytes:
     """Certificat (PEM) pour une clé publique ; sujet et extensions choisis ici, jamais par le demandeur."""
     with tempfile.TemporaryDirectory() as tmp:

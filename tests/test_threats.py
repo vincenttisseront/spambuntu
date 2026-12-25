@@ -193,6 +193,18 @@ def test_a_part_found_dangerous_by_the_sandbox_is_a_threat(env):
     assert views.overview(env.store, 24, now)["people"][0]["missed"] == 2
 
 
+def test_a_fake_login_page_is_phishing_not_malware(env):
+    now = time.time()
+    env.write(held("AAAAAA1", now - 600), held("AAAAAA2", now - 600), line("delivered", "AAAAAA3", now - 600))
+    for qid, kind, cls in (("AAAAAA1", "keep", "phish"), ("AAAAAA2", "keep", "malware"), ("AAAAAA3", "late_verdict", "phish")):
+        events.emit("sandbox", kind, root=env.events, now=now - 100, qid=qid, verdict="suspicious", threat="x", detail={"class": cls, **({"delivered": True} if kind != "keep" else {})})
+    env.sync()
+    assert [env.store.find_message(q)["threat"] for q in ("AAAAAA1", "AAAAAA2", "AAAAAA3")] == ["phish", "malware", "phish"]
+    counts = hours(env)
+    assert (counts[("threat", "phish")], counts[("stop", "phish")], counts[("threat", "malware")], counts[("stop", "malware")]) == (2, 1, 1, 1)
+    assert model.classify({"SPAMBUNTU_SANDBOX_PHISHING": 0}, "quarantined", "inbound_phish") == ("phish", ["sandbox"])            # deuxième envoi : verdict déjà connu
+
+
 def test_a_dangerous_message_released_by_hand_during_the_analysis_raises_an_alert(env):
     now = time.time()
     env.write(held("AAAAAA1", now - 600), held("AAAAAA2", now - 600))

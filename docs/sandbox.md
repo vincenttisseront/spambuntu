@@ -52,11 +52,15 @@ sortie, la passerelle sur le port 8444, et rien d'autre (ni DNS, ni internet, sa
 **Révoquer** un worker (onglet Workers) refuse son certificat à la requête suivante ; ses analyses en cours sont confiées à
 un autre. Plusieurs workers peuvent être appairés : ils se partagent la file.
 
+La sauvegarde de l'appliance contient l'autorité interne et la liste des workers. Après une restauration sur une machine neuve qui
+reprend la même adresse IP, ils se reconnectent d'eux-mêmes ; avec une autre adresse, il faut les appairer de nouveau.
+
 ## Réglages
 
 | Réglage | Par défaut | Effet |
 | --- | --- | --- |
 | Mode | Désactivée | Observation : sans effet sur le courrier. Application : les verdicts servent aux règles |
+| Courrier sortant | Non | Analyse aussi les messages de vos serveurs et des utilisateurs authentifiés |
 | Détonation, types envoyés | Non, tous | Ouvre le port 8444 de la passerelle pour les workers |
 | Durée d'observation | 90 s | Temps laissé au fichier (quatre fois plus en émulation logicielle) |
 | Mots de passe cités dans le message | Oui | Essayés sur les archives protégées, effacés à la fin de l'analyse |
@@ -89,9 +93,12 @@ Le destinataire n'est pas informé d'un message en cours d'analyse. Il ne le voi
 * **Pièce retirée** par la politique : elle n'est ni ouverte, ni attendue ; le reste du message suit son cours.
 * **Type accepté** (politique ou exception) : le type seul ne rend plus le fichier suspect. Son contenu et son comportement restent jugés.
 * « Tester un fichier » rappelle le verdict du sandbox quand il a déjà ouvert ce fichier.
-* Page **Menaces** : un message libéré compte comme livré, une pièce jugée dangereuse compte comme logiciel malveillant, et un verdict
-  tombé après la livraison ouvre une alerte.
-* Le courrier **sortant** passe aussi par le sandbox et peut être retenu, alors que Pièces jointes ne contrôle que le courrier entrant.
+* Page **Menaces** : un message libéré compte comme livré, une pièce jugée dangereuse compte comme hameçonnage si c'est un faux
+  formulaire de connexion, comme logiciel malveillant sinon, et un verdict tombé après la livraison ouvre une alerte. Les règles font la même
+  différence : symbole `SPAMBUNTU_SANDBOX_PHISHING`, ou `SPAMBUNTU_SANDBOX_MALICIOUS` et `SPAMBUNTU_SANDBOX_SUSPICIOUS`.
+* Le courrier **sortant** (vos serveurs, utilisateurs authentifiés) n'est pas analysé, comme dans Pièces jointes. Le réglage
+  « Analyser aussi le courrier sortant » l'ajoute : ses messages peuvent alors être retenus, puis libérés ou gardés comme les autres.
+  Les messages de la passerelle elle-même (résumés, alertes) ne sont jamais analysés.
 
 ## Ce qui est observé, et ce qui ne l'est pas
 

@@ -420,6 +420,16 @@ def test_a_known_verdict_records_what_the_rules_decided(store, tmp_path):
     assert store.lookup(hashes=[sha, "0" * 64])[0]["sha256"] == sha
 
 
+def test_outgoing_mail_is_only_analyzed_on_request(store, tmp_path):
+    message = mail(("doc.pdf", b"%PDF-1.4 rien"))
+
+    def send(conf, **meta):
+        return daemon.handle(message, "ABCDEF01", sb.VerdictCache(tmp_path / "c.db"), conf, str(tmp_path / "l"), meta, store, emit=lambda *a, **k: None)
+    r = send(cfg(), outbound=True)
+    assert r["ok"] and r["verdict"] == "none" and r["symbols"] == [] and not r["linked"] and store.search()[1] == 0 and not (tmp_path / "l").exists()
+    assert send(cfg())["linked"] and send(cfg(outbound=True), outbound=True)["pending"] and len(store.messages("prêt")) == 2
+
+
 def test_the_attachment_policy_is_not_contradicted(store, tmp_path):
     import hashlib
     script = b"echo bonjour"
@@ -541,6 +551,22 @@ def test_a_decision_taken_elsewhere_ends_the_wait(store):
     assert v.messages() == 0 and len(v.hold_tool.calls) == 1 and [e[0] for e in events] == ["detonation"]          # plus aucun nouvel essai
 
 
+@pytest.mark.parametrize("behaviors,cls,symbol", [(["credential_form", "obfuscation"], "phish", "PHISHING"), (["credential_form", "html_smuggling"], "malware", "MALICIOUS"), (["encrypts_files"], "malware", "MALICIOUS")])
+def test_the_nature_of_the_threat_follows_the_worst_fact(store, tmp_path, behaviors, cls, symbol):
+    conf = cfg()
+    v, w, a, events = scene(store, conf, state="retenu")
+    finish(store, w, *behaviors)
+    v.judge_all(), v.messages()
+    assert [e[1]["detail"]["class"] for e in events] == [cls, cls] and [e[0] for e in events] == ["detonation", "keep"]
+    data = store.sample_path(store.get(a)["sha256"]).read_bytes()                                     # le même fichier revient : la règle doit dire la même chose
+    r = daemon.handle(mail(("doc.pdf", b"%PDF-" + data)), "ABCDEF77", sb.VerdictCache(tmp_path / "c.db"), conf, str(tmp_path / "l"), {}, store, emit=lambda *x, **k: None)
+    assert r["pending"]                                                                                      # autre contenu : pas encore connu
+    finish(store, w, *behaviors)
+    v.judge_all()
+    r = daemon.handle(mail(("doc.pdf", b"%PDF-" + data)), "ABCDEF78", sb.VerdictCache(tmp_path / "c.db"), conf, str(tmp_path / "l"), {}, store, emit=lambda *x, **k: None)
+    assert r["symbols"] == ["SPAMBUNTU_SANDBOX_" + symbol]
+
+
 def test_a_gateway_stop_does_not_use_up_the_delay(store):
     v, w, a, _ = scene(store, cfg(hold_minutes=5))
     with store.db(write=True) as db:
@@ -565,7 +591,7 @@ def test_a_message_released_by_hand_too_early_is_still_reported(store):
     v.hold_tool.answer = {"ok": False, "missing": True}
     v.messages(time.time() + 200)
     kind, fields = events[-1]
-    assert kind == "late_verdict" and fields["verdict"] == "malicious" and fields["detail"] == {"analysis": a, "by_hand": True} and "delivered" not in fields["detail"]
+    assert kind == "late_verdict" and fields["verdict"] == "malicious" and fields["detail"] == {"analysis": a, "by_hand": True, "class": "malware"} and "delivered" not in fields["detail"]
 
 
 def test_late_verdicts_are_reported_once(store):

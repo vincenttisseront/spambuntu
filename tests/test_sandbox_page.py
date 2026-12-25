@@ -140,8 +140,9 @@ def test_settings_are_validated_then_handed_to_the_root_unit(ui):
     r = ui.client.post("/sandbox/reglages", data={**FORM, "csrf_token": ui.token})
     assert r.status_code == 302 and ui.started == ["spambuntu-config-apply.service"]
     request = json.loads((ui.dir / "console" / "sandbox-request.json").read_text())
-    assert request["hold_minutes"] == 12 and request["detonate_types"] == ["pdf", "office"] and request["ai_summary"] is False and request["archive_passwords"] is True
+    assert request["hold_minutes"] == 12 and request["detonate_types"] == ["pdf", "office"] and request["ai_summary"] is False and request["archive_passwords"] is True and request["outbound"] is False
     html = text(ui, "/sandbox/reglages")
+    assert "Analyser aussi le courrier sortant" in html
     assert 'value="12"' in html and "en cours d'application" in html.replace("&#39;", "'")
 
 

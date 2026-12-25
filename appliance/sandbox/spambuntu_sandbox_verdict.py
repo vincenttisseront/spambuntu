@@ -73,7 +73,8 @@ class Verdicts:
         verdict = reports.verdict_of(score, cfg["suspicious_at"], cfg["malicious_at"])
         self.store.finish(analysis["id"], verdict, score, summary, opinion)
         self.emit("sandbox", "detonation", verdict=verdict, score=score, threat=summary if verdict != "clean" else None, sha256=analysis["sha256"], ms=analysis["duration_ms"],
-                  detail={"analysis": analysis["id"], "file": analysis["name"], "type": analysis["kind"], "engine": analysis["engine"], "source": analysis["source"]})
+                  detail={"analysis": analysis["id"], "file": analysis["name"], "type": analysis["kind"], "engine": analysis["engine"], "source": analysis["source"],
+                          **({"class": reports.threat_of(report)} if verdict != "clean" else {})})
         return {"verdict": verdict, "score": score}
 
     def judge_all(self) -> int:
@@ -111,6 +112,10 @@ class Verdicts:
     def _threat(message: dict, analysis: int) -> str:
         return next((a["summary"] for a in message["analyses"] if a["id"] == analysis), "")
 
+    def _class(self, analysis: int) -> str:
+        """Nature de la menace, pour la page Menaces : hameçonnage ou logiciel malveillant."""
+        return reports.threat_of(self.store.get_report(analysis)[0])
+
     def messages(self, now: float | None = None) -> int:
         cfg, now, count = self.config(), now or time.time(), 0
         for m in self.store.messages("retenu"):
@@ -127,7 +132,7 @@ class Verdicts:
                     self.store.close_message(m["id"], "traité", "Libéré ou supprimé à la main pendant l'analyse")
                     if action == "keep" and analysis:                         # peut-être livré : la page Menaces le sait et alerte
                         self.emit("sandbox", "late_verdict", qid=m["qid"], mid=m["mid"], sender=m["sender"], rcpts=m["rcpts"], verdict=self._worst(m), threat=self._threat(m, analysis),
-                                  detail={"analysis": analysis, "by_hand": True})
+                                  detail={"analysis": analysis, "by_hand": True, "class": self._class(analysis)})
                 elif not result.get("missing"):
                     print(f"{m['qid']} : {action} impossible ({result.get('error', '?')})", file=sys.stderr, flush=True)
                 continue                                                   # sinon : Postfix n'a pas fini de le mettre en attente, on réessaie
@@ -137,7 +142,7 @@ class Verdicts:
             self.store.close_message(m["id"], "gardé" if action == "keep" else "libéré", reason)
             worst = self._worst(m)
             self.emit("sandbox", action, qid=m["qid"], mid=m["mid"], sender=m["sender"], rcpts=m["rcpts"], verdict=worst if action == "keep" or worst != "error" else None,
-                      threat=self._threat(m, analysis) or reason if action == "keep" else None, detail={"reason": reason, "waited_s": int(now - m["created"]), **({"analysis": analysis} if analysis else {})})
+                      threat=self._threat(m, analysis) or reason if action == "keep" else None, detail={"reason": reason, "waited_s": int(now - m["created"]), **({"analysis": analysis, "class": self._class(analysis)} if analysis else {})})
         return count
 
     def orphans(self) -> int:
@@ -158,7 +163,7 @@ class Verdicts:
                 continue
             seen.add(r["id"])
             self.emit("sandbox", "late_verdict", qid=r["qid"], mid=r["mid"], sender=r["sender"], rcpts=r["rcpts"], verdict=r["verdict"], score=r["score"], threat=r["summary"],
-                      sha256=r["sha256"], detail={"analysis": r["analysis"], "file": r["name"], "delivered": True})
+                      sha256=r["sha256"], detail={"analysis": r["analysis"], "file": r["name"], "delivered": True, "class": self._class(r["analysis"])})
             self.store.alerted(r["id"])
         return len(seen)
 

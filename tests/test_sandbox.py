@@ -255,3 +255,10 @@ def test_gateway_wiring_files():
     assert "127.0.0.1:11341" in lua and "has_attachments" not in lua                  # absent de Rspamd 3.8.1 : le module ne serait jamais consulté
     hold = lua.split('name = "SPAMBUNTU_SANDBOX_RETENTION"')[1].split("callback")[0]
     assert "ignore_passthrough" in hold and "priority = 25" in hold                    # sinon sauté dès que les règles ont décidé
+
+
+def test_a_fake_login_page_is_named_as_phishing(tmp_path):
+    f = lambda code, points: {"code": code, "points": points, "text": "", "part": ""}  # noqa: E731
+    assert sb.threat_of([f("html_credentials", 55), f("html_obfuscated", 30)]) == "phish" and sb.symbols_for("suspicious", "phish") == ["SPAMBUNTU_SANDBOX_PHISHING"]
+    assert sb.threat_of([f("html_credentials", 55), f("html_smuggling", 70)]) == "malware" and sb.threat_of([]) == "malware"
+    assert sb.symbols_for("clean", "phish") == ["SPAMBUNTU_SANDBOX_CLEAN"]

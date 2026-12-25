@@ -264,6 +264,12 @@ def score_of(report: dict) -> int:
     return min(100, points[0] + round(sum(points[1:]) / 4)) if points else 0
 
 
+def threat_of(report: dict | None) -> str:
+    """« phish » si le fait le plus grave est un faux formulaire de connexion, « malware » sinon."""
+    worst = max({b["id"] for b in (report or {}).get("behaviors", [])}, key=lambda i: (CATALOG[i][0], i != "credential_form"), default="")
+    return "phish" if worst == "credential_form" else "malware"
+
+
 def verdict_of(score: int, suspicious_at: int = 60, malicious_at: int = 95) -> str:
     return "malicious" if score >= malicious_at else "suspicious" if score >= suspicious_at else "clean"
 
