@@ -19,7 +19,7 @@ bash -n "$NEW/install.sh"
 
 # Dépendances système déclarées par la nouvelle version (ignorées avec DESTDIR, comme install.sh)
 pkgfile="packages.txt"
-if [ "$(tr -d '[:space:]' < "${DESTDIR:-}/etc/spambuntu/role" 2>/dev/null || true)" = sandbox ]; then
+if [ "$(cat "${DESTDIR:-}/etc/spambuntu/role" 2>/dev/null | tr -d '[:space:]' || true)" = sandbox ]; then
     pkgfile="packages-sandbox.txt"                                # nœud sandbox : jeu de paquets réduit
 fi
 if [ -z "${DESTDIR:-}" ] && [ -f "$NEW/$pkgfile" ]; then

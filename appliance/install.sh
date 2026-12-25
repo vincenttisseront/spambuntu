@@ -118,6 +118,15 @@ setup_dirs() {
     done < <(manifest seed)
 }
 
+# Une installation neuve est déjà dans l'état que les migrations construisent : les rejouer plus tard serait inutile.
+mark_migrations() {
+    local done_file="$D/var/lib/spambuntu/migrations.done" dir="$SRC/hooks/migrations" script
+    [ ! -e "$OPT/current" ] && [ ! -e "$done_file" ] || return 0
+    [ "$ROLE" != sandbox ] || dir="$SRC/hooks/migrations-sandbox"
+    mkdir -p "$(dirname "$done_file")"
+    for script in "$dir"/*.sh; do [ ! -f "$script" ] || basename "$script"; done > "$done_file"
+}
+
 install_release() {
     local dest="$OPT/releases/$VERSION"
     if [ "$(realpath "$SRC")" != "$(realpath -m "$dest")" ]; then
@@ -324,6 +333,7 @@ elif [ "$MODE" = services ]; then
 elif [ "$ROLE" = sandbox ]; then
     install_packages
     provision
+    mark_migrations
     install_release
     install_sandbox_config
     enable_services
@@ -331,6 +341,7 @@ elif [ "$ROLE" = sandbox ]; then
 else
     install_packages
     provision
+    mark_migrations
     install_release
     install_tls
     install_config

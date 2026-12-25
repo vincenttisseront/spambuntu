@@ -1,13 +1,6 @@
 #!/bin/bash
-# 0.3.0 : protection d'identité (dirigeants, domaines imitateurs, homoglyphes). Idempotent.
-# Attention : un échec DMARC « reject » est désormais rejeté par défaut (règle inbound_dmarc de la page « Règles »).
+# 0.3.0 : protection d'identité (dirigeants, domaines imitateurs, homoglyphes).
+# Rien à faire ici depuis la 0.4.0 : les modules Rspamd et leur chargeur sont posés par install.sh --refresh (manifest.d), exécuté
+# juste avant, et post-update.sh applique ensuite la configuration. Une migration ne doit JAMAIS écrire rspamd.local.lua : rejouée
+# depuis une ancienne version, elle désactiverait tous les moteurs ajoutés depuis. Le fichier reste pour garder la numérotation.
 set -euo pipefail
-
-[ -z "${DESTDIR:-}" ] || exit 0
-install -d -m 0755 /etc/rspamd/spambuntu
-install -m 0644 /opt/spambuntu/current/mail/rspamd/identity_lib.lua /etc/rspamd/spambuntu/identity_lib.lua
-install -m 0644 /opt/spambuntu/current/mail/rspamd/spambuntu_identity.lua /etc/rspamd/spambuntu/spambuntu_identity.lua
-printf '%s\n' '-- Géré par Spambuntu : ne pas modifier' 'dofile("/etc/rspamd/spambuntu/spambuntu_identity.lua")' > /etc/rspamd/rspamd.local.lua
-chmod 0644 /etc/rspamd/rspamd.local.lua
-# Rend les nouveaux fichiers à partir de la configuration existante, puis recharge Rspamd et Postfix.
-/usr/local/sbin/spambuntu-mail apply
