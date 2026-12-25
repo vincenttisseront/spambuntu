@@ -9,6 +9,7 @@ Entrées hostiles : profondeur, nombre de parties et tailles décodées bornés 
 from __future__ import annotations
 
 import binascii
+import email.errors
 import email.header
 import email.message
 import email.parser
@@ -168,16 +169,20 @@ def header_span(part: Part, name: str) -> list:
 
 
 def header_text(part: Part, name: str, limit: int = 2000) -> str:
-    """Valeur décodée et dépliée d'un en-tête, sans caractère de contrôle."""
-    value = part.head.get(name)
-    if value is None:
+    """Valeur décodée et dépliée d'un en-tête, sans caractère de contrôle. Des octets bruts sont lus en UTF-8, sinon en latin-1."""
+    spans = header_span(part, name)
+    if not spans:
         return ""
+    value = re.sub(rb"\r?\n[ \t]*", b" ", part.raw[spans[0][0]:spans[0][1]].partition(b":")[2].strip())[:limit * 4]
     try:
-        text = str(email.header.make_header(email.header.decode_header(re.sub(r"\r?\n[ \t]*", " ", str(value))[:limit * 4])))
-    except Exception:                                                        # noqa: BLE001
-        text = str(value)
-    text = text.encode("utf-8", "replace").decode("utf-8")
-    return re.sub(r"[\x00-\x1f\x7f]+", " ", text).strip()[:limit]
+        text = value.decode("utf-8")
+    except UnicodeDecodeError:
+        text = value.decode("latin-1")
+    try:
+        text = "".join(piece.decode(charset or "ascii", "replace") if isinstance(piece, bytes) else piece for piece, charset in email.header.decode_header(text)) if "=?" in text else text
+    except (LookupError, ValueError, email.errors.HeaderParseError):
+        pass
+    return re.sub(r"[\x00-\x1f\x7f]+", " ", text.encode("utf-8", "replace").decode("utf-8")).strip()[:limit]
 
 
 def apply_edits(raw: bytes, edits: list) -> bytes:

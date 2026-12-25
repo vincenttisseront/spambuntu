@@ -272,10 +272,12 @@ Content-Transfer-Encoding: base64
     ok("événements émis, adresses neutralisées", {"click", "message", "rewrite"} <= {e["kind"] for e in events} and not any("http://" in json.dumps(e) for e in events))
 
     print("== pièces retirées, bannières")
-    open("/etc/rspamd/spambuntu/banc_variables.lua", "w").write("""rspamd_config:register_symbol({name = "BANC_VARIABLES", type = "postfilter", priority = 15, callback = function(task)
+    open("/etc/rspamd/spambuntu/banc_variables.lua", "w").write("""local id = rspamd_config:register_symbol({name = "BANC_VARIABLES", type = "postfilter", priority = 15, callback = function(task)
       local h = task:get_header("X-Banc-Strip"); if h then task:get_mempool():set_variable("spambuntu_strip", '["' .. h .. '"]') end
       local b = task:get_header("X-Banc-Banniere"); if b then task:get_mempool():set_variable("spambuntu_banner", b) end
-      local p = task:get_header("X-Banc-Prefixe"); if p then task:get_mempool():set_variable("spambuntu_subject_prefix", p) end end})\n""")
+      local p = task:get_header("X-Banc-Prefixe"); if p then task:get_mempool():set_variable("spambuntu_subject_prefix", p) end
+      local n = task:get_header("X-Banc-Points"); if n then task:insert_result("BANC_POINTS", tonumber(n)) end end})
+    rspamd_config:register_symbol({name = "BANC_POINTS", type = "virtual", parent = id, score = 1.0})\n""")
     lua = open("/etc/rspamd/rspamd.local.lua").read()
     if "banc_variables" not in lua:
         open("/etc/rspamd/rspamd.local.lua", "a").write('load("banc_variables.lua")\n')
@@ -285,6 +287,8 @@ Content-Transfer-Encoding: base64
     ok("pièce retirée, note à sa place, image conservée", raw and parts["pdf"].encode() not in raw and parts["img"].encode() in raw and "a été retirée de ce message" in raw.decode("latin-1").replace("=C3=A9", "é").encode("latin-1", "replace").decode("latin-1").replace("=\n", ""), answer)
     raw, _, _ = send("X-Banc-Banniere: paiement\nX-Banc-Prefixe: [RH]\n" + headers("prime") + "Bonjour\n")
     ok("bannière et préfixe demandés par une règle", raw and "DEMANDE SENSIBLE" in text_of(raw) and str(email.message_from_bytes(raw, policy=email.policy.default)["Subject"]).startswith("[RH] [EXTERNE] prime"), raw and email.message_from_bytes(raw)["Subject"])
+    raw, _, _ = send("X-Banc-Points: 6\n" + headers("marque") + "Bonjour http://site-sain.test/marque\n")
+    ok("message marqué indésirable : en-tête X-Spam, bannière et lien réécrit ensemble", raw and b"\nX-Spam: Yes" in raw and "PROBABLEMENT INDÉSIRABLE" in text_of(raw) and "/l/site-sain.test/" in text_of(raw))
     raw, _, _ = send(headers("premier").replace("alice@expediteur.test", f"nouveau{time.time_ns()}@expediteur.test") + "Bonjour\n")
     ok("premier contact", raw and "PREMIER MESSAGE DE CET EXPÉDITEUR" in text_of(raw))
     apply("banners", **{**BANNERS, "disclaimers": [{"domain": "exemple.fr", "text": "Exemple SA, 1 rue de l'Été.\nMessage confidentiel.", "enabled": True}]})
@@ -313,6 +317,19 @@ Content-Transfer-Encoding: base64
         ok("message sortant : la signature DKIM porte sur le message modifié", raw and b"DKIM-Signature" in raw and dkim.verify(raw, dnsfunc=lambda name, timeout=5: f"v=DKIM1; k=rsa; p={public}".encode()))
     except ImportError:
         print("      (python3-dkim absent : signature non vérifiée)")
+    arc = "/etc/rspamd/override.d/arc.conf"
+    open(arc, "w").write('sign_inbound = true; sign_local = false; allow_hdrfrom_mismatch = true; allow_envfrom_empty = true; allow_username_mismatch = true; use_domain = "recipient"; try_fallback = false;\n'
+                         'domain { exemple.fr { selector = "banc"; path = "/var/lib/rspamd/dkim/banc.key"; } }\n')
+    run("systemctl", "reload", "rspamd")
+    time.sleep(1.5)
+    sealed, _, _ = send(headers("scelle") + "Bonjour http://site-sain.test/arc\n")
+    try:
+        import dkim
+        checked = dkim.arc_verify(sealed, dnsfunc=lambda name, timeout=5: f"v=DKIM1; k=rsa; p={public}".encode()) if sealed else None
+        ok("message reçu et réécrit : le sceau ARC porte sur le message modifié", checked and checked[0] == b"pass" and "/l/site-sain.test/" in text_of(sealed), checked and checked[2])
+    except ImportError:
+        pass
+    os.unlink(arc)
     raw2, _, _ = send(headers("suite", "text/plain; charset=utf-8", sender="Marie <marie@exemple.fr>", to="client@client.test") + "Merci.\n> " + text_of(raw or b"").replace("\n", "\n> ") + "\n",
                       sender="marie@exemple.fr", ip="10.20.0.1", rcpts=("client@client.test",))
     ok("réponse qui cite déjà la mention : pas de doublon", raw2 and text_of(raw2).count("Message confidentiel") == 1)

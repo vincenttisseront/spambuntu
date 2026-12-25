@@ -190,7 +190,7 @@ class Rewriter:
                 edits.append((start, end, value))
                 links += 1
         new_charset = "utf-8" if converted else ""
-        if banner and not (rich and self._marked(data)):
+        if banner and not (rich and self._marked(data)):                     # marque présente : bannière déjà ajoutée à ce message
             if rich:
                 top = bn.render_html(banner, self.cfg["banners"]["language"], self.meta, self.report_url(), self._marker()).encode("ascii")
             else:
@@ -199,8 +199,6 @@ class Rewriter:
                 new_charset = new_charset or changed
                 if data.startswith(top[:200]):                               # déjà ajoutée par un premier passage
                     top = b""
-        elif banner:
-            self.result.banner = banner["id"]
         if footer and not self._has_text(data, charset, footer, rich):
             if rich:
                 bottom = bn.disclaimer_html(footer).encode("ascii")
