@@ -1,0 +1,12 @@
+# Installé par install.sh dans /etc/sudoers.d/spambuntu-admin
+# Administration de la console. Chaque programme valide lui-même la demande reçue sur l'entrée standard (jamais de secret
+# dans les arguments). Les comptes exigent en plus un ticket signé, remis après une connexion complète.
+Cmnd_Alias SPAMBUNTU_ADMIN = \
+    /usr/local/sbin/spambuntu-accounts login, \
+    /usr/local/sbin/spambuntu-accounts code, \
+    /usr/local/sbin/spambuntu-accounts self, \
+    /usr/local/sbin/spambuntu-accounts manage, \
+    /usr/local/sbin/spambuntu-audit append, \
+    /usr/local/sbin/spambuntu-audit list, \
+    /usr/local/sbin/spambuntu-audit verify
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_ADMIN

@@ -30,7 +30,7 @@
       {% endfor %}
     </nav>
     <div class="sidebar-foot">
-      <span class="who" title="{{ user }}">{{ user }}</span>
+      <a class="who" href="{{ url_for('account_page') }}" title="Mon compte : {{ user }}, {{ account.role_name }}"{% if active == 'account' %} aria-current="page"{% endif %}>{{ icon('user') }}<span><span class="who-name">{{ account.name or user }}</span><span class="who-role">{{ account.role_name }}</span></span></a>
       <form method="post" action="{{ url_for('logout') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="iconbtn" aria-label="Déconnexion" title="Déconnexion">{{ icon('logout') }}</button>

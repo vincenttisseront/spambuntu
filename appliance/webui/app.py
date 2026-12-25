@@ -5,7 +5,8 @@ La console tourne sous un utilisateur non privilégié : elle ne fait que dépos
 systemd dédiée via sudo. Tout ce qui touche au système est fait par ces unités, en root, après une nouvelle validation.
 
 Ce module ne contient que le socle (session, CSRF, en-têtes, connexion). Chaque page est un module de `pages/`,
-chargé automatiquement ; voir kit.py et docs/developpement.md.
+chargé automatiquement ; voir kit.py et docs/developpement.md. Sessions et limitation des tentatives : access.py.
+Les comptes appartiennent à root : la console ne lit pas leurs secrets (admin/spambuntu_accounts.py).
 """
 from __future__ import annotations
 
@@ -22,12 +23,13 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
-from flask import Flask, abort, jsonify, redirect, render_template, request, session, url_for
-from werkzeug.security import check_password_hash
+from flask import Flask, abort, g, jsonify, redirect, render_template, request, session, url_for
 
 RELEASE_DIR = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(RELEASE_DIR / d) for d in ("webui", "config", "sandbox", "ai", "mail", "updater", "common")]
+sys.path[:0] = [str(RELEASE_DIR / d) for d in ("webui", "admin", "config", "sandbox", "ai", "mail", "updater", "common")]
+import spambuntu_accounts as accounts  # noqa: E402
 import spambuntu_ai as aicfg  # noqa: E402
+import spambuntu_audit as auditlog  # noqa: E402
 import spambuntu_update as upd  # noqa: E402
 
 import pages  # noqa: E402
@@ -38,8 +40,9 @@ try:
 except OSError:
     VERSION = "dev"
 
-LOGIN_WINDOW = 300     # fenêtre de limitation des tentatives de connexion (secondes)
-LOGIN_MAX_FAILURES = 8
+DEFAULT_CONF = "/etc/spambuntu/webui.json"
+CONSOLE_STATE = Path("/var/lib/spambuntu/console")         # sessions et blocages : seul répertoire propre à la console
+LOGIN_MAX_FAILURES = 8                                      # échecs d'une même adresse avant blocage (access.py)
 ACTION_LABELS = {"delivered": "Livré", "tagged": "Marqué", "quarantined": "Quarantaine", "rejected": "Rejeté", "deferred": "Différé"}
 
 
@@ -63,24 +66,57 @@ def run_quarantine_via_sudo(args: list) -> dict:
     return run_json_via_sudo("spambuntu-quarantine", args, error="Le service de quarantaine ne répond pas")
 
 
+def run_accounts_via_sudo(command: str, payload: dict) -> dict:
+    return run_json_via_sudo("spambuntu-accounts", [command], 60, "Le service des comptes ne répond pas", json.dumps(payload))
+
+
+def run_audit_via_sudo(command: str, payload: dict) -> dict:
+    return run_json_via_sudo("spambuntu-audit", [command], 60, "Le journal d'audit ne répond pas", json.dumps(payload))
+
+
+def account_runners(etc: Path) -> tuple:
+    """Hors de /etc/spambuntu (tests, installation dans un répertoire) : mêmes programmes, appelés directement."""
+    store = accounts.Store(etc, accounts.audit_for(etc))
+    return (lambda command, payload: accounts.dispatch(store, command, payload),
+            lambda command, payload: auditlog.dispatch(store.audit, command, payload))
+
+
+def duration(seconds: float) -> str:
+    seconds = int(seconds)
+    if seconds < 60:
+        return f"{max(seconds, 1)} s"
+    if seconds < 7200:
+        return f"{(seconds + 59) // 60} min"
+    return f"{(seconds + 3599) // 3600} h" if seconds < 2 * 86400 else f"{seconds // 86400} jours"
+
+
 def create_app(conf_path: str | None = None, update_conf: str | None = None) -> Flask:
     app = Flask(__name__)
-    conf_path = conf_path or os.environ.get("SPAMBUNTU_WEBUI_CONF", "/etc/spambuntu/webui.json")
+    conf_path = conf_path or os.environ.get("SPAMBUNTU_WEBUI_CONF", DEFAULT_CONF)
     try:
         conf = json.loads(Path(conf_path).read_text(encoding="utf-8"))
-        admin_user, password_hash, secret = conf["admin_user"], conf["password_hash"], conf["secret_key"]
+        secret = conf["secret_key"]
+        if not conf["admin_user"] or not conf["password_hash"]:
+            raise KeyError("password_hash")
     except (OSError, ValueError, KeyError) as exc:
         raise RuntimeError(
             f"Configuration de la console illisible ({conf_path}) : {exc}. "
             "Créez-la avec « spambuntu-passwd --random »."
         ) from exc
 
+    etc = Path(conf_path).parent
+    installed = str(conf_path) == DEFAULT_CONF
+    accounts_runner, audit_runner = (run_accounts_via_sudo, run_audit_via_sudo) if installed else account_runners(etc)
     app.config.update(
         SECRET_KEY=secret,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=bool(conf.get("cookie_secure", False)),
-        PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=24),          # borne du cookie ; la vraie durée est celle des règles d'accès
+        ACCOUNTS_RUNNER=accounts_runner,
+        AUDIT_RUNNER=audit_runner,
+        ACCOUNTS_VIEW=str(etc / "console-accounts.json"),
+        CONSOLE_DB=str((CONSOLE_STATE if installed else etc / "console") / "console.db"),
         UPDATE_CONF=update_conf,
         UNIT_STARTER=start_unit_via_sudo,
         QUARANTINE_RUNNER=run_quarantine_via_sudo,
@@ -91,7 +127,7 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
         AI_TOKEN=os.environ.get("SPAMBUNTU_AI_TOKEN", str(aicfg.TOKEN_PATH)),
         AI_STATE=os.environ.get("SPAMBUNTU_AI_STATE", str(aicfg.CONSOLE_DIR)),
     )
-    failures: dict = {}
+    refused: dict = {}                                       # adresses hors réseau autorisé déjà inscrites au journal
 
     kit = Kit(app, secret)
     kit.version = VERSION
@@ -104,6 +140,29 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
             session["csrf"] = secrets.token_hex(16)
         return session["csrf"]
 
+    def is_console(endpoint) -> bool:
+        """Connexion et pages à droits, par opposition aux liens personnels signés, à la sonde et aux fichiers statiques."""
+        return endpoint == "login" or hasattr(app.view_functions.get(endpoint), "permission")
+
+    @app.before_request
+    def identify():
+        g.account = None
+        if not is_console(request.endpoint) and request.endpoint != "logout":
+            return None
+        ip = request.remote_addr or ""
+        if not accounts.network_allowed(ip, kit.view.get()["policy"]["allowed_networks"]):
+            if time.time() - refused.get(ip, 0) > 300:
+                if len(refused) > 1000:
+                    refused.clear()
+                refused[ip] = time.time()
+                kit.audit("access.network", path=request.path)
+            session.clear()
+            if request.path.startswith("/api/"):
+                return jsonify(error="Accès refusé depuis ce réseau"), 403
+            return render_template("login.html", step="refused", error="La console n'est pas accessible depuis votre réseau."), 403
+        g.account = kit.load_account()
+        return None
+
     @app.before_request
     def protect_against_csrf():
         if request.endpoint in kit.public_endpoints:
@@ -113,6 +172,19 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
             sent = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token", "")
             if not expected or not hmac.compare_digest(sent.encode(), expected.encode()):
                 abort(403)
+
+    @app.after_request
+    def trace_action(response):
+        """Une action sans appel à kit.audit est inscrite quand même, sous une forme générique."""
+        account = kit.account()
+        if account and request.method in ("POST", "PUT", "PATCH", "DELETE") and response.status_code < 400 and not g.get("audited"):
+            kit.audit("console.action", page=request.endpoint, path=request.path)
+        kit.flush_audit()
+        return response
+
+    @app.teardown_request
+    def flush_audit(_exc):
+        kit.flush_audit()                                    # une vue en erreur ne perd pas ce qui a déjà été fait
 
     @app.after_request
     def security_headers(response):
@@ -152,9 +224,12 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
         except ValueError:
             return str(value)
 
+    app.template_filter("duration")(duration)
+
     @app.context_processor
     def template_globals():
-        return {"csrf_token": csrf_token(), "version": VERSION, "user": session.get("user"), "can": kit.can,
+        account = kit.account()
+        return {"csrf_token": csrf_token(), "version": VERSION, "user": account["user"] if account else None, "account": account, "can": kit.can,
                 "nav_groups": kit.nav_groups, "nav_title": kit.title_of, "flash": session.pop("flash", None)}
 
     @app.errorhandler(upd.UpdateError)
@@ -174,31 +249,76 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
         """Sonde utilisée par le moteur de mise à jour après redémarrage."""
         return jsonify(status="ok", version=VERSION)
 
+    def after_login() -> str:
+        """Page demandée avant la connexion (adresse locale seulement), sinon l'accueil du compte."""
+        wanted = session.pop("suite", "")
+        return wanted if wanted.startswith("/") and not wanted.startswith(("//", "/\\")) and "\n" not in wanted else kit.home()
+
+    def login_page(status: int = 200, error: str | None = None):
+        step = "code" if kit.access.pending(session.get("pending", "")) else "password"
+        return render_template("login.html", error=error, step=step), status
+
+    def start_session(result: dict):
+        """Ouvre la session : nouvel identifiant, jamais celui d'avant la connexion."""
+        suite = session.get("suite", "")
+        user, ip = result["user"], request.remote_addr or ""
+        kit.access.succeed(ip, user)
+        sid = kit.access.open_session(user, result["gen"], result["ticket"], ip, request.headers.get("User-Agent", ""))
+        session.clear()
+        session.update(sid=sid, user=user, csrf=secrets.token_hex(16), suite=suite)
+        session.permanent = True
+        g.account = kit.load_account()
+        return redirect(after_login())
+
+    def login_failed(result: dict, user: str, status: int = 401):
+        if result.get("code") not in ("credentials", "code"):
+            return login_page(503 if result.get("code") != "expired" else 401, result.get("error"))
+        seconds = kit.access.fail(request.remote_addr or "", user, limit=LOGIN_MAX_FAILURES)
+        if seconds:
+            kit.audit("login.blocked", user=user, seconds=seconds)
+        return login_page(status, result["error"])
+
     @app.route("/login", methods=["GET", "POST"])
     def login():
-        if request.method == "POST":
-            ip = request.remote_addr or "?"
-            now = time.time()
-            recent = [t for t in failures.get(ip, []) if now - t < LOGIN_WINDOW]
-            if len(recent) >= LOGIN_MAX_FAILURES:
-                return render_template("login.html", error="Trop de tentatives : réessayez dans quelques minutes."), 429
-            user_ok = hmac.compare_digest(request.form.get("username", "").encode(), admin_user.encode())
-            pass_ok = check_password_hash(password_hash, request.form.get("password", ""))
-            if user_ok and pass_ok:
-                failures.pop(ip, None)
-                session.clear()
-                session["user"] = admin_user
-                session["csrf"] = secrets.token_hex(16)
-                session.permanent = True
-                return redirect(url_for("index"))
-            if len(failures) > 1000:
-                failures.clear()
-            failures[ip] = recent + [now]
-            return render_template("login.html", error="Identifiant ou mot de passe incorrect."), 401
-        return render_template("login.html", error=None)
+        if request.method == "GET":
+            if kit.account():
+                return redirect(kit.home())
+            if request.args.get("suite"):
+                session["suite"] = request.args["suite"][:300]
+            if request.args.get("recommencer"):
+                kit.access.forget(session.pop("pending", ""))
+            return login_page()
+        ip, waiting = request.remote_addr or "", session.get("pending", "")
+        if request.form.get("step") == "code":
+            row = kit.access.pending(waiting, use=True)
+            if row is None:
+                session.pop("pending", None)
+                return login_page(401, "La demande a expiré : saisissez de nouveau votre mot de passe.")
+            wait = kit.access.blocked(ip, row["user"])
+            if wait:
+                return login_page(429, f"Trop de tentatives : réessayez dans {duration(wait)}.")
+            result = kit.accounts("code", challenge=row["challenge"], code=request.form.get("code", ""))
+            if not result.get("ok"):
+                return login_failed(result, row["user"])
+            kit.access.forget(waiting)
+            return start_session(result)
+        user = request.form.get("username", "").strip().lower()[:64]
+        wait = kit.access.blocked(ip, user)
+        if wait:
+            return login_page(429, f"Trop de tentatives : réessayez dans {duration(wait)}.")
+        result = kit.accounts("login", user=user, password=request.form.get("password", ""))
+        if not result.get("ok"):
+            return login_failed(result, user)
+        if result.get("step") == "code":
+            session["pending"] = kit.access.begin(result["user"], result["challenge"])
+            return redirect(url_for("login"))
+        return start_session(result)
 
     @app.post("/logout")
     def logout():
+        if kit.account():
+            kit.audit("login.logout")
+            kit.access.close(sid=session.get("sid", ""))
         session.clear()
         return redirect(url_for("login"))
 

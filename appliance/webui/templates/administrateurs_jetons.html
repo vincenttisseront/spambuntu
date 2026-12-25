@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}Jetons d'API · Administrateurs · Spambuntu{% endblock %}
+{% block content %}
+<h1>Jetons d'API</h1>
+{{ f.tabs(tabs, tab) }}
+{% if given %}
+<section class="card given" role="status"><h2>Jeton créé</h2>
+  <p>Copiez-le maintenant : <strong>il ne sera plus affiché</strong>.</p>
+  <p class="mono secret-key">{{ given }}</p>
+  <pre class="notes">curl -H "Authorization: Bearer {{ given }}" https://{{ request.host }}/api/v1/status</pre>
+</section>
+{% endif %}
+<section class="card tablecard">{% if view.tokens %}<div class="scroll">
+<table class="list"><thead><tr><th>Nom</th><th>Droits</th><th>Créé</th><th>Expire</th><th class="act"></th></tr></thead><tbody>
+{% for id, t in view.tokens.items() %}
+<tr><td>{{ t.name }}</td><td class="small">{% for p in t.permissions %}{{ dict(rights).get(p, p) }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td><td class="nowrap num">{{ t.created_at|timestamp }}<div class="muted small">par {{ t.created_by }}</div></td><td class="nowrap num">{{ t.expires_at|timestamp if t.expires_at else 'Jamais' }}</td>
+<td class="nowrap act"><form method="post" action="{{ url_for('token_delete') }}" class="inline">{{ f.csrf() }}<input type="hidden" name="id" value="{{ id }}"><button type="submit" class="small-btn danger">Révoquer</button></form></td></tr>
+{% endfor %}</tbody></table></div>{% else %}<p class="card-pad muted">Aucun jeton. Une supervision (Zabbix, Centreon, Grafana…) peut lire l'état et les statistiques de l'appliance avec un jeton.</p>{% endif %}</section>
+<section class="card">
+  <h2>Créer un jeton</h2>
+  {{ f.form_error(error) }}
+  <form method="post" action="{{ url_for('token_create') }}" class="form">{{ f.csrf() }}
+    {{ f.text('name', 'Nom', v.name, 'Le logiciel qui l\'utilisera.', placeholder='Supervision Zabbix', required=True) }}
+    {{ f.number('days', 'Durée de validité', v.days, 0, 3650, unit='jours', hint='0 : sans limite.') }}
+    <fieldset class="field"><legend>Droits, en lecture seulement</legend>
+      {% for key, label in rights %}{{ f.check('permissions', label, key in v.permissions, key) }}{% endfor %}</fieldset>
+    {{ f.save('Créer le jeton') }}
+  </form>
+  <p class="muted small">Adresses : <code>/api/v1/status</code> (état du système), <code>/api/v1/stats?hours=24</code> (volumes), <code>/api/v1/threats?hours=24</code> (menaces arrêtées). 60 appels par minute et par jeton.</p>
+</section>
+{% endblock %}

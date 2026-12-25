@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Rôles · Administrateurs · Spambuntu{% endblock %}
+{% block content %}
+<h1>Rôles</h1>
+{{ f.tabs(tabs, tab) }}
+<section class="card tablecard"><div class="scroll">
+<table class="list matrix">
+  <caption class="sr-only">Droits de chaque rôle</caption>
+  <thead><tr><th scope="col">Droit</th>{% for id, r in roles.items() %}<th scope="col">{{ r.name }}<div class="muted small">{{ used.get(id, 0) }} compte(s)</div></th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for key, label in rights %}
+  <tr><th scope="row">{{ label }}</th>{% for id, r in roles.items() %}<td>{% if key in r.permissions %}<span class="yes">{{ icon('check') }}<span class="sr-only">oui</span></span>{% else %}<span class="no" aria-hidden="true">–</span><span class="sr-only">non</span>{% endif %}</td>{% endfor %}</tr>
+  {% endfor %}
+  </tbody>
+  <tfoot><tr><th scope="row"><span class="sr-only">Actions</span></th>{% for id, r in roles.items() %}<td><a class="btn small-btn" href="{{ url_for('roles_page', role=id) }}#role">{{ 'Copier' if r.builtin else 'Modifier' }}</a></td>{% endfor %}</tr></tfoot>
+</table></div></section>
+<section class="card" id="role">
+  <h2>{% if edit and edit.id %}Modifier « {{ roles[edit.id].name if edit.id in roles else edit.name }} »{% else %}Créer un rôle{% endif %}</h2>
+  {{ f.form_error(error) }}
+  <form method="post" action="{{ url_for('role_save') }}" class="form">{{ f.csrf() }}
+    <input type="hidden" name="role" value="{{ edit.id if edit else '' }}">
+    {{ f.text('name', 'Nom', edit.name if edit else '', placeholder='Astreinte', required=True) }}
+    {{ f.text('description', 'Description', edit.description if edit else '', 'À qui ce rôle est destiné.') }}
+    <fieldset class="field"><legend>Droits</legend>
+      {% for key, label in rights %}{{ f.check('permissions', label, edit and key in edit.permissions, key) }}{% endfor %}
+      <p class="hint-text">Un droit d'action entraîne le droit de lecture correspondant.</p>
+    </fieldset>
+    {{ f.save('Enregistrer le rôle') }}
+  </form>
+  {% if edit and edit.id %}
+  <form method="post" action="{{ url_for('role_delete') }}">{{ f.csrf() }}<input type="hidden" name="role" value="{{ edit.id }}"><div class="actions"><button type="submit" class="danger">Supprimer ce rôle</button><a class="btn" href="{{ url_for('roles_page') }}">Annuler</a></div></form>
+  {% endif %}
+</section>
+{% endblock %}

@@ -5,15 +5,27 @@
   <h1>Spambuntu</h1>
   <p class="muted">Console d'administration</p>
   {% if error %}<p class="banner error" role="alert">{{ error }}</p>{% endif %}
+  {% if step == 'code' %}
+  <form method="post" action="{{ url_for('login') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="step" value="code">
+    <label for="code">Code de votre application d'authentification</label>
+    <input id="code" name="code" class="mono code-input" inputmode="text" autocomplete="one-time-code" maxlength="24" required autofocus aria-describedby="code-aide">
+    <p class="muted small" id="code-aide">6 chiffres, ou un de vos codes de secours si vous n'avez pas votre téléphone.</p>
+    <button type="submit" class="primary">Valider</button>
+  </form>
+  <p class="small login-alt"><a href="{{ url_for('login', recommencer=1) }}">Changer de compte</a></p>
+  {% elif step != 'refused' %}
   <form method="post" action="{{ url_for('login') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Identifiant
-      <input name="username" autocomplete="username" required autofocus>
+      <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
     </label>
     <label>Mot de passe
       <input name="password" type="password" autocomplete="current-password" required>
     </label>
     <button type="submit" class="primary">Se connecter</button>
   </form>
+  {% endif %}
 </section>
 {% endblock %}

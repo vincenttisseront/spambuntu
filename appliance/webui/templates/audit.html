@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import pagination %}
+{% block title %}Journal d'audit · Spambuntu{% endblock %}
+{% block content %}
+<h1>Journal d'audit</h1>
+{% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+{% if chain %}
+  {% if chain.ok %}<p class="muted small config-state">{{ icon('shield-check') }}{% if chain.count %}Journal intact : {{ chain.count }} événement(s) contrôlés, du n° {{ chain.first.n }} ({{ chain.first.t|int|timestamp }}) au n° {{ chain.last.n }}.{% else %}Aucun événement pour le moment.{% endif %}</p>
+  {% else %}<div class="banner error" role="alert"><strong>Le journal a été altéré.</strong> {{ chain.errors|length }} anomalie(s) dans la chaîne d'empreintes :
+    <ul>{% for e in chain.errors[:10] %}<li>{{ e.message }}{% if e.file %} <span class="muted small">({{ e.file }}{% if e.line %}, ligne {{ e.line }}{% endif %})</span>{% endif %}</li>{% endfor %}</ul>
+    Comparez avec la copie de votre SIEM ou d'une sauvegarde pour retrouver les événements d'origine.</div>{% endif %}
+{% endif %}
+<form method="get" action="{{ url_for('audit_page') }}" class="filters card">
+  <div class="filter-main">
+    <label class="search">{{ icon('search') }}<input type="search" name="q" value="{{ flt.q }}" maxlength="100" placeholder="Rechercher : identifiant, section, adresse IP" aria-label="Recherche"></label>
+    <select name="type" aria-label="Type d'événement"><option value="">Tous les événements</option>{% for key, name in families %}<option value="{{ key }}" {% if key == flt.type %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+    <select name="compte" aria-label="Compte"><option value="">Tous les comptes</option>{% for a in actors %}<option value="{{ a }}" {% if a == flt.compte %}selected{% endif %}>{{ a }}</option>{% endfor %}</select>
+    <select name="periode" aria-label="Période">{% for key, name in periods %}<option value="{{ key }}" {% if key == flt.periode %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+    <button type="submit" class="primary">{{ icon('filter') }}Filtrer</button>
+    <a class="btn" href="{{ url_for('audit_export', **params(page=1)) }}">{{ icon('download') }}Exporter en CSV</a>
+  </div>
+</form>
+{% if rows %}
+<section class="card tablecard"><div class="scroll">
+<table class="list audit">
+  <thead><tr><th>N°</th><th>Date</th><th>Compte</th><th>Adresse</th><th>Événement</th><th>Détail</th></tr></thead>
+  <tbody>{% for e in rows %}
+  <tr><td class="num muted">{{ e.n }}</td><td class="nowrap num">{{ e.t|int|timestamp }}</td><td>{{ e.actor }}</td><td class="mono small">{{ e.ip }}</td>
+    <td>{% if e.level %}<span class="pill risk-high">{{ e.label }}</span>{% else %}{{ e.label }}{% endif %}</td><td class="wrap small">{{ e.text }}</td></tr>
+  {% endfor %}</tbody>
+</table></div></section>
+{% if truncated %}<p class="muted small">Seuls les événements les plus récents sont affichés : réduisez la période pour voir les autres.</p>{% endif %}
+{{ pagination(pager, url_for('audit_page', **params(page=pager.page - 1)), url_for('audit_page', **params(page=pager.page + 1))) }}
+{% elif not error %}<section class="card empty">Aucun événement ne correspond à ces critères.</section>{% endif %}
+{% endblock %}

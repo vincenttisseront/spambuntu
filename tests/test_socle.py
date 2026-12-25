@@ -2,6 +2,7 @@
 import json
 import re
 import subprocess
+from html import unescape
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -183,7 +184,7 @@ def test_navigation_lists_every_page_once(auth):  # noqa: F811
     keys = [item.key for item in kit._nav]
     assert len(keys) == len(set(keys))
     for item in kit._nav:
-        assert f">{item.label}</a>" in html.replace("</svg>", "</svg>"), item.label
+        assert f">{item.label}</a>" in unescape(html), item.label
         assert auth.client.get(next(r.rule for r in auth.app.url_map.iter_rules() if r.endpoint == item.endpoint)).status_code == 200, item.key
 
 
