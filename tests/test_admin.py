@@ -635,3 +635,28 @@ def test_api_rate_limit_and_expiry(tmp_path):
 def test_api_token_limits(store, raw):
     with pytest.raises(acc.AccountError):
         manage(store, ticket(store), "token_create", **{"name": "z", "days": "0", "permissions": ["system.read"], **raw})
+
+
+# ------------------------------------------------------------------ affichage selon le rôle
+
+def test_forbidden_forms_are_inactive_and_forbidden_links_hidden(auth):  # noqa: F811
+    auth.app.config["QUARANTINE_RUNNER"] = lambda args: {"ok": True, "messages": [{"id": "AAAAAAA1", "class": "user", "recipients": ["m@exemple.fr"], "arrived": 1, "score": 6.0, "subject": "x"}]}
+    reader, _ = account(auth, "paul", "reader")
+    page = reader.get("/messagerie").get_data(as_text=True)
+    assert '<fieldset class="readonly" disabled>' in page and "Votre rôle permet de consulter cette page" in page
+    rules = reader.get("/regles").get_data(as_text=True)
+    assert re.search(r'href="/regles/nouvelle"[^>]* hidden>', rules) and not re.search(r'href="/quarantaine"[^>]* hidden>', rules)
+    assert 'class="readonly" disabled' in reader.get("/quarantaine?vue=tout").get_data(as_text=True)
+    assert 'action="/logout">\n        <input' in page                                       # sa déconnexion reste possible
+    for path in ("/messagerie", "/regles", "/quarantaine", "/compte"):
+        assert "readonly" not in auth.client.get(path).get_data(as_text=True)
+    support, _ = account(auth, "aide", "support")
+    assert "readonly" not in support.get("/quarantaine?vue=tout").get_data(as_text=True)
+
+
+def test_role_filter_leaves_unknown_addresses_alone(auth):  # noqa: F811
+    import rolefilter
+    page = ('<a href="https://ailleurs.test/x">a</a><a href="/inconnu">b</a><a name="c">c</a><form action="/messagerie" method="get">d</form>'
+            '<form class="x" action="/messagerie" method="POST"><input type="hidden" name="z"><button>e</button></form>')
+    out = rolefilter.adapt(auth.app, lambda p: False, page)
+    assert out.count("hidden>") == 0 and out.count("<fieldset") == 1 and "consulter cette page" not in out

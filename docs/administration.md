@@ -14,6 +14,9 @@ console refuse de toute façon une requête forgée.
 | Assistance | quarantaine ordinaire et journal. Un message dangereux reste visible, mais ne peut être ni libéré ni supprimé |
 | Lecture seule | voir sans rien modifier |
 
+Une page que le rôle peut seulement consulter reste lisible, avec ses formulaires inactifs et sans bouton. Un nouveau composant en profite sans
+rien prévoir : l'affichage est déduit du droit demandé par chaque vue.
+
 Des rôles personnalisés se composent droit par droit. Personne ne peut donner un droit qu'il n'a pas, et le dernier administrateur
 local ne peut être ni supprimé, ni désactivé, ni rétrogradé.
 
@@ -107,7 +110,8 @@ Ce qu'elle a reçu puis perdu avant de l'écrire est hors de portée de syslog. 
 * **Restaurer** : la page montre le contenu et les différences, puis restaure tout ou partie. Chaque élément est contrôlé, une copie est gardée, Postfix et Rspamd valident ; au moindre refus,
   tout revient en arrière. Une sauvegarde plus récente que l'appliance est refusée pour les éléments qu'elle ne connaît pas.
 * **Copies automatiques** : faites avant chaque mise à jour et chaque restauration, restaurables depuis la même page.
-* **Planifier** : tous les jours ou toutes les semaines, avec une copie SFTP facultative (clé SSH de l'appliance, clé du serveur à confirmer). SMB n'est pas pris en charge.
+* **Planifier** : tous les jours ou toutes les semaines, avec une copie SFTP facultative (clé SSH de l'appliance, clé du serveur à confirmer). Un échec
+  déclenche une alerte ; l'essai suivant a lieu à la prochaine échéance. SMB n'est pas pris en charge.
 * **Machine neuve** : installez la même version ou une plus récente, connectez-vous avec le mot de passe initial, ouvrez le fichier, restaurez, reconnectez-vous avec vos
   comptes. En ligne de commande : `spambuntu-backup restore-file sauvegarde.sbk`.
 

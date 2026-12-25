@@ -633,3 +633,8 @@ details.stored summary { color: var(--text); }
 .row > strong { white-space: nowrap; }
 .map-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: .6rem; margin: 0 0 .5rem; }
 table.audit td:nth-child(5) { min-width: 12rem; }
+fieldset.readonly { display: contents; border: 0; margin: 0; padding: 0; }
+fieldset.readonly button:not(.switch, [role=switch]), fieldset.readonly .form-actions { display: none; }
+fieldset.readonly input, fieldset.readonly textarea, fieldset.readonly select { opacity: .8; cursor: default; }
+.readonly-note { margin: 0 0 .75rem; }
+fieldset.readonly .chk { display: none; }

@@ -33,7 +33,8 @@ import spambuntu_audit as auditlog  # noqa: E402
 import spambuntu_update as upd  # noqa: E402
 
 import pages  # noqa: E402
-from kit import Kit, run_json_via_sudo  # noqa: E402
+import rolefilter  # noqa: E402
+from kit import PERMISSIONS, Kit, run_json_via_sudo  # noqa: E402
 
 try:
     VERSION = (RELEASE_DIR / "VERSION").read_text().strip()
@@ -185,6 +186,14 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
     @app.teardown_request
     def flush_audit(_exc):
         kit.flush_audit()                                    # une vue en erreur ne perd pas ce qui a déjà été fait
+
+    @app.after_request
+    def respect_role(response):
+        """Masque les actions interdites au rôle, sur toutes les pages (rolefilter.py)."""
+        account = kit.account()
+        if account and not account["restricted"] and response.mimetype == "text/html" and not response.direct_passthrough and len(account["permissions"]) < len(PERMISSIONS):
+            response.set_data(rolefilter.adapt(app, kit.can, response.get_data(as_text=True)))
+        return response
 
     @app.after_request
     def security_headers(response):
