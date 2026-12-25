@@ -413,6 +413,7 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None, rol
             PASSWORD_HASHER=boites.boxcfg.hash_password,
             SERVICE_STATES=boites.service_states,
             NODE_ADDRESS=boites.node_address,
+            TLS_DIR="/etc/spambuntu/tls",
         )
         app.register_blueprint(boites.create_blueprint(flash))
 

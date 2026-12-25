@@ -3,6 +3,8 @@
 # ActiveSync (sogo-activesync : jamais, exigence du projet). Ubuntu 26.04 : SOGo n'est plus fourni par la 24.04.
 python3
 python3-flask
+# QR code de configuration des mobiles (SVG, sans dépendance)
+python3-segno
 gunicorn
 openssl
 sudo

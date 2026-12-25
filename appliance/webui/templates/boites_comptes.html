@@ -30,7 +30,7 @@
         <td class="col-to">{{ a.name or '—' }}</td>
         <td class="nowrap num">{{ a.quota_mb|quota }}</td>
         <td><span class="pill {{ 'cat-delivered' if a.enabled else 'cat-tagged' }}">{{ 'Actif' if a.enabled else 'Désactivé' }}</span></td>
-        <td class="act"><a class="btn icon-btn" href="{{ url_for('boites.account_edit', address=a.address) }}" title="Modifier" aria-label="Modifier {{ a.address }}">{{ icon('pencil') }}</a></td>
+        <td class="act nowrap"><a class="btn icon-btn" href="{{ url_for('boites.mobile_page', address=a.address) }}" title="Configurer un mobile" aria-label="Configurer un mobile pour {{ a.address }}">{{ icon('phone') }}</a> <a class="btn icon-btn" href="{{ url_for('boites.account_edit', address=a.address) }}" title="Modifier" aria-label="Modifier {{ a.address }}">{{ icon('pencil') }}</a></td>
       </tr>
     {% endfor %}
     </tbody>

@@ -103,7 +103,8 @@ def test_boxes_console_only_has_its_pages(admin):
 
 
 def test_every_boxes_route_requires_login_and_csrf(node):
-    rules = [r for r in node.app.url_map.iter_rules() if r.endpoint.startswith("boites.")]
+    rules = [r for r in node.app.url_map.iter_rules() if r.endpoint.startswith("boites.")
+             and r.endpoint != "boites.mobile_profile"]         # seule exception : lien signé, voir test_mobiles.py
     assert len(rules) > 10
     for rule in rules:
         path = re.sub(r"<\w+>", "jean@exemple.fr", rule.rule)
@@ -119,7 +120,8 @@ def test_every_boxes_route_requires_login_and_csrf(node):
 
 
 def test_pages_render_without_hash_nor_inline_style(admin):
-    for path in ("/", "/comptes", "/comptes?q=rien", "/comptes/nouveau", "/comptes/jean@exemple.fr/modifier", "/alias", "/alias/nouveau",
+    for path in ("/", "/comptes", "/comptes?q=rien", "/comptes/nouveau", "/comptes/jean@exemple.fr/modifier",
+                 "/comptes/jean@exemple.fr/mobile", "/comptes/zoe@exemple.fr/mobile", "/alias", "/alias/nouveau",
                  "/alias/contact@exemple.fr/modifier", "/domaines", "/reglages"):
         r = admin.client.get(path)
         html = r.get_data(as_text=True)

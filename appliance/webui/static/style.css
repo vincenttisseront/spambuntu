@@ -502,3 +502,8 @@ table.list td.addr { overflow-wrap: anywhere; }
 table.list td.addr a { font-weight: 500; text-decoration: none; }
 table.list td.addr a:hover { text-decoration: underline; }
 .row > .pill { flex: none; align-self: flex-start; white-space: nowrap; }
+.qr-row { margin-bottom: 1rem; display: flex; flex-wrap: wrap; gap: 1rem 1.5rem; align-items: flex-start; }
+.qr-row > div:last-child { flex: 1 1 16rem; }
+.qr { flex: none; width: 15rem; max-width: 100%; }
+.qr svg { display: block; width: 100%; height: auto; }
+.qr-row ol { margin: 0 0 .75rem; padding-left: 1.25rem; }

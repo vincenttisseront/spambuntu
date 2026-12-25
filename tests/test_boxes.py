@@ -333,6 +333,52 @@ def test_newer_request_is_not_discarded(node):
     assert node.request.exists()
 
 
+def deposit(node, cfg):
+    """Dépôt atomique, comme le fait la console."""
+    new = node.request.with_suffix(".new")
+    new.write_text(json.dumps(cfg))
+    os.replace(new, node.request)
+
+
+def during_reload(node, action):
+    """Exécute `action(n)` pendant le n-ième rechargement de Postfix, donc en pleine application."""
+    count = []
+
+    def run(cmd, **kw):
+        if cmd == ["systemctl", "reload-or-restart", "postfix"]:
+            count.append(1)
+            action(len(count))
+        return node.run(cmd, **kw)
+    code = boxes.cmd_apply(SimpleNamespace(from_request=True), boxes.Applier(node.root, run), node.conf, node.state)
+    return code, len(count)
+
+
+def test_request_arrived_during_apply_is_applied_too(node):
+    deposit(node, config())
+    later = [config(gateway="10.0.0.8"), config(gateway="10.0.0.9")]
+    assert during_reload(node, lambda n: later and deposit(node, later.pop(0))) == (0, 3)
+    assert json.loads(node.conf.read_text())["gateway"] == "10.0.0.9"
+    assert not node.request.exists() and node.status()["ok"] is True
+
+
+def test_last_request_gives_the_result(node):
+    deposit(node, config())
+    code, reloads = during_reload(node, lambda n: deposit(node, {"inconnu": 1}))
+    assert (code, reloads) == (1, 1) and node.status()["ok"] is False
+    assert json.loads(node.conf.read_text()) == boxes.validate(config())
+
+
+def test_repetition_is_bounded(node, monkeypatch):
+    monkeypatch.setattr(boxes, "REPEAT_SECONDS", 0)
+    deposit(node, config())
+    assert during_reload(node, lambda n: deposit(node, config())) == (0, 1)
+    assert node.request.exists()                        # laissée en place : la console propose de relancer
+    node.request.unlink()
+    node.request.mkdir()                                # impossible à retirer : pas de boucle
+    monkeypatch.setattr(boxes, "REPEAT_SECONDS", 3600)
+    assert node.apply() == 1
+
+
 def test_corrupt_config_does_not_erase_accounts(node):
     assert node.submit(config()) == 0
     node.conf.write_text("{tronqué")
