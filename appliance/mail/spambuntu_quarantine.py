@@ -301,6 +301,11 @@ def waiting(item: dict) -> list:
     return [r for r in item["recipients"] if r.lower() not in item.get("served", {})]
 
 
+def undecided(item: dict) -> bool:
+    """Retenu le temps d'une analyse du sandbox : son sort n'est pas décidé, le destinataire n'a rien à en savoir."""
+    return item.get("folder", "") == holds.PENDING
+
+
 # --------------------------------------------------------------------------- index
 
 def _version() -> str:
@@ -451,7 +456,7 @@ def listing_for_user(recipient: str, run=_run, limit: int | None = MAX_LIST, max
     wanted = recipient.lower()
     messages, blocked = [], 0
     for m in listing(run, limit, index):
-        if wanted not in {r.lower() for r in waiting(m)}:
+        if wanted not in {r.lower() for r in waiting(m)} or undecided(m):
             continue
         if not releasable(m, max_score):
             blocked += 1

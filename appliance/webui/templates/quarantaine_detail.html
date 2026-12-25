@@ -23,6 +23,9 @@
       <h2>Verdict</h2>
       {% if risky and m.danger %}<div class="chips">{% for d in m.danger %}<span class="pill risk-high">{{ d }}</span>{% endfor %}</div>{% endif %}
       {% if m.sandbox_analysis %}<p><a class="btn" href="{{ url_for('sandbox_report', ident=m.sandbox_analysis) }}">{{ icon('box') }}Voir le rapport du sandbox</a></p>{% endif %}
+      {% for a in analyses if a.id != m.sandbox_analysis %}
+      <p class="small">Sandbox, <a href="{{ url_for('sandbox_report', ident=a.id) }}">{{ a.name }}</a> : {% if a.state == 'fini' %}{{ {'malicious': 'malveillant', 'suspicious': 'suspect', 'clean': "rien d'anormal"}[a.verdict] }}, {{ a.score }}/100{% elif a.state == 'échec' %}analyse impossible{% else %}analyse en cours{% endif %}</p>
+      {% endfor %}
       <div class="gauge-row">
         {{ gauge_svg(gauge) }}
         <p class="small muted">Score <strong class="text-strong">{{ m.score if m.score is not none else '?' }}</strong> · marquage {{ th.tag }} · quarantaine {{ th.quarantine }} · rejet {{ th.reject }}</p>

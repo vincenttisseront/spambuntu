@@ -112,12 +112,13 @@ id = rspamd_config:register_symbol({
           end
         end
         -- Contrat commun : seul spambuntu-linkd réécrit les messages ; on lui donne les empreintes des pièces à retirer.
-        if type(res.strip) == "table" and #res.strip > 0 then
+        -- Le sandbox tient compte des pièces retirées et de celles que l'administrateur a acceptées.
+        for key, variable in pairs({ strip = "spambuntu_strip", allowed = "spambuntu_files_allowed", accepted = "spambuntu_files_accepted" }) do
           local list = {}
-          for _, digest in ipairs(res.strip) do
+          for _, digest in ipairs(type(res[key]) == "table" and res[key] or {}) do
             if type(digest) == "string" and digest:match("^%x+$") and #digest == 64 then list[#list + 1] = digest end
           end
-          task:get_mempool():set_variable("spambuntu_strip", ucl.to_format(list, "json-compact"))
+          if #list > 0 then task:get_mempool():set_variable(variable, ucl.to_format(list, "json-compact")) end
         end
       end,
     })

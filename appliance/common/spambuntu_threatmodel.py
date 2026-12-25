@@ -30,6 +30,8 @@ ENGINES = {
     "content": "Contenu", "attachments": "Pièces jointes", "antivirus": "Antivirus", "links": "Liens", "sandbox": "Sandbox",
     "learning": "Apprentissage", "ai": "Analyse IA",
 }
+# Journaux d'événements qui ne sont pas des moteurs de détection.
+SOURCES = {**ENGINES, "files": "Pièces jointes", "quarantine": "Quarantaine", "reputation": "Réputation", "regles": "Règles", "directory": "Annuaire", "tls": "Chiffrement"}
 _BY_CATEGORY = {"Authentification": "auth", "Identité": "identity", "Réputation": "reputation", "Contenu": "content", "Pièces jointes": "attachments",
                 "Liens": "links", "Sandbox": "sandbox", "Apprentissage": "learning", "IA": "ai"}
 _BLOCK_RULES = ("inbound_blocked", "user_block")

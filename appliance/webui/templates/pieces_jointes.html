@@ -166,6 +166,7 @@
     {% for y in x.yara %}<p class="finding {{ {'malicious': 'error', 'suspicious': 'warn'}.get(y.severity, 'off') }}"><span class="finding-engine">YARA</span>{{ y.text or 'Règle déclenchée' }} <code>{{ y.rule }}</code></p>{% endfor %}
     {% if x.mismatch %}<p class="finding warn"><span class="finding-engine">Type</span>{{ x.mismatch }}</p>{% endif %}
     {% for y in x.findings %}<p class="finding {{ 'error' if y.points >= 60 else ('warn' if y.points >= 20 else 'off') }}"><span class="finding-engine">Contenu</span>{{ y.text }}</p>{% endfor %}
+    {% set seen = detonated.get(x.sha256) %}{% if seen %}<p class="finding {{ {'malicious': 'error', 'suspicious': 'warn'}.get(seen.verdict, 'off') }}"><span class="finding-engine">Sandbox</span>{% if seen.verdict == 'clean' %}Déjà ouvert : rien d'anormal{% else %}Déjà ouvert, {{ 'malveillant' if seen.verdict == 'malicious' else 'suspect' }} : {{ seen.summary }}{% endif %} <a href="{{ url_for('sandbox_report', ident=seen.id) }}">Rapport</a></p>{% endif %}
     {% if x.skipped %}<p class="finding warn"><span class="finding-engine">Limite</span>{{ x.skipped }}</p>{% endif %}
     {% if x.sha256 %}<p class="digest" title="Empreinte SHA-256">{{ x.sha256 }}</p>{% endif %}
   </article>

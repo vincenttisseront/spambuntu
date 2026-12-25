@@ -133,6 +133,15 @@ def register(app, kit):
 
     # ------------------------------------------------------------------ essai
 
+    def detonated(result) -> dict:
+        """{empreinte: analyse du sandbox} pour les fichiers déjà ouverts dans la machine isolée : les deux pages disent la même chose."""
+        sandbox = kit.load("sandbox")
+        hashes = list(dict.fromkeys(f["sha256"] for f in result.get("files", []) if f.get("sha256")))[:50]
+        if not hashes or not sandbox["detonation"] or sandbox["mode"] == "off":
+            return {}
+        found = kit.tool("spambuntu-sandboxctl", ["lookup", *(x for h in hashes for x in ("--sha256", h))])
+        return {a["sha256"]: a for a in found.get("analyses", [])}
+
     @app.post("/pieces-jointes/essai")
     @kit.require("config.read")
     def files_test():
@@ -151,7 +160,7 @@ def register(app, kit):
                                             timeout=28.0)
         if not result.get("ok"):
             return page("essai", cfg, f"L'analyse n'a pas abouti : {result.get('error', 'erreur inconnue')}.", 502)
-        return kit.no_store(*page("essai", cfg, result=result, tested=files.ft.clean_name(upload.filename), waiting=kit.state(SECTION)["pending"]))
+        return kit.no_store(*page("essai", cfg, result=result, detonated=detonated(result), tested=files.ft.clean_name(upload.filename), waiting=kit.state(SECTION)["pending"]))
 
     @app.errorhandler(413)
     def too_large(_exc):

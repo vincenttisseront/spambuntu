@@ -40,6 +40,8 @@ LATE = 10                                   # s après l'analyse : un verdict ar
 MATCH_WINDOW = 1800                         # s entre l'empreinte d'un message et sa ligne de journal
 CAT_CODE = {name: i for i, name in enumerate(model.CATEGORIES)}
 MAX_IOCS = 40
+HOLD = "SPAMBUNTU_SANDBOX_HOLD"             # mise en attente par le sandbox : ni arrêté, ni livré tant que l'analyse n'est pas finie
+AUTOMATIC = ("sandbox",)                    # acteurs dont une libération n'est pas l'avis d'une personne
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages(
@@ -212,8 +214,8 @@ class Store:
                     time.sleep(0.1)
             self._read_prints(prints or PRINTS)
             out["messages"] = self._read_log(log_file or logs.LOG_FILE)
-            out["events"] = self._read_events(events_root or EVENTS_ROOT)
             self._read_decisions(quarantine_log or QUARANTINE_LOG)
+            out["events"] = self._read_events(events_root or EVENTS_ROOT)         # après les décisions : un message libéré a été livré
             self._cluster()
             self.meta("synced_at", str(int(self.now())))
             if self.now() - float(self.meta("purged_at") or 0) > 6 * 3600:
@@ -251,14 +253,17 @@ class Store:
 
     def _insert(self, r: dict, key: int, hourly: dict) -> int:
         weights = {s["name"]: s["score"] for s in r["sym_all"]}
-        threat, engines = model.classify(weights, r["category"], r["rule"], r["class_scores"])
+        waiting = r["category"] == "quarantined" and next((s["options"] for s in r["sym_all"] if s["name"] == HOLD), None)
+        # En attente du sandbox : jugé comme s'il était livré ; `_sandbox` corrige quand le verdict tombe.
+        judged = r["category"] if waiting in (False, None) else "tagged" if waiting.startswith("marquer") else "delivered"
+        threat, engines = model.classify(weights, judged, r["rule"], r["class_scores"])
         country = ""
         options = {}
         for s in r["sym_all"]:
             if s["name"] == "ASN":
                 found = re.search(r"country:([A-Z]{2})", s["options"])
                 country = found.group(1) if found else ""
-            elif threat and s["options"] and s["name"] != "SPAMBUNTU_RULE":
+            elif (threat or s["name"] == HOLD) and s["options"] and s["name"] != "SPAMBUNTU_RULE":
                 options[self._symbol(s["name"])] = s["options"]
         packed = " " + " ".join(f"{self._symbol(n)}:{w:g}" for n, w in weights.items()) + " "
         cur = self.db.execute(
@@ -291,7 +296,7 @@ class Store:
         )
         if not cur.rowcount:
             return 0
-        hour, stopped = r["ts"] // 3600, r["category"] in model.STOPPED
+        hour, stopped = r["ts"] // 3600, judged in model.STOPPED
 
         def bump(kind, name):
             hourly[(hour, kind, name)] = hourly.get((hour, kind, name), 0) + 1
@@ -359,10 +364,53 @@ class Store:
         )
         if not cur.rowcount:
             return 0
-        if found and e.get("verdict") == "malicious" and t > found["ts"] + LATE and model.CATEGORIES[found["category"]] in ("delivered", "tagged"):
+        if not found:
+            return 1
+        after = engine == "sandbox" and e.get("kind") == "late_verdict"               # le sandbox sait déjà que le message est parti
+        if engine == "sandbox":
+            self._sandbox(found, str(e.get("kind")), e.get("verdict"))
+        arrived = model.CATEGORIES[found["category"]] in ("delivered", "tagged") or after and (found["outcome"] == "released" or (e.get("detail") or {}).get("delivered") is True)
+        if arrived and (after or e.get("verdict") == "malicious" and t > found["ts"] + LATE):
             click = is_click(engine, e)
             self.alert(found["id"], "click" if click else "late", engine, text("threat", 120) or text("url") or "", int(t))
         return 1
+
+    def _sandbox(self, row, kind: str, verdict) -> None:
+        """Suite d'une analyse : le message mis en attente est finalement livré, ou une pièce se révèle dangereuse."""
+        counts: dict = {}
+        mark, category = str(self._symbol(HOLD)), model.CATEGORIES[row["category"]]
+
+        def bump(name, value, n=1):
+            counts[(row["ts"] // 3600, name, value)] = counts.get((row["ts"] // 3600, name, value), 0) + n
+        if kind == "release" and category == "quarantined" and f" {mark}:" in (row["symbols"] or ""):
+            after = "tagged" if json.loads(row["options"] or "{}").get(mark, "").startswith("marquer") else "delivered"
+            self.db.execute("UPDATE messages SET category=? WHERE id=?", (CAT_CODE[after], row["id"]))
+            bump("cat", category, -1)
+            bump("cat", after)
+        elif kind in ("keep", "late_verdict") and verdict in ("suspicious", "malicious") and row["threat"] not in model.SEVERE:
+            before, stopped, old = (row["engines"] or "").split(), kind == "keep", row["threat"]
+            engines = sorted({*before, "sandbox"})
+            self.db.execute("UPDATE messages SET threat='malware', engines=? WHERE id=?", (" ".join(engines), row["id"]))
+            if old:
+                bump("threat", old, -1)
+                if category in model.STOPPED and f" {mark}:" not in (row["symbols"] or ""):
+                    bump("stop", old, -1)
+                if len(before) == 1:
+                    bump("alone", before[0], -1)
+            for engine in engines if not old else {"sandbox"} - set(before):          # les autres moteurs sont déjà comptés
+                bump("engine", engine)
+            if len(engines) == 1:
+                bump("alone", engines[0])
+            bump("threat", "malware")
+            if stopped:
+                bump("stop", "malware")
+            self.db.execute("DELETE FROM targets WHERE message=?", (row["id"],))
+            self.db.executemany("INSERT INTO targets VALUES(?,?,?,?,?)",
+                                [(row["ts"], rcpt.lower()[:254], row["id"], model.SEVERITY["malware"], int(stopped)) for rcpt in (row["rcpts"] or "").split()])
+            if row["cluster"]:
+                self.db.execute("UPDATE clusters SET threats=threats+?, severe=severe+1 WHERE id=?", (int(not old), row["cluster"]))
+                self._look_back(row["cluster"])
+        self._bump(counts)
 
     def find_message(self, qid: str, mid: str = "", around: float | None = None):
         """Message le plus récent qui porte cet identifiant, reçu avant `around` (un identifiant de file peut resservir)."""
@@ -386,7 +434,7 @@ class Store:
             with self.write():
                 for raw in lines:
                     m = self.DECISION_RE.match(raw.decode("utf-8", "replace").strip())
-                    if not m:
+                    if not m or m.group(3) == "release" and m.group(2) in AUTOMATIC:
                         continue
                     try:
                         when = int(datetime.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S%z").timestamp())

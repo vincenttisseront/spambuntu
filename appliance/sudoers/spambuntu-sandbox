@@ -5,6 +5,7 @@
 #     sous le compte qui détient le jeton.
 Cmnd_Alias SPAMBUNTU_SANDBOX = \
     /usr/local/sbin/spambuntu-sandboxctl list *, \
+    /usr/local/sbin/spambuntu-sandboxctl lookup *, \
     /usr/local/sbin/spambuntu-sandboxctl report *, \
     /usr/local/sbin/spambuntu-sandboxctl preview *, \
     /usr/local/sbin/spambuntu-sandboxctl submit *, \

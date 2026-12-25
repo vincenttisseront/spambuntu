@@ -68,6 +68,7 @@ ENGINES = {                             # écrit par la section « antivirus »
     "clamav": {"enabled": False, "action": "quarantine"},
 }
 POLICY_SYMBOLS = {"reject": "SPAMBUNTU_POLICY_REJECT_ATT", "quarantine": "SPAMBUNTU_POLICY_QUARANTINE_ATT", "tag": "SPAMBUNTU_POLICY_TAG_ATT", "strip": "SPAMBUNTU_FILE_STRIP"}
+RISKY = ("executable", "script", "shortcut", "disk_image", "office_macro")      # familles que le sandbox juge aussi sur leur seule nature
 PHISH_CODES = {"credential_form", "telegram"}
 FAMILY_SYMBOLS = {"executable": "EXECUTABLE", "script": "SCRIPT", "shortcut": "SHORTCUT", "disk_image": "DISK_IMAGE", "office_macro": "OFFICE_MACRO", "pdf_active": "PDF_ACTIVE",
                   "archive_encrypted": "ENCRYPTED", "archive_unreadable": "UNREADABLE", "html": "HTML", "onenote": "ONENOTE"}
@@ -480,10 +481,24 @@ def _result(roots: list, analyzer: Analyzer, decision: Decision, started: float,
         decision.symbol("SPAMBUNTU_FILE_INCOMPLETE", incomplete)
         decision.policy(analyzer.cfg["incomplete_action"], f"analyse incomplète : {incomplete}")
     return {"ok": True, "verdict": decision.verdict, "score": decision.score, "threat": decision.threat, "sha256": decision.sha256, "action": decision.action,
-            "reasons": decision.reasons[:20], "strip": decision.strip if decision.action != "reject" else [],
+            "reasons": decision.reasons[:20], "strip": decision.strip if decision.action != "reject" else [], **_accepted(roots, analyzer.cfg, decision),
             "symbols": [{"name": name, "options": options} for name, options in decision.symbols.items()], "files": files[:500], "count": len(files),
             "cached": sum(1 for r in roots if r["node"].get("cached")), "incomplete": incomplete, "clamav_error": analyzer.clam_error,
             "ms": int((time.monotonic() - started) * 1000)}
+
+
+def _accepted(roots: list, cfg: dict, decision: Decision) -> dict:
+    """Pièces que l'administrateur a acceptées, pour que le sandbox ne le contredise pas. « allowed » : empreinte autorisée, aucun
+    contrôle ; « accepted » : contient un type sensible que la politique ou une exception laisse passer (son comportement reste jugé)."""
+    allowed = {h["sha256"] for h in cfg["allowed_hashes"]}
+    out: dict = {"allowed": [], "accepted": []}
+    for root in roots:
+        digest, nodes = root.get("digest", ""), list(walk(root["node"]))
+        if digest and digest in allowed:
+            out["allowed"].append(digest)
+        elif digest and any(n["family"] in RISKY for _, n in nodes) and all(decision.per_path.get(path, "allow") == "allow" for path, _ in nodes):
+            out["accepted"].append(digest)
+    return out
 
 
 def _public(path: str, node: dict) -> dict:

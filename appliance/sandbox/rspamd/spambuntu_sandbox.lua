@@ -1,9 +1,9 @@
 -- Spambuntu : sandbox des pièces jointes.
 --   priorité 8  : le service local analyse les pièces (lecture statique, verdict de détonation déjà connu) ; son verdict
 --                 devient un symbole que les règles exploitent (mode « enforce ») ou une simple trace (mode « monitor ») ;
---   priorité 25 : après les règles, si une pièce attend encore son verdict de détonation, le service apprend ce qui est
---                 décidé pour le message ; si la rétention est activée et qu'il allait être livré, il est mis en attente et
---                 le service le libérera ou le gardera.
+--   priorité 25 : après les règles, si une pièce est passée au second niveau, le service apprend ce qui est décidé pour le
+--                 message ; si un verdict manque encore, que la rétention est activée et qu'il allait être livré, il est mis en
+--                 attente et le service le libérera ou le gardera.
 -- Si le service est absent ou lent, rien ne change : le message suit son cours.
 local rspamd_http = require "rspamd_http"
 local rspamd_logger = require "rspamd_logger"
@@ -27,6 +27,17 @@ local function addresses(list)
   local out = {}
   for _, a in ipairs(list or {}) do
     if a.addr and a.addr ~= "" and #out < 50 then out[#out + 1] = (a.addr:gsub("[,%s]", "")) end
+  end
+  return table.concat(out, ",")
+end
+
+-- Empreintes notées par le module des pièces jointes (listes JSON de SHA-256).
+local function digests(task, ...)
+  local out = {}
+  for _, name in ipairs({ ... }) do
+    for digest in tostring(task:get_mempool():get_variable(name) or ""):gmatch("%x+") do
+      if #digest == 64 and #out < 100 then out[#out + 1] = digest end
+    end
   end
   return table.concat(out, ",")
 end
@@ -60,6 +71,8 @@ local id = rspamd_config:register_symbol({
         ["X-From"] = header_safe(addresses(task:get_from("smtp"))),
         ["X-Rcpt"] = header_safe(addresses(task:get_recipients("smtp"))),
         ["X-Mid"] = header_safe(task:get_message_id()),
+        ["X-Skip"] = digests(task, "spambuntu_strip", "spambuntu_files_allowed"),     -- jamais livrée, ou empreinte autorisée
+        ["X-Accepted"] = digests(task, "spambuntu_files_accepted"),                   -- type accepté : seul le comportement compte
       },
       callback = function(err, code, body)
         local res = decode(err, code, body)
@@ -68,7 +81,7 @@ local id = rspamd_config:register_symbol({
           return
         end
         local explanation = type(res.explanation) == "string" and res.explanation:gsub("[%[%];,\r\n]", " "):sub(1, 200) or ""
-        if res.pending == true then task:get_mempool():set_variable(PENDING, "1") end
+        if res.linked == true then task:get_mempool():set_variable(PENDING, res.pending == true and "1" or "0") end
         if res.mode == "monitor" then
           if res.verdict ~= "none" then task:insert_result("SPAMBUNTU_SANDBOX_MONITOR", 0.0, tostring(res.verdict) .. ": " .. explanation) end
           return
@@ -97,7 +110,8 @@ local hold_id = rspamd_config:register_symbol({
   priority = 25,
   flags = "nostat,ignore_passthrough",
   callback = function(task)
-    if task:get_mempool():get_variable(PENDING) ~= "1" then return end
+    local pending = task:get_mempool():get_variable(PENDING)
+    if not pending then return end
     local action = tostring(task:get_metric_action())
     rspamd_http.request({
       task = task,
@@ -105,7 +119,7 @@ local hold_id = rspamd_config:register_symbol({
       method = "POST",
       body = "",
       timeout = 5.0,
-      headers = { ["X-Queue-Id"] = tostring(task:get_queue_id() or ""), ["X-Action"] = action },
+      headers = { ["X-Queue-Id"] = tostring(task:get_queue_id() or ""), ["X-Action"] = action, ["X-Pending"] = tostring(pending) },
       callback = function(err, code, body)
         local res = decode(err, code, body)
         if not res or res.hold ~= true then return end                         -- personne pour libérer le message : on ne le retient pas

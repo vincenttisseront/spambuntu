@@ -554,8 +554,14 @@ def explain(findings: list[dict], verdict: str) -> str:
     return " ; ".join(f"{f['text']} ({f['part']})" if f["part"] else f["text"] for f in top)[:300]
 
 
-def analyze_message(raw: bytes, cfg: dict | None = None, cache: VerdictCache | None = None, sink=None) -> dict:
+# Constats qui ne tiennent qu'au type du fichier : la page « Pièces jointes » décide si ce type est accepté.
+TYPE_ONLY = {"script", "executable", "lnk", "disk_image", "archive_exec", "macro", "autoexec"}
+
+
+def analyze_message(raw: bytes, cfg: dict | None = None, cache: VerdictCache | None = None, sink=None, skip=(), accepted=()) -> dict:
     """Verdict statique d'un message complet. `sink(pièce, contenu)` est appelée pour chaque pièce analysable (second niveau).
+    `skip` : empreintes à ignorer (autorisées par l'administrateur, ou retirées du message avant livraison) ; `accepted` : empreintes dont
+    le type est accepté par la politique des pièces jointes ; un constat de type seul ne compte pas, tout autre constat rétablit l'ensemble.
 
     {"mode", "verdict": none|clean|suspicious|malicious, "score", "symbols", "explanation", "findings", "parts", "urls", "cached"}
     """
@@ -574,6 +580,10 @@ def analyze_message(raw: bytes, cfg: dict | None = None, cache: VerdictCache | N
             entry["note"] = f"plus grand que {cfg['max_file_mb']} Mo : non analysé"
             parts_out.append(entry)
             continue
+        if digest in skip:
+            entry["note"] = "autorisée ou retirée par la politique des pièces jointes : non analysée"
+            parts_out.append(entry)
+            continue
         key = f"{digest}:{fp}"
         found = cache.get(key) if cache else None
         if found is None:
@@ -582,6 +592,8 @@ def analyze_message(raw: bytes, cfg: dict | None = None, cache: VerdictCache | N
                 cache.put(key, found, cfg["cache_ttl_hours"])
         else:
             cached += 1
+        if digest in accepted and all(f["code"] in TYPE_ONLY for f in found):
+            found = []
         entry["analyzed"] = entry["kind"] in cfg["eligible_types"]
         part_score = min(100, sum(f["points"] for f in found))
         entry["score"] = part_score

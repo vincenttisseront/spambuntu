@@ -101,6 +101,14 @@ class Verdicts:
             return "release", "Rien d'anormal", 0
         return ("keep" if cfg["hold_expired"] == "keep" else "release"), why, 0
 
+    @staticmethod
+    def _worst(message: dict) -> str:
+        return max((a["verdict"] for a in message["analyses"] if a["verdict"]), key=lambda v: RANK[v], default="error")
+
+    @staticmethod
+    def _threat(message: dict, analysis: int) -> str:
+        return next((a["summary"] for a in message["analyses"] if a["id"] == analysis), "")
+
     def messages(self, now: float | None = None) -> int:
         cfg, now, count = self.config(), now or time.time(), 0
         for m in self.store.messages("retenu"):
@@ -109,16 +117,23 @@ class Verdicts:
                 continue
             result = self.hold_tool(action, m["qid"], reason, analysis)
             if not result.get("ok"):
-                if result.get("missing") and now - m["created"] > 120:       # sorti de la quarantaine à la main, ou supprimé
+                if result.get("final"):                                      # décision prise ailleurs : elle l'emporte sur le verdict
+                    self.store.close_message(m["id"], "traité", str(result.get("why", ""))[:200].capitalize())
+                elif result.get("missing") and now - m["created"] > 120:       # sorti de la quarantaine à la main, ou supprimé
                     self.store.close_message(m["id"], "traité", "Libéré ou supprimé à la main pendant l'analyse")
+                    if action == "keep" and analysis:                         # peut-être livré : la page Menaces le sait et alerte
+                        self.emit("sandbox", "late_verdict", qid=m["qid"], mid=m["mid"], sender=m["sender"], rcpts=m["rcpts"], verdict=self._worst(m), threat=self._threat(m, analysis),
+                                  detail={"analysis": analysis, "by_hand": True})
                 elif not result.get("missing"):
                     print(f"{m['qid']} : {action} impossible ({result.get('error', '?')})", file=sys.stderr, flush=True)
                 continue                                                   # sinon : Postfix n'a pas fini de le mettre en attente, on réessaie
+            if result.get("kept"):                                         # une pièce à retirer est restée dans le message
+                action, reason = "keep", " ; ".join(map(str, result.get("reasons", [])))[:300]
             count += 1
             self.store.close_message(m["id"], "gardé" if action == "keep" else "libéré", reason)
-            worst = max((a["verdict"] for a in m["analyses"] if a["verdict"]), key=lambda v: RANK[v], default="error")
+            worst = self._worst(m)
             self.emit("sandbox", action, qid=m["qid"], mid=m["mid"], sender=m["sender"], rcpts=m["rcpts"], verdict=worst if action == "keep" or worst != "error" else None,
-                      threat=reason if action == "keep" else None, detail={"reason": reason, "waited_s": int(now - m["created"])})
+                      threat=self._threat(m, analysis) or reason if action == "keep" else None, detail={"reason": reason, "waited_s": int(now - m["created"])})
         return count
 
     def late(self, now: float | None = None) -> int:

@@ -278,7 +278,10 @@ def register(app, kit):
 KINDS = (("sender", "Adresse d'expédition"), ("domain", "Domaine expéditeur"), ("ip", "Adresse IP"), ("link", "Domaine de lien"), ("url", "Lien"), ("file", "Pièce jointe (SHA-256)"))
 
 
-EVENT_KINDS = {"verdict": "verdict", "click": "clic sur un lien", "clic": "clic sur un lien", "report": "rapport", "sender": "signal", "decision": "décision", "error": "échec"}
+EVENT_KINDS = {"verdict": "verdict", "click": "clic sur un lien", "clic": "clic sur un lien", "report": "rapport", "sender": "signal", "decision": "décision", "error": "échec", "message": "analyse",
+               "rewrite": "message réécrit", "antivirus": "antivirus", "static": "lecture de la pièce", "detonation": "ouverture dans la machine isolée", "keep": "message gardé en quarantaine",
+               "release": "message libéré", "late_verdict": "pièce jugée après la livraison", "released": "libéré", "deleted": "supprimé", "reclassified": "reclassé", "exported": "original téléchargé",
+               "forwarded": "copie envoyée", "purged": "supprimé (conservation)"}
 EVENT_VERDICTS = {"clean": "rien de suspect", "suspicious": "suspect", "malicious": "dangereux", "error": "erreur"}
 
 

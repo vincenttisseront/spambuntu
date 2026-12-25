@@ -25,7 +25,7 @@ LEVELS = {"malicious": "risk-high", "suspicious": "warn", "clean": "ok", "error"
 STATES = {"attente": "En attente d'un worker", "cours": "Analyse en cours", "rapport": "Rapport reçu", "fini": "Terminée", "échec": "Échec"}
 SOURCES = {"courrier": "Reçu par courrier", "dépôt": "Déposé à la main", "relance": "Relancée à la main"}
 MESSAGE_STATES = {"prêt": ("off", "En cours de traitement"), "livré": ("ok", "Livré"), "quarantaine": ("warn", "En quarantaine"), "rejeté": ("off", "Rejeté"), "retenu": ("warn", "Retenu : analyse en cours"),
-                  "libéré": ("ok", "Libéré"), "gardé": ("risk-high", "Gardé en quarantaine"), "traité": ("off", "Traité à la main")}
+                  "libéré": ("ok", "Libéré"), "gardé": ("risk-high", "Gardé en quarantaine"), "traité": ("off", "Traité à la main"), "différé": ("off", "Différé")}
 KINDS = {"office": "Document Office", "pdf": "PDF", "archive": "Archive", "script": "Script", "lnk": "Raccourci Windows", "iso": "Image disque", "html": "Page HTML",
          "executable": "Programme", "rtf": "Document RTF", "image": "Image", "other": "Autre"}
 THREATS = {"downloader": "Téléchargeur", "ransomware": "Rançongiciel", "infostealer": "Vol d'informations", "backdoor": "Accès distant", "phishing": "Hameçonnage", "exploit": "Exploitation de faille",
@@ -173,6 +173,8 @@ def register(app, kit):
         a = fetch(ident)
         report = a.get("report")
         extra = {"tree": process_tree(report["processes"]), "timeline": timeline(report)} if report else {}
+        files = kit.load("attachments")
+        extra["policy"] = next((name for name in ("allowed", "blocked") if any(h["sha256"] == a["sha256"] for h in files[f"{name}_hashes"])), "") if files["enabled"] else ""
         return kit.no_store(render_template("sandbox_analyse.html", a=a, r=report, seconds=seconds, defang=defang, engines=reports.ENGINES, indicators=INDICATORS, ops=FILE_OPS, threats=THREATS,
                                             opinions=OPINIONS, detonation=kit.load("sandbox")["detonation"], **extra, **common))
 

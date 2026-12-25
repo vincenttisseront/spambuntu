@@ -115,7 +115,11 @@ def overview(store: Store, hours: int, now: float, vips=()) -> dict:
         )
     )
     clicks = [r for r in store.all("SELECT * FROM events WHERE engine='links' AND t>=?", (start,)) if is_click(r["engine"], dict(r))]
-    sandbox = collections.Counter(r["verdict"] or "clean" for r in store.all("SELECT verdict FROM events WHERE engine='sandbox' AND t>=? AND verdict IS NOT NULL", (start,)))
+    files, rank = {}, {"clean": 0, "suspicious": 1, "malicious": 2}             # un fichier lu puis ouvert compte une fois, avec son pire verdict
+    for r in store.all("SELECT sha256, verdict FROM events WHERE engine='sandbox' AND kind IN ('static','detonation') AND t>=?", (start,)):
+        if r["verdict"] in rank and rank[r["verdict"]] >= rank[files.get(r["sha256"], "clean")]:
+            files[r["sha256"]] = r["verdict"]
+    sandbox = collections.Counter(files.values())
     stopped_click = lambda c: (json.loads(c["detail"]).get("action", "") if c["detail"] else "") == "block" or not c["detail"] and c["verdict"] == "malicious"      # noqa: E731
     blocked = [c for c in clicks if stopped_click(c)]
     clickers = collections.Counter((c["rcpts"] or "?").split()[0] for c in blocked)
@@ -292,7 +296,8 @@ def explain(m: dict) -> list:
     out = []
     if m["rule"]:
         verb = {"delivered": "livré", "tagged": "livré et marqué comme indésirable", "quarantined": "mis en quarantaine", "rejected": "rejeté", "deferred": "différé"}[m["category"]]
-        out.append(f"La règle « {m['rule']} » a {verb} ce message.")
+        held = m["category"] == "quarantined" and any(s["name"] == "SPAMBUNTU_SANDBOX_HOLD" for s in m.get("sym_all", []))
+        out.append("Le sandbox a retenu ce message pour ouvrir sa pièce jointe dans une machine isolée." if held else f"La règle « {m['rule']} » a {verb} ce message.")
     strong, names = [], {s["name"] for s in m.get("sym_all", [])}
     for s in m.get("sym_all", []):
         if model.detects(s["name"], s["score"]) and not (s["name"] == "SPAMBUNTU_AI" and any(n.startswith("SPAMBUNTU_AI_") for n in names)):
@@ -321,7 +326,7 @@ def message(store: Store, ident: str, held=frozenset()) -> dict:
     engines = [{"key": k, "name": model.ENGINES.get(k, "Autres contrôles"), "symbols": groups[k], "points": round(sum(s["score"] for s in groups[k]), 2),
                 "alert": any(s["detects"] for s in groups[k])} for k in order if k in groups]
     events = [
-        {**dict(e), "detail": json.loads(e["detail"]) if e["detail"] else {}, "engine_name": model.ENGINES.get(e["engine"], e["engine"]), "late": e["t"] > m["ts"] + 10}
+        {**dict(e), "detail": json.loads(e["detail"]) if e["detail"] else {}, "engine_name": model.SOURCES.get(e["engine"], e["engine"]), "late": e["t"] > m["ts"] + 10}
         for e in store.all(
             "SELECT * FROM events WHERE message=? OR (qid=? AND qid<>'' AND t BETWEEN ? AND ?) ORDER BY t LIMIT 200",
             (m["id"], m["qid"], m["ts"] - 1800, m["ts"] + 90 * 86400),

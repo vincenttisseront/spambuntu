@@ -23,6 +23,8 @@
 <div class="banner error" role="alert"><strong>L'analyse n'a pas abouti.</strong> {{ a.error }}. Vous pouvez la relancer.</div>
 {% endif %}
 
+{% if policy %}<div class="banner" role="note"><strong>Empreinte {{ 'autorisée' if policy == 'allowed' else 'interdite' }} dans <a href="{{ url_for('files_page', onglet='empreintes') }}">Pièces jointes</a> :</strong> {{ "les prochains messages qui portent ce fichier ne sont plus analysés, quel que soit le verdict ci-dessous." if policy == 'allowed' else "votre politique s'applique à ce fichier, quel que soit le verdict ci-dessous." }}</div>{% endif %}
+
 <div class="detail">
   <div class="detail-main">
   {% if r %}

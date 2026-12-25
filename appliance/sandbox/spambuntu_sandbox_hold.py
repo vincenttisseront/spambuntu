@@ -24,8 +24,13 @@ import spambuntu_quarantine as quarantine  # noqa: E402
 SYMBOL = "SPAMBUNTU_SANDBOX_HOLD"
 
 
+# La politique retire une pièce que la réécriture n'a pas retrouvée : le message ne doit pas partir avec elle.
+UNSTRIPPED = re.compile(r"SPAMBUNTU_REWRITE_ERROR\([^)]*\)\[[^\]]*introuvable")
+UNSTRIPPED_REASON = "Une pièce à retirer n'a pas pu l'être"
+
+
 class NotHeld(Exception):
-    pass
+    """« absent » : pas (ou plus) en quarantaine. Tout autre motif est définitif : le message n'est plus du ressort du sandbox."""
 
 
 def held_by_us(queue_id: str, run, index) -> dict:
@@ -39,7 +44,7 @@ def held_by_us(queue_id: str, run, index) -> dict:
         raise NotHeld("autre motif")
     if item["folder"] != holds.PENDING:
         raise NotHeld("déjà classé par un administrateur")
-    return item
+    return {**item, "unstripped": bool(UNSTRIPPED.search(result))}
 
 
 def act(action: str, queue_id: str, reason: str = "", analysis: int = 0, *, index, run=quarantine._run, directory: Path | None = None,
@@ -48,14 +53,16 @@ def act(action: str, queue_id: str, reason: str = "", analysis: int = 0, *, inde
         return {"ok": False, "error": "Identifiant invalide"}
     try:
         item = held_by_us(queue_id, run, index)
-        if action == "keep":
+        if action == "keep" or item["unstripped"]:
             reason = re.sub(r"[\x00-\x1f\x7f]+", " ", reason).strip()[:200] or "Pièce jointe dangereuse"
-            quarantine.classify_message(queue_id, folder=holds.KEPT, access="admin", reasons=[reason], actor="sandbox", index=index, run=run, log_file=log)
-            holds.write(queue_id, item["arrived"], analysis, directory)
-        else:
-            quarantine.act("release", queue_id, "sandbox", run, log, index=index, confirm_danger=True, only_folder=holds.PENDING)
+            reasons = [*([reason] if action == "keep" else []), *([UNSTRIPPED_REASON] if item["unstripped"] else [])]
+            quarantine.classify_message(queue_id, folder=holds.KEPT, access="admin", reasons=reasons, actor="sandbox", index=index, run=run, log_file=log)
+            if analysis:
+                holds.write(queue_id, item["arrived"], analysis, directory)
+            return {"ok": True, **({"kept": True, "reasons": reasons} if item["unstripped"] else {})}
+        quarantine.act("release", queue_id, "sandbox", run, log, index=index, confirm_danger=True, only_folder=holds.PENDING)
     except NotHeld as exc:
-        return {"ok": False, "missing": str(exc) == "absent", "error": f"Message non libérable ({exc})"}
+        return {"ok": False, "missing": str(exc) == "absent", "final": str(exc) != "absent", "why": str(exc), "error": f"Message non libérable ({exc})"}
     except quarantine.QuarantineError as exc:
         return {"ok": False, "error": str(exc)}
     return {"ok": True}

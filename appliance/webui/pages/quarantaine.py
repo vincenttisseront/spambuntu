@@ -68,9 +68,10 @@ def register(app, kit):
             category, text = symdoc.describe(sym["name"])
             rows.append({**sym, "category": category, "text": text})
         th, domain = kit.thresholds(), (m.get("from_addr") or "").rsplit("@", 1)[-1]
-        mail = kit.mail_config()
+        mail, sandbox = kit.mail_config(), kit.load("sandbox")
+        analyses = kit.tool("spambuntu-sandboxctl", ["lookup", "--qid", queue_id, "--arrived", int(m["arrived"])]).get("analyses", []) if sandbox["detonation"] and sandbox["mode"] != "off" else []
         lists = {name: [e for e in (m.get("from_addr"), domain) if e and e in mail["lists"][name]] for name in ("safe", "block")}
-        return render_template("quarantaine_detail.html", active="quarantine", m=m, th=th, gauge=listing.gauge(m.get("score"), th), classes=rulescfg.CLASSES,
+        return render_template("quarantaine_detail.html", active="quarantine", m=m, th=th, gauge=listing.gauge(m.get("score"), th), classes=rulescfg.CLASSES, analyses=analyses,
                                weighted=[r for r in rows if r["score"] != 0], neutral=[r for r in rows if r["score"] == 0],
                                f=f, back=listing.url_params(f), folders=rule_folders(), sender_domain=domain if domain not in SHARED else "", listed=lists,
                                own_domains=[d["name"] for d in mail["domains"]], waiting=[r for r in m.get("recipients", []) if r.lower() not in m.get("served", {})])
