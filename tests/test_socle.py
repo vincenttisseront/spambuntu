@@ -189,6 +189,14 @@ def test_manifests_are_consistent():
                 assert args[1].split(":")[0] in users[lines[0][1]], (path, args)
 
 
+def test_every_event_log_has_a_declared_directory():
+    """Sans répertoire déclaré, un journal ne serait jamais tourné (install.sh, install_logrotate)."""
+    declared = {line[3] for _, lines in manifests() for line in lines if line[0] == "dir"}
+    engines = {e for path in APPLIANCE.rglob("*.py") for e in re.findall(r"""\bemit\(\s*"([a-z-]+)", """, path.read_text(encoding="utf-8")) if path.name != "spambuntu_quarantine.py"}
+    engines.add("quarantine")                                               # sa fonction `emit` ajoute elle-même le nom du moteur
+    assert len(engines) >= 10 and {f"/var/log/spambuntu/{e}" for e in engines} <= declared, engines
+
+
 def test_every_program_allowed_by_sudo_exists():
     wrappers = {line[1] for _, lines in manifests() for line in lines if line[0] == "wrapper"}
     for path in (APPLIANCE / "sudoers").iterdir():

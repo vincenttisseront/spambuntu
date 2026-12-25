@@ -288,7 +288,20 @@ install_motd() {
 
 install_logrotate() {
     [ "$ROLE" = gateway ] || return 0
-    install -D -m 0644 "$SRC/logrotate/spambuntu" "$D/etc/logrotate.d/spambuntu"
+    # Une strophe par répertoire de journaux déclaré dans les manifestes, avec les droits de son compte : root ne tourne jamais des
+    # fichiers dans un répertoire où un compte de service peut en échanger un contre un lien.
+    local tmp path owner options
+    tmp="$(mktemp)"
+    options="$(grep -vE '^\s*(#|$)' "$SRC/logrotate/options")"
+    {
+        echo "# Généré par install.sh (manifest.d, logrotate/options) : ne pas modifier"
+        while read -r _ owner path; do
+            case "$path" in /var/log/spambuntu | /var/log/spambuntu/*) ;; *) continue ;; esac
+            printf '%s/*.log %s/*.jsonl {\n    su %s %s\n%s\n}\n' "$path" "$path" "${owner%%:*}" "${owner#*:}" "$options"
+        done < <(manifest dir)
+    } > "$tmp"
+    install -D -m 0644 "$tmp" "$D/etc/logrotate.d/spambuntu"
+    rm -f "$tmp"
 }
 
 install_config() {

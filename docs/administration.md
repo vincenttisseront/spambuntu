@@ -82,6 +82,7 @@ recalculer : l'export SIEM garde une copie ailleurs. Conservation : 24 mois par 
 * **Historique** : une mesure par minute, gardée huit jours. Un trou dans une courbe est une période sans mesure (machine arrêtée).
 * **Journaux** : jetons et mots de passe masqués. La console et le portail n'écrivent eux-mêmes ni le jeton d'un lien personnel ni les paramètres d'une
   recherche : `journalctl` et une copie des journaux n'en contiennent pas non plus. Ceux d'avant la 0.4.0 peuvent en contenir : ces liens expirent en trois jours.
+  Les journaux des moteurs (`/var/log/spambuntu/<moteur>/`) tournent chaque semaine ou à 50 Mo, huit fois, chacun avec le compte de son moteur.
 * **Machine** : redémarrage, arrêt, fichier de diagnostic (sans secret, mais avec des adresses et des noms de serveurs).
 
 ### Cloisonnement local
