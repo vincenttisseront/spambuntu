@@ -474,7 +474,7 @@ def test_a_reused_process_number_does_not_block_updates_forever(env):
     """Après un redémarrage de la machine, le numéro enregistré est celui d'un autre programme."""
     upd.Progress(env.cfg(), "update", "0.1.0", "0.2.0").step("download", 10, "x")
     assert upd.read_status(env.cfg())["state"] == "running"
-    (env.state / "status.json").write_text(json.dumps({**env.status(), "pid": os.getppid()}))
+    (env.state / "status.json").write_text(json.dumps({**env.status(), "pid": 1}))
     st = upd.read_status(env.cfg())
     assert st["state"] == "failed" and "incomplete" not in st                 # coupée avant la bascule : la version en place est entière
 
