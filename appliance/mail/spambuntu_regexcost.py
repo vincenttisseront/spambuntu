@@ -5,22 +5,27 @@
 qu'une suite de répétitions bornées (« a{0,1000}a{0,1000}:x ») occupe Rspamd des minutes. Cette mesure-ci n'est faite qu'à
 l'enregistrement d'une expression nouvelle ou modifiée : elle ne remet jamais en cause une règle en place.
 
-La mesure tourne dans un processus à part, que le noyau arrête quand un texte dépasse le temps processeur accordé.
+La mesure tourne dans un processus à part, que le noyau arrête quand un texte dépasse le temps processeur accordé. Python est parfois
+plus lent que PCRE sur « .* » : avant de refuser, Rspamd est chronométré sur les mêmes textes s'il est installé.
 """
 from __future__ import annotations
 
 import functools
 import json
+import os
 import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
-SIZE = 65536                    # caractères par texte ; Rspamd en examine jusqu'à 262144 (MAX_TEXT)
-LIMIT = 5.0                     # secondes de processeur pour un texte : environ 5 à 15 s dans Rspamd sur un message entier
-TOTAL = 12.0                    # et pour tous : au-delà, aucun n'ayant dépassé LIMIT, l'expression est acceptée
+SIZE = 65536                    # caractères par texte ; Rspamd en examine jusqu'à MESSAGE (MAX_TEXT)
+MESSAGE = 262144
+LIMIT = 3.0                     # secondes de processeur pour un texte
+TOTAL = 10.0                    # et pour tous : au-delà, aucun n'ayant dépassé LIMIT, l'expression est acceptée
 WALL = 25.0                     # attente de la page, toutes expressions comprises
+RSPAMADM, RSPAMD_LIMIT, RSPAMD_WAIT = "/usr/bin/rspamadm", 5.0, 8.0       # sur un message entier : par texte, et pour tous
 POOL = "a0 .-_@é/:,xe"
 _REPEATS = ("MAX_REPEAT", "MIN_REPEAT")
 
@@ -136,7 +141,22 @@ def worth_measuring(pattern: str) -> bool:
 def _measured(pattern: str, wait: float) -> bool:
     """Vrai si le coût reste raisonnable. TimeoutExpired n'est pas mémorisée : la machine était peut-être chargée."""
     r = subprocess.run([sys.executable, "-I", __file__], input=json.dumps(pattern).encode(), capture_output=True, timeout=wait, check=False)
-    return r.returncode != -signal.SIGPROF
+    return r.returncode != -signal.SIGPROF or _fast_in_rspamd(pattern)
+
+
+def _fast_in_rspamd(pattern: str) -> bool:
+    if not os.path.exists(RSPAMADM):
+        return False
+    with tempfile.TemporaryDirectory() as work:
+        path = os.path.join(work, "textes.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"pattern": pattern, "texts": hostile(pattern, MESSAGE), "limit": RSPAMD_LIMIT}, fh, ensure_ascii=False)
+        try:
+            r = subprocess.run([RSPAMADM, "lua", os.path.join(os.path.dirname(os.path.abspath(__file__)), "regexcost.lua")], stdin=subprocess.DEVNULL, capture_output=True,
+                               timeout=RSPAMD_WAIT, check=False, env={"PATH": "/usr/bin:/bin", "HOME": work, "LANG": "C.UTF-8", "SPAMBUNTU_TEXTES": path})
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+    return b"rapide" in r.stdout
 
 
 def too_slow(patterns) -> str:
