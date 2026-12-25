@@ -103,7 +103,7 @@ message livré. Une règle de filtrage peut demander une bannière par son ident
 | Domaine récent | contrôle de l'âge des domaines (page Réputation) |
 | Premier contact | mémoire des correspondants, après la période d'apprentissage |
 
-* **Exclusions d'expéditeurs** : valables seulement si l'expéditeur est authentifié (SPF, DKIM ou DMARC).
+* **Exclusions d'expéditeurs** : valables seulement si l'adresse affichée est prouvée (DMARC conforme, ou SPF ou DKIM valide pour le même domaine).
 * **« Signaler ce message »** : lien signé, valable 90 jours, propre au message. Si le message avait plusieurs destinataires, la page
   demande l'adresse et vérifie qu'elle en fait partie. Demande un portail joignable.
 * **Préfixe d'objet** : ajouté une seule fois par échange ; il s'applique aussi aux messages signés, dont l'objet n'est pas couvert par

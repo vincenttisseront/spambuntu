@@ -15,8 +15,10 @@ DEFAULTS = {
 WORKER, PROXY = "/etc/rspamd/local.d/worker-normal.inc", "/etc/rspamd/local.d/worker-proxy.inc"
 MANAGED = (WORKER, PROXY)
 # Rspamd abandonne l'analyse d'un message après 8 s par défaut, SANS évaluer les règles de filtrage : un serveur d'IA ou un
-# sandbox lent suffisait à livrer un message dangereux. Le délai dépasse donc la somme des attentes des moteurs.
-TASK_TIMEOUT, PROXY_TIMEOUT = 120, 150
+# sandbox lent suffisait à livrer un message dangereux. Les moteurs se partagent donc un budget plus court (budget_lib.lua : 150 s),
+# et le reste revient aux règles, à la rétention et à la réécriture. Postfix, lui, attend le milter 300 s.
+# Le délai du proxy se règle dans « upstream » : ailleurs, Rspamd garde 120 s, puis recommence l'analyse depuis le début.
+TASK_TIMEOUT, PROXY_TIMEOUT = 200, 230
 
 
 def validate(raw):
@@ -36,4 +38,4 @@ def validate(raw):
 
 def render(cfg, ctx):
     note = "# Géré par Spambuntu (section « threats ») : ne pas modifier\n"
-    return Plan(files={WORKER: File(note + f"task_timeout = {TASK_TIMEOUT}s;\n"), PROXY: File(note + f"timeout = {PROXY_TIMEOUT}s;\n")})
+    return Plan(files={WORKER: File(note + f"task_timeout = {TASK_TIMEOUT}s;\n"), PROXY: File(note + f"timeout = {PROXY_TIMEOUT}s;\nupstream \"local\" {{\n  timeout = {PROXY_TIMEOUT}s;\n}}\n")})

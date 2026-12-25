@@ -38,6 +38,7 @@ MAX_BODY = 120 * 1024 * 1024
 WORKERS = max(2, min(4, os.cpu_count() or 2))
 WORKER_MEMORY = 1536 * 1024 * 1024
 LOG_ROOT = events.ROOT
+BIG = threading.BoundedSemaphore(4)     # gros messages en mémoire à la fois : vingt envois simultanés de 50 Mo faisaient tuer le service
 JOBS_PER_WORKER = 500                   # recyclage : limite l'effet d'une fuite de mémoire
 
 
@@ -258,7 +259,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._reply(400, {"ok": False, "error": "longueur manquante"})
         if not 0 <= length <= MAX_BODY:
             return self._reply(413, {"ok": False, "error": "message trop gros"})
-        body = self.rfile.read(length)
+        if length > 4 * 1024 * 1024:
+            with BIG:
+                return self._answer(self.rfile.read(length))
+        return self._answer(self.rfile.read(length))
+
+    def _answer(self, body: bytes):
         if self.path == "/analyze":
             context = clean_context(self.headers.get("X-Context", ""))
             result = self.server.pool.run({"op": "analyze", "context": context}, body, deadline_seconds())
@@ -270,7 +276,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if action in files.POLICY_SYMBOLS:
                     symbols.append({"name": files.POLICY_SYMBOLS[action], "options": [f"analyse impossible : {error}"]})
                 return self._reply(200, {"ok": True, "error": error, "symbols": symbols, "strip": []})
-            return self._reply(200, {k: result.get(k) for k in ("ok", "verdict", "action", "symbols", "strip", "allowed", "accepted")})
+            # « seen » : ce qui a été analysé ; le module Lua soumet à part les pièces que Rspamd voit en plus.
+            seen = {"seen": [f["sha256"] for f in result["files"] if f["sha256"]]} if "files" in result else {}
+            return self._reply(200, {**{k: result.get(k) for k in ("ok", "verdict", "action", "symbols", "strip", "allowed", "accepted")}, **seen})
         if self.path == "/test":
             return self._reply(200, self.server.pool.run({"op": "test", "name": self._header("X-Name")[:300] or "fichier", "text": self._header("X-Text")[:4000]}, body, deadline_seconds() + 10))
         if self.path == "/event":

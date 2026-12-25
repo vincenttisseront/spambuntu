@@ -51,7 +51,7 @@ def registrable(host: str) -> str:
 def fold(text: str) -> str:
     """Minuscules, sans accent ; les chiffres deviennent 0, les liens et adresses des mots fixes."""
     text = re.sub(r"https?://\S+", " url ", text, flags=re.I)
-    text = re.sub(r"\S+@\S+", " mail ", text)
+    text = re.sub(r"(?<!\S)\S+@\S+", " mail ", text)             # un mot n'est examiné qu'à son début : coût linéaire
     text = "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
     return re.sub(r"\d", "0", text)
 

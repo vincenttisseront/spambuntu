@@ -263,6 +263,8 @@ def kind_of(data: bytes, name: str = "") -> str:
         return _zip_kind(data, ext)
     if data[:4] == b"\xca\xfe\xba\xbe" and len(data) > 8:
         return "java-class" if int.from_bytes(data[4:8], "big") >= 45 else "macho"
+    if ext in ("zip", "zipx") and data.rfind(b"PK\x05\x06", max(0, len(data) - 66000)) >= 0:
+        return "zip"                                        # archive précédée d'octets parasites (faux en-tête d'image) : elle s'ouvre quand même
     for offset, magic, kind in _MAGIC:
         if data[offset:offset + len(magic)] == magic:
             return kind
@@ -288,8 +290,6 @@ def kind_of(data: bytes, name: str = "") -> str:
         return "lzma"
     if looks_textual(data) or data[:2] in (b"\xff\xfe", b"\xfe\xff") or (data[1:2] == b"\0" and looks_textual(data[::2])):
         return _text_kind(data, ext)
-    if ext == "zip" and (data.rfind(b"PK\x05\x06", max(0, len(data) - 66000)) >= 0):
-        return "zip"                                        # archive précédée d'octets parasites
     return "unknown"
 
 

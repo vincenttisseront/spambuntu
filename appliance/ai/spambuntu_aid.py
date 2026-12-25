@@ -38,13 +38,6 @@ PENDING_TTL = 600
 PRINTS = "prints.jsonl"                     # empreintes en attente du collecteur « spambuntu-threats » (root)
 PRINTS_MAX = 32 * 1024 * 1024
 SYMBOL_RE = re.compile(r"[A-Z0-9_]{2,63}")
-AUTH_OK = frozenset(("DMARC_POLICY_ALLOW", "R_DKIM_ALLOW", "R_SPF_ALLOW"))
-AUTH_BAD = frozenset(("DMARC_POLICY_REJECT", "DMARC_POLICY_QUARANTINE", "R_SPF_FAIL"))
-
-
-def authenticated(symbols) -> bool:
-    names = set(symbols)
-    return "DMARC_POLICY_ALLOW" in names or bool(names & AUTH_OK) and not names & AUTH_BAD
 
 
 class Engine:
@@ -99,7 +92,7 @@ class Engine:
     def sender(self, raw: bytes, meta: dict) -> dict:
         cfg = self.config()
         parts = self._extract(raw, meta, cfg)
-        meta = {**meta, "auth": authenticated(meta["symbols"]), "hour": time.localtime(self.now()).tm_hour}
+        meta = {**meta, "auth": meta["authenticated"], "hour": time.localtime(self.now()).tm_hour}
         out = {"ok": True, "mode": cfg["sender_mode"], "signals": [], "ai": cfg["mode"] != "off"}
         observed = {"signals": [], "facts": [], "known": 0, "warm": False}
         if cfg["sender_mode"] != "off" and not meta["internal"]:
@@ -147,7 +140,7 @@ class Engine:
         observed = seen["observed"] if seen else {"signals": [], "facts": [], "known": 0}
         known = ai.protected()
         domain = parts["from_addr"].rpartition("@")[2]
-        settled = observed["known"] >= senders.ESTABLISHED and authenticated(meta["symbols"])
+        settled = observed["known"] >= senders.ESTABLISHED and meta["authenticated"]
         context = {"facts": observed["facts"], "signals": [s["code"] for s in observed["signals"]], "weights": meta["symbols"], "rcpts": meta["rcpts"],
                    "vip": known["vip"], "domains": known["domains"], "members": ai._read_json(ai.EXCLUDED_PATH, []),
                    "bucket": "k:" + hashlib.sha256(domain.encode()).hexdigest()[:16] if settled else "new",
@@ -210,6 +203,7 @@ def read_meta(headers) -> dict:
         "ip": text("ip", 45),
         "country": country if re.fullmatch(r"[A-Z]{2}", country) else "",
         "internal": raw.get("internal") is True,
+        "authenticated": raw.get("authenticated") is True,
         "rescan": raw.get("rescan") is True,
         "truncated": raw.get("truncated") is True,
         "symbols": dict(list(symbols.items())[:200]),

@@ -151,7 +151,7 @@ rule Leurre_Fournisseur {
 
 * Un document Office ou un PDF protégé par mot de passe n'est pas ouvert, même si le mot de passe est dans le message : il
   est classé « chiffré ». Le mot de passe d'une archive n'est cherché que dans le texte, pas dans une image.
-* Un message signé en bloc ou chiffré par S/MIME (`smime.p7m`) n'est pas ouvert.
+* Un message chiffré par S/MIME (`smime.p7m`) n'est pas ouvert. Signé en bloc, il l'est : son contenu se lit sans clé.
 * Rspamd a ses propres signaux sur les noms de fichiers (double extension, par exemple), qui comptent dans le score de
   logiciel malveillant quelle que soit cette politique. Pour livrer malgré tout, ajoutez une règle de filtrage.
 * Les formats ACE et zstd ne sont pas ouverts (« impossible à contrôler »).

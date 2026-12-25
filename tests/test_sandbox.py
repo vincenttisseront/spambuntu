@@ -167,6 +167,16 @@ def test_cache_hit_and_ttl(tmp_path):
     assert cache.get("k", now=1000 + 3599) == {"a": 1} and cache.get("k", now=1000 + 3600) is None
 
 
+def test_cached_verdict_depends_on_how_the_file_opens(tmp_path):
+    """Un contenu envoyé d'abord en .txt ne blanchit pas le même contenu envoyé ensuite en .js ; le constat cite la pièce du message."""
+    cache = sb.VerdictCache(tmp_path / "c.db")
+    code = b"new ActiveXObject('WScript.Shell')"
+    assert sb.analyze_message(mail(("note.txt", code)), CFG, cache)["verdict"] == "none"
+    assert sb.analyze_message(mail(("facture.js", code)), CFG, cache)["verdict"] == "malicious"
+    again = sb.analyze_message(mail(("devis.js", code)), CFG, cache)
+    assert again["cached"] == 1 and "devis.js" in again["explanation"] and "facture" not in again["explanation"]
+
+
 def test_cache_unusable_path_is_harmless(tmp_path):
     f = tmp_path / "file"
     f.write_text("x")

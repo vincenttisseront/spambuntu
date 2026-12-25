@@ -8,6 +8,7 @@ if not ok then
   rspamd_logger.errx(rspamd_config, "spambuntu_links : bibliothèque illisible, analyse désactivée")
   return
 end
+local budget = dofile("/etc/rspamd/spambuntu/budget_lib.lua")
 local conf = lib.load() or {}
 local ALLOWED = { SPAMBUNTU_POLICY_REJECT_URL = true, SPAMBUNTU_POLICY_QUARANTINE_URL = true, SPAMBUNTU_POLICY_TAG_URL = true }
 local NAMES = { "BLOCKED", "FEED", "HOMOGLYPH", "LOOKALIKE", "OBFUSCATED", "MISMATCH", "SHORTENER", "REDIRECTOR", "FREEHOST", "DOWNLOAD", "TARGETED", "ACTIVE",
@@ -21,12 +22,14 @@ local id = rspamd_config:register_symbol({
   callback = function(task)
     if not conf.mode or conf.mode == "off" or lib.is_internal(task) or task:get_metric_action() == "reject" then return end
     if task:get_size() > (conf.max_mb or 40) * 1024 * 1024 then return end
+    local wait = budget.allow(task, conf.timeout or 20.0)
+    if not wait then return task:insert_result("SPAMBUNTU_URL_ERROR", 0.0, "délai épuisé") end
     rspamd_http.request({
       task = task,
       url = lib.BASE .. "/analyze",
       method = "POST",
       body = task:get_content(),
-      timeout = conf.timeout or 20.0,
+      timeout = wait,
       headers = { ["X-Meta"] = lib.meta(task) },
       callback = function(err, code, body)
         local res = not err and code == 200 and lib.parse(body)

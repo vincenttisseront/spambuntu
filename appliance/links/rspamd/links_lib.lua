@@ -1,6 +1,7 @@
 -- Spambuntu : fonctions communes aux modules « liens » (configuration, description du message pour le service local).
 local ucl = require "ucl"
 local rspamd_util = require "rspamd_util"
+local sender = dofile("/etc/rspamd/spambuntu/sender_auth.lua")
 
 local M = { CONF = "/etc/rspamd/local.d/spambuntu-links.json", BASE = "http://127.0.0.1:11343" }
 
@@ -17,25 +18,25 @@ function M.is_internal(task)
   return ip and ip:is_valid() and ip:is_local() and true or false
 end
 
-local function first(list) return list and list[1] and list[1].addr or "" end
+local function first(list) return (list and list[1] and list[1].addr or ""):sub(1, 320) end
 
 -- Description du message, en JSON encodé en base64 (un en-tête HTTP) : jamais de contenu, tailles bornées.
 function M.meta(task, extra)
-  local symbols, fresh, rcpts = {}, {}, {}
+  local symbols, fresh, rcpts, room = {}, {}, {}, 16000             -- au-delà de 64 Ko d'en-tête HTTP, le service refuserait la demande
   for _, sym in ipairs(task:get_symbols_all() or {}) do
     if #symbols < 400 then symbols[#symbols + 1] = sym.name end
     if (sym.name:find("FRESH", 1, true) or sym.name:find("NEW_DOMAIN", 1, true)) and not sym.name:find("SPAMBUNTU_URL_", 1, true) then
       for _, opt in ipairs(sym.options or {}) do
         local domain = tostring(opt):lower():match("([%w-]+%.[%w.-]+)")
-        if domain and #fresh < 50 then fresh[#fresh + 1] = domain end
+        if domain and #fresh < 50 then fresh[#fresh + 1] = domain:sub(1, 253) end
       end
     end
   end
   for _, r in ipairs(task:get_recipients("smtp") or {}) do
-    if #rcpts < 300 and r.addr and r.addr ~= "" then rcpts[#rcpts + 1] = r.addr end
+    if #rcpts < 300 and r.addr and r.addr ~= "" and room > 0 then rcpts[#rcpts + 1] = r.addr; room = room - #r.addr end
   end
   local data = {
-    qid = tostring(task:get_queue_id() or ""), mid = tostring(task:get_message_id() or ""), internal = M.is_internal(task),
+    qid = tostring(task:get_queue_id() or ""), mid = tostring(task:get_message_id() or ""):sub(1, 400), internal = M.is_internal(task), authenticated = sender.authenticated(task),
     from = first(task:get_from("mime")) ~= "" and first(task:get_from("mime")) or first(task:get_from("smtp")),
     rcpts = rcpts, symbols = symbols, new_domains = fresh,
   }

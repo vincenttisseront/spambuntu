@@ -484,3 +484,26 @@ def test_no_pattern_explodes(make, data, name):
     files.analyze_file(data, name, make(yara_conf={"enabled": False}))
     up.find_passwords(data.decode("latin-1"))
     assert time.monotonic() - started < 6
+
+
+def test_allowed_file_does_not_cover_a_neighbour_named_after_it(make):
+    """Une dispense porte sur un contenu : un voisin d'archive nommé « notice › facture.exe » n'en profite pas."""
+    import hashlib
+    notice = b"notice publique"
+    analyzer = make(allowed_hashes=[{"sha256": hashlib.sha256(notice).hexdigest(), "note": ""}])
+    data = s.zipped({"notice": notice, "notice › facture.exe": b"MZ" + b"\0" * 58 + b"\x40\0\0\0PE\0\0" + b"\0" * 200})
+    result = files.analyze_file(data, "doc.zip", analyzer)
+    assert result["action"] == "quarantine" and {"SPAMBUNTU_HASH_ALLOWED", "SPAMBUNTU_FILE_TYPE_EXECUTABLE"} <= names(result)
+
+
+def test_archive_behind_a_fake_picture_header_is_opened(make):
+    data = b"GIF89a" + b"\0" * 500 + s.zipped({"facture.exe": s.fake_exe()})
+    assert files.analyze_file(data, "doc.zip", make())["action"] == "quarantine"
+
+
+def test_program_announced_as_the_text_of_the_message(make):
+    """Ni nom ni pièce annoncée : le contenu binaire est quand même analysé ; un script cité dans le corps reste du texte."""
+    raw = lambda body: b"From: a@b.fr\nMIME-Version: 1.0\nContent-Type: text/plain\nContent-Transfer-Encoding: base64\n\n" + __import__("base64").encodebytes(body)      # noqa: E731
+    assert files.analyze(raw(s.zipped({"facture.exe": s.fake_exe()})), make())["action"] == "quarantine"
+    for text in (b"#!/bin/sh\necho bonjour\n", "Réunion".encode("utf-16-le"), "会議".encode("iso-2022-jp") * 9, b""):
+        assert files.analyze(raw(text), make())["count"] == 0

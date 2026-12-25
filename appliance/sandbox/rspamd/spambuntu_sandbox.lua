@@ -9,6 +9,7 @@ local rspamd_http = require "rspamd_http"
 local rspamd_logger = require "rspamd_logger"
 local ucl = require "ucl"
 
+local budget = dofile("/etc/rspamd/spambuntu/budget_lib.lua")
 local BASE = "http://127.0.0.1:11341"
 local PENDING, HELD = "spambuntu_sandbox_pending", "spambuntu_sandbox_hold"
 
@@ -72,12 +73,14 @@ local id = rspamd_config:register_symbol({
   callback = function(task)
     local way = direction(task)
     if not way or not has_attachment(task) then return end
+    local wait = budget.allow(task, 20.0)
+    if not wait then return rspamd_logger.warnx(task, "spambuntu_sandbox : délai du message épuisé, pièces non analysées") end
     rspamd_http.request({
       task = task,
       url = BASE .. "/analyze",
       method = "POST",
       body = task:get_content(),
-      timeout = 20.0,
+      timeout = wait,
       headers = {
         ["X-Queue-Id"] = tostring(task:get_queue_id() or ""),
         ["X-From"] = header_safe(addresses(task:get_from("smtp"))),

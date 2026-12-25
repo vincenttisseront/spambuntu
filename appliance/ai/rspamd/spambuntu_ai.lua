@@ -6,6 +6,7 @@ local ucl = require "ucl"
 
 local ok, lib = pcall(dofile, "/etc/rspamd/spambuntu/sender_lib.lua")
 if not ok or type(lib) ~= "table" then return end
+local budget = dofile("/etc/rspamd/spambuntu/budget_lib.lua")
 
 local AID_URL = "http://127.0.0.1:11340/analyze"
 local TIMEOUT = 65.0        -- le service répond avant : son délai total est de 60 s au plus
@@ -21,12 +22,14 @@ local id = rspamd_config:register_symbol({
     local ms = task:get_metric_score()
     local score, reject_at = ms[1], ms[2]
     if task:get_metric_action() == "reject" then return end
+    local wait = budget.allow(task, TIMEOUT)
+    if not wait then return task:insert_result("SPAMBUNTU_AI_ERROR", 0.0, "délai épuisé") end
     rspamd_http.request({
       task = task,
       url = AID_URL,
       method = "POST",
       body = lib.body(task),
-      timeout = TIMEOUT,
+      timeout = wait,
       headers = { ["X-Score"] = tostring(score), ["X-Spambuntu-Meta"] = lib.meta(task) },
       callback = function(err, code, body)
         if err or code ~= 200 then

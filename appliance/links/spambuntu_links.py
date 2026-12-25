@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import spambuntu_html as htm
+import spambuntu_message as msgs
 import spambuntu_mime as mime
 
 CONF_PATH = Path("/etc/spambuntu-links/links.json")
@@ -426,7 +427,7 @@ class Context:
     blocked: frozenset = frozenset()
     rcpts: tuple = ()
     sender_domain: str = ""                      # domaine de l'expéditeur affiché...
-    authenticated: bool = False                  # ...confirmé par DMARC ou DKIM
+    authenticated: bool = False                  # ...prouvé (DMARC, ou SPF ou DKIM du même domaine)
     new_domains: frozenset = frozenset()         # domaines récents signalés par un autre moteur
     portal_host: str = ""
 
@@ -673,6 +674,16 @@ def text_parts(root: mime.Part):
             yield part
 
 
+def opened(root: mime.Part, left: int = 5):
+    """Parties du message, y compris celles d'un message joint encodé, ou signé en bloc par S/MIME (lu à part : il n'est jamais modifié)."""
+    for part in root.walk():
+        yield part
+        if part.ctype in msgs.SMIME and left and (content := msgs.signed_content(part.decoded())):
+            yield from opened(mime.parse(content), left - 1)
+        if part.ctype == "message/rfc822" and not part.children and left and part.cte in ("base64", "quoted-printable"):
+            yield from opened(mime.parse(part.decoded()), left - 1)
+
+
 def extract(root: mime.Part) -> tuple:
     """(liens, images, pdf) du message. images : [(origine, octets)] à soumettre à la lecture de codes QR."""
     links, images, pdfs, seen = [], [], [], {}
@@ -688,7 +699,7 @@ def extract(root: mime.Part) -> tuple:
             seen[key] = Link(url, raw[:MAX_URL], where, shown)
             links.append(seen[key])
 
-    for part in root.walk():
+    for part in opened(root):
         if part.children:
             continue
         size = part.end - part.body

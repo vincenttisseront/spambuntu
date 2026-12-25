@@ -94,9 +94,8 @@ class Service:
                     url = lk.parse_url(text)
                     if url and len(links) < lk.MAX_LINKS and not any(k.url and k.url == url and k.where == origin for k in links):
                         links.append(lk.Link(url, text, origin, name if origin == "qr" else ""))
-        symbols = set(meta.get("symbols", ()))
         ctx = lk.Context.from_conf(cfg, rcpts=tuple(meta.get("rcpts", ()))[:20], sender_domain=meta.get("from", "").rsplit("@", 1)[-1].lower(),
-                                   authenticated=bool({"DMARC_POLICY_ALLOW", "R_DKIM_ALLOW"} & symbols), new_domains=frozenset(meta.get("new_domains", ())))
+                                   authenticated=meta.get("authenticated") is True, new_domains=frozenset(meta.get("new_domains", ())))
         for link in links:
             if link.where == "qr":
                 link.shown, shown = "", link.shown                            # nom de l'image : ce n'est pas le texte du lien
@@ -397,7 +396,7 @@ def read_meta(value: str) -> dict:
     if not isinstance(data, dict):
         data = {}
     out = {k: str(data.get(k) or "")[:400] for k in ("qid", "mid", "from", "action", "banner", "subject_prefix")}
-    out.update({k: bool(data.get(k)) for k in ("internal", "held")})
+    out.update({k: bool(data.get(k)) for k in ("internal", "held", "authenticated")})
     for key, limit in (("rcpts", 1000), ("symbols", 400), ("strip", 200), ("new_domains", 50)):
         items = data.get(key)
         out[key] = [str(v)[:320] for v in items if isinstance(v, (str, int))][:limit] if isinstance(items, list) else []

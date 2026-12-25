@@ -19,7 +19,6 @@ import argparse
 import contextlib
 import email
 import email.message
-import email.policy
 import email.utils
 import hashlib
 import json
@@ -38,6 +37,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "common"), str(HERE.parent / "threats")]     # exécuté avec python3 -I
 import spambuntu_events as events  # noqa: E402
+import spambuntu_message as msgs  # noqa: E402
 import spambuntu_quarantine as quarantine  # noqa: E402
 import spambuntu_symbols as symdoc  # noqa: E402
 import spambuntu_threatmodel as model  # noqa: E402
@@ -236,7 +236,7 @@ class Reports:
 
     def intake(self, envelope: dict, raw: bytes) -> dict:
         """Courriel reçu à l'adresse de signalement -> fiche."""
-        msg = email.message_from_bytes(raw, policy=email.policy.default)
+        msg = msgs.parse(raw, msgs.MODERN)
         origin = str(msg.get("X-Spambuntu-Report", "external")).strip()
         origin = origin if origin in ("internal", "authenticated") else "external"
         author = email.utils.parseaddr(str(msg.get("From", "")))[1].lower()

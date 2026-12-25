@@ -15,7 +15,6 @@ Bibliothèque standard uniquement.
 """
 from __future__ import annotations
 
-import email
 import hashlib
 import io
 import json
@@ -443,13 +442,15 @@ def normalize_url(url: str) -> str:
 
 def extract(raw: bytes, cfg: dict) -> dict:
     """{"parts": [{filename, content_type, data, size}], "urls": [...], "truncated": bool}"""
-    msg = email.message_from_bytes(raw)
-    parts, urls, truncated = [], [], False
+    import spambuntu_message                    # ici : ce module est aussi embarqué, seul, dans la microVM
+    msg = spambuntu_message.parse(raw)
+    parts, urls, truncated = [], [], msg.bounded
     limit = cfg["max_file_mb"] * 1024 * 1024
 
     def walk(m, depth=0):
         nonlocal truncated
-        if depth > 6:
+        if depth > 40:
+            truncated = True
             return
         if m.is_multipart():
             for sub in m.get_payload():
@@ -463,7 +464,7 @@ def extract(raw: bytes, cfg: dict) -> dict:
                 walk(sub, depth + 1)
             return
         name = m.get_filename() or ""
-        disp = (m.get("Content-Disposition") or "").lower()
+        disp = str(m.get("Content-Disposition") or "").lower()          # octets non ASCII : objet Header, sans lower()
         is_text = ctype in ("text/plain", "text/html")
         if is_text and not name and "attachment" not in disp:
             try:
@@ -594,10 +595,10 @@ def analyze_message(raw: bytes, cfg: dict | None = None, cache: VerdictCache | N
             entry["note"] = "autorisée ou retirée par la politique des pièces jointes : non analysée"
             parts_out.append(entry)
             continue
-        key = f"{digest}:{fp}"
+        key = f"{digest}:{ext_of(name)}:{fp}"           # le même contenu nommé .txt puis .js n'a pas le même effet sur le poste
         found = cache.get(key) if cache else None
         if found is None:
-            found = analyze_content(data, name, name, cfg)
+            found = analyze_content(data, name, "", cfg)       # chemin relatif à la pièce : son nom peut changer d'un message à l'autre
             if cache:
                 cache.put(key, found, cfg["cache_ttl_hours"])
         else:
@@ -610,7 +611,7 @@ def analyze_message(raw: bytes, cfg: dict | None = None, cache: VerdictCache | N
         if sink:
             sink(entry, data)
         scores.append(part_score)
-        findings.extend({**f, "part": f["part"].replace(name, name, 1)} for f in found)
+        findings.extend({**f, "part": name + f["part"]} for f in found)
         parts_out.append(entry)
     score = fuse(scores)
     verdict = verdict_for(score, cfg) if ex["parts"] else "none"

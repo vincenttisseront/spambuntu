@@ -148,7 +148,7 @@ RAW = "From: Alice Martin <alice@partenaire.test>\nTo: Marie Dupont <marie@exemp
 
 
 def header(**kw):
-    data = {"uid": "u1", "qid": "ABC123", "env_from": "alice@partenaire.test", "rcpts": ["marie@exemple.fr"], "symbols": {"R_SPF_ALLOW": -0.2}, "country": "FR", **kw}
+    data = {"uid": "u1", "qid": "ABC123", "env_from": "alice@partenaire.test", "rcpts": ["marie@exemple.fr"], "symbols": {"R_SPF_ALLOW": -0.2}, "authenticated": True, "country": "FR", **kw}
     return {"X-Spambuntu-Meta": base64.b64encode(json.dumps(data).encode()).decode()}
 
 

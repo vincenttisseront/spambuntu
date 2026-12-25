@@ -46,6 +46,28 @@ def test_index_reads_new_messages_once_and_forgets_the_gone(box):
     assert ids(quar.listing(index=box.open, limit=2)) == ["BBBBBBB001", "AAAAAAA001"] and len(box.calls) == 4
 
 
+def test_a_reused_queue_id_does_not_inherit_old_decisions(box):
+    """Postfix réutilise ses identifiants : l'accès accordé et les destinataires servis appartenaient au message précédent."""
+    qid = box.add("AAAAAAA001", folder="hameconnage", access="admin", rule="inbound_phish", arrived=NOW - 9000)
+    quar.listing(index=box.open)
+    box.open.set_state(qid, "spam", "clear", [], "admin", NOW - 8000)
+    box.open.serve(qid, ["marie@exemple.fr"], "released", "admin", NOW - 8000)
+    box.open.add_note(qid, "admin", "vu", NOW - 8000)
+    assert quar.lookup(qid, box, box.open)["class"] == "user"                              # décision valable pour ce message
+    (box.hold / qid).unlink()
+    quar.listing(index=box.open)
+    box.add("AAAAAAA001", folder="hameconnage", access="admin", rule="inbound_phish", arrived=NOW - 60)
+    item = quar.lookup(qid, box, box.open)
+    assert item["class"] == "admin" and item["folder"] == "hameconnage" and not item["served"] and not item["notes"] and quar.waiting(item)
+
+
+def test_long_headers_do_not_hide_the_analysis(box):
+    """2 000 destinataires dans « To » : l'en-tête de Rspamd, ajouté à la fin, doit encore être lu (motif, rétention du sandbox)."""
+    box.add("AAAAAAA001", raw=b"X-Longs: " + ",\n ".join(f"personne{i}@exemple.fr" for i in range(4000)).encode() + b"\n" + eml(folder="spam"))
+    item = quar.lookup("AAAAAAA001", box, box.open)
+    assert item["folder"] == "spam" and item["score"] is not None
+
+
 def test_a_message_that_leaves_during_the_read_does_not_hide_the_others(box):
     qids = [box.add(f"AAAAAAA{i:03d}") for i in range(5)]
     found = quar.read_batch([*qids[:2], "PARTIE0001", *qids[2:], "PARTIE0002"], box)
@@ -87,7 +109,7 @@ def test_a_broken_index_is_rebuilt_and_old_messages_become_reserved(box, tmp_pat
 
 def test_a_new_version_rereads_messages_but_keeps_decisions(box, tmp_path):
     box.add("AAAAAAA001")
-    quar.classify_message("AAAAAAA001", folder="hameconnage", reasons=["Signalé"], actor="menaces", index=box.open, run=box, log_file=box.log)
+    quar.classify_message("AAAAAAA001", folder="hameconnage", reasons=["Signalé"], actor="menaces", index=box.open, run=box, log_file=box.log, now=NOW)
     path = tmp_path / "index" / "index.db"
     box.open.close()
     index = qindex.Index(lambda q: quar.read_batch(q, box), "autre-version", path, box.hold)

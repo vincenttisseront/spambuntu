@@ -65,6 +65,12 @@ au moindre refus, tout est restauré.
   dans `spambuntu_rules.lua` (exception : le module de rétention du sandbox, après les règles).
 * **Échec ouvert** : un moteur absent, lent ou en erreur n'empêche jamais la livraison ; il ajoute au plus un symbole `*_ERROR`.
 * **Entrées hostiles** : tailles, profondeurs, durées et nombre d'éléments bornés ; rien n'est exécuté sur la passerelle.
+* **Lire un message** : `common/spambuntu_message.py` (`parse`), jamais `email.message_from_bytes` seul. Il décode ce que les messageries
+  décodent (encodage mal écrit, message joint encodé, S/MIME signé en bloc) et supporte une imbrication sans fin.
+* **Attendre** : un post-filtre demande son délai à `budget_lib.lua` (150 s pour tous les moteurs, sur les 200 s d'analyse de Rspamd). Un moteur
+  qui dépasserait ferait sauter les règles de filtrage : le message serait alors différé.
+* **Transmettre** : un service refuse plus de 64 Ko d'en-tête HTTP. Bornez tout ce qui vient du message (Message-ID, adresses).
+* **Expéditeur prouvé** : `sender_auth.lua`. Un DKIM ou un SPF valides ne suffisent pas : ils peuvent être ceux d'un autre domaine.
 * **Service local** : `127.0.0.1` uniquement, compte dédié, unité systemd durcie (modèle : `spambuntu-sandboxd.service`). Déclarer qui peut le joindre
   dans son manifeste (`port 11342 _rspamd,spambuntu`) et confiner son compte s'il n'a besoin de rien d'autre (`confine COMPTE`) : tout autre compte est
   refusé par nftables (`admin/spambuntu_local.py`). Un nouveau client d'un port s'y ajoute, sinon il reçoit « connexion refusée ».
@@ -79,8 +85,8 @@ au moindre refus, tout est restauré.
 * **Ordre des post-filtres** : analyses lentes (8, 9), règles (20), rétention du sandbox (25), réécriture (30), signature DKIM et
   ARC (40, toujours la dernière à toucher au message). Un post-filtre placé après les règles demande
   `flags = "nostat,ignore_passthrough"`, sinon Rspamd le saute dès qu'une règle a décidé.
-* **Délai** : Rspamd abandonne un message au bout de 8 s par défaut, **sans appliquer les règles**. La section `threats` le porte à
-  120 s : un moteur doit répondre bien avant.
+* **Délai** : Rspamd abandonne un message au bout de 8 s par défaut, **sans appliquer les règles**. La section `threats` porte ce délai à 200 s,
+  et le budget commun des moteurs (`budget_lib.lua`) s'arrête avant.
 
 ## Installation
 

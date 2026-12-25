@@ -30,7 +30,6 @@ SYMBOLS = {
     "link": ("SPAMBUNTU_URL_SUSPICIOUS", "SPAMBUNTU_URL_MALICIOUS", "SPAMBUNTU_URL_MALWARE"),
     "auth_fail": ("DMARC_POLICY_REJECT", "DMARC_POLICY_QUARANTINE", "DMARC_POLICY_SOFTFAIL", "SPAMBUNTU_AUTH_FAIL"),
 }
-AUTHENTICATED = ("DMARC_POLICY_ALLOW", "R_DKIM_ALLOW", "R_SPF_ALLOW")
 LEVELS = {   # couleurs proposées : (fond, bordure, texte)
     "danger": ("#fef2f2", "#b91c1c", "#450a0a"), "warning": ("#fffbeb", "#b45309", "#451a03"),
     "info": ("#eff6ff", "#1d4ed8", "#172554"), "neutral": ("#f8fafc", "#475569", "#0f172a"),
@@ -100,7 +99,7 @@ def concerned(cfg: dict, meta: dict) -> bool:
     """Le message entre-t-il dans le champ des bannières et du préfixe ? Une exclusion d'expéditeur exige qu'il soit authentifié."""
     if not cfg.get("enabled") or meta.get("internal"):
         return False
-    if listed(meta.get("from", ""), cfg.get("exclude_senders", ())) and set(AUTHENTICATED) & set(meta.get("symbols", ())):
+    if listed(meta.get("from", ""), cfg.get("exclude_senders", ())) and meta.get("authenticated"):
         return False
     rcpts = [r for r in meta.get("rcpts", ()) if not listed(r, cfg.get("exclude_recipients", ()))]
     return bool(rcpts) and (not cfg.get("apply_domains") or any(listed(r, cfg["apply_domains"]) for r in rcpts))

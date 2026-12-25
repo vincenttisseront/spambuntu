@@ -13,7 +13,6 @@ Journaux : une ligne JSON par message analysé, sans contenu, dans /var/log/spam
 """
 from __future__ import annotations
 
-import email
 import http.server
 import json
 import os
@@ -24,6 +23,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # exécuté avec python3 -I
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "common"))
 import spambuntu_events as events  # noqa: E402
+import spambuntu_message  # noqa: E402
 import spambuntu_sandbox as sb  # noqa: E402
 import spambuntu_sandbox_report as reports  # noqa: E402
 import spambuntu_sandbox_store as storage  # noqa: E402
@@ -50,14 +50,14 @@ _NEAR = re.compile(r"(?:mot de passe|mdp|password|passcode|passwort|pwd|code)\b[
 def passwords_of(raw: bytes) -> list:
     """Mots de passe d'archive plausibles cités dans le texte du message (« mot de passe : 1234 »)."""
     found: list = []
-    for part in email.message_from_bytes(raw).walk():
+    for part in spambuntu_message.parse(raw).walk():
         if part.is_multipart() or part.get_filename() or part.get_content_type() not in ("text/plain", "text/html"):
             continue
         try:
             text = (part.get_payload(decode=True) or b"")[:200_000].decode("utf-8", "replace")
         except (ValueError, LookupError):
             continue
-        text = re.sub(r"<[^>]*>", " ", text) if part.get_content_type() == "text/html" else text
+        text = re.sub(r"<[^<>]*>", " ", text) if part.get_content_type() == "text/html" else text
         for word in _NEAR.findall(text):
             for candidate in (word, word.rstrip(".,;:!?)")):
                 if candidate not in found and len(found) < 10:

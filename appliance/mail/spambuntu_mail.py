@@ -305,7 +305,10 @@ def render(cfg: dict, system_hostname: str = "localhost.localdomain", tls: bool 
             "skip_authenticated = false;\n"
         ),
         # Les réseaux de confiance (serveurs internes) ne sont pas jugés comme des expéditeurs externes.
-        "rspamd-options.inc": "# Géré par Spambuntu : ne pas modifier\n"
+        # Délai d'analyse dépassé malgré tout (machine saturée) : refus temporaire, l'expéditeur réessaie ; jamais de livraison sans règle.
+        # Taille : Postfix décide (500 Mo au plus, encodage compris). Au-delà de ses 50 Mo d'origine, Rspamd refusait la demande et le
+        # message, accepté par la page Connexion SMTP, était différé sans fin.
+        "rspamd-options.inc": "# Géré par Spambuntu : ne pas modifier\nsoft_reject_on_timeout = true;\nmax_message = 550M;\n"
         + (f"local_addrs = [{', '.join(chr(34) + n + chr(34) for n in cfg['trusted_networks'])}];\n"
            if cfg["trusted_networks"] else ""),
         "rspamd-redis.conf": '# Géré par Spambuntu : ne pas modifier\nservers = "127.0.0.1";\n',
@@ -319,6 +322,9 @@ def render(cfg: dict, system_hostname: str = "localhost.localdomain", tls: bool 
         "mydestination": "",
         "mynetworks": ", ".join(mynetworks),
         "relay_domains": f"texthash:{POSTFIX_DIR}/relay_domains",
+        # Valeur de Postfix sans « relay_domains » : seuls les domaines déclarés sont relayés. Sinon, le courrier de tout sous-domaine
+        # (hébergé ailleurs ou inexistant) était accepté, puis envoyé à un tiers ou renvoyé à un faux expéditeur.
+        "parent_domain_matches_subdomains": "debug_peer_list, fast_flush_domains, mynetworks, permit_mx_backup_networks, qmqpd_authorized_clients, smtpd_access_maps",
         "transport_maps": f"texthash:{POSTFIX_DIR}/transport",
         "relay_recipient_maps": "",
         "local_recipient_maps": "",
