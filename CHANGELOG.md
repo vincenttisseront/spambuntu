@@ -58,8 +58,8 @@ utilisateurs et une console où tout se règle.
 - **ISO** : deux installations avec un seul fichier, passerelle ou sandbox.
 
 ### Sécurité
-Deux relectures de sécurité, par des agents IA qui n'avaient pas écrit le code, ont précédé cette version. Chaque défaut a été reproduit, corrigé et couvert par un
-test. Principaux renforcements :
+Deux relectures de sécurité, par des agents IA qui n'avaient pas écrit le code, ont précédé cette version. Les défauts trouvés ont
+été corrigés et couverts par des tests. Principaux renforcements :
 - Messages piégés (encodages mal écrits, messages emboîtés, S/MIME signé en bloc, en-têtes démesurés) : analysés comme les lit le
   poste du destinataire.
 - Moteurs lents : un budget de temps commun garantit que les règles s'appliquent toujours ; à défaut, l'expéditeur doit réessayer.

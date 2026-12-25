@@ -33,5 +33,9 @@ analyse), avec une seule ISO et le choix du rôle à l'installation. Rien de cel
 | Mises à jour | `spambuntu-update` sur chaque machine, rôle mémorisé | pilotage depuis la gestion, contrôle de compatibilité entre versions |
 | Nœud IA | client Ollama complet | rôle « IA » de l'ISO : Ollama, modèles, certificat |
 
+Le rôle « Boîtes » (Dovecot, SOGo, Postfix), développé sur sa propre branche, se place derrière la passerelle : il est alors le serveur de
+destination déclaré dans **Messagerie**. Pour s'intégrer sans conflit, un nouveau rôle ajoute ses manifestes (`manifest.d/`, directive
+`role`), ses unités, sa liste de paquets et ses pages, sans modifier `install.sh` au-delà de la liste des rôles.
+
 À décider avant de commencer : volume de messages attendu, GPU sous VMware (attribution directe ou vGPU), maintien d'une
 installation tout-en-un pour les maquettes.
