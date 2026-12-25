@@ -84,7 +84,7 @@ Correspondance avec les règles de politique d'une passerelle professionnelle :
 
 | Besoin | Spambuntu |
 |---|---|
-| Conditions sur l'expéditeur, le destinataire, les groupes, le contenu, les pièces, les liens, les verdicts, l'horaire | 40 champs, négation, blocs « (A ou B) et C » |
+| Conditions sur l'expéditeur, le destinataire, les groupes, le contenu, les pièces, les liens, les verdicts, l'horaire | 45 champs, négation, blocs « (A ou B) et C » |
 | Dictionnaires, listes | listes nommées (expéditeurs, domaines, IP, mots), commentaire, expiration, CSV |
 | Fuite de données (DLP) | IBAN, carte bancaire, numéro de sécurité sociale (clés vérifiées), motif personnalisé, seuil |
 | Actions | livrer, marquer, quarantaine, rediriger, rejeter avec message, différer, supprimer, copie cachée, alerte, objet, bannière, retrait de pièces, en-têtes |
