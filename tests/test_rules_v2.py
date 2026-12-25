@@ -339,6 +339,7 @@ def test_long_options_are_not_truncated_and_seen_rules_are_counted():
     summary = logs.summarize([record], 24)
     assert summary["rule_hits"] == {long_id: 1, "inbound_externe": 1} and summary["rule_watched"] == {"inbound_essai": 1}
     assert engines.rule_options([]) == {"id": ""}
+    assert all(logs.search([record], rule=i) for i in (long_id, "inbound_externe", "inbound_essai")) and logs.search([record], rule="inbound_autre") == []      # le compte de la page « Règles » mène aux messages
 
 
 # ------------------------------------------------------------------ listes nommées, commentaires, expiration, CSV

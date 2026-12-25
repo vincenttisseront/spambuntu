@@ -275,6 +275,8 @@ def actions():
         rule("a_rejeter", [], "reject", message="Pièce jointe refusée, écrivez à postmaster"), rule("a_differer", [], "defer", message="Réessayez dans une heure"),
         rule("a_supprimer", [], "discard"), rule("a_rediriger", [], "redirect", redirect=["secu@exemple.fr"]),
         rule("a_observer", [], "reject", observe=True), rule("a_copier", [], "deliver", bcc=["archives@exemple.fr"])])
+    if os.path.exists("/var/lib/spambuntu/mail/rules-notify.json"):              # un essai précédent retarderait l'alerte de quinze minutes
+        os.unlink("/var/lib/spambuntu/mail/rules-notify.json")
     m = message("a_plus", headers=[("X-Mailer", "Essai"), ("X-Classe", "falsifié")], files=[("a.exe", "application/octet-stream", EXE), ("a.jpg", "image/jpeg", b"\xff\xd8\xff" + b"0" * 900)])
     answer = send(m); r = record(m); info, text = delivered(m); found = variables(m)
     check("Poursuivre : en-tête ajouté, l'original remplacé", answer.startswith("250") and "X-Classe: essai" in text and "falsifi" not in text, text[:600])

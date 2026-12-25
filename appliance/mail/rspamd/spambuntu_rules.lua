@@ -94,6 +94,14 @@ lib.regex = function(pattern)
   return compiled[pattern] or nil
 end
 
+-- Un message d'essai n'apprend rien : l'apprentissage automatique (filtre bayésien, réseau neuronal) demande d'abord ce verdict.
+local lua_verdict = require "lua_verdict"
+local verdict_of = lua_verdict.get_specific_verdict
+lua_verdict.get_specific_verdict = function(what, task)
+  if task:get_request_header(TEST_HEADER) then return "passthrough" end
+  return verdict_of(what, task)
+end
+
 local loop_key
 do
   local fh = io.open(LOOP_KEY_PATH, "r")
@@ -288,7 +296,6 @@ local function evaluate(task)
       looped = facts.looped or false, quarantine_enabled = conf.quarantine_enabled,
       rules = lib.trace(rules, way == "out" and conf.off_out or conf.off, facts),
     }, "json-compact"), "spambuntu_rules")
-    task:set_flag("no_stat")
   end
   if #plan.seen > 0 then task:insert_result("SPAMBUNTU_RULE_SEEN", 0.0, unpack(plan.seen)) end
   if way == "out" and #result.matched == 0 then return end            -- courrier sortant : sans règle, rien ne change

@@ -73,7 +73,7 @@
           {% if not row.last %}{{ post(row, 'monter', 'arrow-up', 'Monter', disabled=row.first) }}{{ post(row, 'descendre', 'arrow-down', 'Descendre', disabled=row.bottom) }}
           {% else %}<span class="muted small">dernière</span>{% endif %}
         </td>
-        <td class="r nowrap">{% if row.hits is none %}<span class="muted">–</span>{% elif row.hits %}<a class="hits" href="{{ url_for('journal_page', filtre=r.id) if not r.observe else url_for('journal_page') }}" title="{{ 'Messages qui auraient été traités par cette règle' if r.observe else 'Voir ces messages dans le journal' }}"><strong>{{ row.hits }}</strong></a>{% else %}<span class="muted">0</span>{% endif %}</td>
+        <td class="r nowrap">{% if row.hits is none %}<span class="muted">–</span>{% elif row.hits %}<a class="hits" href="{{ url_for('journal_page', filtre=r.id) }}" title="{{ 'Messages qui auraient été traités par cette règle' if r.observe else 'Voir ces messages dans le journal' }}"><strong>{{ row.hits }}</strong></a>{% else %}<span class="muted">0</span>{% endif %}</td>
         <td class="act nowrap">
           {% if r.observe and r.enabled and can('config.write') %}{{ post(row, 'appliquer', 'play', "Terminer l'observation et appliquer") }}{% endif %}
           <a class="btn icon-btn" href="{{ url_for('rule_edit', rule_id=r.id) }}" title="Modifier" aria-label="Modifier la règle {{ r.id }}">{{ icon('pencil') }}</a>

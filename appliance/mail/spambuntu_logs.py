@@ -177,7 +177,7 @@ def search(records: list, query: str = "", action: str = "", limit: int = 100, *
             continue
         if symbol and not any(symbol in s["name"].lower() for s in r["sym_all"]):
             continue
-        if rule and r.get("rule", "") != rule:
+        if rule and rule not in (r.get("rule", ""), *r.get("rules_with", ()), *r.get("rules_watched", ())):
             continue
         if min_score is not None and r["score"] < min_score:
             continue
