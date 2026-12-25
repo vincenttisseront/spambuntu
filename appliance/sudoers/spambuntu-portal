@@ -1,9 +1,12 @@
 # Installé par install.sh dans /etc/sudoers.d/spambuntu-portal
 # Le portail (utilisateur « spambuntu-portal ») n'agit que pour UN destinataire, vérifié par un jeton signé : chaque
-# commande exige --recipient, et le programme refuse les messages réservés à l'administrateur.
+# commande exige --recipient. Le programme refuse les messages réservés à l'administrateur et vérifie lui-même toutes les
+# limites ; les commandes de la console (« admin ») ne sont pas autorisées ici.
 Cmnd_Alias SPAMBUNTU_PORTAL = \
-    /usr/local/sbin/spambuntu-quarantine list --recipient *, \
-    /usr/local/sbin/spambuntu-quarantine show * --recipient *, \
-    /usr/local/sbin/spambuntu-quarantine release * --actor portail --recipient *, \
-    /usr/local/sbin/spambuntu-quarantine delete * --actor portail --recipient *
+    /usr/local/sbin/spambuntu-portalctl user messages --recipient *, \
+    /usr/local/sbin/spambuntu-portalctl user message --recipient *, \
+    /usr/local/sbin/spambuntu-portalctl user act --recipient *, \
+    /usr/local/sbin/spambuntu-portalctl user lists --recipient *, \
+    /usr/local/sbin/spambuntu-portalctl user prefs --recipient *, \
+    /usr/local/sbin/spambuntu-portalctl user link --recipient *
 spambuntu-portal ALL=(root) NOPASSWD: SPAMBUNTU_PORTAL

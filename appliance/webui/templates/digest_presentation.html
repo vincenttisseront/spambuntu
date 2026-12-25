@@ -1,0 +1,62 @@
+{% extends "digest_base.html" %}
+{% block tab %}
+<div class="with-preview">
+<form method="post" action="{{ url_for('digest_save', tab='presentation') }}" class="card form" enctype="multipart/form-data" data-preview-form>{{ f.csrf() }}
+  <h2>Marque</h2>
+  <p class="muted small">Utilisée dans le résumé, les avis et le portail.</p>
+  {{ f.text('brand_name', "Nom de l'organisation", cfg.brand.name, placeholder='Exemple SA') }}
+  <div class="field"><label for="f-color">Couleur</label>
+    <div class="color-row"><input id="f-color-pick" type="color" value="{{ cfg.brand.color }}" aria-label="Choisir la couleur" data-color-pick><input id="f-color" name="color" class="mono" value="{{ cfg.brand.color }}" maxlength="7" pattern="#[0-9A-Fa-f]{6}" spellcheck="false" autocomplete="off" data-color-text></div></div>
+  <div class="field"><label for="f-logo">Logo</label>
+    {% if logo_uri %}<div class="logo-now"><img src="{{ logo_uri }}" alt="Logo actuel"><label class="check"><input type="checkbox" name="remove_logo"> Retirer ce logo</label></div>{% endif %}
+    <input id="f-logo" name="logo" type="file" accept="image/png,image/jpeg,image/svg+xml,.svg" aria-describedby="h-logo">
+    <p class="hint-text" id="h-logo">PNG, JPEG ou SVG, 2 Mo au plus. Le fichier est redessiné en PNG de 440 × 96 pixels au plus : ni script ni métadonnée n'est conservé.</p></div>
+
+  <h2>Expéditeur</h2>
+  <div class="grid">
+    {{ f.text('sender_address', 'Adresse', cfg.sender.address, type='email', placeholder='quarantaine@' ~ hostname) }}
+    {{ f.text('sender_name', 'Nom affiché', cfg.sender.name, placeholder=cfg.brand.name or 'Quarantaine') }}
+  </div>
+  {{ f.text('reply_to', 'Adresse de réponse', cfg.sender.reply_to, "Par exemple votre support informatique. Vide : les réponses vont à l'expéditeur.", type='email') }}
+
+  <h2>Langue</h2>
+  {{ f.select('language', 'Langue par défaut', langs, cfg.language.default, "Un utilisateur peut choisir la sienne dans le portail.") }}
+  {{ f.lines('language_rules', 'Langue par domaine ou groupe', rules_text, "Une ligne par cas : « exemple.com = en », « jane@exemple.fr = en » ou « groupe:identifiant = en ». La première qui convient s'applique.", 3, 'exemple.com = en') }}
+
+  <h2>Textes</h2>
+  <p class="muted small">Laissez vide pour garder le texte fourni. Variables de l'objet : {% for name, text in variables.items() %}<code>{{ '{' ~ name ~ '}' }}</code> ({{ text }}){{ ', ' if not loop.last }}{% endfor %}.</p>
+  {% for lang, label in langs %}
+  <details class="lang-texts"{% if loop.first or cfg.texts[lang].values() | select | list %} open{% endif %}><summary>{{ label }}</summary>
+    {{ f.text('subject_' ~ lang, 'Objet', cfg.texts[lang].subject, placeholder=defaults[lang].subject) }}
+    {{ f.lines('intro_' ~ lang, 'Introduction', cfg.texts[lang].intro, '', 3, defaults[lang].intro) }}
+    {{ f.lines('footer_' ~ lang, 'Pied de page', cfg.texts[lang].footer, '', 2, defaults[lang].footer) }}
+  </details>
+  {% endfor %}
+  {{ f.save() }}
+</form>
+
+<div class="preview-side">
+  <section class="card">
+    <h2>Aperçu</h2>
+    <div class="preview-tools" data-preview-tools data-preview-url="{{ url_for('digest_preview_draft') }}">
+      <label>Langue<select data-preview="langue">{% for lang, label in langs %}<option value="{{ lang }}"{% if lang == cfg.language.default %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <label>Version<select data-preview="format"><option value="html">HTML</option><option value="texte">Texte</option></select></label>
+      <label>Largeur<select data-preview="largeur"><option value="large">Ordinateur</option><option value="mobile">Téléphone</option></select></label>
+      <button type="button" data-preview-refresh>{{ icon('refresh') }}Actualiser</button>
+    </div>
+    <iframe class="mail-preview" name="apercu" title="Aperçu du résumé" src="{{ url_for('digest_preview') }}"></iframe>
+    <p class="muted small">Messages d'exemple, avec la saisie en cours même si elle n'est pas appliquée. C'est le HTML envoyé, sans ses liens.</p>
+  </section>
+  {% if can('config.write') %}
+  <section class="card">
+    <h2>Envoyer un essai</h2>
+    <p class="muted small">Le même résumé d'exemple, avec les réglages déjà appliqués, pour le voir dans Outlook, Gmail ou sur un téléphone.</p>
+    <form method="post" action="{{ url_for('digest_test') }}" class="form">{{ f.csrf() }}
+      {{ f.text('adresse', 'Adresse', '', "Dans un de vos domaines.", type='email', required=True, placeholder='vous@' ~ (domains[0] if domains else 'exemple.fr')) }}
+      {{ f.select('langue', 'Langue', langs, cfg.language.default) }}
+      <div class="actions"><button type="submit">{{ icon('send') }}Envoyer l'essai</button></div>
+    </form>
+  </section>{% endif %}
+</div>
+</div>
+{% endblock %}

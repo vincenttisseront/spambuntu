@@ -1,0 +1,38 @@
+{% extends "portail_base.html" %}
+{% block title %}{{ m.subject or t('(sans objet)') }} · {{ brand.name or 'Spambuntu' }}{% endblock %}
+{% set effects = [('release', 'Libérer', 'Vous le recevez dans votre boîte.', 'primary'),
+  ('approve', "Libérer et approuver l'expéditeur", 'Vous le recevez, et les prochains messages de cet expéditeur ne seront plus retenus comme indésirables.', ''),
+  ('block', "Bloquer l'expéditeur", 'Ce message est supprimé, et les prochains de cet expéditeur seront retenus.', 'danger'),
+  ('delete', 'Supprimer', 'Ce message est supprimé tout de suite.', 'danger'),
+  ('report', 'Signaler', "Vous prévenez l'administrateur que ce message est dangereux ou trompeur.", '')] %}
+{% block content %}
+<p><a class="btn" href="{{ url_for('messages') }}">{{ t('Retour à mes messages') }}</a></p>
+<h1 class="mail-title">{{ m.subject or t('(sans objet)') }}</h1>
+<section class="card">
+  <dl class="facts">
+    <dt>{{ t('De') }}</dt><dd>{{ m.from }}</dd>
+    <dt>{{ t('Reçu le') }}</dt><dd>{{ m.arrived | when }}</dd>
+    <dt>{{ t('Taille') }}</dt><dd>{{ m.size | size }}</dd>
+    <dt>{{ t('Pourquoi ce message est retenu') }}</dt><dd>{{ m.reason if lang == 'fr' else m.reason_en }}</dd>
+    {% if m.expires %}<dt>{{ t('Suppression automatique') }}</dt><dd>{{ m.expires | day }}</dd>{% endif %}
+  </dl>
+  {% if not m.auth %}<p class="muted small">{{ t("L'expéditeur n'est pas authentifié : son adresse a pu être usurpée.") }}</p>{% endif %}
+</section>
+<section class="card">
+  <h2>{{ t('Début du message') }} <span class="muted small">({{ t('texte seul, sans lien ni image') }})</span></h2>
+  {% if m.content.text %}<pre class="preview">{{ m.content.text }}</pre>{% if m.content.truncated %}<p class="muted small">{{ t('Suite non affichée.') }}</p>{% endif %}
+  {% else %}<p class="muted">{{ t('Aucun texte lisible.') }}</p>{% endif %}
+  {% if m.content.attachments %}<h3>{{ t('Pièces jointes') }}</h3><ul class="links">{% for a in m.content.attachments %}<li class="mono small">{{ a.name }} ({{ a.size | size }})</li>{% endfor %}</ul>{% endif %}
+</section>
+<section class="card">
+  <h2>{{ t('Que faire de ce message ?') }}</h2>
+  {% if m.requested %}<p><strong>{{ t('Demande en attente') }}</strong></p>{% endif %}
+  {% if profile.rights.approval %}<p class="muted">{{ t('Chaque libération est d\'abord validée par votre administrateur.') }}</p>{% endif %}
+  <form method="post" action="{{ url_for('message_action') }}" class="choices">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="id" value="{{ m.id }}">
+    {% for action, label, effect, cls in effects if action in m.actions %}
+    <div class="choice"><button type="submit" name="action" value="{{ action }}" class="{{ cls }}" aria-describedby="e-{{ action }}">{{ t(label) }}</button><p class="muted small" id="e-{{ action }}">{{ t(effect) }}</p></div>
+    {% endfor %}
+  </form>
+</section>
+{% endblock %}

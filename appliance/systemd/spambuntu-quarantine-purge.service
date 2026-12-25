@@ -1,0 +1,7 @@
+[Unit]
+Description=Spambuntu - conservation de la quarantaine (messages expirés, taille maximale)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-quarantine purge
+TimeoutStartSec=15min

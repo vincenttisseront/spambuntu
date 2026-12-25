@@ -555,7 +555,9 @@ def test_user_delete_refused_for_multi_recipient_messages(tmp_path):
         e["recipients"] = [{"address": "moi@exemple.fr"}, {"address": "autre@exemple.fr"}]
     with pytest.raises(quar.QuarantineError, match="plusieurs"):
         quar.act("delete", "AAAAAAAAAA1", "digest", run, tmp_path / "q.log", recipient="moi@exemple.fr")
-    quar.act("release", "AAAAAAAAAA1", "digest", run, tmp_path / "q.log", recipient="moi@exemple.fr")
+    copies = []                                          # sa libération ne remet que son exemplaire, jamais celui des autres
+    quar.act("release", "AAAAAAAAAA1", "digest", run, tmp_path / "q.log", recipient="moi@exemple.fr", inject=lambda *a: copies.append(a[1]))
+    assert copies == [["moi@exemple.fr"]] and not any(c[0] == "postsuper" for c in run.calls)
 
 
 def test_user_actions_never_train_the_filter(tmp_path):

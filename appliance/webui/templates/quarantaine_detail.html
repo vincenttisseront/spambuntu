@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import gauge_svg %}
+{% import "_forms.html" as forms with context %}
 {% set risky = m['class'] != 'user' %}
 {% block title %}{{ m.headers.subject or 'Message' }} · Quarantaine · Spambuntu{% endblock %}
 {% block content %}
@@ -10,7 +11,8 @@
 <header class="detail-head {{ 'risk-high' if risky else 'risk-ord' }}">
   <div>
     <h2 class="detail-title">{{ m.headers.subject or '(sans objet)' }}</h2>
-    <p class="muted">{{ m.headers.from or m.sender }} → {{ m.recipients | join(', ') }}</p>
+    <p class="muted">{{ m.headers.from or m.sender }} → {{ m.recipients[:10] | join(', ') }}{% if m.recipients|length > 10 %} et {{ m.recipients|length - 10 }} autre(s){% endif %}</p>
+    {% if m.get('decided_by') %}<p class="muted small">Classement modifié par {{ m.decided_by }}</p>{% endif %}
   </div>
   {% if risky %}<span class="pill risk-high big">{{ icon('alert') }}À examiner par l'administrateur</span>{% else %}<span class="pill risk-ord big">Courrier indésirable ordinaire</span>{% endif %}
 </header>
@@ -101,12 +103,13 @@
         {% if m.headers.reply_to %}<dt>Répondre à</dt><dd>{{ m.headers.reply_to }}</dd>{% endif %}
         {% if m.headers.return_path %}<dt>Return-Path</dt><dd>{{ m.headers.return_path }}</dd>{% endif %}
         <dt>À (affiché)</dt><dd>{{ m.headers.to }}</dd>
-        <dt>Destinataires (enveloppe)</dt><dd>{{ m.recipients | join(', ') }}</dd>
+        <dt>Destinataires (enveloppe)</dt><dd>{% for r in m.recipients %}{{ r }}{% set done = (m.get('served') or {}).get(r|lower) %}{% if done %} ({{ 'remis' if done == 'released' else 'supprimé par lui' }}){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</dd>
         <dt>Date</dt><dd>{{ m.headers.date }}</dd>
         <dt>Message-ID</dt><dd>{{ m.headers.message_id }}</dd>
         <dt>Reçu le</dt><dd>{{ m.arrived | timestamp }}</dd>
         <dt>Taille</dt><dd>{{ m.size | size }}</dd>
         <dt>Identifiant de file</dt><dd>{{ m.id }}</dd>
+        {% if m.get('expires') %}<dt>Suppression automatique</dt><dd>{{ m.expires | timestamp }}</dd>{% endif %}
       </dl>
       <p class="small"><a href="{{ url_for('journal_trace', id=m.id) }}">Voir le parcours dans le journal →</a></p>
       <p class="small"><a href="{{ url_for('threat_message', ident=m.id) }}#ia">Analyser avec l'IA et voir la fiche complète →</a></p>
@@ -114,26 +117,90 @@
   </div>
 
   <aside class="detail-aside">
-    <section class="card sticky">
+    {% macro hidden() %}{{ forms.csrf() }}<input type="hidden" name="queue_id" value="{{ m.id }}">{% for key, value in back.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}{% endmacro %}
+    {% if can('quarantine.act') %}
+    <section class="card">
       <h2>Décision</h2>
-      {% macro hidden() %}{% for key, value in back.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}{% endmacro %}
-      <form method="post" action="{{ url_for('quarantine_action', action='release') }}" class="stack">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="queue_id" value="{{ m.id }}">{{ hidden() }}
+      <form method="post" action="{{ url_for('quarantine_action', action='release') }}" class="stack">{{ hidden() }}
+        {% if waiting|length > 1 %}
+        <details class="who-gets"><summary>Destinataires : tous ({{ waiting|length }})</summary>
+          <label class="check"><input type="radio" name="choix" value="tous" checked> Tous ceux qui attendent encore ce message</label>
+          <label class="check"><input type="radio" name="choix" value="certains"> Seulement ceux que je coche</label>
+          <div class="recipient-list">{% for r in waiting[:100] %}<label class="check"><input type="checkbox" name="to" value="{{ r }}"> {{ r }}</label>{% endfor %}</div>
+        </details>
+        {% endif %}
         {% if risky %}
+          {% if can('quarantine.danger') %}
           <label class="confirm"><input type="checkbox" name="confirm" required> J'ai analysé ce message et confirme qu'il est sans danger</label>
           <button type="submit" name="learn" value="0" class="release-danger wide">{{ icon('unlock') }}Libérer après analyse</button>
+          {% else %}<p class="muted small">Vos droits ne permettent pas de libérer un message à risque.</p>{% endif %}
         {% else %}
           <button type="submit" name="learn" value="1" class="primary wide" title="Libère le message et apprend qu'il est légitime">{{ icon('unlock') }}Légitime : libérer</button>
           <button type="submit" name="learn" value="0" class="wide" title="Libère sans modifier l'apprentissage">Libérer seulement</button>
         {% endif %}
       </form>
-      <form method="post" action="{{ url_for('quarantine_action', action='delete') }}" class="stack">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="queue_id" value="{{ m.id }}">{{ hidden() }}
+      <form method="post" action="{{ url_for('quarantine_action', action='delete') }}" class="stack">{{ hidden() }}
         <button type="submit" name="learn" value="1" class="danger wide" title="Supprime le message et apprend que c'est du spam">{{ icon('trash') }}{{ 'Confirmer le danger : supprimer' if risky else 'Spam : supprimer' }}</button>
         {% if not risky %}<button type="submit" name="learn" value="0" class="danger wide" title="Supprime sans modifier l'apprentissage">Supprimer seulement</button>{% endif %}
       </form>
       <p class="muted small">Chaque décision est journalisée. « Légitime » et « Spam » entraînent aussi le filtre bayésien.</p>
     </section>
+    {% endif %}
+
+    {% if m.get('from_addr') and can('config.write') %}
+    <section class="card">
+      <h2>Expéditeur</h2>
+      <p class="mono small break">{{ m.from_addr }}</p>
+      {% for name, label in [('safe', 'liste sûre'), ('block', 'liste de blocage')] %}{% if listed[name] %}<p class="small">{{ listed[name] | join(', ') }} figure déjà dans la {{ label }}.</p>{% endif %}{% endfor %}
+      {% if not m.auth %}<p class="muted small">Adresse non authentifiée : l'approuver n'aura d'effet que sur ses messages authentifiés (SPF ou DMARC).</p>{% endif %}
+      <form method="post" action="{{ url_for('quarantine_sender', queue_id=m.id) }}" class="stack">{{ hidden() }}
+        <label class="sr-only" for="portee">Portée</label>
+        <select id="portee" name="portee"><option value="adresse">Cette adresse seulement</option>{% if sender_domain %}<option value="domaine">Tout le domaine {{ sender_domain }}</option>{% endif %}</select>
+        <button type="submit" name="liste" value="safe" class="wide">{{ icon('shield-check') }}Approuver pour l'organisation</button>
+        <button type="submit" name="liste" value="block" class="danger wide">{{ icon('shield-ban') }}Bloquer pour l'organisation</button>
+      </form>
+      <p class="muted small">S'ajoute aux <a href="{{ url_for('rules_lists') }}">listes de blocage et sûre</a>. Vaut pour les prochains messages.</p>
+    </section>
+    {% endif %}
+
+    {% if can('quarantine.act') %}
+    <section class="card">
+      <h2>Dossier</h2>
+      <form method="post" action="{{ url_for('quarantine_classify', queue_id=m.id) }}" class="stack">{{ hidden() }}
+        <label class="sr-only" for="dossier">Dossier</label>
+        <select id="dossier" name="dossier">{% for d in folders %}<option value="{{ d.id }}" {% if d.id == m.folder %}selected{% endif %}>{{ d.name }}{{ '' if d.user_access else ' (réservé)' }}</option>{% endfor %}</select>
+        {% if risky and can('quarantine.danger') %}<label class="confirm"><input type="checkbox" name="lever"> J'ai analysé ce message : lever le danger et le rendre au destinataire si le dossier lui est accessible</label>{% endif %}
+        <button type="submit" class="wide">{{ icon('folder') }}Déplacer</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>Notes d'analyse</h2>
+      {% for n in m.get('notes') or [] %}<div class="note"><p>{{ n.text }}</p><p class="muted small">{{ n.actor }}, {{ n.at | timestamp }}</p></div>{% endfor %}
+      <form method="post" action="{{ url_for('quarantine_note', queue_id=m.id) }}" class="stack">{{ hidden() }}
+        <label class="sr-only" for="note">Nouvelle note</label>
+        <textarea id="note" name="note" rows="3" maxlength="2000" placeholder="Constat, vérification, décision…"></textarea>
+        <button type="submit" class="wide">{{ icon('message') }}Ajouter la note</button>
+      </form>
+    </section>
+    {% endif %}
+
+    {% if can('quarantine.danger') %}
+    <section class="card">
+      <h2>Original</h2>
+      <p class="muted small">Le fichier contient les liens et pièces jointes d'origine, actifs. Ouvrez-le seulement dans un environnement isolé.</p>
+      <form method="post" action="{{ url_for('quarantine_original', queue_id=m.id) }}" class="stack">{{ hidden() }}
+        <label class="confirm"><input type="checkbox" name="confirm" required> Je sais manipuler un fichier dangereux</label>
+        <button type="submit" class="wide">{{ icon('download') }}Télécharger (.eml)</button>
+      </form>
+      <form method="post" action="{{ url_for('quarantine_forward', queue_id=m.id) }}" class="stack">{{ hidden() }}
+        <label for="adresse" class="small">Envoyer une copie en pièce jointe à</label>
+        <input id="adresse" name="adresse" type="email" autocomplete="off" required placeholder="analyste@{{ own_domains[0] if own_domains else 'exemple.fr' }}">
+        {% if risky %}<label class="confirm"><input type="checkbox" name="confirm" required> Je transmets un message à risque</label>{% endif %}
+        <button type="submit" class="wide">{{ icon('send') }}Envoyer la copie</button>
+      </form>
+    </section>
+    {% endif %}
   </aside>
 </div>
 {% endblock %}

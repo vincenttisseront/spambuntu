@@ -1,0 +1,28 @@
+{% extends "portail_base.html" %}
+{% block title %}{{ t('Mes listes') }} · {{ brand.name or 'Spambuntu' }}{% endblock %}
+{% block content %}
+<h1>{{ t('Mes listes') }}</h1>
+<p class="muted">{{ t("Un changement s'applique en quelques secondes aux nouveaux messages qui vous sont adressés à vous seul.") }}</p>
+{% for key, title, help in [('safe', 'Expéditeurs approuvés', "Leurs messages ne sont plus retenus comme courrier indésirable, à condition que leur identité soit vérifiée. Un message dangereux reste bloqué."),
+                            ('block', 'Expéditeurs bloqués', "Leurs messages sont retenus dès leur arrivée. Vous les retrouvez dans « Mes messages ».")] if profile.rights.get(key) %}
+<section class="card">
+  <h2>{{ t(title) }} <span class="muted small">({{ lists[key] | length }})</span></h2>
+  <p class="muted small">{{ t(help) }}</p>
+  {% if error and kind == key %}<div class="banner error" role="alert" tabindex="-1" data-autofocus>{{ t(error) }}</div>{% endif %}
+  <form method="post" action="{{ url_for('lists_save') }}" class="add-line">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="liste" value="{{ key }}">
+    <label for="f-{{ key }}">{{ t('Adresse ou domaine') if profile.rights.domains else t('Adresse') }}</label>
+    <div class="add-row"><input id="f-{{ key }}" name="entree" maxlength="320" required spellcheck="false" autocapitalize="none" autocomplete="off" value="{{ entry if kind == key else '' }}" placeholder="{{ 'contact@exemple.com' if key == 'safe' else 'promo@exemple.com' }}">
+    <button type="submit" class="primary">{{ t('Ajouter') }}</button></div>
+  </form>
+  {% if lists[key] %}
+  <ul class="entry-list">
+    {% for e in lists[key] %}<li><span class="mono">{{ e }}</span>
+      <form method="post" action="{{ url_for('lists_save') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="liste" value="{{ key }}"><input type="hidden" name="entree" value="{{ e }}">
+        <button type="submit" name="operation" value="retirer" class="small-btn" aria-label="{{ t('Retirer') }} {{ e }}">{{ t('Retirer') }}</button></form></li>{% endfor %}
+  </ul>
+  {% else %}<p class="muted">{{ t('Aucune entrée.') }}</p>{% endif %}
+  <p class="muted small">{{ limit }} {{ t('entrée(s) au plus') }}</p>
+</section>
+{% endfor %}
+{% endblock %}

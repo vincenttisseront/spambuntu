@@ -1,0 +1,25 @@
+{% extends "portail_base.html" %}
+{% block title %}{{ t('Préférences') }} · {{ brand.name or 'Spambuntu' }}{% endblock %}
+{% set rights, prefs = profile.rights, profile.prefs %}
+{% block content %}
+<h1>{{ t('Préférences') }}</h1>
+{% if error %}<div class="banner error" role="alert" tabindex="-1" data-autofocus>{{ t(error) }}</div>{% endif %}
+<form method="post" action="{{ url_for('preferences_save') }}" class="card form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <h2>{{ t('Langue') }}</h2>
+  <div class="field"><label for="f-langue">{{ t('Langue du portail et du résumé.') }}</label>
+    <select id="f-langue" name="langue">{% for key, label in [('', 'Automatique'), ('fr', 'Français'), ('en', 'Anglais')] %}<option value="{{ key }}"{% if key == prefs.lang %} selected{% endif %}>{{ t(label) }}</option>{% endfor %}</select></div>
+  <h2>{{ t('Résumé par courriel') }}</h2>
+  {% if not rights.digest %}<p class="muted">{{ t("Le résumé n'est pas activé sur cette passerelle.") }}</p>
+  {% elif not rights.frequency and not rights.unsubscribe %}<p class="muted">{{ t('Votre administrateur a fixé la fréquence du résumé.') }}</p>
+  {% else %}
+  <fieldset class="radios"><legend class="sr-only">{{ t('Fréquence') }}</legend>
+    {% set current = prefs.freq or 'all' %}
+    {% for key, label, ok in [('all', 'À chaque envoi prévu', True), ('daily', 'Une fois par jour au plus', rights.frequency), ('weekly', 'Une fois par semaine au plus', rights.frequency), ('never', 'Ne plus recevoir le résumé', rights.unsubscribe)] if ok %}
+    <label class="check"><input type="radio" name="frequence" value="{{ key }}"{% if key == current %} checked{% endif %}> {{ t(label) }}</label>{% endfor %}
+  </fieldset>
+  {% if rights.unsubscribe %}<p class="muted small">{{ t("Sans résumé, vous ne serez plus prévenu des messages retenus : ils seront supprimés à leur date d'expiration.") }}</p>{% endif %}
+  {% endif %}
+  <div class="actions"><button type="submit" class="primary">{{ t('Enregistrer') }}</button></div>
+</form>
+{% endblock %}

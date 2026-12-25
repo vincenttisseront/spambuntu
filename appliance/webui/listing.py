@@ -1,13 +1,12 @@
-"""Filtres, tri et pagination des listes de la console (en mémoire : les listes sont courtes et déjà bornées en amont)."""
+"""Filtres, tri et pagination des listes de la console. Le filtrage de la quarantaine est fait par spambuntu-quarantine
+(`select`), qui ne renvoie qu'une page : ici, seulement la lecture prudente des paramètres d'adresse."""
 from __future__ import annotations
 
-import time
+from spambuntu_quarantine import PER_PAGE, PERIODS
 
-PER_PAGE = 50
-PERIODS = {"24h": 86400, "7j": 7 * 86400, "30j": 30 * 86400, "tout": None}
 PERIOD_NAMES = (("tout", "Toute la période"), ("24h", "24 heures"), ("7j", "7 jours"), ("30j", "30 jours"))
 QUARANTINE_VIEWS = ("risque", "ordinaire", "tout")
-QUARANTINE_SORTS = (("risque", "Risque puis date"), ("date", "Date"), ("score", "Score"))
+QUARANTINE_SORTS = (("risque", "Risque puis date"), ("date", "Date"), ("score", "Score"), ("taille", "Taille"))
 
 
 def text_arg(args, name: str, limit: int = 100) -> str:
@@ -50,45 +49,6 @@ def url_params(filters: dict, **over) -> dict:
     merged = {**filters, **over}
     defaults = {"vue": "risque", "periode": "tout", "page": 1, "tri": ""}
     return {k: v for k, v in merged.items() if v not in (None, "") and defaults.get(k) != v}
-
-
-def filter_quarantine(messages: list, f: dict, now: float | None = None) -> list:
-    now = now or time.time()
-    needle, dest, exp, motif, regle, dossier = (f[k].lower() for k in ("q", "dest", "exp", "motif", "regle", "dossier"))
-    horizon = PERIODS.get(f["periode"])
-    out = []
-    for m in messages:
-        risky = m.get("class") != "user"
-        if f["vue"] == "risque" and not risky or f["vue"] == "ordinaire" and risky:
-            continue
-        if needle and not any(needle in str(v).lower() for v in (m.get("from"), m.get("sender"), m.get("subject"), m.get("id"), *m.get("recipients", []))):
-            continue
-        if dest and not any(dest in r.lower() for r in m.get("recipients", [])):
-            continue
-        if exp and exp not in (str(m.get("sender", "")) + " " + str(m.get("from", ""))).lower():
-            continue
-        if motif and motif not in [d.lower() for d in m.get("danger", [])]:
-            continue
-        if regle and not any(regle.lower() in s.lower() for s in m.get("symbols", [])):
-            continue
-        if dossier and m.get("folder", "") != dossier:
-            continue
-        score = m.get("score")
-        if f["smin"] is not None and (score is None or score < f["smin"]):
-            continue
-        if f["smax"] is not None and (score is None or score > f["smax"]):
-            continue
-        if horizon and int(m.get("arrived", 0)) < now - horizon:
-            continue
-        out.append(m)
-    sort = f["tri"] or ("risque" if f["vue"] == "tout" else "date")
-    if sort == "score":
-        out.sort(key=lambda m: -(m.get("score") if m.get("score") is not None else 1e9))
-    elif sort == "risque":
-        out.sort(key=lambda m: (m.get("class") == "user", -int(m.get("arrived", 0))))
-    else:
-        out.sort(key=lambda m: -int(m.get("arrived", 0)))
-    return out
 
 
 def paginate(items: list, page: int, per_page: int = PER_PAGE) -> tuple:

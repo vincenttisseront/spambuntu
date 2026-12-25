@@ -1,0 +1,25 @@
+# Installé par install.sh dans /etc/sudoers.d/spambuntu-digest
+# Quarantaine, résumé et espace des utilisateurs : commandes de la console (utilisateur « spambuntu »), en plus de celles de
+# sudoers/spambuntu-webui. Chaque programme valide lui-même ses arguments.
+Cmnd_Alias SPAMBUNTU_DIGEST = \
+    /usr/local/sbin/spambuntu-quarantine list --filter *, \
+    /usr/local/sbin/spambuntu-quarantine classify * --actor *, \
+    /usr/local/sbin/spambuntu-quarantine note * --actor *, \
+    /usr/local/sbin/spambuntu-quarantine export * --actor *, \
+    /usr/local/sbin/spambuntu-quarantine forward * --actor *, \
+    /usr/local/sbin/spambuntu-quarantine purge --dry-run, \
+    /usr/local/sbin/spambuntu-quarantine status, \
+    /usr/local/sbin/spambuntu-digest status, \
+    /usr/local/sbin/spambuntu-digest test --to *, \
+    /usr/local/sbin/spambuntu-digest preview --recipient *, \
+    /usr/local/sbin/spambuntu-portalctl admin status, \
+    /usr/local/sbin/spambuntu-portalctl admin requests, \
+    /usr/local/sbin/spambuntu-portalctl admin requests --closed, \
+    /usr/local/sbin/spambuntu-portalctl admin decide --number * --actor *, \
+    /usr/local/sbin/spambuntu-portalctl admin people, \
+    /usr/local/sbin/spambuntu-portalctl admin people --search *, \
+    /usr/local/sbin/spambuntu-portalctl admin person --recipient *, \
+    /usr/local/sbin/spambuntu-portalctl admin set --recipient * --actor *, \
+    /usr/bin/systemctl start --no-block spambuntu-digest-now.service, \
+    /usr/bin/systemctl start --no-block spambuntu-quarantine-purge.service
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_DIGEST

@@ -1,0 +1,10 @@
+{
+  "SPAMBUNTU_USER_BLOCK": {
+    "category": "Autre",
+    "text": "Le destinataire a bloqué cet expéditeur dans son espace personnel"
+  },
+  "SPAMBUNTU_USER_SAFE": {
+    "category": "Autre",
+    "text": "Le destinataire a approuvé cet expéditeur, dont l'identité est authentifiée"
+  }
+}

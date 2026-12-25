@@ -1,0 +1,61 @@
+{% extends "digest_base.html" %}
+{% block tab %}
+{% if info %}
+<div class="tiles">
+  <div class="tile"><span class="tile-icon">{{ icon('calendar') }}</span><div><strong class="tile-text">{{ local(info.next) if info.next else 'Aucun' }}</strong><span class="label">prochain envoi</span></div></div>
+  <div class="tile"><span class="tile-icon">{{ icon('users') }}</span><div><strong>{{ info.waiting.recipients }}</strong><span class="label">destinataire(s) concerné(s) à cet instant</span></div></div>
+  <div class="tile"><span class="tile-icon">{{ icon('inbox') }}</span><div><strong>{{ info.waiting.messages }}</strong><span class="label">message(s) à leur annoncer</span></div></div>
+</div>
+{% else %}<div class="banner warning" role="status">L'état des envois est indisponible : le programme du résumé ne répond pas.</div>{% endif %}
+
+<form method="post" action="{{ url_for('digest_save', tab='planification') }}" class="card form">{{ f.csrf() }}
+  <h2>Envoi</h2>
+  {{ f.toggle('enabled', 'Envoyer un résumé aux destinataires', cfg.enabled, "Chaque personne dont des messages sont retenus reçoit un courriel qui les liste, avec les actions que vous autorisez.") }}
+  <div data-show-if="enabled=on">
+    <fieldset class="times" data-times>
+      <legend>Horaires d'envoi</legend>
+      <div class="time-row">
+        {% for t in cfg.schedule.times %}<span class="time-item" data-time><input type="time" name="time" step="300" value="{{ t }}" aria-label="Horaire {{ loop.index }}"><button type="button" class="iconbtn" data-time-remove aria-label="Retirer cet horaire">{{ icon('x') }}</button></span>{% endfor %}
+        <span class="time-item" data-time><input type="time" name="time" step="300" value="" aria-label="Nouvel horaire"><button type="button" class="iconbtn" data-time-remove aria-label="Retirer cet horaire">{{ icon('x') }}</button></span>
+        <button type="button" data-time-add hidden>{{ icon('plus') }}Ajouter un horaire</button>
+      </div>
+      <p class="hint-text">De 5 en 5 minutes, 12 horaires au plus. Videz un champ pour le retirer. Un envoi manqué parce que la passerelle était arrêtée part à son redémarrage, dans les 6 heures.</p>
+    </fieldset>
+    <fieldset class="checks">
+      <legend>Jours</legend>
+      <div class="check-row">{% for d in days %}<label class="check"><input type="checkbox" name="day" value="{{ loop.index0 }}"{% if loop.index0 in cfg.schedule.days %} checked{% endif %}> {{ d }}</label>{% endfor %}</div>
+    </fieldset>
+    {{ f.toggle('skip_holidays', "Ne rien envoyer les jours fériés français", cfg.schedule.skip_holidays, "Les messages sont annoncés à l'envoi suivant.") }}
+    <div data-show-if="skip_holidays=on" class="indent">
+      {{ f.check('alsace', "Compter aussi le Vendredi saint et le 26 décembre (Alsace-Moselle)", cfg.schedule.alsace) }}
+      <p class="hint-text">Prochains jours fériés : {% for d, n in holidays %}{{ d }} ({{ n }}){{ ', ' if not loop.last }}{% endfor %}.</p>
+    </div>
+    <div class="grid">
+      {% set zone = cfg.schedule.timezone %}
+      <div class="field"><label for="f-timezone">Fuseau horaire</label>
+        <select id="f-timezone" name="timezone"><option value="">Celui de l'appliance ({{ system_zone }})</option>{% for z in zones %}<option{% if z == zone %} selected{% endif %}>{{ z }}</option>{% endfor %}<option value="autre"{% if zone and zone not in zones %} selected{% endif %}>Autre…</option></select></div>
+      <div data-show-if="timezone=autre">{{ f.text('timezone_other', 'Nom du fuseau', zone if zone and zone not in zones else '', placeholder='Europe/Madrid') }}</div>
+    </div>
+    <h2>Quand et sur quelle période</h2>
+    <div class="grid">
+      {{ f.select('when', 'Envoyer', when_choices, cfg.when, "« Toujours » écrit aussi aux adresses connues de l'annuaire qui n'ont aucun message.") }}
+      {{ f.select('period', 'Messages annoncés', period_choices, cfg.period) }}
+    </div>
+  </div>
+  {{ f.save() }}
+</form>
+
+<section class="card">
+  <h2>Derniers envois</h2>
+  {% if info and info.runs %}
+  <div class="scroll"><table class="rules roomy"><thead><tr><th>Date</th><th>Origine</th><th class="r">Résumés</th><th class="r">Messages</th><th class="r">Échecs</th></tr></thead><tbody>
+    {% for r in info.runs %}<tr><td class="num">{{ local(r.at) }}</td><td>{{ 'Planifié' if r.kind == 'scheduled' else 'Envoi immédiat' }}</td><td class="r num">{{ r.recipients }}</td><td class="r num">{{ r.messages }}</td><td class="r num{% if r.failed %} plus{% endif %}">{{ r.failed }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<p class="muted">Aucun envoi pour l'instant.</p>{% endif %}
+  {% if can('config.write') %}
+  <form method="post" action="{{ url_for('digest_send_now') }}" class="actions">{{ f.csrf() }}
+    <button type="submit">{{ icon('send') }}Envoyer maintenant</button>
+    <span class="muted small">Envoie un résumé aux {{ info.waiting.recipients if info else '' }} destinataire(s) concerné(s), même si la planification est arrêtée. Utilise les réglages déjà appliqués.</span>
+  </form>{% endif %}
+</section>
+{% endblock %}

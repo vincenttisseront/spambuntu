@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Digest et portail · Spambuntu{% endblock %}
+{% block content %}
+<h1>Digest et portail</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+{% if links == 'console' and tab in ('planification', 'contenu', 'portail') %}
+<div class="banner warning" role="status">Les liens du résumé passent encore par la console d'administration ({{ cfg.console_url }}) : ils permettent seulement de libérer un message et de voir la liste. Renseignez l'adresse publique du portail dans l'onglet <a href="{{ url_for('digest_tab', tab='portail') }}">Portail</a> pour proposer toutes les actions.</div>
+{% elif links == 'none' and tab in ('planification', 'contenu') %}
+<div class="banner warning" role="status">Le résumé est envoyé sans aucun lien d'action : l'adresse publique du portail n'est pas renseignée (onglet <a href="{{ url_for('digest_tab', tab='portail') }}">Portail</a>).</div>
+{% endif %}
+{% block tab %}{% endblock %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='digest.js') }}" defer></script>{% endblock %}

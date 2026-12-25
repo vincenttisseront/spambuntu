@@ -17,3 +17,6 @@ python3-defusedxml
 # Liens (0.4.0) : codes QR des images et liens des PDF
 zbar-tools
 poppler-utils
+# Digest et portail (0.4.0) : normalisation du logo déposé dans la console (PNG, JPEG ; SVG converti)
+python3-pil
+librsvg2-bin

@@ -1,0 +1,26 @@
+{% extends "digest_base.html" %}
+{% block tab %}
+{% set l = cfg.limits %}
+<form method="post" action="{{ url_for('digest_save', tab='limites') }}" class="card form">{{ f.csrf() }}
+  <h2>Ce qu'un utilisateur peut libérer</h2>
+  <p class="muted small">Ces limites valent pour les liens du résumé comme pour le portail. Un message dangereux (programme malveillant, hameçonnage, usurpation, score de 12 ou plus) n'est jamais libérable par son destinataire, quels que soient ces réglages.</p>
+  <div class="grid">
+    {{ f.number('max_score', 'Score maximal libérable', l.max_score, 0, 100, 0.5, hint="Au-delà, le message est réservé à l'administrateur.") }}
+    {{ f.number('daily', 'Libérations par jour et par personne', l.daily, 0, 1000, hint="0 : sans limite.") }}
+  </div>
+  <fieldset class="checks">
+    <legend>Dossiers libérables</legend>
+    {% set mine = folders | selectattr('user_access') | list %}
+    {% if mine %}<div class="check-row">{% for d in mine %}<label class="check"><input type="checkbox" name="releasable" value="{{ d.id }}"{% if d.id not in l.blocked_folders %} checked{% endif %}> {{ d.name }}</label>{% endfor %}</div>
+    {% else %}<p class="muted">Aucun dossier n'est accessible aux destinataires.</p>{% endif %}
+    <p class="hint-text">Seuls les dossiers qu'une règle de filtrage rend accessibles au destinataire apparaissent ici.</p>
+  </fieldset>
+
+  <h2>Validation par l'administrateur</h2>
+  {{ f.toggle('approval', 'Valider chaque libération', l.approval == 'all', "Une libération demandée par un utilisateur devient une demande, à accepter ou refuser dans Quarantaine, onglet Demandes.") }}
+  {{ f.lines('notify', 'Prévenir par courriel', l.notify, "Une adresse par ligne, 10 au plus. Un seul courriel toutes les 5 minutes, qui regroupe les nouvelles demandes. Vide : aucun avis.", 2, 'support@exemple.fr') }}
+  {{ f.toggle('notify_refusal', "Informer l'utilisateur d'un refus", l.notify_refusal, "Avec le commentaire saisi en refusant. En cas d'accord, il reçoit simplement son message.") }}
+  {% if not cfg.actions.request %}<p class="hint-text">Pour qu'un utilisateur puisse aussi demander un message réservé, activez « Demander à l'administrateur » dans l'onglet <a href="{{ url_for('digest_tab', tab='contenu') }}">Contenu et actions</a>.</p>{% endif %}
+  {{ f.save() }}
+</form>
+{% endblock %}

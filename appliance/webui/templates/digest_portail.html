@@ -1,0 +1,45 @@
+{% extends "digest_base.html" %}
+{% block tab %}
+{% set p = portal %}
+<section class="card">
+  <h2>État</h2>
+  {% if not info %}{{ f.status_row('error', "Le programme du portail ne répond pas") }}{% else %}
+  {% if not p.enabled %}{{ f.status_row('off', 'Portail fermé', "Les liens du résumé et les sessions en cours sont refusés.") }}
+  {% elif not info.listening %}{{ f.status_row('error', "Le service du portail est arrêté", "Consultez journalctl -u spambuntu-portal.") }}
+  {% elif not p.public_url %}{{ f.status_row('warn', "Portail démarré, mais sans adresse publique", "Aucun lien n'est créé tant que l'adresse n'est pas renseignée.") }}
+  {% else %}{{ f.status_row('ok', 'Portail ouvert', p.public_url) }}{% endif %}
+  {% set c = info.certificate %}
+  {% if not c %}{{ f.status_row('error', 'Certificat illisible') }}
+  {% else %}{% set detail = 'Émis par ' ~ c.issuer ~ (', valable pour ' ~ c.names | join(', ') if c.names else '') ~ (", jusqu'au " ~ (c.expires | timestamp) if c.expires else '') %}
+  {{ f.status_row('error' if c.expires and c.expires < now else ('warn' if c.self_signed or (c.expires and c.expires < now + 1209600) else 'ok'), 'Certificat ' ~ ('expiré' if c.expires and c.expires < now else ('auto-signé : les navigateurs affichent un avertissement' if c.self_signed else 'reconnu')), detail) }}{% endif %}
+  {{ f.status_row('ok' if info.lists.people else 'off', info.lists.people ~ ' utilisateur(s) avec des listes personnelles', info.lists.safe ~ ' expéditeur(s) approuvé(s), ' ~ info.lists.block ~ ' bloqué(s)') }}
+  {% endif %}
+</section>
+<form method="post" action="{{ url_for('digest_portal_save') }}" class="card form">{{ f.csrf() }}
+  <h2>Accès</h2>
+  {{ f.toggle('enabled', 'Ouvrir le portail aux utilisateurs', p.enabled, "Le contrôle des liens au clic, s'il est activé, n'est pas concerné.") }}
+  <div class="grid">
+    {{ f.text('public_url', 'Adresse publique', p.public_url, "Celle que les utilisateurs joignent depuis leur poste. Elle doit mener au port ci-contre.", placeholder='https://quarantaine.exemple.fr:' ~ p.port) }}
+    {{ f.number('port', "Port d'écoute", p.port, 1, 65535, hint="Le changer redémarre le portail.") }}
+  </div>
+  {{ f.toggle('request_link', "Demander un lien d'accès par courriel", p.request_link, "La page d'accueil envoie un lien valable une heure à l'adresse saisie. La réponse est la même que l'adresse existe ou non. Trois liens par heure et par adresse.") }}
+  {{ f.number('session_minutes', "Durée d'une session sans activité", p.session_minutes, 5, 480, unit='minutes', hint="12 heures au plus, même avec de l'activité.") }}
+
+  <h2>Pages ouvertes</h2>
+  <div class="check-row">{% for key, label in [('messages', 'Mes messages'), ('lists', 'Mes listes'), ('preferences', 'Préférences')] %}{{ f.check('page_' ~ key, label, p.pages[key]) }}{% endfor %}</div>
+  <input type="hidden" name="page_report" value="on">
+
+  <h2>Listes personnelles</h2>
+  <p class="muted small">Elles s'appliquent aux messages adressés à un seul destinataire, par les règles <code>user_block</code> et <code>user_safe</code> des <a href="{{ url_for('rules_page') }}">règles de filtrage</a>. Un expéditeur approuvé doit être authentifié, et un message dangereux reste retenu.</p>
+  {{ f.toggle('list_safe', 'Approuver des expéditeurs', p.lists.safe) }}
+  {{ f.toggle('list_block', 'Bloquer des expéditeurs', p.lists.block) }}
+  {{ f.toggle('list_domains', 'Accepter un domaine entier', p.lists.domains, "Sinon, une adresse complète est demandée. Les messageries grand public ne peuvent jamais être approuvées en entier, ni vos propres domaines.") }}
+  <div class="grid">{{ f.number('max_entries', 'Entrées par liste', p.lists.max_entries, 1, 1000) }}</div>
+  {{ f.lines('forbidden', "Domaines qu'un utilisateur ne peut pas approuver", p.lists.forbidden, "Un par ligne, sous-domaines compris. Les entrées déjà enregistrées cessent aussi de s'appliquer.", 3, 'partenaire-sensible.fr') }}
+
+  <h2>Révoquer les accès</h2>
+  <label class="check"><input type="checkbox" name="revoke"> Rendre inutilisables tous les liens déjà envoyés et fermer les sessions en cours</label>
+  <p class="hint-text">Utile si un résumé a été transféré par erreur. Le contrôle des liens au clic n'est pas touché.</p>
+  {{ f.save() }}
+</form>
+{% endblock %}

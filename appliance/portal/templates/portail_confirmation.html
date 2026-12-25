@@ -1,0 +1,30 @@
+{% extends "portail_base.html" %}
+{% block title %}{{ t(title) }} · {{ brand.name or 'Spambuntu' }}{% endblock %}
+{% block content %}
+{% if done %}
+<h1>{{ t("C'est fait") }}</h1>
+<div class="banner success" role="status">{{ t(done) }}</div>
+<p>{% if member %}<a class="btn" href="{{ url_for('messages') }}">{{ t('Retour à mes messages') }}</a>{% else %}<span class="muted">{{ t('Vous pouvez fermer cette page.') }}</span>{% endif %}</p>
+{% elif error %}
+<h1>{{ t('Action impossible') }}</h1>
+<div class="banner error" role="alert">{{ t(error) }}</div>
+<p class="muted">{{ t('Ouvrez le lien le plus récent reçu par courriel, ou contactez votre administrateur.') }}</p>
+{% else %}
+<h1>{{ t(title) }}</h1>
+<section class="card">
+  {% if message %}
+  <p class="mail-subject">{{ message.subject or t('(sans objet)') }}</p>
+  <dl class="facts">
+    <dt>{{ t('De') }}</dt><dd>{{ message.from }}</dd>
+    <dt>{{ t('Reçu le') }}</dt><dd>{{ message.arrived | when }}</dd>
+  </dl>
+  {% endif %}
+  <p>{{ t(effect) }}{% if action == 'approve' and message and not message.auth %} {{ t("L'expéditeur n'est pas authentifié : son adresse a pu être usurpée.") }}{% endif %}</p>
+  <form method="post" action="{{ url_for('do_action', token=token) }}" class="actions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="{{ 'danger' if action in ('delete', 'block') else 'primary' }}">{{ t(button) }}</button>
+  </form>
+</section>
+<p class="muted small">{{ t("Rien n'est fait tant que vous n'avez pas confirmé.") }}</p>
+{% endif %}
+{% endblock %}

@@ -1,7 +1,7 @@
 [Unit]
-Description=Spambuntu - résumé quotidien de quarantaine
+Description=Spambuntu - résumé de quarantaine (envois prévus et avis)
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/spambuntu-digest run
-TimeoutStartSec=10min
+ExecStart=/usr/local/sbin/spambuntu-digest tick
+TimeoutStartSec=30min

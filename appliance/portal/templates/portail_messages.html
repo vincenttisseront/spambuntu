@@ -1,0 +1,75 @@
+{% extends "portail_base.html" %}
+{% block title %}{{ t('Mes messages') }} · {{ brand.name or 'Spambuntu' }}{% endblock %}
+{% set labels = {'release': 'Libérer', 'approve': "Libérer et approuver l'expéditeur", 'block': "Bloquer l'expéditeur", 'delete': 'Supprimer'} %}
+{% block content %}
+<h1>{{ t('Messages retenus') }}</h1>
+{% if blocked and not reserved %}<div class="notice" role="note"><span>{{ blocked }} {{ t("message(s) ont été bloqués par mesure de sécurité. L'administrateur les examine.") }}</span></div>{% endif %}
+{% if profile.rights.approval and total %}<p class="muted">{{ t('Chaque libération est d\'abord validée par votre administrateur.') }}</p>{% endif %}
+
+{% if total > 3 or f.q %}
+<form method="get" action="{{ url_for('messages') }}" class="mail-search" role="search">
+  <input type="search" name="q" value="{{ f.q }}" maxlength="100" placeholder="{{ t('Rechercher par expéditeur ou objet') }}" aria-label="{{ t('Rechercher par expéditeur ou objet') }}">
+  <select name="tri" aria-label="{{ t('Trier par') }}">{% for key, label in sorts %}<option value="{{ key }}"{% if key == f.tri %} selected{% endif %}>{{ t(label) }}</option>{% endfor %}</select>
+  <button type="submit">{{ t('Rechercher') }}</button>
+  {% if f.q %}<a class="btn" href="{{ url_for('messages', **params(q='', page=1)) }}">{{ t('Effacer la recherche') }}</a>{% endif %}
+</form>
+{% endif %}
+
+{% if not messages %}
+<section class="card empty">{{ t('Aucun message ne correspond à cette recherche.') if total else t('Aucun message retenu. Tout votre courrier vous a été remis.') }}</section>
+{% else %}
+<form method="post" action="{{ url_for('message_action') }}" data-bulk>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% for key, value in params().items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+  <div class="mail-tools">
+    <label class="check"><input type="checkbox" data-select-all> {{ t('Tout sélectionner') }}</label>
+    <span class="muted small"><span data-selected>0</span> {{ t('sélectionné(s)') }}</span>
+    <span class="spacer"></span>
+    {% for a in bulk %}<button type="submit" name="action" value="{{ a }}" class="{{ 'primary' if a == 'release' else ('danger' if a == 'delete' else '') }}" data-needs-selection disabled>{{ t(labels[a]) }}</button>{% endfor %}
+  </div>
+  <ul class="mail-list card">
+    {% for m in messages %}
+    <li>
+      <input type="checkbox" name="id" value="{{ m.id }}" data-row aria-label="{{ t('Sélectionner') }} : {{ m.subject or t('(sans objet)') }}">
+      <a href="{{ url_for('message', qid=m.id) }}">
+        <span class="mail-subject">{{ m.subject or t('(sans objet)') }}</span>
+        <span class="mail-from">{{ m.from }}</span>
+        <span class="mail-meta">{{ m.arrived | when }} · {{ t('score') }} {{ m.score | decimal }}{% if m.expires %} · {{ t('supprimé le') }} {{ m.expires | day }}{% endif %}{% if m.requested %} · <strong>{{ t('Demande en attente') }}</strong>{% endif %}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</form>
+{% if pages > 1 %}
+<nav class="pager" aria-label="{{ t('Pagination') }}">
+  {% if f.page > 1 %}<a class="btn" href="{{ url_for('messages', **params(page=f.page - 1)) }}">{{ t('Précédent') }}</a>{% endif %}
+  <span class="small">{{ t('Page') }} {{ f.page }} / {{ pages }}</span>
+  {% if f.page < pages %}<a class="btn" href="{{ url_for('messages', **params(page=f.page + 1)) }}">{{ t('Suivant') }}</a>{% endif %}
+</nav>
+{% endif %}
+<p class="muted small">{{ t("Ne libérez que les messages que vous attendiez et dont vous reconnaissez l'expéditeur.") }}</p>
+{% endif %}
+
+{% if reserved %}
+<section class="card">
+  <h2>{{ t('Bloqués par mesure de sécurité') }}</h2>
+  <p class="muted small">{{ t("L'administrateur examine ces messages. Ne cherchez pas à les ouvrir par un autre moyen.") }}</p>
+  <ul class="mail-list plain-list">
+    {% for m in reserved %}
+    <li>
+      <div>
+        <span class="mail-subject">{{ m.subject or t('(sans objet)') }}</span>
+        <span class="mail-from">{{ m.from }}</span>
+        <span class="mail-meta">{{ m.arrived | when }}{% if m.requested %} · <strong>{{ t('Demande en attente') }}</strong>{% endif %}</span>
+      </div>
+      {% if 'request' in m.actions and not m.requested %}
+      <form method="post" action="{{ url_for('message_action') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="id" value="{{ m.id }}">
+        <button type="submit" name="action" value="request" class="small-btn">{{ t("Demander à l'administrateur") }}</button></form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='list.js') }}"></script>{% endblock %}

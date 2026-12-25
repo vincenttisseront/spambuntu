@@ -1,0 +1,34 @@
+{% extends "digest_base.html" %}
+{% block tab %}
+<form method="post" action="{{ url_for('digest_save', tab='contenu') }}" class="card form">{{ f.csrf() }}
+  <h2>Messages listés</h2>
+  <fieldset class="checks">
+    <legend>Dossiers inclus</legend>
+    {% if folders %}<div class="check-row">{% for d in folders %}<label class="check"><input type="checkbox" name="folder" value="{{ d.id }}"{% if d.id not in cfg.content.excluded_folders %} checked{% endif %}> {{ d.name }}{% if not d.user_access %} <span class="pill off">réservé</span>{% endif %}</label>{% endfor %}</div>
+    {% else %}<p class="muted">Aucune règle ne met en quarantaine.</p>{% endif %}
+    <p class="hint-text">Un message décoché n'est jamais annoncé, même par son nombre. Un nouveau dossier est inclus d'office. L'accès d'un dossier se règle dans la <a href="{{ url_for('rules_page') }}">règle de filtrage</a>.</p>
+  </fieldset>
+  {{ f.select('reserved', "Messages réservés à l'administrateur", reserved_choices, cfg.content.reserved, "Programme malveillant, hameçonnage, usurpation, score trop élevé. Vaut aussi pour le portail. Aucun de ces choix ne permet de les libérer.") }}
+  {{ f.toggle('reminder', 'Rappeler les messages déjà signalés', cfg.content.reminder, "Ajoute une partie « Déjà signalés, toujours retenus ». Leur présence seule ne déclenche pas d'envoi.") }}
+
+  <h2>Présentation de la liste</h2>
+  <div class="grid">
+    {{ f.select('group', 'Regroupement', group_choices, cfg.content.group) }}
+    {{ f.select('sort', 'Ordre', sort_choices, cfg.content.sort) }}
+    {{ f.number('max_items', 'Messages affichés au plus', cfg.content.max_items, 5, 200) }}
+  </div>
+  <fieldset class="checks">
+    <legend>Informations affichées, en plus de l'expéditeur et de l'objet</legend>
+    <div class="check-row">{% for key, label in columns %}<label class="check"><input type="checkbox" name="column" value="{{ key }}"{% if key in cfg.content.columns %} checked{% endif %}> {{ label }}</label>{% endfor %}</div>
+  </fieldset>
+  {{ f.toggle('reasons', 'Expliquer pourquoi chaque message est retenu', cfg.content.reasons, "Une phrase courte, sans nom de règle technique.") }}
+
+  <h2>Actions proposées</h2>
+  <p class="muted small">Chaque lien est personnel et signé. Il ouvre une page qui demande de confirmer : un antivirus qui suit les liens ne déclenche rien. Un lien d'action ne sert qu'une fois.</p>
+  {% for key, label, hint in actions %}
+  {{ f.toggle('action_' ~ key, label, cfg.actions[key], hint ~ (" Aucun service de signalement n'est installé : l'action n'apparaîtra pas." if key == 'report' and not reports else '')) }}
+  {% endfor %}
+  {{ f.number('link_hours', 'Validité des liens', cfg.link_hours, 1, 720, unit='heures', hint="Au-delà, le destinataire demande un nouveau lien au portail. Les liens de la version 0.3.0 restent valables trois jours.") }}
+  {{ f.save() }}
+</form>
+{% endblock %}

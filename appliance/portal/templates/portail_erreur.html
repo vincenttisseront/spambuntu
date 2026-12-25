@@ -1,6 +1,7 @@
 {% extends "portail_base.html" %}
 {% block content %}
-<h1>Action impossible</h1>
-<div class="banner error" role="alert">{{ error }}</div>
-<p class="muted">Ouvrez le lien le plus récent reçu par courriel, ou contactez votre administrateur.</p>
+<h1>{{ t('Action impossible') }}</h1>
+<div class="banner error" role="alert">{{ t(error) }}</div>
+<p class="muted">{{ t('Ouvrez le lien le plus récent reçu par courriel, ou contactez votre administrateur.') }}</p>
+{% if can_request_link %}<p><a class="btn" href="{{ url_for('home') }}">{{ t("Demander un autre lien") }}</a></p>{% endif %}
 {% endblock %}
