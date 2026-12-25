@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Service qui parle aux workers de détonation (port 8444, TLS mutuel, compte dédié sans privilège).
+
+Il n'écoute que si la détonation est activée. Les workers viennent chercher le travail ; la passerelle ne les joint jamais.
+
+  sans certificat   GET  /v1/ca        certificat de l'autorité (vérifié par le worker grâce au code d'appairage)
+                    POST /v1/pair      {code, csr, name} -> {cert, worker} : un code, un worker, 15 minutes
+  avec certificat   POST /v1/lease     {état du worker} -> tâche {id, lease, sha256, name, kind, timeout…} ou 204
+                    POST /v1/hello     {état du worker} : signale une panne sans demander de travail
+                    GET  /v1/sample    ?task=&lease= : contenu de l'échantillon confié
+                    POST /v1/extend    {task, lease} : le worker travaille toujours
+                    POST /v1/report    {task, lease, report}
+                    POST /v1/fail      {task, lease, reason, final}
+
+Tout ce que dit un worker est contrôlé : il peut avoir été compromis par ce qu'il analyse. Il n'accède qu'à l'échantillon
+qu'on lui a confié, et son rapport repasse par le même contrôle strict que celui de la microVM.
+"""
+from __future__ import annotations
+
+import contextlib
+import http.server
+import json
+import os
+import re
+import signal
+import socket
+import ssl
+import sys
+import threading
+import time
+import urllib.parse
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # exécuté avec python3 -I
+import spambuntu_sandbox as sb  # noqa: E402
+import spambuntu_sandbox_pki as pki  # noqa: E402
+import spambuntu_sandbox_report as reports  # noqa: E402
+import spambuntu_sandbox_store as storage  # noqa: E402
+
+BIND = ("0.0.0.0", 8444)
+MAX_REPORT_BODY = reports.MAX_REPORT * 2 + reports.MAX_PREVIEW * 2      # JSON échappé et aperçu en base64
+MAX_SMALL_BODY = 16 * 1024
+POLL = 20                               # secondes d'attente d'une tâche avant de répondre « rien à faire »
+MAX_CONNECTIONS = 64
+
+
+def clean_info(raw: dict) -> dict:
+    """État annoncé par un worker : champs connus, bornés."""
+    def text(key, limit):
+        value = raw.get(key, "")
+        return re.sub(r"[\x00-\x1f\x7f]", " ", value)[:limit] if isinstance(value, str) else ""
+
+    def number(key, high):
+        value = raw.get(key, 0)
+        return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= high else 0
+    engine = text("engine", 20)
+    return {"version": text("version", 30), "engine": engine if engine in reports.ENGINES else "", "image": text("image", 40),
+            "slots": number("slots", 64), "memory_mb": number("memory_mb", 1 << 20), "error": text("error", 200)}
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version, sys_version, protocol_version = "spambuntu-sandbox-gw", "", "HTTP/1.1"
+    timeout = 60
+
+    @property
+    def store(self) -> storage.Store:
+        return self.server.store
+
+    def log_message(self, *args):
+        pass
+
+    def setup(self):
+        self.request.settimeout(15)
+        self.request.do_handshake()                     # ici, dans le fil de la connexion : un client lent ne bloque pas les autres
+        super().setup()
+        self.close_connection = True
+
+    def reply(self, code: int, payload: dict | None = None) -> None:
+        body = b"" if payload is None else json.dumps(payload, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def body(self, limit: int) -> dict:
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            raise storage.StoreError("Longueur manquante") from None
+        if not 0 <= length <= limit:
+            raise storage.StoreError("Demande trop grosse")
+        try:
+            data = json.loads(self.rfile.read(length) or b"{}")
+        except (ValueError, RecursionError):
+            raise storage.StoreError("Demande illisible") from None
+        if not isinstance(data, dict):
+            raise storage.StoreError("Demande invalide")
+        return data
+
+    def worker(self) -> dict | None:
+        """Worker authentifié par son certificat, ou None (réponse déjà envoyée)."""
+        der = self.request.getpeercert(binary_form=True)
+        found = self.store.worker_by_fingerprint(pki.fingerprint(der)) if der else None
+        if found is None:
+            self.reply(403 if der else 401, {"error": "Certificat révoqué ou inconnu : appairez de nouveau ce worker" if der else "Certificat requis"})
+        return found
+
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        try:
+            if url.path == "/v1/ca":
+                return self.reply(200, {"ca": self.server.ca, "time": int(time.time())})
+            if url.path != "/v1/sample":
+                return self.reply(404, {"error": "Inconnu"})
+            worker = self.worker()
+            if worker is None:
+                return None
+            query = urllib.parse.parse_qs(url.query)
+            path = self.store.leased_sample(worker["id"], _integer(query.get("task", [""])[0]), query.get("lease", [""])[0])
+            with open(path, "rb") as fh:
+                size = os.fstat(fh.fileno()).st_size
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(size))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                while chunk := fh.read(1 << 16):
+                    self.wfile.write(chunk)
+            return None
+        except storage.StoreError as exc:
+            return self.reply(409, {"error": str(exc)})
+        except FileNotFoundError:
+            return self.reply(410, {"error": "Échantillon absent"})
+
+    def do_POST(self):
+        try:
+            if self.path == "/v1/pair":
+                return self.pair()
+            if self.path not in ("/v1/lease", "/v1/hello", "/v1/extend", "/v1/report", "/v1/fail"):
+                return self.reply(404, {"error": "Inconnu"})
+            worker = self.worker()
+            if worker is None:
+                return None
+            data = self.body(MAX_REPORT_BODY if self.path == "/v1/report" else MAX_SMALL_BODY)
+            return getattr(self, "on_" + self.path[4:])(worker, data)
+        except storage.StoreError as exc:
+            return self.reply(409, {"error": str(exc)})
+
+    # ------------------------------------------------------------------ appairage
+
+    def pair(self):
+        data = self.body(MAX_SMALL_BODY)
+        code, csr, name = data.get("code"), data.get("csr"), data.get("name")
+        if not all(isinstance(v, str) for v in (code, csr, name)):
+            raise storage.StoreError("Demande invalide")
+        name = re.sub(r"[^\w.-]", "", name)[:60] or "worker"
+        self.store.use_pairing(code)
+        try:
+            cert = pki.sign_request(csr.encode("ascii", "replace"), self.server.pki)
+        except pki.PkiError as exc:
+            raise storage.StoreError(str(exc)) from None
+        worker = self.store.add_worker(name, pki.fingerprint(cert), self.client_address[0])
+        print(f"worker {worker} ({name}) appairé depuis {self.client_address[0]}", flush=True)
+        return self.reply(200, {"cert": cert.decode("ascii"), "worker": worker})
+
+    # ------------------------------------------------------------------ travail
+
+    def on_hello(self, worker: dict, data: dict):
+        self.store.seen(worker["id"], self.client_address[0], clean_info(data))
+        return self.reply(204)
+
+    def on_lease(self, worker: dict, data: dict):
+        info, limit = clean_info(data), time.time() + POLL
+        self.store.seen(worker["id"], self.client_address[0], info)
+        while info["engine"]:
+            task = self.store.lease(worker["id"])
+            if task:
+                cfg = sb.load_config()
+                return self.reply(200, {"id": task["id"], "lease": task["lease"], "sha256": task["sha256"], "name": task["name"], "kind": task["kind"], "size": task["size"],
+                                        "timeout": cfg["detonate_seconds"], "passwords": json.loads(task["passwords"]), "lease_seconds": storage.LEASE})
+            if time.time() > limit or self.server.stopping.wait(1):
+                break
+        return self.reply(204)
+
+    def on_extend(self, worker: dict, data: dict):
+        self.store.extend(worker["id"], _integer(data.get("task")), str(data.get("lease", "")))
+        self.store.seen(worker["id"], self.client_address[0])
+        return self.reply(204)
+
+    def on_report(self, worker: dict, data: dict):
+        analysis, lease = _integer(data.get("task")), str(data.get("lease", ""))
+        try:
+            guest, png, info = reports.open_envelope(data.get("report"))
+        except reports.ReportError as exc:
+            self.store.fail(worker["id"], analysis, lease, f"Rapport refusé : {exc}", True)
+            print(f"analyse {analysis} : rapport du worker {worker['id']} refusé ({exc})", file=sys.stderr, flush=True)
+            return self.reply(204)
+        self.store.report(worker["id"], analysis, lease, guest, png, info)
+        self.store.seen(worker["id"], self.client_address[0])
+        return self.reply(204)
+
+    def on_fail(self, worker: dict, data: dict):
+        reason = re.sub(r"[\x00-\x1f\x7f]", " ", str(data.get("reason", "")))[:300] or "échec sans précision"
+        self.store.fail(worker["id"], _integer(data.get("task")), str(data.get("lease", "")), reason, data.get("final") is True)
+        return self.reply(204)
+
+
+def _integer(value) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise storage.StoreError("Identifiant invalide") from None
+    if not 0 < number < 1 << 62:
+        raise storage.StoreError("Identifiant invalide")
+    return number
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, bind=BIND, store: storage.Store | None = None, directory: Path = pki.DIRECTORY):
+        self.store, self.pki, self.stopping = store or storage.Store(), Path(directory), threading.Event()
+        self.ca = (self.pki / "ca.crt").read_text(encoding="ascii")
+        self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.minimum_version = ssl.TLSVersion.TLSv1_3
+        self.context.load_cert_chain(self.pki / "passerelle.crt", self.pki / "passerelle.key")
+        self.context.load_verify_locations(self.pki / "ca.crt")
+        self.context.verify_mode = ssl.CERT_OPTIONAL            # exigé et comparé à la liste des workers requête par requête (sauf appairage)
+        super().__init__(bind, Handler)
+
+    def get_request(self):
+        conn, address = self.socket.accept()
+        conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        return self.context.wrap_socket(conn, server_side=True, do_handshake_on_connect=False), address
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+    def handle_error(self, request, client_address):
+        kind, exc = sys.exc_info()[:2]
+        if not issubclass(kind, (OSError, ssl.SSLError)):           # coupures et poignées de main ratées : rien à signaler
+            print(f"erreur avec {client_address[0]} : {kind.__name__}: {exc}", file=sys.stderr, flush=True)
+
+
+def wanted(cfg: dict) -> bool:
+    return cfg["detonation"] and cfg["mode"] != "off"
+
+
+def main(bind=BIND, store: storage.Store | None = None, directory: Path = pki.DIRECTORY, stop: threading.Event | None = None, pause: float = 2) -> int:
+    """Ouvre ou ferme le port selon les réglages (relus toutes les deux secondes)."""
+    os.umask(0o007)
+    stop = stop or threading.Event()
+    with contextlib.suppress(ValueError):                       # hors du fil principal (tests)
+        signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    server, said = None, ""
+    while not stop.is_set():
+        try:
+            if wanted(sb.load_config()):
+                if server is None:
+                    server = Server(bind, store, directory)
+                    threading.Thread(target=server.serve_forever, daemon=True).start()
+                    print(f"en écoute sur le port {server.server_address[1]}", flush=True)
+            elif server is not None:
+                server.stopping.set()
+                server.shutdown()
+                server.server_close()
+                server = None
+                print("détonation désactivée : port fermé", flush=True)
+            said = ""
+        except (OSError, ssl.SSLError) as exc:
+            if str(exc) != said:
+                said = str(exc)
+                print(f"écoute impossible : {exc}", file=sys.stderr, flush=True)
+        stop.wait(pause)
+    if server is not None:
+        server.stopping.set()
+        server.shutdown()
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

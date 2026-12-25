@@ -6,3 +6,5 @@ sudo
 ca-certificates
 nftables
 cpu-checker
+# Moteur de microVM (KVM, ou émulation logicielle sans virtualisation imbriquée)
+qemu-system-x86

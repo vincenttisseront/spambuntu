@@ -1307,3 +1307,62 @@ input[type=file] { max-width: 100%; }
   .rule-toggle { grid-template-columns: 1.25rem minmax(0, 1fr); }
   .rule-toggle .pill { grid-column: 2; justify-self: start; }
 }
+
+/* ---------------------------------------------------------------- sandbox (chantier « sandbox ») */
+.detail > * { min-width: 0; }
+.sandbox-why { min-width: 16rem; max-width: 30rem; font-size: .88rem; overflow-wrap: anywhere; }
+table.list tr.suspect td:first-child { box-shadow: inset 3px 0 0 var(--amber); }
+.sandbox-summary { font-size: 1.02rem; line-height: 1.6; max-width: 72ch; }
+.sandbox-preview { display: block; max-width: 100%; max-height: 26rem; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+.card > h2 > .icon { width: 1.05rem; height: 1.05rem; margin-right: .4rem; vertical-align: -.15rem; }
+.card > h2 > .pill { margin-left: .5rem; }
+.notice p { margin: 0; }
+.sb-plain-list { margin: .4rem 0 .8rem; padding-left: 1.1rem; }
+.evidence { margin: .2rem 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.behaviors { list-style: none; margin: 0; padding: 0; }
+.behaviors > li { display: grid; grid-template-columns: 2.8rem minmax(0, 1fr); gap: .8rem; padding: .7rem 0; border-bottom: 1px solid var(--line); }
+.behaviors > li:last-child { border-bottom: 0; }
+.behaviors strong { font-weight: 500; }
+.behaviors .score { align-self: start; }
+.attack { display: inline-flex; flex-wrap: wrap; gap: .3rem; margin-left: .5rem; }
+.attack a { text-decoration: none; font-family: var(--font-mono); font-size: .74rem; }
+.attack a:hover { color: var(--accent-ink); border-color: var(--accent); }
+.sb-timeline { list-style: none; margin: 0; padding: 0; }
+.sb-timeline li { display: grid; grid-template-columns: 4.2rem 1.1rem minmax(0, 1fr); gap: .6rem; padding: .35rem 0; align-items: start; }
+.sb-timeline .num { text-align: right; color: var(--muted); padding-top: .1rem; }
+.sb-timeline .icon { width: 1rem; height: 1rem; margin-top: .25rem; color: var(--muted); }
+.sb-timeline .risk-high .icon { color: var(--risk-high); }
+.sb-timeline .warn .icon { color: var(--amber); }
+.proc-tree { list-style: none; margin: 0; padding: 0; }
+.proc-tree li { padding: .3rem 0 .3rem .7rem; border-left: 2px solid var(--line); overflow-wrap: anywhere; }
+.proc-tree code { font-size: .82rem; white-space: pre-wrap; }
+.proc-tree .depth-1 { margin-left: 1.1rem; }
+.proc-tree .depth-2 { margin-left: 2.2rem; }
+.proc-tree .depth-3 { margin-left: 3.3rem; }
+.proc-tree .depth-4 { margin-left: 4.4rem; }
+.proc-tree .depth-5 { margin-left: 5.5rem; }
+.proc-tree .depth-6 { margin-left: 6.6rem; }
+table.rules td.sb-wrap { overflow-wrap: anywhere; min-width: 10rem; }
+.facts.sb-stacked { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.facts.sb-stacked dt { font-size: .82rem; margin-top: .55rem; }
+.facts.sb-stacked dd { font-size: .84rem; }
+.linked-mail { padding: .6rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.linked-mail:last-child { border-bottom: 0; }
+.linked-mail p { margin: .25rem 0 0; }
+.sb-checks { border: 0; margin: .9rem 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: .1rem 1.5rem; max-width: 60rem; }
+.sb-checks legend { font-weight: 500; padding: 0; margin-bottom: .3rem; }
+.form .sb-checks label.check { margin: .25rem 0; }
+.sb-steps { margin: .3rem 0 1rem; padding-left: 1.3rem; max-width: 75ch; }
+.sb-steps li { margin: .55rem 0; }
+.sb-steps strong { font-weight: 500; }
+.pair-code { font: 600 1.35rem/1.5 var(--font-mono); letter-spacing: .04em; overflow-wrap: anywhere; }
+.revoke { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; align-items: center; margin-top: .5rem; }
+.revoke label.check { display: flex; gap: .5rem; align-items: center; }
+table.rules td.nowrap { white-space: nowrap; overflow-wrap: normal; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .score.mid { color: #fdba74; background: #3a1f0a; } }
+@media (max-width: 40rem) {
+  .attack { display: flex; margin: .3rem 0 0; }
+  .sb-timeline li { grid-template-columns: 3.4rem 1rem minmax(0, 1fr); gap: .45rem; }
+  .proc-tree .depth-3, .proc-tree .depth-4, .proc-tree .depth-5, .proc-tree .depth-6 { margin-left: 3rem; }
+  .pair-code { font-size: 1.05rem; }
+}

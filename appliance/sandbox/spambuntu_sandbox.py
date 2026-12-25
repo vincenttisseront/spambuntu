@@ -1,13 +1,9 @@
-#!/usr/bin/env python3
-"""Sandbox de la passerelle Spambuntu : extraction des pièces jointes et des liens, analyse statique, verdict.
+"""Sandbox de la passerelle Spambuntu : réglages, extraction des pièces jointes et des liens, analyse statique, verdict.
 
 Premier niveau (sans détonation) de la défense des pièces jointes : il tourne dans le service local
-`spambuntu-sandboxd`, appelé par Rspamd. Les niveaux suivants (détonation dans un worker isolé, analyse IA du
-rapport) viennent s'ajouter à ce verdict sans le remplacer.
-
-  spambuntu-sandboxctl analyze [--mode MODE] < message.eml    verdict JSON d'un message (sans cache)
-  spambuntu-sandboxctl show                                    configuration active
-  spambuntu-sandboxctl check                                   la configuration est-elle valide ?
+`spambuntu-sandboxd`, appelé par Rspamd. La détonation (second niveau, dans un worker isolé) et l'analyse IA du rapport
+s'ajoutent à ce verdict sans le remplacer. Commandes d'administration : spambuntu-sandboxctl (spambuntu_sandboxctl.py).
+Ce module est aussi embarqué dans la microVM, où l'agent s'en sert pour reconnaître les types de fichiers.
 
 Principes
   * le message est une entrée hostile : tailles, nombre de parties, profondeur d'archives et expansion sont bornés,
@@ -19,7 +15,6 @@ Bibliothèque standard uniquement.
 """
 from __future__ import annotations
 
-import argparse
 import email
 import hashlib
 import io
@@ -27,14 +22,13 @@ import json
 import os
 import re
 import sqlite3
-import sys
 import time
 import zipfile
 from pathlib import Path
 
 CONFIG_PATH = "/etc/spambuntu-sandbox/sandbox.json"
 CACHE_PATH = "/var/lib/spambuntu/sandbox/cache.db"
-ANALYSIS_VERSION = 1            # à incrémenter quand les heuristiques changent (invalide le cache)
+ANALYSIS_VERSION = 2            # à incrémenter quand les heuristiques changent (invalide le cache)
 
 MODES = ("off", "monitor", "enforce")
 GROUPS = {
@@ -59,9 +53,28 @@ DEFAULTS = {
     "suspicious_at": 60,
     "malicious_at": 95,
     "cache_ttl_hours": 24,
+    # Second niveau : détonation dans un worker
+    "detonation": False,
+    "detonate_types": [g for g in GROUPS],
+    "detonate_seconds": 90,             # durée d'observation dans la microVM
+    "archive_passwords": True,          # essaie les mots de passe cités dans le message pour ouvrir les archives protégées
+    "hold": "deliver",                  # deliver : livrer puis alerter ; hold : retenir jusqu'au verdict
+    "hold_minutes": 10,
+    "hold_expired": "deliver",          # sans verdict à temps : deliver ou keep
+    "hold_keep": "suspicious",          # verdict à partir duquel un message retenu reste en quarantaine
+    "report_days": 90,
+    "sample_days": 7,
+    "ai_summary": True,                 # résumé du rapport par l'IA (si l'analyse IA est configurée)
 }
+CHOICES = {"mode": MODES, "hold": ("deliver", "hold"), "hold_expired": ("deliver", "keep"), "hold_keep": ("suspicious", "malicious")}
 LIMITS = {"max_file_mb": (1, 100), "max_parts": (1, 100), "max_archive_depth": (0, 3), "max_archive_members": (1, 1000),
-          "max_expand_mb": (1, 500), "suspicious_at": (1, 100), "malicious_at": (1, 100), "cache_ttl_hours": (1, 168)}
+          "max_expand_mb": (1, 500), "suspicious_at": (1, 100), "malicious_at": (1, 100), "cache_ttl_hours": (1, 168),
+          "detonate_seconds": (30, 300), "hold_minutes": (1, 60), "report_days": (1, 365), "sample_days": (0, 30)}
+LABELS = {"max_file_mb": "Taille maximale d'une pièce", "max_parts": "Nombre de pièces", "max_archive_depth": "Profondeur des archives", "max_archive_members": "Fichiers par archive",
+          "max_expand_mb": "Taille décompressée", "suspicious_at": "Seuil « suspect »", "malicious_at": "Seuil « malveillant »", "cache_ttl_hours": "Durée du cache",
+          "detonate_seconds": "Durée d'observation", "hold_minutes": "Durée de rétention", "report_days": "Conservation des rapports", "sample_days": "Conservation des fichiers",
+          "mode": "Mode", "hold": "Rétention", "hold_expired": "Sans verdict à temps", "hold_keep": "Verdict qui garde le message", "eligible_types": "Types analysés",
+          "detonate_types": "Types envoyés au worker", "detonation": "Détonation", "archive_passwords": "Mots de passe des archives", "ai_summary": "Résumé par l'IA"}
 
 SYMBOLS = {
     "malicious": "SPAMBUNTU_SANDBOX_MALICIOUS",
@@ -86,28 +99,33 @@ def validate_config(raw) -> dict:
     unknown = set(raw) - set(DEFAULTS)
     if unknown:
         raise SandboxError(f"Réglage inconnu : {sorted(unknown)[0]!r}")
-    cfg = dict(DEFAULTS)
-    cfg["eligible_types"] = list(DEFAULTS["eligible_types"])
-    if "mode" in raw:
-        if raw["mode"] not in MODES:
-            raise SandboxError("Mode invalide (off, monitor ou enforce)")
-        cfg["mode"] = raw["mode"]
-    if "eligible_types" in raw:
-        types = raw["eligible_types"]
-        if not isinstance(types, list) or not all(isinstance(t, str) for t in types):
-            raise SandboxError("Types analysés : liste attendue")
-        bad = [t for t in types if t not in GROUPS]
-        if bad:
-            raise SandboxError(f"Type inconnu : {bad[0][:30]!r}")
-        cfg["eligible_types"] = [g for g in GROUPS if g in types]            # ordre stable, sans doublon
-    for key, (low, high) in LIMITS.items():
-        if key in raw:
-            value = raw[key]
-            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
-                raise SandboxError(f"{key} : entier entre {low} et {high} attendu")
+    cfg = {k: list(v) if isinstance(v, list) else v for k, v in DEFAULTS.items()}
+    for key, value in raw.items():
+        label = LABELS[key]
+        if key in CHOICES:
+            if value not in CHOICES[key]:
+                raise SandboxError(f"{label} : valeur invalide ({', '.join(CHOICES[key])})")
             cfg[key] = value
+        elif key in LIMITS:
+            low, high = LIMITS[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                raise SandboxError(f"{label} : entier entre {low} et {high} attendu")
+            cfg[key] = value
+        elif isinstance(DEFAULTS[key], bool):
+            if not isinstance(value, bool):
+                raise SandboxError(f"{label} : oui ou non attendu")
+            cfg[key] = value
+        else:
+            if not isinstance(value, list) or not all(isinstance(t, str) for t in value):
+                raise SandboxError(f"{label} : liste attendue")
+            bad = [t for t in value if t not in GROUPS]
+            if bad:
+                raise SandboxError(f"{label} : type inconnu {bad[0][:30]!r}")
+            cfg[key] = [g for g in GROUPS if g in value]                    # ordre stable, sans doublon
     if cfg["suspicious_at"] >= cfg["malicious_at"]:
         raise SandboxError("Le seuil « suspect » doit être inférieur au seuil « malveillant »")
+    if cfg["detonation"] and not cfg["detonate_types"]:
+        raise SandboxError("Détonation : choisissez au moins un type de fichier")
     return cfg
 
 
@@ -164,8 +182,8 @@ def sniff(data: bytes, filename: str = "") -> str:
             names = zipfile.ZipFile(io.BytesIO(data)).namelist()
         except (zipfile.BadZipFile, OSError, ValueError):
             names = []
-        if "[Content_Types].xml" in names and any(n.startswith(("word/", "xl/", "ppt/")) for n in names):
-            return "office"
+        if "[Content_Types].xml" in names and any(n.startswith(("word/", "xl/", "ppt/")) for n in names) or "mimetype" in names and "content.xml" in names:
+            return "office"                             # Microsoft Office (OOXML) ou OpenDocument
         return "archive"
     if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
         return "office"
@@ -230,6 +248,13 @@ def _analyze_office(data: bytes, part: str, ooxml: bool) -> list[dict]:
             names = zf.namelist()
         except (zipfile.BadZipFile, OSError, ValueError):
             return [_f("malformed", 30, "Document Office illisible (archive corrompue)", part)]
+        if any(n.startswith(("Basic/", "Scripts/")) and not n.endswith(("script-lc.xml", "script-lb.xml", "/")) for n in names):
+            out.append(_f("macro", 45, "Contient des macros (OpenDocument)", part))
+            try:
+                if b"script:event-listener" in zf.read("content.xml")[:5_000_000]:
+                    out.append(_f("autoexec", 20, "Les macros se lancent à l'ouverture du document", part))
+            except (KeyError, zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError):
+                pass
         vba = [n for n in names if n.lower().endswith("vbaproject.bin")]
         if vba:
             out.append(_f("macro", 45, "Contient des macros VBA", part))
@@ -529,8 +554,8 @@ def explain(findings: list[dict], verdict: str) -> str:
     return " ; ".join(f"{f['text']} ({f['part']})" if f["part"] else f["text"] for f in top)[:300]
 
 
-def analyze_message(raw: bytes, cfg: dict | None = None, cache: VerdictCache | None = None) -> dict:
-    """Verdict statique d'un message complet.
+def analyze_message(raw: bytes, cfg: dict | None = None, cache: VerdictCache | None = None, sink=None) -> dict:
+    """Verdict statique d'un message complet. `sink(pièce, contenu)` est appelée pour chaque pièce analysable (second niveau).
 
     {"mode", "verdict": none|clean|suspicious|malicious, "score", "symbols", "explanation", "findings", "parts", "urls", "cached"}
     """
@@ -560,6 +585,8 @@ def analyze_message(raw: bytes, cfg: dict | None = None, cache: VerdictCache | N
         entry["analyzed"] = entry["kind"] in cfg["eligible_types"]
         part_score = min(100, sum(f["points"] for f in found))
         entry["score"] = part_score
+        if sink:
+            sink(entry, data)
         scores.append(part_score)
         findings.extend({**f, "part": f["part"].replace(name, name, 1)} for f in found)
         parts_out.append(entry)
@@ -570,40 +597,3 @@ def analyze_message(raw: bytes, cfg: dict | None = None, cache: VerdictCache | N
     return {"mode": cfg["mode"], "verdict": verdict, "score": score, "symbols": symbols_for(verdict),
             "explanation": explain(findings, verdict), "findings": findings, "parts": parts_out, "urls": ex["urls"], "cached": cached,
             "truncated": ex["truncated"]}
-
-
-# --------------------------------------------------------------------------- ligne de commande
-
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="spambuntu-sandboxctl", description=__doc__.split("\n\n")[0])
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    an = sub.add_parser("analyze")
-    an.add_argument("--mode", choices=["monitor", "enforce"], default=None, help="force le mode (sinon : configuration active)")
-    sub.add_parser("show")
-    sub.add_parser("check")
-    args = ap.parse_args(argv)
-    if args.cmd == "analyze":
-        cfg = load_config()
-        if args.mode:
-            cfg = {**cfg, "mode": args.mode}
-        json.dump(analyze_message(sys.stdin.buffer.read(), cfg), sys.stdout, ensure_ascii=False, indent=2)
-        print()
-        return 0
-    if args.cmd == "show":
-        json.dump(load_config(), sys.stdout, ensure_ascii=False, indent=2)
-        print()
-        return 0
-    try:
-        validate_config(json.loads(Path(CONFIG_PATH).read_text(encoding="utf-8")))
-    except FileNotFoundError:
-        print("Aucune configuration : le sandbox est désactivé (mode off).")
-        return 0
-    except (OSError, ValueError, SandboxError) as exc:
-        print(f"Configuration invalide : {exc}", file=sys.stderr)
-        return 1
-    print("Configuration valide.")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

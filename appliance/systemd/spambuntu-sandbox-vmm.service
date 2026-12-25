@@ -1,0 +1,33 @@
+[Unit]
+Description=Spambuntu - sandbox : lanceur de microVM (local, sans réseau)
+
+[Service]
+# Root, mais sans réseau ni accès aux clés du worker : il ne fait que lancer QEMU ou Firecracker sous le compte spambuntu-sandbox-vm.
+ExecStart=/usr/bin/python3 -I /opt/spambuntu/current/sandbox/spambuntu_sandbox_vmm.py
+Restart=always
+RestartSec=3
+RuntimeDirectory=spambuntu-sandbox
+RuntimeDirectoryMode=0755
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+InaccessiblePaths=-/etc/spambuntu/sandbox/worker.key
+ReadWritePaths=/var/lib/spambuntu/sandbox
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+DeviceAllow=/dev/net/tun rw
+DeviceAllow=/dev/urandom r
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+Delegate=yes
+KillMode=control-group
+TasksMax=512
+CPUWeight=50
+
+[Install]
+WantedBy=multi-user.target

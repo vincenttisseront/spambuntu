@@ -9,7 +9,9 @@ from pathlib import Path
 
 import pytest
 
+import spambuntu_sandbox_image as images
 import spambuntu_sandbox_node as node
+import spambuntu_sandbox_vmm as vmm
 from conftest import ROOT
 from test_tooling import build, repo_copy, run  # noqa: F401  (fixture repo_copy)
 
@@ -28,6 +30,9 @@ def _install(script, dest, *args, check=True):
 
 # ------------------------------------------------------------------ install.sh --role
 
+WORKER_UNITS = {"spambuntu-sandbox-firewall.service", "spambuntu-sandbox-vmm.service", "spambuntu-sandbox-worker.service"}
+
+
 def test_sandbox_role_installs_only_the_worker_parts(repo_copy, tmp_path):
     script = _extract(repo_copy, tmp_path)
     dest = tmp_path / "dest"
@@ -35,15 +40,15 @@ def test_sandbox_role_installs_only_the_worker_parts(repo_copy, tmp_path):
     assert "rôle : sandbox" in r.stdout
     assert (dest / "etc/spambuntu/role").read_text() == "sandbox\n"
     units = {p.name for p in (dest / "etc/systemd/system").iterdir()}
-    assert units == {"spambuntu-sandbox-firewall.service"}                  # ni console, ni messagerie, ni IA
+    assert units == WORKER_UNITS                                            # ni console, ni messagerie, ni IA
     assert not (dest / "etc/sudoers.d").exists() or not any((dest / "etc/sudoers.d").iterdir())   # aucun droit délégué
     assert not (dest / "etc/spambuntu/webui.json").exists()                 # pas de console, donc pas de mot de passe
     assert not (dest / "etc/spambuntu/tls").exists()
     assert (dest / "usr/local/sbin/spambuntu-sandbox").read_text().count("spambuntu_sandbox_node.py") == 1
     assert (dest / "usr/local/sbin/spambuntu-update").is_file()
     assert not (dest / "usr/local/sbin/spambuntu-mail").exists()
-    assert oct((dest / "etc/spambuntu/sandbox").stat().st_mode & 0o777) == "0o700"     # clé d'appairage
-    assert oct((dest / "var/lib/spambuntu/sandbox/images").stat().st_mode & 0o777) == "0o750"
+    assert oct((dest / "etc/spambuntu/sandbox").stat().st_mode & 0o777) == "0o750"     # clé d'appairage : root et le compte du worker
+    assert oct((dest / "var/lib/spambuntu/sandbox/images").stat().st_mode & 0o777) == "0o755"
     conf = (dest / "etc/spambuntu/update.conf").read_text()
     assert re.search(r"^restart_units =\s*$", conf, re.M) and "health_url = none" in conf
     assert (dest / "opt/spambuntu/current/sandbox/spambuntu_sandbox_node.py").is_file()
@@ -55,7 +60,7 @@ def test_gateway_role_is_the_default_and_is_recorded(repo_copy, tmp_path):
     _install(script, dest)
     assert (dest / "etc/spambuntu/role").read_text() == "gateway\n"
     units = {p.name for p in (dest / "etc/systemd/system").iterdir()}
-    assert "spambuntu-webui.service" in units and "spambuntu-sandbox-firewall.service" not in units
+    assert {"spambuntu-webui.service", "spambuntu-sandbox-gw.service", "spambuntu-sandboxd-verdict.service"} <= units and not WORKER_UNITS & units
     assert not (dest / "usr/local/sbin/spambuntu-sandbox").exists()
 
 
@@ -67,7 +72,7 @@ def test_role_is_sticky_and_validated(repo_copy, tmp_path):
     assert changed.returncode != 0 and "déjà installée avec le rôle" in changed.stderr
     refresh = run(["bash", str(script), "--refresh"], env={"DESTDIR": str(dest)})        # sans --role : garde le rôle installé
     assert "rôle : sandbox" in refresh.stdout
-    assert {p.name for p in (dest / "etc/systemd/system").iterdir()} == {"spambuntu-sandbox-firewall.service"}
+    assert {p.name for p in (dest / "etc/systemd/system").iterdir()} == WORKER_UNITS
     bad = _install(script, tmp_path / "other", "--role", "pirate", check=False)
     assert bad.returncode != 0 and "rôle inconnu" in bad.stderr
     missing = run(["bash", str(script), "--role"], env={"DESTDIR": str(tmp_path / "x")}, check=False)
@@ -90,7 +95,7 @@ def test_each_role_has_its_own_package_list():
     assert "postfix" in gateway and "rspamd" in gateway
     for forbidden in ("postfix", "rspamd", "redis", "flask", "gunicorn"):
         assert forbidden not in sandbox
-    assert "nftables" in sandbox and "cpu-checker" in sandbox
+    assert "nftables" in sandbox and "cpu-checker" in sandbox and "qemu-system-x86" in sandbox
 
 
 # ------------------------------------------------------------------ hooks de mise à jour
@@ -148,6 +153,26 @@ def test_build_iso_declares_both_entries_and_never_adds_sandbox_to_ci_isos():
     assert "spambuntu-autoinstall-sandbox" in script and "Installer Spambuntu Sandbox" in script
     assert 'WITH_SANDBOX=0' in script and '[ "$CI_TEST" -eq 0 ] || WITH_SANDBOX=0' in script
     assert "packages-sandbox.txt" in script                              # les paquets du worker sont embarqués aussi
+    assert '[ "$CI_TEST" -eq 0 ] || SANDBOX_IMAGE=""' in script and "/spambuntu-sandbox/image.tar" in script
+    assert "/cdrom/spambuntu-sandbox/image.tar" in (ROOT / "iso/user-data-sandbox").read_text(encoding="utf-8")
+
+
+def test_powershell_script_survives_quote_stripping():
+    """PowerShell 5.1 retire les guillemets doubles des arguments : un espace entre deux guillemets couperait le script."""
+    raw = (ROOT / "tools/make-iso.ps1").read_bytes()
+    raw.decode("ascii")
+    inner = raw.decode().replace("\r\n", "\n").split("$inner = @'\n")[1].split("\n'@")[0]
+    assert all(" " not in quoted for quoted in re.findall(r'"([^"\n]*)"', inner)) and '[ -n "' not in inner and '[ -z "' not in inner
+    assert "debootstrap" in inner and "squashfs-tools" in inner
+
+
+def test_image_script_never_mounts_and_pins_firecracker():
+    script = (ROOT / "tools/build-sandbox-image.sh").read_text(encoding="utf-8")
+    code = "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
+    assert not re.search(r"(^|[;&|]\s*)mount\s", code, re.M) and "somme SHA-256 de Firecracker incorrecte" in script
+    pin = (ROOT / "tools/sandbox-image/firecracker.pin").read_text()
+    assert re.search(r"^version v\d+\.\d+\.\d+$", pin, re.M)
+    assert all(re.fullmatch(r"sha256 [0-9a-f]{64}", line) for line in pin.splitlines() if line.startswith("sha256"))
 
 
 def test_iso_debs_merges_the_package_lists(tmp_path, monkeypatch):
@@ -183,60 +208,78 @@ def _by_id(checks):
     return {c.id: c for c in checks}
 
 
+def _install_image(root, tmp_path, **kwargs):
+    from test_sandbox_vmm import make_image
+    paths = node.Paths(root)
+    images.install(make_image(tmp_path, **kwargs), paths.images, paths.pin, paths.pubkey, unsigned=True)
+    return paths
+
+
+def _with_qemu(root):
+    qemu = root / "usr/bin/qemu-system-x86_64"
+    qemu.parent.mkdir(parents=True)
+    qemu.write_text("#!/bin/sh\n")
+    qemu.chmod(0o755)
+
+
 def test_checks_pass_with_nested_virtualization(tmp_path):
     root = _fake_root(tmp_path)
-    (root / "opt/spambuntu/sandbox/bin").mkdir(parents=True)
-    fc = root / "opt/spambuntu/sandbox/bin/firecracker"
-    fc.write_text("#!/bin/sh\n")
-    fc.chmod(0o755)
-    res = _by_id(node.run_checks(node.Paths(root)))
-    assert res["cpu_virt"].level == "ok" and res["kvm"].level == "ok" and res["firecracker"].level == "ok"
+    _with_qemu(root)
+    res = _by_id(node.run_checks(_install_image(root, tmp_path)))
+    assert {k: res[k].level for k in ("cpu_virt", "kvm", "qemu", "images", "engine")} == dict.fromkeys(("cpu_virt", "kvm", "qemu", "images", "engine"), "ok")
+    assert "QEMU (KVM)" in res["engine"].message
+    fc = _by_id(node.run_checks(_install_image(root, tmp_path / "fc", firecracker=True)))
+    assert "Firecracker (KVM)" in fc["engine"].message
 
 
-def test_checks_explain_how_to_enable_nested_virtualization_on_vmware(tmp_path):
-    res = _by_id(node.run_checks(node.Paths(_fake_root(tmp_path, flags="fpu hypervisor", kvm=False))))
-    assert res["cpu_virt"].level == "error" and "vhv.enable" in res["cpu_virt"].hint
-    assert res["kvm"].level == "error"
+def test_without_nested_virtualization_the_node_works_but_warns(tmp_path):
+    root = _fake_root(tmp_path, flags="fpu hypervisor", kvm=False)
+    without = _by_id(node.run_checks(node.Paths(root)))
+    assert without["cpu_virt"].level == "error" and "vhv.enable" in without["cpu_virt"].hint and without["engine"].level == "error" and without["qemu"].level == "error"
+    _with_qemu(root)
+    res = _by_id(node.run_checks(_install_image(root, tmp_path)))
+    assert (res["cpu_virt"].level, res["kvm"].level, res["engine"].level) == ("warn", "warn", "warn") and "TCG" in res["engine"].message
     bare = _by_id(node.run_checks(node.Paths(_fake_root(tmp_path / "b", flags="fpu", kvm=False))))
     assert "BIOS" in bare["cpu_virt"].hint
 
 
-def test_image_manifest_is_verified_by_sha256(tmp_path):
-    import hashlib
+def test_memory_is_compared_with_the_configured_slots(tmp_path):
     root = _fake_root(tmp_path)
-    images = root / "var/lib/spambuntu/sandbox/images"
-    images.mkdir(parents=True)
-    (images / "vmlinux").write_bytes(b"kernel")
-    (images / "rootfs.ext4").write_bytes(b"rootfs")
-    manifest = {"kernel": {"file": "vmlinux", "sha256": hashlib.sha256(b"kernel").hexdigest()},
-                "rootfs": {"file": "rootfs.ext4", "sha256": hashlib.sha256(b"rootfs").hexdigest()}}
-    (images / "manifest.json").write_text(json.dumps(manifest))
-    paths = node.Paths(root)
-    assert _by_id(node.run_checks(paths))["images"].level == "ok"
-    (images / "rootfs.ext4").write_bytes(b"alteree")
-    bad = _by_id(node.run_checks(paths))["images"]
-    assert bad.level == "error" and "SHA-256" in bad.message
-    manifest["kernel"]["file"] = "../../etc/passwd"                      # pas d'échappement hors du répertoire des images
-    (images / "manifest.json").write_text(json.dumps(manifest))
-    assert _by_id(node.run_checks(paths))["images"].level == "error"
-    (images / "manifest.json").write_text("{pas du json")
-    assert _by_id(node.run_checks(paths))["images"].level == "error"
+    (root / "proc/meminfo").write_text("MemTotal:        4000000 kB\n")
+    assert "memory" not in _by_id(node.run_checks(node.Paths(root)))
+    node.configure(node.Paths(root), {"slots": 4})
+    assert _by_id(node.run_checks(node.Paths(root)))["memory"].level == "warn"
+    with pytest.raises(vmm.VmError):
+        node.configure(node.Paths(root), {"slots": 99})
 
 
 def test_status_reports_role_pairing_and_readiness(tmp_path):
     root = _fake_root(tmp_path)
-    paths = node.Paths(root)
-    (root / "etc/spambuntu").mkdir(parents=True)
+    _with_qemu(root)
+    paths = _install_image(root, tmp_path)
     (root / "etc/spambuntu/role").write_text("sandbox\n")
     (root / "opt/spambuntu/current").mkdir(parents=True)
     (root / "opt/spambuntu/current/VERSION").write_text("0.4.0\n")
     st = node.status(paths)
     assert st["role"] == "sandbox" and st["version"] == "0.4.0" and st["paired"] is False and st["ready"] is False
-    (root / "etc/spambuntu/sandbox").mkdir()
-    (root / "etc/spambuntu/sandbox/worker.json").write_text("{}")
+    paths.worker_conf.write_text('{"gateway": "10.0.0.5"}')
     assert node.status(paths)["ready"] is True
+    node.unpair(paths)
+    assert node.status(paths)["paired"] is False
     (root / "etc/spambuntu/role").write_text("n'importe quoi\n")
     assert node.read_role(paths) == "gateway"                              # valeur inconnue : jamais un rôle inventé
+
+
+@pytest.mark.parametrize("text,expected", [("10.0.0.5", ("10.0.0.5", "10.0.0.5", 8444)), ("10.0.0.5:9000", ("10.0.0.5", "10.0.0.5", 9000)), ("[2001:db8::5]:9000", ("2001:db8::5", "2001:db8::5", 9000)),
+                                           ("2001:db8::5", ("2001:db8::5", "2001:db8::5", 8444))])
+def test_gateway_address_forms(text, expected):
+    assert node.resolve(text) == expected
+
+
+@pytest.mark.parametrize("text", ["", "a b", "10.0.0.5:0", "10.0.0.5:x", "http://10.0.0.5", "$(id)", "nom.qui.nexiste.pas.invalid"])
+def test_bad_gateway_addresses_are_refused(text):
+    with pytest.raises((node.NodeError, ValueError)):
+        node.resolve(text)
 
 
 def test_cli_check_exit_code_and_json(tmp_path, capsys, monkeypatch):

@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Workers du sandbox · Spambuntu{% endblock %}
+{% block content %}
+<h1>Sandbox</h1>
+{{ f.tabs(tabs, tab) }}
+{% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+{% if not cfg.detonation or cfg.mode == 'off' %}<div class="banner warning" role="status"><strong>La détonation est désactivée :</strong> la passerelle n'écoute pas les workers. <a href="{{ url_for('sandbox_settings') }}">Activez-la dans les réglages</a> avant d'appairer un worker.</div>{% endif %}
+
+{% if code %}
+<section class="card pairing" aria-live="polite">
+  <h2>Code d'appairage</h2>
+  <p>Sur le worker, lancez cette commande. Le code est valable jusqu'à {{ (code.expires | timestamp)[-5:] }}, pour un seul worker. Il n'est affiché qu'une fois.</p>
+  <p class="pair-code">{{ code.code }}</p>
+  <pre class="preview">sudo spambuntu-sandbox pair --gateway {{ gateway }} --code {{ code.code }}</pre>
+  <p class="muted small">Si le worker joint la passerelle par une autre adresse que « {{ gateway }} », remplacez-la. Le port 8444 doit être ouvert du worker vers la passerelle.</p>
+  <div class="actions"><a class="btn" href="{{ url_for('sandbox_workers') }}">{{ icon('refresh') }}Vérifier l'appairage</a></div>
+</section>
+{% endif %}
+
+{% for w in workers %}
+<section class="card">
+  <h2>{{ w.name }} {% if w.revoked %}<span class="pill off">Révoqué</span>{% elif not w.online %}<span class="pill error">Ne répond pas</span>{% elif not w.info.engine %}<span class="pill error">Ne peut pas analyser</span>{% elif w.busy %}<span class="pill warn">Analyse en cours</span>{% else %}<span class="pill ok">Disponible</span>{% endif %}</h2>
+  {% if w.info.error and not w.revoked %}<div class="banner error" role="alert"><strong>Ce worker signale un problème.</strong> {{ w.info.error }}</div>{% endif %}
+  {% if w.info.engine == 'qemu-tcg' and not w.revoked %}<div class="banner warning" role="status">Ce worker fonctionne en émulation logicielle : ses analyses sont quatre à dix fois plus lentes. Pour l'accélérer, éteignez sa VM et exposez la virtualisation matérielle dans VMware (<code>vhv.enable = TRUE</code>).</div>{% endif %}
+  <dl class="facts">
+    <dt>Dernière activité</dt><dd>{{ w.last_seen | timestamp if w.last_seen else 'jamais' }}</dd>
+    <dt>Adresse</dt><dd>{{ w.address }}</dd>
+    {% if w.info.engine %}<dt>Moteur</dt><dd>{{ engines.get(w.info.engine, w.info.engine) }}</dd>{% endif %}
+    {% if w.info.image %}<dt>Image de détonation</dt><dd>{{ w.info.image }}</dd>{% endif %}
+    {% if w.info.slots %}<dt>Capacité</dt><dd>{{ w.info.slots }} analyse(s) à la fois, {{ w.info.memory_mb }} Mo chacune</dd>{% endif %}
+    {% if w.info.version %}<dt>Version</dt><dd>{{ w.info.version }}</dd>{% endif %}
+    <dt>Analyses rendues</dt><dd>{{ w.done }}</dd>
+    <dt>Appairé le</dt><dd>{{ w.created | timestamp }}</dd>
+    {% if w.revoked %}<dt>Révoqué le</dt><dd>{{ w.revoked | timestamp }}</dd>{% endif %}
+  </dl>
+  {% if can('config.write') %}
+  {% if w.revoked %}
+  <form method="post" action="{{ url_for('sandbox_worker_action', ident=w.id, action='retirer') }}">{{ f.csrf() }}<button type="submit">{{ icon('trash') }}Retirer de la liste</button></form>
+  {% else %}
+  <form method="post" action="{{ url_for('sandbox_worker_action', ident=w.id, action='revoquer') }}" class="revoke">{{ f.csrf() }}
+    <label class="check"><input type="checkbox" name="confirm" required> Ce worker ne pourra plus se connecter ; il faudra l'appairer de nouveau</label>
+    <button type="submit" class="danger">{{ icon('ban') }}Révoquer</button></form>
+  {% endif %}{% endif %}
+</section>
+{% else %}
+{% if not error %}<section class="card empty">{{ icon('server') }}<p>Aucun worker appairé. Suivez les étapes ci-dessous pour en ajouter un.</p></section>{% endif %}
+{% endfor %}
+
+{% if can('config.write') and not code %}
+<section class="card">
+  <h2>Appairer un worker</h2>
+  <ol class="sb-steps">
+    <li><strong>Créez une machine virtuelle Linux dans VMware</strong> : 4 processeurs, 6 Go de mémoire, 40 Go de disque. Dans les paramètres du processeur, cochez « Exposer la virtualisation assistée par le matériel au système d'exploitation invité ».</li>
+    <li><strong>Démarrez-la sur l'ISO de Spambuntu</strong> et choisissez « Installer Spambuntu Sandbox ». Donnez-lui une adresse fixe.</li>
+    <li><strong>Vérifiez-la</strong> avec <code>sudo spambuntu-sandbox check</code>.</li>
+    <li><strong>Générez un code ici</strong>, puis lancez sur le worker la commande qui s'affiche. Le worker apparaît dans cette page en quelques secondes.</li>
+  </ol>
+  {% if pairing and pairing.valid %}<p class="muted small">Un code est déjà en attente jusqu'à {{ (pairing.expires | timestamp)[-5:] }}. En générer un autre l'annule.</p>{% endif %}
+  <form method="post" action="{{ url_for('sandbox_pair') }}">{{ f.csrf() }}<div class="actions"><button type="submit" class="primary"{% if not cfg.detonation or cfg.mode == 'off' %} disabled{% endif %}>{{ icon('key') }}Générer un code</button></div></form>
+</section>
+{% endif %}
+{% endblock %}

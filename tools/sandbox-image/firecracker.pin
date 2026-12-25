@@ -1,0 +1,4 @@
+# Version de Firecracker et somme SHA-256 de l'archive officielle firecracker-<version>-x86_64.tgz.
+# Sans ligne « sha256 », Firecracker n'est pas téléchargé et le worker utilise QEMU. Pour l'épingler :
+#   tools/build-sandbox-image.sh --pin-firecracker    (puis relire et committer ce fichier)
+version v1.13.1

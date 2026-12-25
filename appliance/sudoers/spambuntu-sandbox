@@ -1,0 +1,18 @@
+# Sandbox : ce que la console et le service des verdicts peuvent demander.
+#   - console : consultation, dépôt et relance d'analyses, workers. spambuntu-sandboxctl valide ses arguments et abandonne
+#     les droits root avant de lire la file d'attente ;
+#   - service des verdicts : libérer ou garder un message QUE LE SANDBOX a retenu, et faire résumer un rapport par l'IA
+#     sous le compte qui détient le jeton.
+Cmnd_Alias SPAMBUNTU_SANDBOX = \
+    /usr/local/sbin/spambuntu-sandboxctl list *, \
+    /usr/local/sbin/spambuntu-sandboxctl report *, \
+    /usr/local/sbin/spambuntu-sandboxctl preview *, \
+    /usr/local/sbin/spambuntu-sandboxctl submit *, \
+    /usr/local/sbin/spambuntu-sandboxctl rerun *, \
+    /usr/local/sbin/spambuntu-sandboxctl workers, \
+    /usr/local/sbin/spambuntu-sandboxctl pair --actor *, \
+    /usr/local/sbin/spambuntu-sandboxctl revoke *, \
+    /usr/local/sbin/spambuntu-sandboxctl forget *
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_SANDBOX
+spambuntu-sandboxd ALL=(root) NOPASSWD: /usr/local/sbin/spambuntu-sandbox-hold release *, /usr/local/sbin/spambuntu-sandbox-hold keep *
+spambuntu-sandboxd ALL=(spambuntu-ai) NOPASSWD: /usr/local/sbin/spambuntu-sandbox-ai

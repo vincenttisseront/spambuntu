@@ -52,6 +52,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "common")]                # exécut
 import spambuntu_engines as engines  # noqa: E402
 import spambuntu_events as events  # noqa: E402
 import spambuntu_held as admin_held  # noqa: E402
+import spambuntu_holds as holds  # noqa: E402  (motif réel d'un message gardé par le sandbox)
 import spambuntu_inject as injector  # noqa: E402
 import spambuntu_qindex as qindex  # noqa: E402
 
@@ -68,7 +69,7 @@ PER_PAGE = 50
 PERIODS = {"24h": 86400, "7j": 7 * 86400, "30j": 30 * 86400, "tout": None}
 GRACE = 7 * 86400                          # messages déjà retenus quand le nettoyage commence : gardés au moins 7 jours de plus
 CAP_MIN_AGE = 86400                        # le plafond de taille ne supprime jamais un message de moins de 24 heures
-EXTRA_FOLDERS = {"analyse": "Analyse en cours"}      # dossiers posés par un moteur, sans règle associée
+EXTRA_FOLDERS = holds.FOLDER_NAMES                  # dossiers posés par un moteur, sans règle associée
 PREVIEW_MAX_BYTES = 5 * 1024 * 1024        # au-delà, pas d'aperçu du contenu
 PREVIEW_CHARS = 4000
 USER_PREVIEW_CHARS = 600
@@ -279,7 +280,7 @@ def view(rec: dict, names: dict, rebuilt_at: float = 0) -> dict:
     state = rec.get("state") or {}
     folder = state.get("folder") or rec["folder"]
     access = state.get("access") or rec["access"]
-    reasons = list(rec["danger"])
+    reasons = [r for r in rec["danger"] if r != holds.PENDING_REASON or folder == holds.PENDING]        # l'analyse n'est plus en cours une fois le message reclassé
     if state.get("access") == "clear":                   # danger levé explicitement après analyse
         reasons, access = [], "user"
     elif state.get("access") == "admin":
@@ -557,7 +558,7 @@ def show(queue_id: str, run=_run, index: qindex.Index | None = None) -> dict:
         if body.returncode == 0:
             preview.update(content_preview(raw_head + b"\n" + body.stdout[:PREVIEW_MAX_BYTES], PREVIEW_CHARS))
     return {
-        "id": queue_id, "class": item["class"], "danger": item["danger"], "score": item["score"], "reject_limit": float(limit.group(1)) if limit else None,
+        "id": queue_id, "class": item["class"], "danger": item["danger"], "sandbox_analysis": holds.analysis_of(queue_id, item["arrived"]), "score": item["score"], "reject_limit": float(limit.group(1)) if limit else None,
         "sender": item["sender"], "from_addr": item["from_addr"], "auth": item["auth"],
         "recipients": item["recipients"][:200], "served": item["served"], "decided_by": item["decided_by"],
         "size": size, "arrived": item["arrived"],

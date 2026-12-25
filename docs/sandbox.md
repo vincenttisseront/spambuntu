@@ -1,18 +1,168 @@
 # Sandbox des pièces jointes
 
-Un seul ISO, deux installations : **passerelle** (antispam) et **sandbox** (worker de détonation, VM Linux sous VMware avec virtualisation imbriquée, `vhv.enable = TRUE`).
+Le sandbox juge les pièces jointes à deux niveaux :
 
-## Premier niveau (passerelle, livré)
-`spambuntu-sandboxd` (127.0.0.1:11341, compte `spambuntu-sandboxd`) reçoit le message de Rspamd (module `spambuntu_sandbox.lua`, post-filtre), extrait pièces jointes et liens (bornés, en mémoire, rien n'est exécuté), applique l'analyse statique et renvoie un verdict `none|clean|suspicious|malicious` avec explication. Les empreintes SHA-256 sont mises en cache (24 h par défaut).
+1. **Analyse statique**, sur la passerelle, en quelques millisecondes : macros, JavaScript, objets incorporés, archives,
+   extensions trompeuses. Rien n'est exécuté.
+2. **Détonation**, sur une seconde machine virtuelle (le *worker*) : le fichier est ouvert dans une microVM jetable, sans
+   réseau, qui note ce qu'il fait. La passerelle en tire un score, un verdict et un rapport.
 
-Configuration : `/etc/spambuntu-sandbox/sandbox.json` (`{"mode": "off|monitor|enforce"}` + limites, voir `spambuntu-sandboxctl show`).
-- `off` : aucun effet. `monitor` : verdict journalisé (`/var/log/spambuntu/sandbox/audit.jsonl`) et symbole `SPAMBUNTU_SANDBOX_MONITOR` sans points. `enforce` : symboles `SPAMBUNTU_SANDBOX_MALICIOUS/SUSPICIOUS/CLEAN/ERROR` exploités par les règles (classe « logiciel malveillant »).
-- Une panne ne bloque jamais le courrier (échec ouvert).
+Tout se règle dans la console, page **Sandbox** (rubrique Menaces). Par défaut, le sandbox est désactivé.
 
-Commandes : `spambuntu-sandboxctl analyze < message.eml`, `show`, `check`.
+## Mettre en service
 
-## Worker (rôle sandbox)
-`spambuntu-sandbox check|status|firewall` : contrôles (CPU virtualisé, /dev/kvm, Firecracker, images signées, appairage) et pare-feu nftables « tout refusé » (SSH + passerelle:8444).
+1. **Réglages > Mode** : choisissez « Observation ». Les verdicts apparaissent dans la page et dans le symbole
+   `SPAMBUNTU_SANDBOX_MONITOR`, sans effet sur le courrier.
+2. Installez et appairez un worker (ci-dessous), puis activez **Détonation**.
+3. Après quelques jours, si les verdicts vous conviennent, passez en « Application ». Un verdict « suspect » ou
+   « malveillant » déclenche alors la règle « Logiciel malveillant ou pièce jointe dangereuse ».
 
-## À venir
-Protocole passerelle↔worker (mTLS, jeton d'appairage 15 min), détonation en microVM Firecracker, analyse IA du rapport, page console « Sandbox », détonation des liens.
+## Installer un worker sous VMware
+
+Le worker est une VM à part, installée depuis **la même ISO** que la passerelle.
+
+1. **Créez la VM** : Linux, Ubuntu 64 bits, 4 processeurs, 6 Go de mémoire, 40 Go de disque.
+2. **Exposez la virtualisation matérielle** (VM éteinte) : Modifier les paramètres > Processeur > « Exposer la virtualisation
+   assistée par le matériel au système d'exploitation invité ». Dans le fichier `.vmx`, c'est la ligne
+   `vhv.enable = "TRUE"`. Sans elle, tout marche en émulation logicielle, quatre à dix fois plus lentement.
+   vMotion et les instantanés à chaud peuvent refuser une VM qui a cette option : c'est une limite de VMware.
+3. **Démarrez sur l'ISO** et choisissez « Installer Spambuntu Sandbox ». Saisissez le compte administrateur et une adresse
+   IP fixe.
+4. **Vérifiez** : `sudo spambuntu-sandbox check`. Le contrôle dit quel moteur sera utilisé et ce qui manque.
+5. **Essayez** : `sudo spambuntu-sandbox test` ouvre un échantillon inoffensif et affiche ce qui a été observé. Le verdict
+   attendu est « Suspect » : l'échantillon est un script qui télécharge un fichier.
+
+### Appairer
+
+1. Console de la passerelle > Sandbox > **Workers** > « Générer un code ». Le code vaut 15 minutes et sert une fois.
+2. Sur le worker, lancez la commande affichée :
+
+   ```bash
+   sudo spambuntu-sandbox pair --gateway 192.0.2.10 --code XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX
+   ```
+
+   `--name` choisit le nom affiché. `--ssh-from 192.0.2.0/24` limite l'administration SSH à un réseau.
+   `--allow 192.0.2.53:udp:123` autorise une destination de plus (serveur de temps, par exemple).
+3. Le worker apparaît dans l'onglet Workers.
+
+Le code contient de quoi reconnaître la passerelle : si l'adresse est fausse ou la connexion interceptée, l'appairage
+s'arrête avant d'envoyer quoi que ce soit. L'appairage pose aussi le pare-feu du worker : en entrée, SSH seulement ; en
+sortie, la passerelle sur le port 8444, et rien d'autre (ni DNS, ni internet, sauf `--allow`).
+
+**Révoquer** un worker (onglet Workers) refuse son certificat à la requête suivante ; ses analyses en cours sont confiées à
+un autre. Plusieurs workers peuvent être appairés : ils se partagent la file.
+
+## Réglages
+
+| Réglage | Par défaut | Effet |
+| --- | --- | --- |
+| Mode | Désactivée | Observation : sans effet sur le courrier. Application : les verdicts servent aux règles |
+| Détonation, types envoyés | Non, tous | Ouvre le port 8444 de la passerelle pour les workers |
+| Durée d'observation | 90 s | Temps laissé au fichier (quatre fois plus en émulation logicielle) |
+| Mots de passe cités dans le message | Oui | Essayés sur les archives protégées, effacés à la fin de l'analyse |
+| Résumé par l'IA | Oui | Sans effet si l'analyse IA est désactivée (page Analyse IA) |
+| Message dont une pièce attend son verdict | Livrer | Voir « Rétention » |
+| Suspect / malveillant à partir de | 60 / 95 | Score = gravité du pire comportement + un quart des autres, plafonné à 100 |
+| Rapports, fichiers | 90 j, 7 j | Pendant la conservation du rapport, un fichier identique n'est pas rejoué |
+
+### Rétention
+
+* **Livrer tout de suite, alerter si la pièce est dangereuse** : aucun délai. Si le verdict tombe après la livraison, la page
+  signale le message et ses destinataires, et un événement `late_verdict` est écrit pour les alertes et l'export SIEM.
+* **Retenir jusqu'au verdict** (mode Application) : le message attend en quarantaine, dossier « Analyse en cours ». Il est
+  libéré dès que rien d'anormal n'est trouvé, ou gardé dans le dossier « Retenu par le sandbox » avec le vrai motif.
+  Au terme du délai, ou si l'analyse échoue, il est livré ou gardé selon votre réglage.
+
+Seuls les fichiers jamais vus font attendre. Avec « livrer à l'échéance », un message n'est pas retenu quand aucun worker ne
+répond. Une panne du sandbox ne bloque jamais le courrier. Un message libéré à la main pendant l'analyse est laissé tranquille.
+
+## Ce qui est observé, et ce qui ne l'est pas
+
+La microVM est un Ubuntu 24.04 minimal. Elle n'émule pas Windows : l'analyse dépend donc du type de fichier.
+
+| Type | Méthode |
+| --- | --- |
+| Office, OpenDocument, RTF | Ouverture dans LibreOffice, macros autorisées ; lecture des macros VBA, DDE, modèles distants, objets incorporés ; aperçu de la première page |
+| PDF | Lecture des actions, exécution du JavaScript dans un Acrobat simulé, aperçu |
+| HTML, SVG | Exécution dans un navigateur simulé : fichiers reconstruits, redirections, formulaires de mot de passe |
+| JavaScript (JS, WSF, HTA) | Exécution dans un Windows Script Host simulé : commandes, téléchargements, registre |
+| Shell, Python, Perl, programmes Linux | **Exécution réelle**, appels système tracés |
+| PowerShell, BAT, VBS, raccourcis LNK | Lecture et désobfuscation, **sans exécution** |
+| Programmes Windows (EXE, DLL, MSI) | Lecture des en-têtes, fonctions importées, sections, textes, **sans exécution** |
+| Archives, images disque | Chaque fichier contenu est analysé (15 au plus, trois niveaux) |
+
+Le code réellement exécuté voit de faux documents, de fausses clés et un faux réseau : noms de domaine, sites web (HTTPS compris)
+et autres connexions reçoivent une réponse factice, et chaque demande est notée. Rien ne sort de la machine.
+
+**Limites à connaître**
+
+* Un programme Windows ne s'exécute pas : une charge chiffrée, sans texte ni fonction révélatrice, peut n'être que « suspecte ».
+* LibreOffice n'exécute qu'une partie du VBA. Une macro qui dépend de Word ou de Windows est surtout jugée sur sa lecture.
+* Un fichier qui attend une date, une action précise ou un vrai serveur peut rester inactif. « Rien d'anormal » ne veut pas
+  dire « sans danger ».
+* VBE et JSE (scripts encodés) sont signalés, mais pas décodés. Une archive au mot de passe inconnu est signalée non analysée.
+* Les liens du message ne sont pas ouverts par le sandbox.
+* Un programme qui prendrait le contrôle du noyau de la microVM pourrait fausser son propre rapport.
+
+## Résumé par l'IA
+
+Si l'analyse IA est configurée, le rapport est résumé en français avec un avis. Noms de fichiers, adresses, téléphones et IP sont
+retirés avant l'envoi. L'IA partage le budget horaire et le disjoncteur de l'analyse des messages. Elle ne peut qu'ajouter du
+risque (30 points au plus), jamais innocenter un fichier ; en mode fantôme, son avis s'affiche sans compter.
+
+## Isolement
+
+* Le worker n'ouvre aucun port : il demande du travail à la passerelle (TLS 1.3, certificat des deux côtés).
+* Trois comptes sur le worker : celui qui parle à la passerelle (sans privilège), celui du moniteur de microVM (sans réseau ni
+  clé), et un lanceur root sans réseau qui n'interprète rien de ce que rend la microVM.
+* La microVM n'a pas de carte réseau. Sa racine est en lecture seule, le reste est en mémoire et disparaît. Le rapport
+  sort par un disque de 8 Mo, traité comme une entrée hostile : contrôlé par le worker, puis de nouveau par la passerelle.
+* Mémoire, processeurs, durée et taille des fichiers sont bornés ; l'arrêt est forcé au terme du délai.
+* Moteurs, du meilleur au plus lent : Firecracker avec KVM (s'il est dans l'image), QEMU `microvm` avec KVM, QEMU en émulation
+  logicielle (TCG). `spambuntu-sandbox configure --engine qemu-kvm` en impose un.
+
+## Commandes
+
+Sur le worker :
+
+```bash
+sudo spambuntu-sandbox status                     # état et contrôles
+sudo spambuntu-sandbox test fichier.docm          # analyse locale, sans passerelle
+sudo spambuntu-sandbox configure --slots 2 --memory 1536   # deux analyses à la fois
+sudo spambuntu-sandbox image show
+sudo spambuntu-sandbox unpair
+journalctl -u spambuntu-sandbox-worker -u spambuntu-sandbox-vmm
+```
+
+Sur la passerelle : `spambuntu-sandboxctl list`, `report ID`, `workers`, et `analyze < message.eml` pour l'analyse statique.
+Journaux : `/var/log/spambuntu/sandbox/` et `journalctl -u spambuntu-sandbox-gw -u spambuntu-sandboxd-verdict`.
+
+## Image de détonation
+
+L'ISO contient l'image (environ 280 Mo). Reconstruisez-la de temps en temps pour recevoir les correctifs d'Ubuntu :
+
+* sous Windows : `.\tools\make-iso.ps1 -RefreshSandboxImage` produit aussi `dist\spambuntu-sandbox-image.tar` ;
+* sous Ubuntu 24.04 : `sudo tools/build-sandbox-image.sh --sign-key ~/.spambuntu-signing/update-signing-key.pem`.
+
+Copiez le fichier sur le worker, puis :
+
+```bash
+sudo spambuntu-sandbox image install spambuntu-sandbox-image.tar
+```
+
+Le worker vérifie la signature (même clé que les mises à jour) et la somme SHA-256 de chaque fichier, à l'installation puis avant
+usage. Une image construite sans clé demande `--unsigned`. L'agent d'analyse, lui, est mis à jour avec Spambuntu : pas besoin de
+refaire l'image à chaque version.
+
+### Ajouter Firecracker
+
+Firecracker n'est pas dans Ubuntu : il vient des publications officielles du projet, avec une somme épinglée. Une fois, sous Linux :
+
+```bash
+tools/build-sandbox-image.sh --pin-firecracker     # télécharge, compare à la somme publiée, écrit tools/sandbox-image/firecracker.pin
+git diff tools/sandbox-image/firecracker.pin       # à relire, puis à committer
+```
+
+Les images construites ensuite contiennent Firecracker et son `jailer`. Tant que la somme n'est pas épinglée, l'image s'en passe
+et le worker utilise QEMU. Firecracker n'a pas encore été essayé en conditions réelles avec Spambuntu : après l'avoir ajouté, lancez
+`spambuntu-sandbox test`, et revenez à QEMU en cas de souci avec `spambuntu-sandbox configure --engine qemu-kvm`.

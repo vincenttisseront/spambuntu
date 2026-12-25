@@ -46,7 +46,7 @@ local function fate(task)
   for _, sym in ipairs(task:get_symbols_all() or {}) do
     if sym.name:match("^SPAMBUNTU_") and not sym.name:match("^SPAMBUNTU_URL") then
       for _, opt in ipairs(sym.options or {}) do
-        if opt == HOLD_FOLDER then return "deliver", "no action" end
+        if opt == HOLD_FOLDER or opt == "folder:" .. HOLD_FOLDER then return "deliver", "no action" end
       end
     end
   end

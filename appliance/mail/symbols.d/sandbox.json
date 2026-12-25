@@ -29,5 +29,10 @@
   "SPAMBUNTU_SANDBOX_URL_SUSPICIOUS": {
     "category": "Sandbox",
     "text": "Lien suspect selon le sandbox"
+  },
+  "SPAMBUNTU_SANDBOX_HOLD": {
+    "category": "Sandbox",
+    "text": "Message retenu en attendant le verdict du sandbox",
+    "danger": "Analyse du sandbox en cours"
   }
 }
