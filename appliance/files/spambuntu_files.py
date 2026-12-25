@@ -60,13 +60,14 @@ ATTACHMENTS = {
     "exceptions": [],                   # [{"type": "sender" | "recipient", "value": "adresse" ou "domaine", "families": []}] ; [] : toutes
     "blocked_hashes": [], "blocked_hashes_action": "quarantine",        # [{"sha256": "", "note": ""}]
     "allowed_hashes": [],
-    "open_passwords": True,
+    "open_passwords": True, "incomplete_action": "allow",
     "max_depth": 5, "max_files": 500, "max_file_mb": 30, "max_unpacked_mb": 200, "timeout_s": 15, "cache_hours": 24,
 }
 ENGINES = {                             # écrit par la section « antivirus »
     "yara": {"enabled": True, "malicious": "quarantine", "suspicious": "signal", "disabled": [], "custom": []},
     "clamav": {"enabled": False, "action": "quarantine"},
 }
+POLICY_SYMBOLS = {"reject": "SPAMBUNTU_POLICY_REJECT_ATT", "quarantine": "SPAMBUNTU_POLICY_QUARANTINE_ATT", "tag": "SPAMBUNTU_POLICY_TAG_ATT", "strip": "SPAMBUNTU_FILE_STRIP"}
 PHISH_CODES = {"credential_form", "telegram"}
 FAMILY_SYMBOLS = {"executable": "EXECUTABLE", "script": "SCRIPT", "shortcut": "SHORTCUT", "disk_image": "DISK_IMAGE", "office_macro": "OFFICE_MACRO", "pdf_active": "PDF_ACTIVE",
                   "archive_encrypted": "ENCRYPTED", "archive_unreadable": "UNREADABLE", "html": "HTML", "onenote": "ONENOTE"}
@@ -349,8 +350,7 @@ class Decision:
             self.per_path[self.path] = action
         if RANK[action] > RANK[self.action]:
             self.action = action
-        name = {"reject": "SPAMBUNTU_POLICY_REJECT_ATT", "quarantine": "SPAMBUNTU_POLICY_QUARANTINE_ATT", "tag": "SPAMBUNTU_POLICY_TAG_ATT", "strip": "SPAMBUNTU_FILE_STRIP"}[action]
-        self.symbol(name, reason)
+        self.symbol(POLICY_SYMBOLS[action], reason)
 
     def threat_found(self, verdict: str, effect: str, strong: str, soft: str, reason: str, threat: str, node: dict, points: int = 100) -> None:
         """Verdict d'un moteur (statique, YARA, ClamAV, empreinte) : symbole, et décision si l'effet choisi en demande une."""
@@ -478,6 +478,7 @@ def _result(roots: list, analyzer: Analyzer, decision: Decision, started: float,
     incomplete = incomplete or analyzer.budget.exhausted or next((f["skipped"] for f in files if f.get("skipped")), "")
     if incomplete:
         decision.symbol("SPAMBUNTU_FILE_INCOMPLETE", incomplete)
+        decision.policy(analyzer.cfg["incomplete_action"], f"analyse incomplète : {incomplete}")
     return {"ok": True, "verdict": decision.verdict, "score": decision.score, "threat": decision.threat, "sha256": decision.sha256, "action": decision.action,
             "reasons": decision.reasons[:20], "strip": decision.strip if decision.action != "reject" else [],
             "symbols": [{"name": name, "options": options} for name, options in decision.symbols.items()], "files": files[:500], "count": len(files),

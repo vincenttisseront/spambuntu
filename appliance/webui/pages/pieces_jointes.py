@@ -89,7 +89,7 @@ def register(app, kit):
         if tab == "empreintes":
             return {"blocked_hashes": hash_lines(form.get("blocked_hashes") or ""), "allowed_hashes": hash_lines(form.get("allowed_hashes") or ""),
                     "blocked_hashes_action": form.get("blocked_hashes_action", "")}
-        return {"open_passwords": form_bool(form, "open_passwords"), **{key: form_text(form, key) for key in ("max_depth", "max_files", "max_file_mb", "max_unpacked_mb", "timeout_s", "cache_hours")}}
+        return {"open_passwords": form_bool(form, "open_passwords"), "incomplete_action": form.get("incomplete_action", ""), **{key: form_text(form, key) for key in ("max_depth", "max_files", "max_file_mb", "max_unpacked_mb", "timeout_s", "cache_hours")}}
 
     @app.post("/pieces-jointes/<any(politique, noms, empreintes, analyse):tab>")
     @kit.require("config.write")

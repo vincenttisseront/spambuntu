@@ -90,6 +90,7 @@ id = rspamd_config:register_symbol({
     local good, wanted = pcall(has_files, task)
     if not good then rspamd_logger.errx(task, "spambuntu_files : structure illisible (%s)", wanted) end
     if good and not wanted then return end                -- en cas de doute, le message est analysé
+    task:cache_set("spambuntu_files", "attente")
     rspamd_http.request({
       task = task,
       url = URL .. "analyze",
@@ -98,6 +99,7 @@ id = rspamd_config:register_symbol({
       timeout = TIMEOUT,
       headers = { ["X-Context"] = context(task) },
       callback = function(err, code, body)
+        task:cache_set("spambuntu_files", "fini")
         local res = not err and code == 200 and read_json(body)
         if not res or not res.ok then
           rspamd_logger.warnx(task, "spambuntu_files : service indisponible (%s)", err or code)
@@ -128,6 +130,18 @@ rspamd_config:register_dependency("SPAMBUNTU_FILES", "SPF_CHECK")
 for _, name in ipairs(SYMBOLS) do
   rspamd_config:register_symbol({ name = "SPAMBUNTU_" .. name, type = "virtual", parent = id, score = 0.0, description = "Pièces jointes : " .. name:lower() })
 end
+
+-- Rspamd interrompt les filtres quand le délai du message est dépassé : la réponse n'arrivera plus, l'analyse le dit.
+rspamd_config:register_symbol({
+  name = "SPAMBUNTU_FILES_LATE",
+  type = "postfilter",
+  priority = 5,
+  flags = "nostat",
+  callback = function(task)
+    if task:cache_get("spambuntu_files") == "attente" then task:insert_result("SPAMBUNTU_FILE_ERROR", 0.0, "délai dépassé") end
+  end,
+})
+rspamd_config:set_metric_symbol({ name = "SPAMBUNTU_FILES_LATE", score = 0.0, description = "Analyse des pièces jointes : délai dépassé" })
 
 -- ClamAV : les actions « rejeter » et « marquer » passent par les symboles de politique ; « quarantaine » par la classe « logiciel malveillant ».
 local parser = ucl.parser()

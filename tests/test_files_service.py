@@ -136,6 +136,8 @@ def test_errors_become_a_symbol_and_never_block(service, monkeypatch):
     monkeypatch.setattr(service.pool, "run", lambda *a: {"ok": False, "error": "délai d'analyse dépassé"})
     answer = service.call("POST", "/analyze", s.message([("a.exe", b"x")]))[1]
     assert answer["ok"] and [x["name"] for x in answer["symbols"]] == ["SPAMBUNTU_FILE_ERROR"] and service.events()[0]["verdict"] == "error"
+    (service.conf / "attachments.json").write_text(json.dumps({"incomplete_action": "quarantine"}))
+    assert "SPAMBUNTU_POLICY_QUARANTINE_ATT" in str(service.call("POST", "/analyze", s.message([("a.exe", b"x")]))[1]["symbols"])
 
 
 def test_clamav_detections_are_logged(service):

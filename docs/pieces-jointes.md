@@ -79,7 +79,8 @@ réservez-la aux fausses alertes que vous avez vérifiées. Un résultat de Clam
 Archives chiffrées : si le mot de passe figure dans le message (« Le mot de passe est… », `mdp:`, `password:`…), la
 passerelle ouvre l'archive et contrôle son contenu. Sinon l'archive appartient à la famille « Archives et documents
 chiffrés ». Les limites (niveaux, nombre de fichiers, volume, durée) protègent la passerelle des bombes de décompression ;
-ce qui les dépasse est « impossible à contrôler ».
+ce qui les dépasse est « impossible à contrôler ». « Quand une analyse reste incomplète ou échoue » permet de marquer ou de
+retenir un message dont un fichier a épuisé ou fait échouer l'analyse ; par défaut il est livré.
 
 ### Tester un fichier
 

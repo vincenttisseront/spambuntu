@@ -75,6 +75,7 @@ def validate(raw) -> dict:
         as_choice(cfg[key], label, files.ACTIONS)
     as_choice(cfg["static_malicious"], "Fichier malveillant", [e for e in VERDICT_EFFECTS if e != "signal"])
     as_choice(cfg["static_suspicious"], "Fichier suspect", VERDICT_EFFECTS)
+    as_choice(cfg["incomplete_action"], "Analyse incomplète", ("allow", "tag", "quarantine"))
     as_choice(cfg["blocked_hashes_action"], "Empreintes interdites", ("strip", "quarantine", "reject"))
     for key, (label, low, high) in _NUMBERS.items():
         cfg[key] = as_int(cfg[key], label, low, high)

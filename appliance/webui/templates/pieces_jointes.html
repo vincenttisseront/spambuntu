@@ -120,9 +120,10 @@
   <h2>Limites</h2>
   <div class="grid">
     {{ f.number('max_file_mb', 'Taille analysée par fichier', cfg.max_file_mb, 1, 100, unit='Mo', hint='Plus gros : seuls le type, le nom et l’empreinte sont contrôlés.') }}
-    {{ f.number('timeout_s', "Durée d'analyse par message", cfg.timeout_s, 3, 20, unit='s', hint='Ensuite, le message suit son cours avec la mention « analyse incomplète ».') }}
+    {{ f.number('timeout_s', "Durée d'analyse par message", cfg.timeout_s, 3, 20, unit='s', hint='Au-delà, l’analyse est incomplète.') }}
     {{ f.number('cache_hours', 'Conservation des résultats', cfg.cache_hours, 1, 168, unit='h', hint='Effacés dès que les règles ou les limites changent.') }}
   </div>
+  {{ f.select('incomplete_action', 'Quand une analyse reste incomplète ou échoue', [('allow', 'Livrer : ne jamais bloquer le courrier'), ('tag', 'Marquer le message'), ('quarantine', 'Quarantaine : ne rien laisser passer sans contrôle')], cfg.incomplete_action, "Un fichier peut être fabriqué pour épuiser l'analyse. Si le service entier est arrêté, le courrier est toujours livré.") }}
   {{ f.save() }}
 </form>
 

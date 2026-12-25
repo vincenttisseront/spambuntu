@@ -264,7 +264,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             result = self.server.pool.run({"op": "analyze", "context": context}, body, deadline_seconds())
             record(result, context)
             if not result.get("ok"):
-                return self._reply(200, {"ok": True, "error": result.get("error", ""), "symbols": [{"name": "SPAMBUNTU_FILE_ERROR", "options": [files.option(result.get("error", ""))]}], "strip": []})
+                error = files.option(result.get("error", ""))
+                symbols = [{"name": "SPAMBUNTU_FILE_ERROR", "options": [error]}]
+                action = files.load_config()[0]["incomplete_action"]          # un fichier qui fait échouer l'analyse peut le faire exprès
+                if action in files.POLICY_SYMBOLS:
+                    symbols.append({"name": files.POLICY_SYMBOLS[action], "options": [f"analyse impossible : {error}"]})
+                return self._reply(200, {"ok": True, "error": error, "symbols": symbols, "strip": []})
             return self._reply(200, {k: result.get(k) for k in ("ok", "verdict", "action", "symbols", "strip")})
         if self.path == "/test":
             return self._reply(200, self.server.pool.run({"op": "test", "name": self._header("X-Name")[:300] or "fichier", "text": self._header("X-Text")[:4000]}, body, deadline_seconds() + 10))

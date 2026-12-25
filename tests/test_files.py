@@ -358,6 +358,13 @@ def test_hash_lists_apply_inside_archives(make):
     assert allowed["action"] == "allow" and names(allowed) == {"SPAMBUNTU_HASH_ALLOWED"}
 
 
+def test_an_incomplete_analysis_can_hold_the_message(make):
+    mail = s.message([(f"{n}.txt", b"x") for n in range(3)] + [("a.zip", s.zipped({f"{n}.zip": s.zipped({"x": "y"}) for n in range(9)}))])
+    for action, expected in (("allow", "allow"), ("quarantine", "quarantine")):
+        result = files.analyze(mail, make(max_files=12, incomplete_action=action))
+        assert result["incomplete"] and "SPAMBUNTU_FILE_INCOMPLETE" in names(result) and result["action"] == expected
+
+
 def test_verdict_effects(make):
     mail = s.message([("a.csv", b"=cmd|' /C calc'!A0\n")])
     assert names(files.analyze(mail, make(static_malicious="observe"))) == {"SPAMBUNTU_FILE_OBSERVED"}
