@@ -77,13 +77,32 @@ authentifié) -> relayhost = passerelle (qui signe DKIM). L'IP du nœud Boîtes 
   partage de dossiers de messagerie, de rappels par courriel ni de changement de mot de passe dans le webmail ; supprimer un
   compte ne supprime ni ses messages ni ses agendas (`sogo-tool remove <adresse>`) : réutiliser l'adresse les rend au suivant.
 
-## À sauvegarder (pour le lot 6)
-- `/etc/spambuntu/` en entier (`boxes.json`, `tls/`, `sogo-db.password`, console), `/var/vmail/` (propriétaire 5000:5000 ; filtres
-  Sieve compris) et `runuser -u postgres -- pg_dump -Fc sogo`. Réglages locaux éventuels : `/etc/dovecot/spambuntu/local.d/`,
-  `/etc/default/sogo`. Tout le reste est régénéré.
-- Restauration (essayée pour la base) : `systemctl stop sogo` ; remettre `/etc/spambuntu` ; `systemctl start spambuntu-boxes-sogo` (crée le
-  rôle et la base) ; `runuser -u postgres -- pg_restore --clean --if-exists -d sogo < fichier` ; `spambuntu-boxes apply` ;
-  `systemctl start sogo`. `spambuntu_users` est dans la copie, avec les empreintes : `init` et `sync` la remplacent par `boxes.json`.
+## Sauvegarde et restauration (lot 6)
+- `spambuntu-boxes-backup create | list | verify [SAUVEGARDE] | restore SAUVEGARDE [--yes]` (root ; `boxes/spambuntu_boxes_backup.py`).
+  SAUVEGARDE est un nom donné par `list` ou le chemin d'un dossier. `spambuntu-boxes-backup.timer` lance `create` chaque nuit vers 2 h 30.
+- Réglages : `/etc/spambuntu/backup.conf` (`destination`, `keep` = 7, `mount_point`). La destination par défaut,
+  `/var/backups/spambuntu-boites`, ne protège pas d'une panne de disque : utiliser un partage monté par `/etc/fstab` et renseigner
+  `mount_point` (la sauvegarde échoue s'il n'est pas monté). Partage SMB : options `uid=0,gid=0,file_mode=0600,dir_mode=0700`,
+  sinon elle est refusée. Un dossier de destination par nœud.
+- Contenu d'une sauvegarde (dossier `boites-<date UTC>/`, 0700, fichiers 0600) : `sogo.dump` (`pg_dump -Fc`), `fichiers.tar.gz`
+  (`/etc/spambuntu/`, `/var/vmail/`, `/etc/dovecot/spambuntu/local.d/`, `/etc/default/sogo`) et `manifest.json` (tailles, SHA-256).
+  Tout le reste est régénéré. Elle n'est PAS chiffrée et contient empreintes et clés privées : protéger la destination.
+- Chaque sauvegarde est complète (pas d'incrémental) : prévoir `keep` fois la taille des messages compressés. La messagerie reste
+  en service ; les dossiers sont relus jusqu'à ce qu'aucun message n'ait bougé. `create` relit l'archive avant de la valider ; la
+  rétention ne s'applique qu'après un succès et `create` s'arrête s'il reste moins de 512 Mo sur la destination.
+- Un message est identifié par son dossier ET son nom : une copie Dovecot porte le même nom dans un autre dossier.
+- Un lien dans `/etc/spambuntu` (certificat de certbot) est sauvegardé comme un fichier : le refaire après une restauration.
+- `restore` arrête la console, SOGo, Postfix et Dovecot, extrait et contrôle tout, puis remplace les données par renommage,
+  relance `spambuntu-boxes-sogo`, `pg_restore --clean --if-exists` (une transaction), `spambuntu-boxes apply` et les services. Un échec
+  remet l'état précédent. Après un succès, les anciennes données restent dans des dossiers `*avant-restauration-<date>` et dans
+  `/var/lib/spambuntu/backups/` (chemins affichés) : il faut donc la place des deux jeux, et les supprimer ensuite.
+- Machine neuve : installer la même version avec l'ISO Boîtes, monter le partage, puis `restore <chemin>`. Le mot de passe de la console
+  redevient celui de la sauvegarde. Adresse IP et nom de la machine ne sont pas restaurés, ni la file d'attente de Postfix.
+- Archive hostile : seuls les chemins des quatre racines sont admis ; doublons, liens physiques, périphériques et liens sortant de
+  la boîte sont refusés ; propriétaires et droits viennent de listes fermées ; la clé des mises à jour installée est conservée. Le
+  manifeste détecte un dommage, pas une falsification : la base et la configuration sont restaurées avec les droits de `postgres` et
+  de root. Ne restaurer que ses propres sauvegardes.
+- Console : le tableau de bord lit `/var/lib/spambuntu/boxes/backup-status.json` (écrit par root) ; alerte après 48 heures. Aucune action.
 
 ## Console (lot 4)
 - `webui/boites.py` (blueprint `boites`, gabarits `boites_*.html`) n'est chargé que si le rôle vaut `boxes`. Les pages de

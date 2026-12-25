@@ -210,7 +210,11 @@ EOF
 #!/bin/sh
 exec /usr/bin/python3 -I /opt/spambuntu/current/boxes/spambuntu_boxes_firewall.py "$@"
 EOF
-        chmod 0755 "$SBIN/spambuntu-passwd" "$SBIN/spambuntu-boxes" "$SBIN/spambuntu-boxes-firewall"
+        cat > "$SBIN/spambuntu-boxes-backup" <<'EOF'
+#!/bin/sh
+exec /usr/bin/python3 -I /opt/spambuntu/current/boxes/spambuntu_boxes_backup.py "$@"
+EOF
+        chmod 0755 "$SBIN/spambuntu-passwd" "$SBIN/spambuntu-boxes" "$SBIN/spambuntu-boxes-firewall" "$SBIN/spambuntu-boxes-backup"
         return 0
     fi
     cat > "$SBIN/spambuntu-mail" <<'EOF'
@@ -362,6 +366,7 @@ install_mail() {
 install_boxes() {
     # Configuration statique de Dovecot, Postfix, SOGo et nginx, puis configuration initiale des comptes (aucun domaine :
     # rien n'est accepté tant que l'administrateur n'en a pas déclaré).
+    [ -f "$ETC/backup.conf" ] || install -m 0644 "$SRC/etc/backup.conf.example" "$ETC/backup.conf"
     DESTDIR="$D" bash "$SRC/boxes/configure.sh"
     [ -z "$D" ] || return 0
     [ -f "$OPT/current/boxes/spambuntu_boxes.py" ] || return 0
@@ -410,7 +415,8 @@ enable_services_boxes() {
     [ -z "$D" ] || return 0
     systemctl enable spambuntu-boxes-firewall.service spambuntu-boxes-firewall.path \
         spambuntu-webui.service spambuntu-update-check.timer dovecot.service postfix.service \
-        postgresql.service spambuntu-boxes-cache.service spambuntu-boxes-sessions.timer sogo.service nginx.service || true
+        postgresql.service spambuntu-boxes-cache.service spambuntu-boxes-sessions.timer \
+        spambuntu-boxes-backup.timer sogo.service nginx.service || true
     systemctl disable memcached.service || true         # remplacé par spambuntu-boxes-cache (socket réservé à SOGo)
     if [ "$START" -eq 1 ] && have_systemd; then
         # Le pare-feu d'abord : le port 25 ne doit pas être joignable avant ses règles.
@@ -422,7 +428,7 @@ enable_services_boxes() {
         systemctl stop memcached.service || true
         systemctl start postgresql.service || true
         systemctl restart spambuntu-boxes-cache.service sogo.service nginx.service || true
-        systemctl start spambuntu-boxes-sessions.timer
+        systemctl start spambuntu-boxes-sessions.timer spambuntu-boxes-backup.timer
     fi
 }
 

@@ -30,6 +30,7 @@ UNIT = "spambuntu-boxes-apply.service"
 SERVICES = (("dovecot", "Lecture du courrier (Dovecot)"), ("postfix", "Transport du courrier (Postfix)"),
             ("sogo", "Webmail, agendas et contacts (SOGo)"), ("nginx", "Accès web sécurisé (nginx)"))
 MAIL_DIR = "/var/vmail"
+BACKUP_LATE = 48 * 3600     # sauvegarde quotidienne : au-delà, la dernière réussie est trop ancienne
 STUCK_AFTER = 20        # secondes : une application dure bien moins ; au-delà, proposer de la relancer
 
 
@@ -69,6 +70,22 @@ def disk_usage() -> dict | None:
     except OSError:
         return None
     return {"total": usage.total // 2**20, "free": usage.free // 2**20, "percent": round(100 * usage.used / max(usage.total, 1))}
+
+
+def backup_state() -> dict:
+    """Dernière sauvegarde, d'après l'état écrit par root (spambuntu-boxes-backup). Lecture seule : aucune action de
+    sauvegarde ou de restauration n'est possible depuis la console."""
+    status = upd.read_json(Path(current_app.config["BOXES_STATE"]) / "backup-status.json", None)
+    status = status if isinstance(status, dict) else {}
+    last = status.get("last") if isinstance(status.get("last"), dict) else None
+    if status and not status.get("ok"):
+        state = "failed"
+    elif last is None:
+        state = "never"
+    else:
+        state = "late" if time.time() - last["at"] > BACKUP_LATE else "ok"
+    return {"state": state, "last": last, "at": status.get("at"), "message": status.get("message", ""),
+            "destination": status.get("destination", ""), "same_volume": status.get("same_volume") is True}
 
 
 # --------------------------------------------------------------------------- formulaires
@@ -182,7 +199,7 @@ def dashboard(check: dict):
                            ready=all(done for _, done, _ in steps), quota_total=sum(a["quota_mb"] for a in cfg["accounts"]),
                            services=[(label, states.get(unit, "unknown")) for states in (current_app.config["SERVICE_STATES"](),)
                                      for unit, label in SERVICES],
-                           disk=disk_usage(), apply=apply_state())
+                           disk=disk_usage(), backup=backup_state(), apply=apply_state())
 
 
 def create_blueprint(flash) -> Blueprint:

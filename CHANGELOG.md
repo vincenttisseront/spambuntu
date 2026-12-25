@@ -28,6 +28,9 @@ console web de l'appliance au moment de proposer la mise à jour.
 - Nœud Boîtes, mobiles : pour chaque compte, profil de configuration iPhone et iPad (courrier, agendas, contacts) à ouvrir
   par QR code ou par un lien signé valable 15 minutes, et réglages à saisir sur Android (Thunderbird, DAVx⁵). Aucun mot de
   passe n'y figure. La console avertit quand le certificat ne sera pas accepté par l'iPhone.
+- Nœud Boîtes, sauvegarde : `spambuntu-boxes-backup` (create, list, verify, restore), sauvegarde quotidienne des comptes, messages,
+  filtres, agendas et réglages vers un dossier local ou un partage monté, avec rétention. La restauration remet l'état
+  précédent en cas d'échec. Le tableau de bord affiche la date et l'état de la dernière sauvegarde.
 
 ### Corrigé
 - Nœud Boîtes : une modification faite pendant l'application de la précédente est désormais appliquée à la suite.

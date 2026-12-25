@@ -1,0 +1,14 @@
+[Unit]
+Description=Spambuntu - sauvegarde du nœud Boîtes
+Wants=postgresql.service
+After=postgresql.service remote-fs.target
+ConditionPathExists=/opt/spambuntu/current/boxes/spambuntu_boxes_backup.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-boxes-backup create
+# La durée dépend du volume des messages.
+TimeoutStartSec=infinity
+Nice=15
+IOSchedulingClass=idle
+UMask=0077

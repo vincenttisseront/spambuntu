@@ -36,6 +36,19 @@
     {% endfor %}
   </section>
   <section class="card">
+    <h2>Sauvegarde</h2>
+    <p class="row"><span>État</span>
+      <span class="pill {{ {'ok': 'cat-delivered', 'failed': 'cat-rejected'}.get(backup.state, 'cat-tagged') }}">{{ {'ok': 'Réussie', 'failed': 'En échec', 'late': 'En retard', 'never': 'Aucune'}[backup.state] }}</span></p>
+    <dl class="facts">
+      <dt>Dernière réussie</dt><dd>{{ backup.last.at|timestamp if backup.last else 'jamais' }}</dd>
+      {% if backup.last %}<dt>Taille</dt><dd>{{ backup.last.size|size }}</dd>{% endif %}
+      {% if backup.destination %}<dt>Destination</dt><dd>{{ backup.destination }}</dd>{% endif %}
+    </dl>
+    {% if backup.state == 'failed' %}<p class="banner error">Échec du {{ backup.at|timestamp }} : {{ backup.message }}</p>
+    {% elif backup.state == 'late' %}<p class="banner warning">Aucune sauvegarde depuis plus de 48 heures.</p>{% endif %}
+    {% if backup.same_volume %}<p class="banner warning">Les sauvegardes sont sur le même volume que les messages : elles seraient perdues avec lui.</p>{% endif %}
+  </section>
+  <section class="card">
     <h2>Système</h2>
     <dl class="facts">
       <dt>Version</dt><dd>{{ version }}</dd>

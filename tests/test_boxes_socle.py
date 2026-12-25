@@ -53,9 +53,11 @@ def test_boxes_role_installs_only_its_parts(boxes):
                      "spambuntu-update-apply.service", "spambuntu-update-rollback.service",
                      "spambuntu-boxes-apply.service", "spambuntu-boxes-firewall.service", "spambuntu-boxes-firewall.path",
                      "spambuntu-boxes-sogo.service", "spambuntu-boxes-cache.service",
-                     "spambuntu-boxes-sessions.service", "spambuntu-boxes-sessions.timer"}
+                     "spambuntu-boxes-sessions.service", "spambuntu-boxes-sessions.timer",
+                     "spambuntu-boxes-backup.service", "spambuntu-boxes-backup.timer"}
     wrappers = {p.name for p in (dest / "usr/local/sbin").iterdir()}
-    assert wrappers == {"spambuntu-update", "spambuntu-passwd", "spambuntu-boxes", "spambuntu-boxes-firewall"}
+    assert wrappers == {"spambuntu-update", "spambuntu-passwd", "spambuntu-boxes", "spambuntu-boxes-firewall",
+                        "spambuntu-boxes-backup"}
     assert (dest / "etc/spambuntu/webui.json").is_file()
     assert _mode(dest / "var/vmail") == "0o750"
     assert (dest / "var/lib/spambuntu/boxes/user").is_dir()
