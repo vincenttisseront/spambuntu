@@ -22,7 +22,7 @@ import spambuntu_sandbox_worker as worker
 import spambuntu_sandboxctl as ctl
 import spambuntu_update as upd
 import spambuntu_update_node as node
-from conftest import HOOK, ROOT
+from conftest import HOOK, ROOT, gen_keypair
 from test_backup import PHRASE, sandbox_node as backup_node
 
 CAPS = {"engine": "qemu-tcg", "image": "i", "slots": 1, "memory_mb": 1024, "error": ""}
@@ -71,8 +71,7 @@ class Scene:
         self.gw_cfg = self.config("gw", tmp / "gw/etc")
         self.put("1.0.0")
         self.start()
-        code, secret = pki.new_code(pki.fingerprint((self.pki / "ca.crt").read_bytes()))
-        self.store.new_pairing(secret, "admin")
+        code = self.code()
         paths = sandbox_node.Paths(tmp / "w")
         sandbox_node.pair(f"127.0.0.1:{self.port}", code, "labo", paths=paths, firewall=False)
         self.folder = paths.conf_dir
@@ -85,6 +84,11 @@ class Scene:
         self.client = worker.Gateway("127.0.0.1", self.port, self.folder / "gateway-ca.crt", self.folder / "worker.crt", self.folder / "worker.key")
         self.service = Service(self)
         self.service.start()
+
+    def code(self) -> str:
+        code, secret = pki.new_code(pki.fingerprint((self.pki / "ca.crt").read_bytes()), pki.relay_key(self.pki))
+        self.store.new_pairing(secret, "admin")
+        return code
 
     def config(self, name, etc) -> upd.Config:
         base = self.tmp / name
@@ -182,6 +186,22 @@ def test_only_a_paired_worker_can_ask(scene):
     assert code == 200 and "file" not in json.loads(content)
     (scene.gw_cfg.relay_dir / "relay.json").unlink()
     assert scene.client.request("GET", "/v1/update") == (204, b"")
+
+
+@pytest.mark.parametrize("where", ["/v1/ca", "/v1/pair"])
+def test_the_exposed_service_cannot_hand_its_own_signing_key_to_a_new_worker(scene, tmp_path, monkeypatch, where):
+    """Compromis, il détient la clé de l'autorité : seul le code d'appairage, fait par root, garantit la clé des versions."""
+    _, forged = gen_keypair(tmp_path / "pirate")
+    reply = gw.Handler.reply
+    monkeypatch.setattr(gw.Handler, "reply", lambda self, code, payload=None: reply(self, code, {**(payload or {}), "relay": forged.read_text()} if self.path == where else payload))
+    paths = sandbox_node.Paths(tmp_path / "neuf")
+    if where == "/v1/ca":
+        with pytest.raises(sandbox_node.NodeError, match="ne correspond pas"):
+            sandbox_node.pair(f"127.0.0.1:{scene.port}", scene.code(), "neuf", paths=paths, firewall=False)
+        assert not paths.relay_key.exists() and scene.store.pairing_state()["valid"]                               # rien n'a été envoyé
+    else:
+        sandbox_node.pair(f"127.0.0.1:{scene.port}", scene.code(), "neuf", paths=paths, firewall=False)
+        assert paths.relay_key.read_bytes() == (scene.pki / "relay.pub").read_bytes()
 
 
 # --------------------------------------------------------------------------- suivre la passerelle

@@ -3,7 +3,7 @@
 
 Il n'écoute que si la détonation est activée. Les workers viennent chercher le travail ; la passerelle ne les joint jamais.
 
-  sans certificat   GET  /v1/ca        certificat de l'autorité (vérifié par le worker grâce au code d'appairage)
+  sans certificat   GET  /v1/ca        certificat de l'autorité et clé des versions (vérifiés par le worker grâce au code d'appairage)
                     POST /v1/pair      {code, csr, name} -> {cert, worker} : un code, un worker, 15 minutes
   avec certificat   POST /v1/lease     {état du worker} -> tâche {id, lease, sha256, name, kind, timeout…} ou 204
                     POST /v1/hello     {état du worker} : signale une panne sans demander de travail
@@ -146,7 +146,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         url = urllib.parse.urlsplit(self.path)
         try:
             if url.path == "/v1/ca":
-                return self.reply(200, {"ca": self.server.ca, "time": int(time.time())})
+                return self.reply(200, {"ca": self.server.ca, "relay": pki.relay_key(self.server.pki).decode("ascii"), "time": int(time.time())})
             if url.path not in ("/v1/sample", "/v1/update", "/v1/update/bundle"):
                 return self.reply(404, {"error": "Inconnu"})
             worker = self.worker()
@@ -216,8 +216,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise storage.StoreError(str(exc)) from None
         worker = self.store.add_worker(name, pki.fingerprint(cert), self.client_address[0])
         print(f"worker {worker} ({name}) appairé depuis {self.client_address[0]}", flush=True)
-        key = self.server.pki / "relay.pub"                                    # clé qui signe les versions transmises aux workers
-        return self.reply(200, {"cert": cert.decode("ascii"), "worker": worker, "relay": key.read_text(encoding="ascii") if key.is_file() else ""})
+        return self.reply(200, {"cert": cert.decode("ascii"), "worker": worker})
 
     # ------------------------------------------------------------------ travail
 

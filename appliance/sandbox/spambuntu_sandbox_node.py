@@ -367,7 +367,7 @@ def resolve(gateway: str) -> tuple:
 
 
 def fetch_ca(address: str, port: int) -> tuple:
-    """Certificat de l'autorité annoncé par la passerelle, PAS ENCORE vérifié, et écart d'horloge en secondes."""
+    """Certificat de l'autorité et clé des versions annoncés par la passerelle, PAS ENCORE vérifiés, et écart d'horloge en secondes."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname, context.verify_mode = False, ssl.CERT_NONE      # vérifié juste après par l'empreinte contenue dans le code
     gateway = worker.Gateway.__new__(worker.Gateway)
@@ -377,7 +377,7 @@ def fetch_ca(address: str, port: int) -> tuple:
         data = json.loads(content)
         if code != 200 or not isinstance(data["ca"], str):
             raise ValueError
-        return data["ca"].encode("ascii"), int(data["time"]) - int(time.time())
+        return data["ca"].encode("ascii"), str(data.get("relay", "")).encode("ascii"), int(data["time"]) - int(time.time())
     except (ValueError, KeyError, TypeError, UnicodeEncodeError):
         raise NodeError("Cette adresse ne répond pas comme une passerelle Spambuntu") from None
 
@@ -395,8 +395,8 @@ def pair(gateway: str, code: str, name: str = "", ssh_from=(), allow=(), paths: 
     if previous:
         apply_firewall(rules, paths)                                      # réappairage : la nouvelle passerelle doit être joignable
     try:
-        ca, skew = fetch_ca(address, port)
-        if pki.ca_mark(pki.fingerprint(ca)) != mark:
+        ca, relay, skew = fetch_ca(address, port)
+        if pki.ca_mark(pki.fingerprint(ca), relay) != mark:
             raise NodeError("L'autorité de cette passerelle ne correspond pas au code : mauvaise adresse, code mal recopié ou connexion interceptée. Rien n'a été envoyé.")
         with tempfile.TemporaryDirectory() as tmp:
             key, trusted = Path(tmp) / "worker.key", Path(tmp) / "ca.crt"
@@ -404,14 +404,14 @@ def pair(gateway: str, code: str, name: str = "", ssh_from=(), allow=(), paths: 
             trusted.write_bytes(ca)
             label = re.sub(r"[^\w.-]", "", name or socket.gethostname())[:60] or "worker"
             answer = worker.Gateway(address, port, trusted, None, None).call("/v1/pair", {"code": secret, "csr": pki.new_request(key).decode("ascii"), "name": label}, 30)
-            cert, relay = str(answer.get("cert", "")).encode("ascii", "replace"), str(answer.get("relay", "")).encode("ascii", "replace")
+            cert = str(answer.get("cert", "")).encode("ascii", "replace")
             if b"BEGIN CERTIFICATE" not in cert:
                 raise NodeError("Réponse d'appairage invalide")
             _write(paths.conf_dir / "worker.key", key.read_bytes(), 0o640)
         _write(paths.conf_dir / "worker.crt", cert, 0o644)
         _write(paths.conf_dir / "gateway-ca.crt", ca, 0o644)
-        if relay.startswith(b"-----BEGIN PUBLIC KEY-----") and len(relay) < 1000:
-            _write(paths.relay_key, relay, 0o644)                          # clé qui signera les versions transmises par cette passerelle
+        if relay:
+            _write(paths.relay_key, relay, 0o644)                          # clé qui signera les versions de cette passerelle : couverte par le code
         else:
             paths.relay_key.unlink(missing_ok=True)
         _write(paths.worker_conf, json.dumps({"gateway": host, "address": address, "port": port, "name": label, "worker": answer.get("worker")}, ensure_ascii=False).encode(), 0o640)

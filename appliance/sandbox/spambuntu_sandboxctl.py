@@ -133,10 +133,10 @@ def run(args, store: storage.Store) -> dict:
         return {"message": "Mise à jour demandée : ce worker la prendra dans les deux minutes, après son analyse en cours"}
     if args.cmd == "pair":
         try:
-            mark = pki.fingerprint((pki.DIRECTORY / "ca.crt").read_bytes())
+            authority, relay = pki.fingerprint((pki.DIRECTORY / "ca.crt").read_bytes()), pki.relay_key(pki.DIRECTORY)
         except OSError:
             raise storage.StoreError("L'autorité du sandbox n'est pas encore créée : redémarrez le service spambuntu-sandbox-gw") from None
-        code, secret = pki.new_code(mark)
+        code, secret = pki.new_code(authority, relay)
         return {"code": code, "expires": store.new_pairing(secret, args.actor)}
     if args.cmd == "export-workers":
         return {"workers": store.export_workers()}

@@ -4,8 +4,10 @@ Créée une fois, sur la passerelle, par `spambuntu-sandboxctl init` (root, avan
 lisible que par root et par le compte du service. Le droit d'un worker tient à l'empreinte de son certificat, enregistrée
 à l'appairage : la révocation est donc immédiate et ne dépend d'aucune liste à distribuer.
 
-Le code d'appairage contient un secret (60 bits, à usage unique) et le début de l'empreinte de l'autorité (100 bits) : le
-worker vérifie qu'il parle à la bonne passerelle avant de lui envoyer quoi que ce soit.
+Le code d'appairage contient un secret (60 bits, à usage unique) et le début (100 bits) d'une empreinte de l'autorité et de la
+clé qui signe les versions transmises aux workers : le worker vérifie qu'il parle à la bonne passerelle avant de lui envoyer
+quoi que ce soit. Le code vient de root par la console : le service exposé, qui détient la clé de l'autorité, ne peut donc pas
+glisser sa propre clé de signature à un nouveau worker.
 """
 from __future__ import annotations
 
@@ -120,14 +122,25 @@ def _encode(value: int, count: int) -> str:
     return "".join(ALPHABET[value >> (5 * i) & 31] for i in reversed(range(count)))
 
 
-def ca_mark(ca_fingerprint: str) -> str:
+def relay_key(directory: Path = DIRECTORY) -> bytes:
+    """Clé publique qui vérifie les versions transmises aux workers, écrite par root ; vide si la passerelle n'en a pas encore."""
+    try:
+        return (directory / "relay.pub").read_bytes()
+    except FileNotFoundError:
+        return b""
+
+
+def ca_mark(ca_fingerprint: str, relay: bytes = b"") -> str:
+    """Marque de l'autorité et de la clé de signature des versions (`relay`, PEM ; vide : passerelle qui n'en a pas)."""
+    if relay:
+        ca_fingerprint = hashlib.sha256(bytes.fromhex(ca_fingerprint) + hashlib.sha256(relay).digest()).hexdigest()
     return _encode(int(ca_fingerprint, 16) >> (256 - 5 * CA_CHARS), CA_CHARS)
 
 
-def new_code(ca_fingerprint: str) -> tuple:
+def new_code(ca_fingerprint: str, relay: bytes = b"") -> tuple:
     """(code affiché, secret)."""
     secret = _encode(secrets.randbits(5 * SECRET_CHARS), SECRET_CHARS)
-    text = secret + ca_mark(ca_fingerprint)
+    text = secret + ca_mark(ca_fingerprint, relay)
     return "-".join(text[i: i + 4] for i in range(0, len(text), 4)), secret
 
 
