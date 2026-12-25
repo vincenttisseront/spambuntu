@@ -27,6 +27,7 @@ Portail :8445 (utilisateur spambuntu-portal) ── jetons signés ─► progra
 | `render(cfg, ctx) -> Plan` | fichiers absolus, réglages Postfix (`postconf`), services `master.cf`, transports, redémarrages |
 | `ORDER` | facultatif (50) : ordre de rendu ; une section voit dans `ctx.postconf` ce que les précédentes ont décidé |
 | `SECRETS` | champs jamais lisibles par la console (rangés à part en 0600). `validate` doit les accepter vides |
+| `SECRET_TARGETS` | `{secret: (champs…)}` : où ce secret est envoyé. Si l'un de ces champs change, le secret enregistré n'est pas réutilisé : il faut le ressaisir |
 | `MANAGED` | fichiers que la section peut produire : supprimés quand elle ne les produit plus |
 | `after_apply(cfg)` | facultatif : message complémentaire (test de connexion…) |
 
@@ -64,19 +65,32 @@ au moindre refus, tout est restauré.
   dans `spambuntu_rules.lua` (exception : le module de rétention du sandbox, après les règles).
 * **Échec ouvert** : un moteur absent, lent ou en erreur n'empêche jamais la livraison ; il ajoute au plus un symbole `*_ERROR`.
 * **Entrées hostiles** : tailles, profondeurs, durées et nombre d'éléments bornés ; rien n'est exécuté sur la passerelle.
+* **Lire un message** : `common/spambuntu_message.py` (`parse`), jamais `email.message_from_bytes` seul. Il décode ce que les messageries
+  décodent (encodage mal écrit, message joint encodé, S/MIME signé en bloc) et supporte une imbrication sans fin.
+* **Attendre** : un post-filtre demande son délai à `budget_lib.lua` (150 s pour tous les moteurs, sur les 200 s d'analyse de Rspamd). Un moteur
+  qui dépasserait ferait sauter les règles de filtrage : le message serait alors différé.
+* **Transmettre** : un service refuse plus de 64 Ko d'en-tête HTTP. Bornez tout ce qui vient du message (Message-ID, adresses).
+* **Expéditeur prouvé** : `sender_auth.lua`. Un DKIM ou un SPF valides ne suffisent pas : ils peuvent être ceux d'un autre domaine.
 * **Service local** : `127.0.0.1` uniquement, compte dédié, unité systemd durcie (modèle : `spambuntu-sandboxd.service`).
   Ports pris : 11332 à 11334 (Rspamd), 11340 (IA), 11341 (sandbox), 11342 (fichiers : YARA, politique), 11343 (liens et
-  réécriture), 8443 (console), 8444 (worker sandbox → passerelle), 8445 (portail).
+  réécriture), 11344 à 11346 (réputation et contrôles SMTP), 8443 (console), 8444 (worker sandbox → passerelle), 8445 (portail).
 * **Événements** : `common/spambuntu_events.py`, `emit("moteur", "genre", qid=…, verdict=…, threat=…)`, dans
   `/var/log/spambuntu/<moteur>/events.jsonl` (répertoire déclaré dans le manifeste). Jamais de contenu ni de secret.
 * **Lua** : LuaJIT dans Rspamd 3.8.1. Les options d'un symbole identiques entre elles sont **dédoublonnées** par Rspamd :
-  ne pas compter sur leur position si deux valeurs peuvent être égales.
+  ne pas compter sur leur position si deux valeurs peuvent être égales, et les nommer (`folder:spam`, `spam:22`).
+* **Ordre des post-filtres** : analyses lentes (8, 9), règles (20), rétention du sandbox (25), réécriture (30), signature DKIM et
+  ARC (40, toujours la dernière à toucher au message). Un post-filtre placé après les règles demande
+  `flags = "nostat,ignore_passthrough"`, sinon Rspamd le saute dès qu'une règle a décidé.
+* **Délai** : Rspamd abandonne un message au bout de 8 s par défaut, **sans appliquer les règles**. La section `threats` le porte à
+  120 s : un moteur doit répondre bien avant.
 
 ## Installation
 
 `appliance/manifest.d/<composant>.conf` déclare comptes, répertoires, commandes, modules Lua, unités (voir
 `manifest.d/README.md`) ; `appliance/systemd/`, `appliance/sudoers/<composant>` et `appliance/packages.txt` complètent.
-Rien à ajouter dans `install.sh`. Une migration (`hooks/migrations/`) n'est utile que pour transformer des données.
+Rien à ajouter dans `install.sh`. Une migration (`hooks/migrations/`) n'est utile que pour transformer des données ; elle ne réécrit
+jamais un fichier posé par l'installation. `updater/spambuntu_snapshot.py` garde les fichiers système avant une mise à jour et les
+remet lors d'un retour arrière : un nouveau fichier hors de `/opt/spambuntu` et `/etc/spambuntu*` s'ajoute à sa liste `SYSTEM`.
 Paquets : dépôts Ubuntu 24.04 uniquement (l'ISO les embarque pour une installation sans internet).
 
 ## Console
@@ -127,6 +141,8 @@ def register(app, kit):
 
 * CSP stricte : aucun script ni style en ligne (`style=`, `onclick=` interdits). Graphiques : SVG générés côté serveur.
   Affichage conditionnel : `data-show-if="champ=valeur"`.
+* Classes CSS propres à une page : préfixe de deux lettres (`mn-`, `rg-`, `li-`, `dg-`, `sm-`, `ad-`, `pj-`, `sb-`, `au-`). Une classe sans
+  préfixe est partagée par toute la console.
 * Couleurs : jetons de `style.css` seulement, thème clair et sombre. Icônes : `_icons.html`.
 * Textes : français, voix active, ce que l'utilisateur obtient ; une action garde le même nom de bout en bout ; une erreur
   dit ce qui s'est passé et quoi faire. Champ = libellé visible + aide reliée. Pas de `alert()` ni de `confirm()`.
@@ -146,6 +162,7 @@ session : chaque adresse porte un jeton signé (`common/spambuntu_tokens.py`, un
 python3 -m pytest -q tests/test_<sujet>.py              # rapide, sans services
 tools/bench/bench.sh up monbanc                         # vraie passerelle isolée (Postfix, Rspamd, console…)
 tools/bench/bench.sh exec monbanc python3 /bench/send.py --ip 198.51.100.20 < message.eml
+tools/bench/bench.sh exec monbanc python3 /bench/recette.py   # sort de onze messages types
 tools/bench/bench.sh sync monbanc                       # après une modification du code
 tools/bench/bench.sh down monbanc
 ```

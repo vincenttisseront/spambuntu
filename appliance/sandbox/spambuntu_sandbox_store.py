@@ -32,6 +32,7 @@ SHA_RE = re.compile(r"[0-9a-f]{64}")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE, created INTEGER NOT NULL,
   last_seen INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0, info TEXT NOT NULL DEFAULT '{}', address TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS retired (fingerprint TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS pairing (code TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, actor TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS pairing_failures (t INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS analyses (id INTEGER PRIMARY KEY AUTOINCREMENT, sha256 TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER NOT NULL,
@@ -60,6 +61,21 @@ def _extension(name: str) -> str:
 
 class StoreError(Exception):
     """Opération refusée (message affichable)."""
+
+
+def clean_workers(raw) -> list:
+    """Liste de workers venue d'une sauvegarde : contrôlée champ par champ. StoreError si elle ne convient pas."""
+    if not isinstance(raw, list) or len(raw) > 1000:
+        raise StoreError("Liste de workers invalide")
+    out = {}
+    for w in raw:
+        date = lambda key: isinstance(w.get(key), int) and not isinstance(w[key], bool) and 0 <= w[key] < 1 << 40      # noqa: E731, B023
+        if not isinstance(w, dict) or set(w) != {"name", "fingerprint", "created", "revoked"} or not date("created") or not date("revoked") \
+                or not isinstance(w["name"], str) or not re.fullmatch(r"[^\x00-\x1f\x7f]{1,60}", w["name"]) \
+                or not isinstance(w["fingerprint"], str) or not SHA_RE.fullmatch(w["fingerprint"]):
+            raise StoreError("Liste de workers invalide")
+        out[w["fingerprint"]] = w
+    return list(out.values())
 
 
 class Store:
@@ -179,21 +195,21 @@ class Store:
 
     # ------------------------------------------------------------------ messages liés
 
-    def link(self, qid: str, sender: str, rcpts: list, mid: str, parts: list, pending: bool, now: float | None = None) -> int:
-        """Rattache un message à ses analyses. `parts` : [(identifiant d'analyse, nom de la pièce)]."""
+    def link(self, qid: str, sender: str, rcpts: list, mid: str, parts: list, now: float | None = None) -> int:
+        """Rattache un message à ses analyses. `parts` : [(identifiant d'analyse, nom de la pièce)]. Son sort est connu à `settle`."""
         now = int(now or time.time())
         with self.db(write=True) as db:
             cur = db.execute("INSERT INTO messages (qid, created, sender, rcpts, mid, state) VALUES (?,?,?,?,?,?)",
-                             (qid, now, sender[:320], json.dumps(rcpts[:50], ensure_ascii=False), mid[:300], "prêt" if pending else "livré"))
+                             (qid, now, sender[:320], json.dumps(rcpts[:50], ensure_ascii=False), mid[:300], "prêt"))
             db.executemany("INSERT OR IGNORE INTO parts VALUES (?,?,?)", [(cur.lastrowid, a, n[:200]) for a, n in parts])
             return cur.lastrowid
 
     def settle(self, qid: str, action: str, hold: bool, minutes: int, now: float | None = None) -> bool:
-        """Rspamd annonce la décision des règles pour un message dont l'analyse n'est pas finie. True : il doit être retenu, et
+        """Rspamd annonce la décision des règles pour un message rattaché à une analyse. True : il doit être retenu, et
         ce service répond désormais de sa libération."""
         now = int(now or time.time())
         passing = action in ("no action", "add header")
-        state = "retenu" if passing and hold else {"reject": "rejeté", "quarantine": "quarantaine"}.get(action, "livré")
+        state = "retenu" if passing and hold else {"reject": "rejeté", "quarantine": "quarantaine", "soft reject": "différé", "greylist": "différé"}.get(action, "livré")
         with self.db(write=True) as db:
             row = db.execute("SELECT id FROM messages WHERE qid = ? AND state = 'prêt' AND created > ? ORDER BY id DESC LIMIT 1", (qid, now - 600)).fetchone()
             if row is None:
@@ -321,6 +337,18 @@ class Store:
             r["rcpts"] = json.loads(r["rcpts"])
         return rows
 
+    def lookup(self, qid: str = "", around: float = 0, hashes=()) -> list:
+        """Analyses d'un message (Postfix réutilise ses identifiants : `around` est son heure d'arrivée) ou, pour chaque empreinte, la dernière terminée."""
+        columns = "a.id, a.sha256, a.name, a.state, a.verdict, a.score, a.summary"
+        with self.db() as db:
+            if qid:
+                rows = db.execute(f"SELECT DISTINCT {columns} FROM messages m JOIN parts p ON p.message = m.id JOIN analyses a ON a.id = p.analysis "
+                                  "WHERE m.qid = ? AND abs(m.created - ?) <= 1800 ORDER BY a.score DESC, a.id LIMIT 30", (qid, int(around))).fetchall()
+            else:
+                marks = ",".join("?" * len(hashes))
+                rows = db.execute(f"SELECT {columns} FROM analyses a WHERE a.id IN (SELECT max(id) FROM analyses WHERE state = 'fini' AND sha256 IN ({marks}) GROUP BY sha256)", list(hashes)).fetchall()
+        return [dict(r) for r in rows]
+
     def search(self, *, verdict: str = "", text: str = "", since: float = 0, state: str = "", offset: int = 0, limit: int = 50) -> tuple:
         """(lignes, total). `state` : « actif » (en attente ou en cours) ou vide."""
         where, args = ["a.created >= ?"], [int(since)]
@@ -393,8 +421,38 @@ class Store:
 
     def forget(self, worker: int) -> None:
         with self.db(write=True) as db:
-            if not db.execute("DELETE FROM workers WHERE id = ? AND revoked != 0", (worker,)).rowcount:
+            row = db.execute("SELECT fingerprint FROM workers WHERE id = ? AND revoked != 0", (worker,)).fetchone()
+            if row is None:
                 raise StoreError("Révoquez d'abord ce worker")
+            db.execute("INSERT OR IGNORE INTO retired VALUES (?)", (row["fingerprint"],))          # restaurer une ancienne sauvegarde ne lui rend pas l'accès
+            db.execute("DELETE FROM workers WHERE id = ?", (worker,))
+
+    # Ce qu'une sauvegarde garde des workers : de quoi les reconnaître. Leur état (dernier contact, moteur) revient à la première connexion.
+    def export_workers(self) -> list:
+        with self.db() as db:
+            return [dict(r) for r in db.execute("SELECT name, fingerprint, created, revoked FROM workers ORDER BY fingerprint")]
+
+    def import_workers(self, raw, replace: bool = False) -> int:
+        """Reprend les workers d'une sauvegarde ; renvoie le nombre d'ajouts. Un worker révoqué ici le reste, même si la sauvegarde est plus
+        ancienne. `replace` : l'autorité a changé avec la restauration, les workers absents de la sauvegarde ne peuvent plus se connecter."""
+        workers, added = clean_workers(raw), 0
+        with self.db(write=True) as db:
+            retired = {r["fingerprint"] for r in db.execute("SELECT fingerprint FROM retired")}
+            for w in workers:
+                if w["fingerprint"] in retired:
+                    continue
+                known = db.execute("UPDATE workers SET name = ?, revoked = CASE WHEN revoked != 0 THEN revoked ELSE ? END WHERE fingerprint = ?",
+                                   (w["name"], w["revoked"], w["fingerprint"])).rowcount
+                if not known:
+                    db.execute("INSERT INTO workers (name, fingerprint, created, revoked) VALUES (?,?,?,?)", (w["name"], w["fingerprint"], w["created"], w["revoked"]))
+                    added += 1
+            if replace:
+                keep = {w["fingerprint"] for w in workers}
+                for r in db.execute("SELECT id, fingerprint FROM workers").fetchall():
+                    if r["fingerprint"] not in keep:
+                        db.execute("UPDATE analyses SET state = 'attente', worker = NULL, lease = '' WHERE worker = ? AND state = 'cours'", (r["id"],))
+                        db.execute("DELETE FROM workers WHERE id = ?", (r["id"],))
+        return added
 
     # ------------------------------------------------------------------ appairage
 

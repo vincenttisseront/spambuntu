@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -231,6 +232,30 @@ def test_motd_is_silent_outside_an_appliance():
     motd = ROOT / "appliance" / "motd" / "90-spambuntu"
     r = run(["sh", str(motd)])          # hors appliance : n'affiche rien et ne plante pas
     assert r.stdout == ""
+
+
+@pytest.mark.skipif(os.geteuid() != 0 or shutil.which("runuser") is None, reason="demande root et runuser")
+def test_root_never_follows_a_link_placed_by_a_service_account():
+    """Un compte de service remplace un de ses sous-répertoires par un lien : l'installation ne doit pas lui donner la cible."""
+    base = Path(tempfile.mkdtemp(dir="/var/tmp", prefix="spambuntu-"))
+    try:
+        base.chmod(0o755)
+        home, target = base / "service", base / "racine"
+        home.mkdir()
+        shutil.chown(home, "daemon", "daemon")
+        target.mkdir(mode=0o700)
+        (home / "depot").symlink_to(target)
+        text = (ROOT / "appliance/install.sh").read_text(encoding="utf-8")
+        functions = text[text.index("own() {"):text.index("have_systemd()")]
+        script = f'D=""; die() {{ echo "$*" >&2; exit 1; }}\n{functions}\nmkd 0750 daemon:daemon {home}/depot\n'
+        run(["bash", "-euc", script])
+        assert (target.stat().st_uid, target.stat().st_mode & 0o777) == (0, 0o700)
+        made = (home / "depot").lstat()
+        assert (home / "depot").is_dir() and not (home / "depot").is_symlink() and made.st_uid == home.stat().st_uid and made.st_mode & 0o777 == 0o750
+        run(["bash", "-euc", script])                                                       # rejoué à chaque mise à jour
+        assert run(["bash", "-euc", script.replace("daemon:daemon", "root:root")], check=False).returncode == 1
+    finally:
+        shutil.rmtree(base)
 
 
 def test_install_refuses_raw_checkout_and_unknown_option(repo_copy):

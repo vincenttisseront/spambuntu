@@ -11,6 +11,7 @@ from spambuntu_config import (ConfigError, File, Plan, as_bool, as_choice, as_em
 
 NAME, TITLE, ORDER = "directory", "Annuaire", 35
 SECRETS = ("bind_password",)
+SECRET_TARGETS = {"bind_password": ("servers", "port", "security", "verify", "bind_dn", "private_ca")}      # repris par spambuntu_ldap.SAME_SERVER
 
 KINDS = {"ad": "Active Directory", "openldap": "OpenLDAP", "custom": "Personnalisé"}
 SECURITY = {"ldaps": "LDAPS (636)", "starttls": "StartTLS (389)", "none": "Sans chiffrement"}

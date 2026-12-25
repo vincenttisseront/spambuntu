@@ -14,8 +14,8 @@ celle de spambuntu_mail.Applier : messagerie et sections passent par le même ch
 
 Écrire une section : voir docs/developpement.md. Une section est un module `sections/<nom>.py` qui définit
   NAME, TITLE, DEFAULTS, validate(raw) -> dict, render(cfg, ctx) -> Plan
-et, au besoin, ORDER (50), SECRETS (champs jamais lisibles par la console), MANAGED (fichiers supprimés quand la
-section ne les produit plus).
+et, au besoin, ORDER (50), SECRETS (champs jamais lisibles par la console), SECRET_TARGETS ({secret: champs qui disent à
+quel serveur il est envoyé}), MANAGED (fichiers supprimés quand la section ne les produit plus).
 """
 from __future__ import annotations
 
@@ -320,18 +320,30 @@ def write_status(console_dir: Path, name: str, ok: bool, message: str) -> None:
                                     ensure_ascii=False))
 
 
+def target_of(module, key: str, cfg: dict) -> list:
+    """À quel serveur le secret `key` est envoyé (SECRET_TARGETS) ; vide s'il n'est lié à aucun serveur."""
+    out = []
+    for path in getattr(module, "SECRET_TARGETS", {}).get(key, ()):
+        value = cfg
+        for part in path.split("."):
+            value = value[part]
+        out.append(value)
+    return out
+
+
 def apply_section(name: str, raw: dict, applier=None, conf_dir: Path | None = None, secrets_dir: Path | None = None,
                   mail_conf: Path | None = None) -> str:
     """Valide `raw`, applique l'ensemble de la configuration avec cette section, puis l'enregistre. Renvoie un message.
 
-    Secrets : un champ secret absent ou vide garde la valeur enregistrée ; `"__clear__": ["champ"]` l'efface."""
+    Secrets : un champ secret absent ou vide garde la valeur enregistrée, sauf si le serveur qui le reçoit a changé
+    (SECRET_TARGETS) ; `"__clear__": ["champ"]` l'efface."""
     conf_dir, secrets_dir = Path(conf_dir or CONF_DIR), Path(secrets_dir or SECRETS_DIR)
     module = get(name)
     if not isinstance(raw, dict):
         raise ConfigError("Demande illisible")
     raw = dict(raw)
     clear = raw.pop("__clear__", [])
-    keys = tuple(getattr(module, "SECRETS", ()))
+    keys, kept = tuple(getattr(module, "SECRETS", ())), []
     if keys:
         stored = mailcfg.read_json(secrets_dir / f"{name}.json", {}) or {}
         for key in keys:
@@ -339,7 +351,15 @@ def apply_section(name: str, raw: dict, applier=None, conf_dir: Path | None = No
                 raw.pop(key, None)
             elif not raw.get(key) and stored.get(key):
                 raw[key] = stored[key]
+                kept.append(key)
     cfg = module.validate(raw)
+    # Un secret enregistré ne suit jamais un changement de serveur : il suffirait sinon de changer l'adresse pour se le faire envoyer.
+    moved = [key for key in kept if target_of(module, key, cfg) != target_of(module, key, load(name, conf_dir))]
+    gone = [key for key in moved if not target_of(module, key, cfg)[0]]                 # plus de serveur : le secret est oublié
+    if gone:
+        cfg = module.validate({**raw, **dict.fromkeys(gone, "")})
+    if len(gone) < len(moved):
+        raise ConfigError(f"{module.TITLE} : le serveur a changé, saisissez de nouveau son mot de passe (ou effacez celui qui est enregistré)")
     applier = applier or mailcfg.Applier()
     applier.overlay = build_overlay(conf_dir, secrets_dir, {name: cfg})
     applier.apply(mailcfg.load_config(mail_conf or mailcfg.CONF_PATH))

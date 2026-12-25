@@ -77,7 +77,7 @@ def user_messages(box: str, settings, store, people, index, now: float) -> dict:
     limits, shown = settings.digest["limits"], settings.digest["content"]["reserved"]
     mine, reserved, blocked = [], [], 0
     for m in quarantine.listing(index=index, limit=None):
-        if not any(r.lower() in addresses for r in quarantine.waiting(m)):
+        if quarantine.undecided(m) or not any(r.lower() in addresses for r in quarantine.waiting(m)):
             continue
         entry = {"id": m["id"], "from": m["from"] or m["sender"], "subject": m["subject"], "arrived": m["arrived"], "size": m["size"], "folder": m["folder_name"],
                  "expires": quarantine.expiry_of(m, settings.quarantine, since) if settings.quarantine["purge"] else None,

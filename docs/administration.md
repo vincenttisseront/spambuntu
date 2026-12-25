@@ -106,14 +106,16 @@ Ce qu'elle a reçu puis perdu avant de l'écrire est hors de portée de syslog. 
 ## Sauvegarde
 
 * **Exporter** : un fichier `.sbk` chiffré (AES-256-GCM, clé dérivée par scrypt). Sans la phrase secrète, il est perdu. Il contient toute la configuration, secrets, comptes et clés
-  DKIM compris ; ni courrier, ni quarantaine, ni journaux.
+  DKIM compris, workers du sandbox et leur autorité interne aussi ; ni courrier, ni quarantaine, ni journaux, ni rapports du sandbox.
 * **Restaurer** : la page montre le contenu et les différences, puis restaure tout ou partie. Chaque élément est contrôlé, une copie est gardée, Postfix et Rspamd valident ; au moindre refus,
   tout revient en arrière. Une sauvegarde plus récente que l'appliance est refusée pour les éléments qu'elle ne connaît pas.
+  Les réglages d'`update.conf` que root suit (programmes, chemins, clé publique, unités) ne se changent pas par une restauration : seulement sur l'appliance.
 * **Copies automatiques** : faites avant chaque mise à jour et chaque restauration, restaurables depuis la même page.
 * **Planifier** : tous les jours ou toutes les semaines, avec une copie SFTP facultative (clé SSH de l'appliance, clé du serveur à confirmer). Un échec
   déclenche une alerte ; l'essai suivant a lieu à la prochaine échéance. SMB n'est pas pris en charge.
 * **Machine neuve** : installez la même version ou une plus récente, connectez-vous avec le mot de passe initial, ouvrez le fichier, restaurez, reconnectez-vous avec vos
-  comptes. En ligne de commande : `spambuntu-backup restore-file sauvegarde.sbk`.
+  comptes. En ligne de commande : `spambuntu-backup restore-file sauvegarde.sbk`. Avec la même adresse IP, les workers du sandbox se reconnectent sans nouvel appairage
+  (éléments « Sandbox », les réglages, et « Workers du sandbox », l'autorité et la liste). Un worker révoqué ici le reste, même si la sauvegarde est plus ancienne.
 
 Les comptes et les fichiers de l'appliance ne sont accessibles qu'aux rôles qui gèrent les administrateurs.
 

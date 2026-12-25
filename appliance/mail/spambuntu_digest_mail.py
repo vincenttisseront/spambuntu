@@ -7,6 +7,7 @@ inerte : ni lien ni adresse cliquable fabriqués à partir d'un objet de spam.
 """
 from __future__ import annotations
 
+import email.headerregistry
 import email.message
 import email.utils
 import html
@@ -418,7 +419,8 @@ def envelope(cfg: dict, hostname: str, to: str, subject: str, now: float) -> ema
     """En-têtes communs au résumé et aux avis : expéditeur configuré, réponses automatiques découragées."""
     sender = cfg["sender"]["address"] or f"quarantaine@{hostname}"
     msg = email.message.EmailMessage()
-    msg["From"] = email.utils.formataddr((clean(cfg["sender"]["name"] or cfg["brand"]["name"], 80), sender)) if cfg["sender"]["name"] or cfg["brand"]["name"] else sender
+    # Address, et non formataddr : le Python 3.12 d'Ubuntu perd les guillemets d'un nom accentué qui contient une virgule.
+    msg["From"] = email.headerregistry.Address(clean(cfg["sender"]["name"] or cfg["brand"]["name"], 80), addr_spec=sender)
     msg["To"] = to
     msg["Subject"] = clean(subject, 180)
     if cfg["sender"]["reply_to"]:

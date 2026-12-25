@@ -30,7 +30,7 @@ def ui(auth, tmp_path):  # noqa: F811
     auth.calls, auth.answers = [], {}
     app = auth.app
     app.config.update(CONSOLE_DIR=str(tmp_path / "console"), CONF_DIR=str(tmp_path / "conf"), MAIL_CONF=str(tmp_path / "mail.json"))
-    (tmp_path / "console").mkdir()
+    (tmp_path / "console").mkdir(exist_ok=True)
 
     def runner(program, args, timeout):
         auth.calls.append((program, args))
@@ -140,8 +140,9 @@ def test_settings_are_validated_then_handed_to_the_root_unit(ui):
     r = ui.client.post("/sandbox/reglages", data={**FORM, "csrf_token": ui.token})
     assert r.status_code == 302 and ui.started == ["spambuntu-config-apply.service"]
     request = json.loads((ui.dir / "console" / "sandbox-request.json").read_text())
-    assert request["hold_minutes"] == 12 and request["detonate_types"] == ["pdf", "office"] and request["ai_summary"] is False and request["archive_passwords"] is True
+    assert request["hold_minutes"] == 12 and request["detonate_types"] == ["pdf", "office"] and request["ai_summary"] is False and request["archive_passwords"] is True and request["outbound"] is False
     html = text(ui, "/sandbox/reglages")
+    assert "Analyser aussi le courrier sortant" in html
     assert 'value="12"' in html and "en cours d'application" in html.replace("&#39;", "'")
 
 
@@ -179,3 +180,49 @@ def test_process_tree_survives_loops_and_orphans():
     assert [(x["pid"], x["depth"]) for x in page.process_tree([p(2, 1), p(3, 2), p(4, 99)])] == [(2, 0), (3, 1), (4, 0)]
     assert len(page.process_tree([p(1, 1), p(1, 1)])) == 1 and len(page.process_tree([p(i, i - 1) for i in range(2, 200)])) == 198
     assert len(page.process_tree([p(1, 2), p(2, 1)])) == 2
+
+
+# --------------------------------------------------------------------------- pages voisines : une seule version des faits
+
+def enabled(ui, **attachments):
+    (ui.dir / "conf").mkdir(exist_ok=True)
+    (ui.dir / "conf" / "sandbox.json").write_text(json.dumps({"mode": "enforce", "detonation": True}))
+    (ui.dir / "conf" / "attachments.json").write_text(json.dumps(attachments))
+
+
+def test_quarantine_page_leads_to_every_report_about_the_message(ui):
+    message = {"id": "ABCDEF12", "class": "admin", "danger": ["Pièce jointe suspecte (sandbox) : x"], "score": 1.0, "reject_limit": 15, "sender": "a@b.fr", "from_addr": "a@b.fr", "auth": False, "size": 1,
+               "recipients": ["marie@exemple.fr"], "served": {}, "arrived": 1798200000, "headers": {k: "" for k in ("from", "to", "reply_to", "subject", "date", "message_id", "return_path")}, "symbols": [],
+               "ai": "", "ai_flags": [], "rule": "", "folder": "sandbox", "folder_name": "Retenu par le sandbox", "folder_access": "admin", "class_scores": {}, "notes": [], "sandbox_analysis": 7,
+               "preview": {"text": "", "truncated": False, "attachments": [], "links": [], "skipped": False}}
+    ui.app.config["QUARANTINE_RUNNER"] = lambda args: {"ok": True, "message": message}
+    rows = [{"id": 7, "name": "a.html", "state": "fini", "verdict": "suspicious", "score": 75}, {"id": 8, "name": EVIL, "state": "fini", "verdict": "clean", "score": 0},
+            {"id": 9, "name": "c.pdf", "state": "cours", "verdict": "", "score": None}, {"id": 10, "name": "d.pdf", "state": "échec", "verdict": "", "score": None}]
+    ui.answers["lookup"] = {"ok": True, "analyses": rows}
+    html = text(ui, "/quarantaine/message/ABCDEF12")
+    assert "/sandbox/analyse/7" in html and not any(c[1][0] == "lookup" for c in ui.calls)                    # détonation inactive : rien de plus à demander
+    enabled(ui)
+    html = text(ui, "/quarantaine/message/ABCDEF12")
+    assert ("spambuntu-sandboxctl", ["lookup", "--qid", "ABCDEF12", "--arrived", "1798200000"]) in ui.calls and html.count("/sandbox/analyse/7") == 1
+    assert all(t in html for t in ("rien d&#39;anormal", "analyse en cours", "analyse impossible", "/sandbox/analyse/8")) and EVIL not in html
+
+
+def test_attachment_test_shows_what_the_sandbox_already_saw(ui):
+    enabled(ui)
+    digest = "a" * 64
+    node = {"path": "a.html", "depth": 0, "name": "a.html", "size": 3, "sha256": digest, "kind": "html", "family": "html", "score": 0, "verdict": "clean", "findings": [], "yara": [], "action": "allow"}
+    ui.app.config["FILED_CLIENT"] = lambda path, **k: {"ok": True, "status": "ok", "enabled": True, "yara": {"enabled": True, "rules": 1, "errors": []}, "cache": 0, "clamav": False} if path != "/test" else {
+        "ok": True, "verdict": "clean", "score": 0, "threat": "", "action": "allow", "reasons": [], "symbols": [], "files": [node], "count": 1, "ms": 1, "incomplete": "", "clamav_error": ""}
+    ui.answers["lookup"] = {"ok": True, "analyses": [{"id": 5, "sha256": digest, "name": "a.html", "state": "fini", "verdict": "suspicious", "score": 75, "summary": "Demande un mot de passe"}]}
+    r = ui.client.post("/pieces-jointes/essai", data={"csrf_token": ui.token, "file": (io.BytesIO(b"abc"), "a.html")}, content_type="multipart/form-data")
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and "Déjà ouvert, suspect : Demande un mot de passe" in html and "/sandbox/analyse/5" in html
+    assert "Déjà jugé suspect (75/100)" in html
+
+
+@pytest.mark.parametrize("key,expected", [("allowed_hashes", "Empreinte autorisée"), ("blocked_hashes", "Empreinte interdite")])
+def test_report_recalls_the_attachment_policy(ui, key, expected):
+    ui.answers["report"] = {"ok": True, "analysis": analysis(guest())}
+    assert "Empreinte autorisée" not in text(ui, "/sandbox/analyse/7") and "Empreinte interdite" not in text(ui, "/sandbox/analyse/7")
+    enabled(ui, **{key: [{"sha256": SHA, "note": ""}]})
+    assert expected in text(ui, "/sandbox/analyse/7") and "onglet=empreintes" in text(ui, "/sandbox/analyse/7")

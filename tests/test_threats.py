@@ -148,6 +148,84 @@ def test_late_verdict_on_a_delivered_message(env):
     assert o["clicks"] == {"total": 1, "blocked": 1, "people": [("marie@exemple.fr", 1)]} and o["alerts"] == 2
 
 
+def held(qid, when, how="livrer", rcpt="marie@exemple.fr"):
+    """Ligne de journal d'un message mis en attente par le sandbox."""
+    text = line("delivered", qid, when, rcpt=rcpt).replace("(default: F (no action)", "(default: T (quarantine)")
+    return text.replace("inbound_notspam;-;", "inbound_notspam;folder:analyse;access:admin;").replace("ASN(0.00)", f"SPAMBUNTU_SANDBOX_HOLD(0.00){{{how};}},HAS_ATTACHMENT(0.00){{}},ASN(0.00)")
+
+
+def hours(env):
+    return {(r["kind"], r["name"]): r["n"] for r in env.store.all("SELECT kind, name, sum(n) n FROM hourly GROUP BY 1, 2") if r["n"]}
+
+
+def test_a_message_held_then_released_by_the_sandbox_counts_as_delivered(env):
+    now = time.time()
+    env.write(held("AAAAAA1", now - 600), held("AAAAAA2", now - 600, "marquer"))
+    env.sync()
+    first = env.store.find_message("AAAAAA1")
+    assert model.CATEGORIES[first["category"]] == "quarantined" and first["threat"] is None and hours(env) == {("cat", "quarantined"): 2, ("rule", "inbound_notspam"): 2, ("threat", "spam"): 1}
+    assert views.message(env.store, "AAAAAA1")["explanation"][0].startswith("Le sandbox a retenu")
+    env.decisions.write_text("".join(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z', time.localtime(now - 500))} sandbox release {q} ok\n" for q in ("AAAAAA1", "AAAAAA2")))
+    for qid in ("AAAAAA1", "AAAAAA2"):
+        events.emit("sandbox", "release", root=env.events, now=now - 500, qid=qid, verdict="clean")
+    env.sync()
+    rows = [env.store.find_message(q) for q in ("AAAAAA1", "AAAAAA2")]
+    assert [model.CATEGORIES[r["category"]] for r in rows] == ["delivered", "tagged"] and {r["outcome"] for r in rows} == {None}        # pas l'avis d'une personne
+    counts = hours(env)
+    assert counts[("cat", "delivered")] == counts[("cat", "tagged")] == 1 and ("cat", "quarantined") not in counts and ("stop", "spam") not in counts
+    assert views.alerts(env.store) == [] and "a livré ce message" in views.message(env.store, "AAAAAA1")["explanation"][0]
+
+
+def test_a_part_found_dangerous_by_the_sandbox_is_a_threat(env):
+    now = time.time()
+    env.write(held("AAAAAA1", now - 600), held("AAAAAA2", now - 600), held("AAAAAA3", now - 600), line("delivered", "AAAAAA4", now - 600))
+    events.emit("sandbox", "keep", root=env.events, now=now - 500, qid="AAAAAA1", verdict="suspicious", threat="Demande un mot de passe")
+    events.emit("sandbox", "keep", root=env.events, now=now - 500, qid="AAAAAA2", verdict="error", threat="Analyse non terminée")          # gardé par prudence : aucune menace établie
+    events.emit("sandbox", "release", root=env.events, now=now - 500, qid="AAAAAA3")                                                         # délai dépassé, livré, puis jugé dangereux
+    for qid in ("AAAAAA3", "AAAAAA4"):
+        events.emit("sandbox", "late_verdict", root=env.events, now=now - 100, qid=qid, verdict="suspicious", threat="Demande un mot de passe", detail={"delivered": True})
+    env.sync()
+    threats = {q: env.store.find_message(q)["threat"] for q in ("AAAAAA1", "AAAAAA2", "AAAAAA3", "AAAAAA4")}
+    assert threats == {"AAAAAA1": "malware", "AAAAAA2": None, "AAAAAA3": "malware", "AAAAAA4": "malware"}
+    assert {(a["ident"], a["reason"], a["engine_name"]) for a in views.alerts(env.store)} == {("AAAAAA3", "late", "Sandbox"), ("AAAAAA4", "late", "Sandbox")}
+    counts = hours(env)
+    assert counts[("threat", "malware")] == 3 and counts[("stop", "malware")] == 1 and counts[("engine", "sandbox")] == counts[("alone", "sandbox")] == 3
+    assert views.overview(env.store, 24, now)["people"][0]["missed"] == 2
+
+
+def test_a_fake_login_page_is_phishing_not_malware(env):
+    now = time.time()
+    env.write(held("AAAAAA1", now - 600), held("AAAAAA2", now - 600), line("delivered", "AAAAAA3", now - 600))
+    for qid, kind, cls in (("AAAAAA1", "keep", "phish"), ("AAAAAA2", "keep", "malware"), ("AAAAAA3", "late_verdict", "phish")):
+        events.emit("sandbox", kind, root=env.events, now=now - 100, qid=qid, verdict="suspicious", threat="x", detail={"class": cls, **({"delivered": True} if kind != "keep" else {})})
+    env.sync()
+    assert [env.store.find_message(q)["threat"] for q in ("AAAAAA1", "AAAAAA2", "AAAAAA3")] == ["phish", "malware", "phish"]
+    counts = hours(env)
+    assert (counts[("threat", "phish")], counts[("stop", "phish")], counts[("threat", "malware")], counts[("stop", "malware")]) == (2, 1, 1, 1)
+    assert model.classify({"SPAMBUNTU_SANDBOX_PHISHING": 0}, "quarantined", "inbound_phish") == ("phish", ["sandbox"])            # deuxième envoi : verdict déjà connu
+
+
+def test_a_dangerous_message_released_by_hand_during_the_analysis_raises_an_alert(env):
+    now = time.time()
+    env.write(held("AAAAAA1", now - 600), held("AAAAAA2", now - 600))
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now - 500))
+    env.decisions.write_text(f"{stamp} chef release AAAAAA1 ok\n{stamp} chef delete AAAAAA2 ok\n")
+    for qid in ("AAAAAA1", "AAAAAA2"):
+        events.emit("sandbox", "late_verdict", root=env.events, now=now - 100, qid=qid, verdict="malicious", threat="Rançongiciel", detail={"by_hand": True})
+    env.sync()
+    assert [a["ident"] for a in views.alerts(env.store)] == ["AAAAAA1"]                                                                      # supprimé : rien n'est arrivé
+
+
+def test_sandbox_files_are_counted_once(env):
+    now = time.time()
+    events.emit("sandbox", "static", root=env.events, now=now - 9, verdict="suspicious", sha256="a" * 64)
+    events.emit("sandbox", "detonation", root=env.events, now=now - 5, verdict="malicious", sha256="a" * 64)
+    events.emit("sandbox", "detonation", root=env.events, now=now - 5, verdict="clean", sha256="b" * 64)
+    events.emit("sandbox", "release", root=env.events, now=now - 4, verdict="clean", qid="AAAAAA9")
+    env.sync()
+    assert views.overview(env.store, 24, now)["sandbox"] == {"malicious": 1, "clean": 1}
+
+
 def test_malformed_events_are_skipped(env):
     (env.events / "bizarre").mkdir(parents=True)
     (env.events / "bizarre" / "events.jsonl").write_text('{"t": "x"}\n[]\nnull\n{"t": 1e400, "kind": 5}\n{"t": 100, "kind": "ok", "rcpts": "x", "detail": [1], "ms": "y"}\n')

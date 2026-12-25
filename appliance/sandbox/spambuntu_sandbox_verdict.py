@@ -29,6 +29,7 @@ import spambuntu_sandbox_report as reports  # noqa: E402
 import spambuntu_sandbox_store as storage  # noqa: E402
 
 LATE_WINDOW = 7 * 86400                 # un verdict tardif est signalé pour les messages des sept derniers jours
+RESUME = 180                            # secondes laissées aux workers pour revenir après un arrêt de la passerelle
 RANK = {"clean": 0, "suspicious": 1, "malicious": 2}
 
 
@@ -42,10 +43,10 @@ def ask_ai(request: dict) -> dict:
         return {"used": False, "reason": "analyse IA indisponible"}
 
 
-def hold_tool(action: str, qid: str, reason: str = "", analysis: int = 0) -> dict:
-    extra = ["--reason", reason, "--analysis", str(analysis)] if action == "keep" else []
+def hold_tool(action: str, qid: str, reason: str = "", analysis: int = 0, extra=()) -> dict:
+    extra = ["--reason", reason, "--analysis", str(analysis)] if action == "keep" else list(extra)
     try:
-        r = subprocess.run(["sudo", "-n", "/usr/local/sbin/spambuntu-sandbox-hold", action, qid, *extra], capture_output=True, timeout=60, check=False)
+        r = subprocess.run(["sudo", "-n", "/usr/local/sbin/spambuntu-sandbox-hold", action, qid, *extra], capture_output=True, timeout=120, check=False)
         data = json.loads(r.stdout)
         return data if isinstance(data, dict) else {"ok": False}
     except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -55,6 +56,7 @@ def hold_tool(action: str, qid: str, reason: str = "", analysis: int = 0) -> dic
 class Verdicts:
     def __init__(self, store: storage.Store | None = None, config=sb.load_config, ai=ask_ai, hold=hold_tool, emit=events.emit):
         self.store, self.config, self.ai, self.hold_tool, self.emit = store or storage.Store(), config, ai, hold, emit
+        self.started = time.time()
 
     # ------------------------------------------------------------------ rapports
 
@@ -71,7 +73,8 @@ class Verdicts:
         verdict = reports.verdict_of(score, cfg["suspicious_at"], cfg["malicious_at"])
         self.store.finish(analysis["id"], verdict, score, summary, opinion)
         self.emit("sandbox", "detonation", verdict=verdict, score=score, threat=summary if verdict != "clean" else None, sha256=analysis["sha256"], ms=analysis["duration_ms"],
-                  detail={"analysis": analysis["id"], "file": analysis["name"], "type": analysis["kind"], "engine": analysis["engine"], "source": analysis["source"]})
+                  detail={"analysis": analysis["id"], "file": analysis["name"], "type": analysis["kind"], "engine": analysis["engine"], "source": analysis["source"],
+                          **({"class": reports.threat_of(report)} if verdict != "clean" else {})})
         return {"verdict": verdict, "score": score}
 
     def judge_all(self) -> int:
@@ -101,25 +104,56 @@ class Verdicts:
             return "release", "Rien d'anormal", 0
         return ("keep" if cfg["hold_expired"] == "keep" else "release"), why, 0
 
+    @staticmethod
+    def _worst(message: dict) -> str:
+        return max((a["verdict"] for a in message["analyses"] if a["verdict"]), key=lambda v: RANK[v], default="error")
+
+    @staticmethod
+    def _threat(message: dict, analysis: int) -> str:
+        return next((a["summary"] for a in message["analyses"] if a["id"] == analysis), "")
+
+    def _class(self, analysis: int) -> str:
+        """Nature de la menace, pour la page Menaces : hameçonnage ou logiciel malveillant."""
+        return reports.threat_of(self.store.get_report(analysis)[0])
+
     def messages(self, now: float | None = None) -> int:
         cfg, now, count = self.config(), now or time.time(), 0
         for m in self.store.messages("retenu"):
+            if m["created"] < self.started:                                # le temps où la passerelle était arrêtée ne compte pas dans le délai
+                m["deadline"] = max(m["deadline"], self.started + min(RESUME, cfg["hold_minutes"] * 60))
             action, reason, analysis = self.decide(m, cfg, now)
             if not action:
                 continue
             result = self.hold_tool(action, m["qid"], reason, analysis)
             if not result.get("ok"):
-                if result.get("missing") and now - m["created"] > 120:       # sorti de la quarantaine à la main, ou supprimé
+                if result.get("final"):                                      # décision prise ailleurs : elle l'emporte sur le verdict
+                    self.store.close_message(m["id"], "traité", str(result.get("why", ""))[:200].capitalize())
+                elif result.get("missing") and now - m["created"] > 120:       # sorti de la quarantaine à la main, ou supprimé
                     self.store.close_message(m["id"], "traité", "Libéré ou supprimé à la main pendant l'analyse")
+                    if action == "keep" and analysis:                         # peut-être livré : la page Menaces le sait et alerte
+                        self.emit("sandbox", "late_verdict", qid=m["qid"], mid=m["mid"], sender=m["sender"], rcpts=m["rcpts"], verdict=self._worst(m), threat=self._threat(m, analysis),
+                                  detail={"analysis": analysis, "by_hand": True, "class": self._class(analysis)})
                 elif not result.get("missing"):
                     print(f"{m['qid']} : {action} impossible ({result.get('error', '?')})", file=sys.stderr, flush=True)
                 continue                                                   # sinon : Postfix n'a pas fini de le mettre en attente, on réessaie
+            if result.get("kept"):                                         # une pièce à retirer est restée dans le message
+                action, reason = "keep", " ; ".join(map(str, result.get("reasons", [])))[:300]
             count += 1
             self.store.close_message(m["id"], "gardé" if action == "keep" else "libéré", reason)
-            worst = max((a["verdict"] for a in m["analyses"] if a["verdict"]), key=lambda v: RANK[v], default="error")
+            worst = self._worst(m)
             self.emit("sandbox", action, qid=m["qid"], mid=m["mid"], sender=m["sender"], rcpts=m["rcpts"], verdict=worst if action == "keep" or worst != "error" else None,
-                      threat=reason if action == "keep" else None, detail={"reason": reason, "waited_s": int(now - m["created"])})
+                      threat=self._threat(m, analysis) or reason if action == "keep" else None, detail={"reason": reason, "waited_s": int(now - m["created"]), **({"analysis": analysis, "class": self._class(analysis)} if analysis else {})})
         return count
+
+    def orphans(self) -> int:
+        """Messages encore « en cours d'analyse » dont cette base ne sait rien (perdue, ou restaurée d'une sauvegarde)."""
+        cfg = self.config()
+        action = "keep" if cfg["hold_expired"] == "keep" else "release"
+        known = ",".join(m["qid"] for m in self.store.messages("retenu"))
+        result = self.hold_tool("sweep", action, extra=["--older", str(cfg["hold_minutes"] + 15), f"--known={known}"])
+        for qid in result.get("done", []):
+            self.emit("sandbox", action, qid=qid, verdict="error", threat=result.get("reason") if action == "keep" else None, detail={"reason": result.get("reason", "")})
+        return len(result.get("done", []))
 
     def late(self, now: float | None = None) -> int:
         """« Livrer puis alerter » : messages remis avant que leur pièce soit jugée dangereuse."""
@@ -129,7 +163,7 @@ class Verdicts:
                 continue
             seen.add(r["id"])
             self.emit("sandbox", "late_verdict", qid=r["qid"], mid=r["mid"], sender=r["sender"], rcpts=r["rcpts"], verdict=r["verdict"], score=r["score"], threat=r["summary"],
-                      sha256=r["sha256"], detail={"analysis": r["analysis"], "file": r["name"], "delivered": True})
+                      sha256=r["sha256"], detail={"analysis": r["analysis"], "file": r["name"], "delivered": True, "class": self._class(r["analysis"])})
             self.store.alerted(r["id"])
         return len(seen)
 
@@ -157,7 +191,7 @@ class Verdicts:
             self.messages()
             self.late()
         # L'avis de l'IA peut prendre du temps : il ne doit pas retarder la libération des autres messages.
-        for step, pause in ((self.judge_all, 1), (upkeep, 3600)):
+        for step, pause in ((self.judge_all, 1), (upkeep, 3600), (self.orphans, 900)):
             threading.Thread(target=forever, args=(step, pause), daemon=True).start()
         forever(follow, 2)
 

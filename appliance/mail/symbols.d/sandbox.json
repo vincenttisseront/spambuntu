@@ -9,6 +9,11 @@
     "text": "Pièce jointe suspecte selon l'analyse du sandbox",
     "danger": "Pièce jointe suspecte (sandbox)"
   },
+  "SPAMBUNTU_SANDBOX_PHISHING": {
+    "category": "Sandbox",
+    "text": "Pièce jointe qui affiche un faux formulaire de connexion, vue par le sandbox",
+    "danger": "Hameçonnage par pièce jointe (sandbox)"
+  },
   "SPAMBUNTU_SANDBOX_CLEAN": {
     "category": "Sandbox",
     "text": "Pièces jointes analysées par le sandbox : rien d'anormal"

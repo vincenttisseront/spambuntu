@@ -498,7 +498,8 @@ def test_network_restriction_covers_console_but_not_personal_links_nor_health(au
     assert auth.app.test_client().get("/login", environ_overrides={"REMOTE_ADDR": "::ffff:192.0.2.77"}).status_code == 200
 
 
-@pytest.mark.parametrize("wanted, target", [("/journal?q=a", "/journal?q=a"), ("//evil.test", "/"), ("https://evil.test", "/"), ("/\\evil.test", "/"), ("", "/")])
+@pytest.mark.parametrize("wanted, target", [("/journal?q=a", "/journal?q=a"), ("//evil.test", "/"), ("https://evil.test", "/"), ("/\\evil.test", "/"), ("", "/"),
+                                            ("/\t/evil.test", "/"), ("/\t\\evil.test", "/"), ("/\r/evil.test", "/"), ("/\n/evil.test", "/")])
 def test_return_to_the_requested_page_stays_on_the_console(web, wanted, target):  # noqa: F811
     web.client.get("/login", query_string={"suite": wanted})
     assert login(web.client).headers["Location"] == target

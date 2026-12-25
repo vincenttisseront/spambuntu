@@ -68,7 +68,7 @@
     <section class="card">
       <h2>Parcours</h2>
       <ul class="mn-timeline">
-        {% for x in timeline %}<li class="{{ 'late' if x.late }}"><span class="muted num">{{ x.ts|timestamp }}</span><span><strong>{{ x.title }}</strong>{% if x.text %} {{ x.text }}{% endif %}{% if x.code %} <span class="mono small">{{ x.code }}</span>{% endif %}{% if x.late %} <span class="pill risk-high">Après la livraison</span>{% endif %}</span></li>{% endfor %}
+        {% for x in timeline %}<li class="{{ 'late' if x.late }}"><span class="muted num">{{ x.ts|timestamp }}</span><span><strong>{{ x.title }}</strong>{% if x.text %} {{ x.text }}{% endif %}{% if x.code %} <span class="mono small">{{ x.code }}</span>{% endif %}{% if x.late %} <span class="pill risk-high">Après la livraison</span>{% endif %}{% if x.analysis %} <a href="{{ url_for('sandbox_report', ident=x.analysis) }}">Voir le rapport</a>{% endif %}</span></li>{% endfor %}
       </ul>
     </section>
   </div>

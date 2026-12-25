@@ -125,7 +125,7 @@ def test_a_worker_failure_is_retried_later_unless_final(store):
 def test_held_messages_are_analyzed_first(store):
     w = store.add_worker("a", "1" * 64, "")
     first, second = store.submit(b"1", "a", "pdf")["id"], store.submit(b"2", "b", "pdf")["id"]
-    store.link("ABCDEF12", "a@b.fr", ["c@d.fr"], "m@x", [(second, "b")], True)
+    store.link("ABCDEF12", "a@b.fr", ["c@d.fr"], "m@x", [(second, "b")])
     assert store.settle("ABCDEF12", "no action", True, 10) and store.lease(w)["id"] == second and store.lease(w)["id"] == first
 
 
@@ -146,7 +146,7 @@ def test_queue_and_storage_are_bounded(store, monkeypatch):
 def test_retention_removes_reports_samples_and_messages(store):
     w = store.add_worker("a", "1" * 64, "")
     a = store.submit(b"1", "a", "pdf", now=1000)
-    store.link("ABCDEF12", "a@b.fr", [], "", [(a["id"], "a")], False, now=1000)
+    store.link("ABCDEF12", "a@b.fr", [], "", [(a["id"], "a")], now=1000)
     finish(store, w, now=1001)
     store.finish(a["id"], "clean", 0, "", None, now=1002)
     os.utime(store.sample_path(a["sha256"]), (1000, 1000))
@@ -161,7 +161,7 @@ def test_retention_removes_reports_samples_and_messages(store):
 def test_search_treats_wildcards_and_quotes_as_text(store):
     a = store.submit(b"1", "100%_réel'.pdf", "pdf")
     store.submit(b"2", "autre.pdf", "pdf")
-    store.link("QID12345", "pirate@exemple.fr", ["marie@exemple.fr"], "", [(a["id"], "x")], False)
+    store.link("QID12345", "pirate@exemple.fr", ["marie@exemple.fr"], "", [(a["id"], "x")])
     assert [store.search(text=t)[1] for t in ("%_", "'", "\\", "pirate@", "QID12345", "autre", "' OR 1=1 --")] == [1, 1, 0, 1, 1, 1, 0]
 
 
@@ -419,6 +419,52 @@ def test_the_daemon_submits_reuses_and_holds(store, tmp_path):
     assert known["verdict"] == "malicious" and known["symbols"] == ["SPAMBUNTU_SANDBOX_MALICIOUS"] and "Détonation" in known["explanation"] and not known["pending"] and store.search()[1] == 1
 
 
+def test_a_known_verdict_records_what_the_rules_decided(store, tmp_path):
+    """Sans détonation en cours, le message n'est jamais retenu, mais la page doit dire s'il a été livré, gardé ou rejeté."""
+    message, conf = mail(("doc.pdf", b"%PDF-1.4 rien")), cfg()
+
+    def send(qid, **meta):
+        return daemon.handle(message, qid, sb.VerdictCache(tmp_path / "c.db"), conf, str(tmp_path / "l"), meta, store, emit=lambda *a, **k: None)
+    w = store.add_worker("w", "f" * 64, "")
+    store.seen(w, "", CAPS)
+    send("ABCDEF01")
+    store.finish(finish(store, w, "pdf_launch"), "malicious", 95, "x", None)
+    for qid, action, state in (("ABCDEF02", "quarantine", "quarantaine"), ("ABCDEF03", "no action", "livré"), ("ABCDEF04", "soft reject", "différé")):
+        r = send(qid)
+        assert r["linked"] and not r["pending"] and daemon.confirm_hold(qid, action, conf, store, pending=False) is False
+        assert store.messages(state)[-1]["qid"] == qid
+    assert not send("")["linked"]                                                                             # message d'essai, sans identifiant
+    sha = store.search()[0][0]["sha256"]
+    assert [a["verdict"] for a in store.lookup("ABCDEF02", time.time())] == ["malicious"] and store.lookup("ABCDEF02", time.time() - 7200) == []
+    assert store.lookup(hashes=[sha, "0" * 64])[0]["sha256"] == sha
+
+
+def test_outgoing_mail_is_only_analyzed_on_request(store, tmp_path):
+    message = mail(("doc.pdf", b"%PDF-1.4 rien"))
+
+    def send(conf, **meta):
+        return daemon.handle(message, "ABCDEF01", sb.VerdictCache(tmp_path / "c.db"), conf, str(tmp_path / "l"), meta, store, emit=lambda *a, **k: None)
+    r = send(cfg(), outbound=True)
+    assert r["ok"] and r["verdict"] == "none" and r["symbols"] == [] and not r["linked"] and store.search()[1] == 0 and not (tmp_path / "l").exists()
+    assert send(cfg())["linked"] and send(cfg(outbound=True), outbound=True)["pending"] and len(store.messages("prêt")) == 2
+
+
+def test_the_attachment_policy_is_not_contradicted(store, tmp_path):
+    import hashlib
+    script = b"echo bonjour"
+    trap = b"var s = new ActiveXObject('WScript.Shell'); s.Run('powershell -enc AAAA')"
+    digest = lambda data: hashlib.sha256(data).hexdigest()  # noqa: E731
+
+    def judge(data, **meta):
+        r = daemon.handle(mail(("outil.js", data)), "ABCDEF01", sb.VerdictCache(tmp_path / "c.db"), cfg(), str(tmp_path / "l"), meta, store, emit=lambda *a, **k: None)
+        return r["verdict"], r["linked"]
+    assert judge(script) == ("suspicious", True) and judge(trap)[0] == "malicious"
+    assert judge(script, accepted={digest(script)}) == ("clean", True)                                     # type accepté par l'administrateur : son comportement reste jugé
+    assert judge(trap, accepted={digest(trap)})[0] == "malicious"                                          # une exception ne lève jamais un fichier piégé
+    before = store.search()[1]
+    assert judge(trap, skip={digest(trap)}) == ("none", False) and store.search()[1] == before             # empreinte autorisée ou pièce retirée : ni jugée, ni ouverte
+
+
 def test_a_broken_queue_never_blocks_the_mail(tmp_path):
     (tmp_path / "f").mkdir()
     (tmp_path / "f" / "file.db").mkdir()
@@ -450,7 +496,7 @@ def scene(store, conf, *behaviors, state="retenu", ai=None):
     w = store.add_worker("w", secrets_hex(), "")
     store.seen(w, "", CAPS)
     a = store.submit(os.urandom(8), "doc.pdf", "pdf")
-    store.link("ABCDEF12", "a@b.fr", ["c@d.fr"], "m@x", [(a["id"], "doc.pdf")], True)
+    store.link("ABCDEF12", "a@b.fr", ["c@d.fr"], "m@x", [(a["id"], "doc.pdf")])
     store.settle("ABCDEF12", "no action", state == "retenu", conf["hold_minutes"])
     events = []
     v = verdicts.Verdicts(store, lambda: conf, ai or (lambda r: {"used": False}), Held(), lambda *args, **kw: events.append((args[1], kw)))
@@ -513,6 +559,58 @@ def test_a_message_not_yet_in_the_hold_queue_is_retried(store):
     v.hold_tool.answer = {"ok": False, "missing": True}
     assert v.messages() == 0 and len(store.messages("retenu")) == 1
     assert v.messages(time.time() + 200) == 0 and store.messages("traité")[0]["reason"].startswith("Libéré ou supprimé à la main")
+
+
+def test_a_decision_taken_elsewhere_ends_the_wait(store):
+    v, w, a, events = scene(store, cfg())
+    finish(store, w, "encrypts_files")
+    v.judge_all()
+    v.hold_tool.answer = {"ok": False, "missing": False, "final": True, "why": "déjà classé par un administrateur"}
+    assert v.messages() == 0 and store.messages("retenu") == [] and store.messages("traité")[0]["reason"] == "Déjà classé par un administrateur"
+    assert v.messages() == 0 and len(v.hold_tool.calls) == 1 and [e[0] for e in events] == ["detonation"]          # plus aucun nouvel essai
+
+
+@pytest.mark.parametrize("behaviors,cls,symbol", [(["credential_form", "obfuscation"], "phish", "PHISHING"), (["credential_form", "html_smuggling"], "malware", "MALICIOUS"), (["encrypts_files"], "malware", "MALICIOUS")])
+def test_the_nature_of_the_threat_follows_the_worst_fact(store, tmp_path, behaviors, cls, symbol):
+    conf = cfg()
+    v, w, a, events = scene(store, conf, state="retenu")
+    finish(store, w, *behaviors)
+    v.judge_all(), v.messages()
+    assert [e[1]["detail"]["class"] for e in events] == [cls, cls] and [e[0] for e in events] == ["detonation", "keep"]
+    data = store.sample_path(store.get(a)["sha256"]).read_bytes()                                     # le même fichier revient : la règle doit dire la même chose
+    r = daemon.handle(mail(("doc.pdf", b"%PDF-" + data)), "ABCDEF77", sb.VerdictCache(tmp_path / "c.db"), conf, str(tmp_path / "l"), {}, store, emit=lambda *x, **k: None)
+    assert r["pending"]                                                                                      # autre contenu : pas encore connu
+    finish(store, w, *behaviors)
+    v.judge_all()
+    r = daemon.handle(mail(("doc.pdf", b"%PDF-" + data)), "ABCDEF78", sb.VerdictCache(tmp_path / "c.db"), conf, str(tmp_path / "l"), {}, store, emit=lambda *x, **k: None)
+    assert r["symbols"] == ["SPAMBUNTU_SANDBOX_" + symbol]
+
+
+def test_a_gateway_stop_does_not_use_up_the_delay(store):
+    v, w, a, _ = scene(store, cfg(hold_minutes=5))
+    with store.db(write=True) as db:
+        db.execute("UPDATE messages SET created = created - 7200, deadline = deadline - 7200")                # passerelle arrêtée deux heures
+    assert v.messages() == 0 and v.messages(time.time() + verdicts.RESUME - 5) == 0                           # les workers ont le temps de revenir
+    assert v.messages(time.time() + verdicts.RESUME + 5) == 1 and v.hold_tool.calls[-1][0] == "release"
+
+
+@pytest.mark.parametrize("policy,action", [("deliver", "release"), ("keep", "keep")])
+def test_orphans_follow_the_expiry_setting(store, policy, action):
+    v, _, _, events = scene(store, cfg(hold_expired=policy))
+    asked = []
+    v.hold_tool = lambda *a, extra=(): asked.append((*a, *extra)) or {"ok": True, "done": ["PERDU001"], "reason": "x"}
+    assert v.orphans() == 1 and asked == [("sweep", action, "--older", "25", "--known=ABCDEF12")]
+    assert events[-1][0] == action and events[-1][1]["qid"] == "PERDU001"
+
+
+def test_a_message_released_by_hand_too_early_is_still_reported(store):
+    v, w, a, events = scene(store, cfg())
+    finish(store, w, "encrypts_files")
+    v.judge_all()
+    v.hold_tool.answer = {"ok": False, "missing": True}
+    v.messages(time.time() + 200)
+    kind, fields = events[-1]
+    assert kind == "late_verdict" and fields["verdict"] == "malicious" and fields["detail"] == {"analysis": a, "by_hand": True, "class": "malware"} and "delivered" not in fields["detail"]
 
 
 def test_late_verdicts_are_reported_once(store):
@@ -614,6 +712,14 @@ def test_only_messages_held_by_the_sandbox_can_be_released(box):
     assert box.call("release", "ABCDEF12") == {"ok": True} and box.released == ["ABCDEF12"]
 
 
+def test_a_message_without_any_rule_is_released_too(box):
+    """Courrier sortant : Rspamd n'ajoute pas SPAMBUNTU_RULE, donc aucun dossier. Il resterait bloqué pour toujours."""
+    from spool import eml
+    box.add("SORTANT001", raw=eml(score=1.0, symbols=("SPAMBUNTU_SANDBOX_HOLD(0.00)[livrer]",), folder=""))
+    assert quarantine.lookup("SORTANT001", box, box.open)["folder_name"] == "Analyse en cours"
+    assert box.call("release", "SORTANT001") == {"ok": True} and box.released == ["SORTANT001"]
+
+
 def test_kept_messages_show_their_real_reason(box, tmp_path, monkeypatch):
     monkeypatch.setattr(holds, "DIRECTORY", tmp_path / "holds")
     waiting = quarantine.lookup("ABCDEF12", box, box.open)
@@ -629,8 +735,30 @@ def test_kept_messages_show_their_real_reason(box, tmp_path, monkeypatch):
 
 def test_an_administrator_decision_wins_over_the_sandbox(box, tmp_path):
     quarantine.classify_message("ABCDEF12", folder="spam", access="admin", reasons=["Vu par l'équipe"], actor="admin", index=box.open, run=box, log_file=tmp_path / "l")
-    assert "administrateur" in box.call("release", "ABCDEF12")["error"] and box.released == []
+    answer = box.call("release", "ABCDEF12")
+    assert "administrateur" in answer["error"] and answer["final"] and box.released == [] and box.call("keep", "ABCDEF12", "x", 7)["final"]
     assert "Analyse du sandbox en cours" not in quarantine.lookup("ABCDEF12", box, box.open)["danger"]
+
+
+def test_forgotten_messages_do_not_stay_in_quarantine_for_ever(box, tmp_path, monkeypatch):
+    from spool import NOW
+    monkeypatch.setattr(holds, "DIRECTORY", tmp_path / "holds")
+    clean = lambda known, action, now=NOW: hold.sweep(action, known, 25, index=box.open, run=box, now=now, directory=tmp_path / "holds", log=tmp_path / "l")["done"]  # noqa: E731
+    assert clean({"ABCDEF12"}, "release") == [] and clean(set(), "release", NOW - 3000) == []               # suivi par une analyse, ou trop récent
+    assert clean(set(), "keep") == ["ABCDEF12"] and quarantine.lookup("ABCDEF12", box, box.open)["folder"] == "sandbox"
+    assert clean(set(), "release") == [] and box.released == [] and "ORDINAIRE1" in box.ids()                # rien d'autre n'est touché
+    with pytest.raises(SystemExit):
+        hold.main(["sweep", "delete"])
+
+
+def test_a_message_whose_part_could_not_be_removed_is_not_released(box, tmp_path, monkeypatch):
+    from spool import eml
+    monkeypatch.setattr(holds, "DIRECTORY", tmp_path / "holds")
+    box.add("ABCDEF34", raw=eml(score=1.0, symbols=("SPAMBUNTU_SANDBOX_HOLD(0.00)[livrer]", "SPAMBUNTU_REWRITE_ERROR(0.00)[pièce à retirer introuvable]",
+                                                     "SPAMBUNTU_RULE(0.00)[inbound_notspam,folder:analyse,access:admin,spam:3]"), folder=""))
+    r = box.call("release", "ABCDEF34", "Rien d'anormal")
+    assert r["ok"] and r["kept"] and box.released == [] and quarantine.lookup("ABCDEF34", box, box.open)["folder"] == "sandbox"
+    assert "Une pièce à retirer n'a pas pu l'être" in quarantine.lookup("ABCDEF34", box, box.open)["danger"]
 
 
 # --------------------------------------------------------------------------- commandes de la console
@@ -668,10 +796,14 @@ def test_console_commands_answer_in_json(store, authority, monkeypatch, capsys):
     code, data = call("report", str(a))
     assert code == 0 and data["analysis"]["report"]["behaviors"][0]["title"].startswith("Utilise DDE") and data["analysis"]["worker_name"] == "w" and "passwords" not in data["analysis"] and "lease" not in data["analysis"]
     assert call("preview", str(a))[1]["png"] == "" and call("rerun", str(a), "--actor", "admin")[1]["id"] == a + 1 and call("report", "999")[0] == 1
+    store.link("ABCDEF12", "a@b.fr", [], "", [(a, "a.pdf")])
+    sha = store.get(a)["sha256"]
+    assert [x["verdict"] for x in call("lookup", "--sha256", sha, "--sha256", "0" * 64)[1]["analyses"]] == ["suspicious"]
+    assert [x["id"] for x in call("lookup", "--qid", "ABCDEF12", "--arrived", str(int(time.time())))[1]["analyses"]] == [a]
     pair = call("pair", "--actor", "admin")[1]
     assert pki.read_code(pair["code"]) and call("workers")[1]["pairing"]["valid"] is True
     assert call("revoke", str(w))[1]["ok"] and call("revoke", str(w))[0] == 1 and call("forget", str(w))[1]["ok"] and call("workers")[1]["workers"] == []
-    for bad in (["list", "--verdict", "x"], ["report", "abc"], ["report", "-1"], ["pair", "--actor", "a b;c"], ["list", "--days", "0"]):
+    for bad in (["list", "--verdict", "x"], ["report", "abc"], ["report", "-1"], ["pair", "--actor", "a b;c"], ["list", "--days", "0"], ["lookup", "--qid", "../x"], ["lookup", "--sha256", "x"]):
         with pytest.raises(SystemExit):
             ctl.main(bad)
     monkeypatch.setattr(store, "search", lambda **k: (_ for _ in ()).throw(sqlite3.OperationalError("verrou")))

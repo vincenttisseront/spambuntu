@@ -1,0 +1,37 @@
+# Architecture
+
+## Aujourd'hui (0.4.0)
+
+Trois rôles peuvent être sur des machines différentes.
+
+| Rôle | Ce qui y tourne | Liaison avec la passerelle |
+| --- | --- | --- |
+| Passerelle et gestion | Postfix, Rspamd, Redis, ClamAV, moteurs Spambuntu, console, portail, quarantaine, journaux | |
+| Sandbox | worker de détonation, une microVM jetable par fichier | le worker appelle la passerelle, port 8444, TLS avec certificats des deux côtés, appairage par code depuis la console |
+| IA | un serveur Ollama installé par vous | la passerelle appelle le serveur en HTTPS, avec jeton et autorité de certification privée au besoin |
+
+Un worker peut être ajouté ou retiré sans interruption : plusieurs se partagent la file d'analyse.
+
+### Attente et repli
+
+* **IA** : interrogée pendant la réception du message, avec un délai maximal réglable. Passé ce délai, le message suit les
+  règles sans son avis.
+* **Sandbox** : le message est retenu jusqu'au verdict, dans la limite réglée, puis livré ou gardé selon votre choix ; ou
+  livré tout de suite, avec une alerte si le verdict arrive ensuite et qu'il est mauvais.
+
+## Cible : un nœud par rôle
+
+L'objectif est de séparer aussi la **gestion** (console, quarantaine, journaux, mises à jour) de la **passerelle** (réception et
+analyse), avec une seule ISO et le choix du rôle à l'installation. Rien de cela n'est fait dans la 0.4.0. Le travail à prévoir :
+
+| Sujet | Point de départ dans le code | À construire |
+| --- | --- | --- |
+| Configuration | sections JSON validées puis appliquées par un programme root (`spambuntu-config`) | envoi signé des sections de la gestion vers la passerelle, compte rendu d'application |
+| Quarantaine | file « hold » de Postfix et index SQLite sur la passerelle | copie des messages vers la gestion, ordres de libération et de suppression à distance |
+| Journaux et événements | fichiers JSON par moteur, lus par la page Menaces | transport vers la gestion, avec reprise après coupure |
+| Confiance entre nœuds | autorité interne, appairage par code et révocation (sandbox) | la même mécanique pour la gestion |
+| Mises à jour | `spambuntu-update` sur chaque machine, rôle mémorisé | pilotage depuis la gestion, contrôle de compatibilité entre versions |
+| Nœud IA | client Ollama complet | rôle « IA » de l'ISO : Ollama, modèles, certificat |
+
+À décider avant de commencer : volume de messages attendu, GPU sous VMware (attribution directe ou vGPU), maintien d'une
+installation tout-en-un pour les maquettes.

@@ -228,6 +228,16 @@ def test_apply_keeps_token_when_empty_and_clears_on_demand(paths):
     assert not paths["token_path"].exists()
 
 
+def test_a_stored_token_never_follows_a_new_server(paths):
+    send(paths, {**BASE, "token": "abc"})
+    asked = []
+    res = send(paths, {**BASE, "endpoint": "https://ailleurs.example.test"}, checker=lambda: asked.append(1) or (True, ""))
+    assert not res["ok"] and "jeton" in res["message"] and not asked
+    assert json.loads(paths["conf"].read_text())["endpoint"] == BASE["endpoint"] and paths["token_path"].read_text().strip() == "abc"
+    assert send(paths, {**BASE, "endpoint": "https://ailleurs.example.test", "token": "neuf"})["ok"]
+    assert send(paths, {"mode": "off", "endpoint": ""})["ok"] and not paths["token_path"].exists()              # plus de serveur
+
+
 def test_apply_rejects_bad_input_and_changes_nothing(paths):
     for bad in ({**BASE, "endpoint": "http://clair.test"}, {**BASE, "token": "a b\nc"}, {**BASE, "ca_pem": "pas un certificat"},
                 {**BASE, "ca_file": "/etc/passwd"}, {**BASE, "token": 5}):

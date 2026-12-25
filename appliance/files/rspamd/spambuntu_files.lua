@@ -119,7 +119,7 @@ id = rspamd_config:register_symbol({
     if not good then rspamd_logger.errx(task, "spambuntu_files : structure illisible (%s)", wanted) end
     if good and not wanted then return end                -- en cas de doute, le message est analysé
     task:cache_set("spambuntu_files", "attente")
-    local meta, strip, pending = context(task), {}, 0
+    local meta, lists, pending = context(task), { strip = {}, allowed = {}, accepted = {} }, 0
     local function ask(body, last)
       pending = pending + 1
       rspamd_http.request({
@@ -144,11 +144,13 @@ id = rspamd_config:register_symbol({
             end
           end
           -- Contrat commun : seul spambuntu-linkd réécrit les messages ; on lui donne les empreintes des pièces à retirer.
-          if type(res.strip) == "table" and #res.strip > 0 then
-            for _, digest in ipairs(res.strip) do
-              if type(digest) == "string" and digest:match("^%x+$") and #digest == 64 then strip[#strip + 1] = digest end
+          -- Le sandbox tient compte des pièces retirées et de celles que l'administrateur a acceptées.
+          for key, variable in pairs({ strip = "spambuntu_strip", allowed = "spambuntu_files_allowed", accepted = "spambuntu_files_accepted" }) do
+            local list = lists[key]
+            for _, digest in ipairs(type(res[key]) == "table" and res[key] or {}) do
+              if type(digest) == "string" and digest:match("^%x+$") and #digest == 64 then list[#list + 1] = digest end
             end
-            task:get_mempool():set_variable("spambuntu_strip", ucl.to_format(strip, "json-compact"))
+            if #list > 0 then task:get_mempool():set_variable(variable, ucl.to_format(list, "json-compact")) end
           end
           if not last and type(res.seen) == "table" then
             local good_parts, parts = pcall(missed_parts, task, res.seen)

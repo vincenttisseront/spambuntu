@@ -172,7 +172,7 @@ def prepare(settings, items: list, store, people, now: float, *, since: float = 
     window = users().config.get("digest").PERIODS[digest["period"]]
     boxes: dict = {}
     for m in items:
-        if m["folder"] in content["excluded_folders"]:
+        if m["folder"] in content["excluded_folders"] or quarantine.undecided(m):
             continue
         for rcpt in quarantine.waiting(m):
             if quarantine.RCPT_RE.fullmatch(rcpt) and rcpt.lower().rsplit("@", 1)[-1] in settings.domains:
@@ -221,7 +221,7 @@ def prepare(settings, items: list, store, people, now: float, *, since: float = 
     return out[:MAX_RECIPIENTS]
 
 
-REPORTS = Path("/usr/local/sbin/spambuntu-reports")     # signalement par les utilisateurs (chantier « menaces »)
+REPORTS = Path("/usr/local/sbin/spambuntu-reports")     # signalement par les utilisateurs
 
 
 def users():

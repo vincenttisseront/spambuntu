@@ -42,7 +42,7 @@ POLICY = tuple((f"{a}_{e}", f"{el} : {al}", (f"SPAMBUNTU_POLICY_{a.upper()}_{e.u
 _VERDICTS = (
     ("any_malware", "Programme malveillant, quel que soit le moteur", "Tous les moteurs", ("SPAMBUNTU_SANDBOX_MALICIOUS",), ("VIRUS", "TROJAN", "RANSOM")),
     ("any_phish", "Hameçonnage, quel que soit le moteur", "Tous les moteurs", 
-     ("SPAMBUNTU_AI_PHISHING", "SPAMBUNTU_AI_CREDENTIALS", "SPAMBUNTU_SANDBOX_URL_MALICIOUS"), ("PHISHED_",)),
+     ("SPAMBUNTU_AI_PHISHING", "SPAMBUNTU_AI_CREDENTIALS", "SPAMBUNTU_SANDBOX_URL_MALICIOUS", "SPAMBUNTU_SANDBOX_PHISHING"), ("PHISHED_",)),
     ("antivirus", "Virus reconnu par l'antivirus", "Pièces jointes", (), ("VIRUS",)),
     ("ai_phishing", "Hameçonnage", "IA", ("SPAMBUNTU_AI_PHISHING",), ()),
     ("ai_credentials", "Demande d'identifiants", "IA", ("SPAMBUNTU_AI_CREDENTIALS",), ()),

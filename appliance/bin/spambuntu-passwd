@@ -131,7 +131,8 @@ def main() -> int:
     if done["totp"] and password is not None:
         print("Ce compte garde sa double authentification (--disable-totp pour la retirer).")
     with contextlib.suppress(OSError):              # les blocages après échecs ne doivent pas gêner la réparation
-        (etc.parent.parent / "var/lib/spambuntu/console" / "unlock").touch()
+        # Le répertoire appartient à la console : jamais à travers un lien.
+        os.close(os.open(etc.parent.parent / "var/lib/spambuntu/console/unlock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644))
     return 0
 
 

@@ -358,6 +358,18 @@ def test_hash_lists_apply_inside_archives(make):
     assert allowed["action"] == "allow" and names(allowed) == {"SPAMBUNTU_HASH_ALLOWED"}
 
 
+def test_the_sandbox_is_told_what_the_administrator_accepts(make):
+    import hashlib
+    digest = lambda data: hashlib.sha256(data).hexdigest()  # noqa: E731
+    macro, script, inner = s.docm(), b"var a = 1;", s.zipped({"outil.js": b"var a = 2;"})
+    mail = s.message([("a.docm", macro), ("b.js", script), ("c.zip", inner), ("d.txt", b"texte")])
+    default = files.analyze(mail, make())
+    assert default["allowed"] == [] and default["accepted"] == []                                   # rien d'accepté expressément
+    r = files.analyze(mail, make(allowed_hashes=[{"sha256": digest(macro), "note": ""}], policy={**files.ATTACHMENTS["policy"], "script": "allow"}))
+    assert r["allowed"] == [digest(macro)] and r["accepted"] == [digest(script), digest(inner)]     # un fichier texte n'a rien d'un type sensible
+    assert files.analyze(mail, make(policy={**files.ATTACHMENTS["policy"], "script": "strip"}))["accepted"] == []
+
+
 def test_an_incomplete_analysis_can_hold_the_message(make):
     mail = s.message([(f"{n}.txt", b"x") for n in range(3)] + [("a.zip", s.zipped({f"{n}.zip": s.zipped({"x": "y"}) for n in range(9)}))])
     for action, expected in (("allow", "allow"), ("quarantine", "quarantine")):

@@ -101,6 +101,8 @@ def run(args, store: storage.Store) -> dict:
         since = time.time() - args.days * 86400
         rows, total = store.search(verdict=args.verdict, text=args.text[:100], since=since, state="actif" if args.active else "", offset=(args.page - 1) * PER_PAGE, limit=PER_PAGE)
         return {"analyses": rows, "total": total, "per_page": PER_PAGE, "counts": store.counts(since), "alive": store.alive()}
+    if args.cmd == "lookup":
+        return {"analyses": store.lookup(args.qid or "", args.arrived, args.sha256[:100])}
     if args.cmd == "report":
         return {"analysis": report_view(store, args.id)}
     if args.cmd == "preview":
@@ -123,6 +125,10 @@ def run(args, store: storage.Store) -> dict:
             raise storage.StoreError("L'autorité du sandbox n'est pas encore créée : redémarrez le service spambuntu-sandbox-gw") from None
         code, secret = pki.new_code(mark)
         return {"code": code, "expires": store.new_pairing(secret, args.actor)}
+    if args.cmd == "export-workers":
+        return {"workers": store.export_workers()}
+    if args.cmd == "import-workers":
+        return {"added": store.import_workers(args.workers, args.replace)}
     if args.cmd == "revoke":
         store.revoke(args.id)
         return {"message": "Worker révoqué : son certificat est refusé dès maintenant"}
@@ -146,16 +152,30 @@ def parser() -> argparse.ArgumentParser:
         if not ACTOR_RE.fullmatch(text):
             raise argparse.ArgumentTypeError("nom d'acteur invalide")
         return text
+
+    def matching(pattern, label):
+        def check(text):
+            if not re.fullmatch(pattern, text):
+                raise argparse.ArgumentTypeError(f"{label} invalide")
+            return text
+        return check
     an = sub.add_parser("analyze")
     an.add_argument("--mode", choices=["monitor", "enforce"], default=None, help="force le mode (sinon : configuration active)")
     for name in ("show", "check", "init", "workers", "pair"):
         sub.add_parser(name)
+    # Appelées par spambuntu-backup (root) seulement : absentes des commandes permises à la console.
+    sub.add_parser("export-workers", help="workers appairés, pour la sauvegarde")
+    sub.add_parser("import-workers", help="workers d'une sauvegarde, sur l'entrée standard").add_argument("--replace", action="store_true")
     ls = sub.add_parser("list")
     ls.add_argument("--verdict", choices=["", "clean", "suspicious", "malicious", "error"], default="")
     ls.add_argument("--text", default="")
     ls.add_argument("--days", type=bounded(1, 365), default=30)
     ls.add_argument("--active", action="store_true")
     ls.add_argument("--page", type=bounded(1, 100000), default=1)
+    lk = sub.add_parser("lookup", help="analyses d'un message ou d'une empreinte")
+    lk.add_argument("--qid", type=matching(r"[0-9A-Za-z]{6,25}", "identifiant"), default=None)
+    lk.add_argument("--arrived", type=bounded(0, 1 << 40), default=0)
+    lk.add_argument("--sha256", type=matching(r"[0-9a-f]{64}", "empreinte"), action="append", default=[])
     for name in ("report", "preview", "rerun", "revoke", "forget"):
         sub.add_parser(name).add_argument("id", type=bounded(1, 1 << 53))
     up = sub.add_parser("submit")
@@ -198,6 +218,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "submit":
             args.data = take_upload(args.file, sb.load_config()["max_file_mb"] * 1024 * 1024)
+        if args.cmd == "import-workers":
+            try:
+                args.workers = json.loads(sys.stdin.buffer.read(1 << 20))
+            except ValueError:
+                raise storage.StoreError("Liste de workers illisible") from None
         drop_privileges()
         print(json.dumps({"ok": True, **run(args, storage.Store())}, ensure_ascii=False))
         return 0

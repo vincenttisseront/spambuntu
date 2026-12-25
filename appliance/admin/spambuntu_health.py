@@ -63,7 +63,8 @@ EXTERNAL_EVERY = 300
 LABELS = {
     "redis-server.service": ("Redis", "Réputation, listes et statistiques du filtre"), "rspamd.service": ("Rspamd", "Moteur d'analyse du courrier"),
     "postfix.service": ("Postfix", "Réception et livraison du courrier"), "spambuntu-ai.service": ("Analyse IA", "Interroge le serveur de modèles"),
-    "spambuntu-sandboxd.service": ("Sandbox", "Analyse des pièces jointes"), "spambuntu-webui.service": ("Console web", "Cette interface"),
+    "spambuntu-sandboxd.service": ("Sandbox", "Analyse des pièces jointes"), "spambuntu-sandbox-gw.service": ("Sandbox : workers", "Leur confie les fichiers à ouvrir"),
+    "spambuntu-sandboxd-verdict.service": ("Sandbox : verdicts", "Libère ou garde les messages retenus"), "spambuntu-webui.service": ("Console web", "Cette interface"),
     "spambuntu-portal.service": ("Portail utilisateur", "Espace des destinataires"), "spambuntu-siem.service": ("Export SIEM", "Envoi des événements"),
     "spambuntu-filed.service": ("Analyse des fichiers", "Types, YARA et politique des pièces jointes"),
     "spambuntu-linkd.service": ("Liens et bannières", "Réécriture des messages"), "clamav-daemon.service": ("ClamAV", "Antivirus"),
@@ -73,6 +74,15 @@ LABELS = {
     "spambuntu-backup.timer": ("Sauvegarde planifiée", "Selon les réglages"), "spambuntu-auth.timer": ("Authentification", "Contrôle des clés DKIM et du DNS"),
     "spambuntu-dmarc-report.timer": ("Rapports DMARC", "Envoi aux domaines qui en demandent"), "spambuntu-threats.timer": ("Menaces", "Regroupement en campagnes"),
     "spambuntu-directory-check.timer": ("Annuaire", "Synchronisation des destinataires"), "spambuntu-quarantine-purge.timer": ("Purge de la quarantaine", "Selon la durée de conservation"),
+    "spambuntu-sandbox-gw.service": ("Liaison du sandbox", "Échanges avec les machines d'analyse"),
+    "spambuntu-sandboxd-verdict.service": ("Décisions du sandbox", "Libère ou garde les messages retenus"),
+    "spambuntu-postfix-dns.service": ("Résolveur de Postfix", "Exécuté au démarrage"),
+    "spambuntu-postfix-dns.path": ("Résolveur de Postfix, suivi", "Réagit à un changement de DNS"),
+    "spambuntu-clamav.service": ("Choix de l'antivirus", "Exécuté au démarrage"),
+    "spambuntu-clamav.timer": ("Choix de l'antivirus, suivi", "Selon la mémoire et les réglages"),
+    "spambuntu-groups.path": ("Groupes des règles", "Réagit à une synchronisation de l'annuaire"),
+    "spambuntu-links-groups.path": ("Groupes des bannières", "Réagit à une synchronisation de l'annuaire"),
+    "spambuntu-rules-notify.timer": ("Notifications des règles", "Envoi aux personnes désignées par une règle"),
 }
 CRITICAL = {"postfix.service", "rspamd.service", "redis-server.service"}         # sans eux, le courrier n'est plus filtré ou plus reçu
 
@@ -402,7 +412,11 @@ def siem_check() -> tuple:
 
 
 def sandbox_worker(runner=run) -> list:
-    """Dernier signe de vie des workers de détonation (spambuntu-sandboxctl lit la file sous le compte du sandbox)."""
+    """Dernier signe de vie des workers de détonation (spambuntu-sandboxctl lit la file sous le compte du sandbox). Détonation
+    désactivée : la passerelle ne les écoute pas, leur silence est normal."""
+    cfg = section("sandbox")
+    if not cfg.get("detonation") or cfg.get("mode") not in ("monitor", "enforce"):
+        return []
     try:
         data = json.loads(runner(["/usr/local/sbin/spambuntu-sandboxctl", "workers"]).stdout)
         workers = [w for w in data["workers"] if not w["revoked"]][:20]

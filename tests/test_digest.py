@@ -34,6 +34,12 @@ def risky(i="CCCCCCCCCC3", **kw):
     return item(i, **{"class": "admin", "danger": ["Hameçonnage"], "subject": "Virement urgent", "folder": "hameconnage", **kw})
 
 
+@pytest.fixture(autouse=True)
+def no_reports_program(monkeypatch, tmp_path):
+    """Le bouton « Signaler » dépend d'un programme installé sur l'appliance : absent ici, quelle que soit la machine de test."""
+    monkeypatch.setattr(dg, "REPORTS", tmp_path / "absent")
+
+
 @pytest.fixture
 def store(tmp_path):
     with users.Store(tmp_path / "state.db") as s:
@@ -256,6 +262,15 @@ def test_reserved_messages_follow_the_setting(store, post):
             assert all(p in text for p in present) and not any(a in text for a in absent), reserved
     assert not dg.prepare(settings(), [risky()], store, people(), NOW)                                      # rien à gérer : pas de résumé
     assert dg.prepare(settings(digest={"content": {"reserved": "list"}}), [risky()], store, people(), NOW)
+
+
+def test_a_message_under_analysis_is_not_announced(store):
+    waiting = {**risky(), "folder": "analyse"}
+    for reserved in ("count", "list"):
+        cfg = settings(digest={"content": {"reserved": reserved}})
+        assert not dg.prepare(cfg, [waiting], store, people(), NOW)
+        assert dg.prepare(cfg, [item(), waiting], store, people(), NOW)[0].reserved == []
+    assert dg.prepare(settings(digest={"content": {"reserved": "list"}}), [{**waiting, "folder": "sandbox"}], store, people(), NOW)      # gardé par le sandbox : annoncé
 
 
 def test_no_action_ever_links_to_a_dangerous_message(store):
