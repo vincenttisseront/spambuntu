@@ -163,6 +163,8 @@ def write_bytes_atomic(path: Path, data: bytes, mode: int = 0o644) -> None:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
             os.fchmod(fh.fileno(), mode)        # sur le fichier ouvert, jamais par son nom (répertoires de la console)
+            fh.flush()
+            os.fsync(fh.fileno())               # sinon une coupure de courant peut laisser un fichier neuf en place, mais vide
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -959,7 +961,8 @@ def check_space(cfg: Config, size: int) -> None:
 def workspace(cfg: Config, target: str):
     """(répertoire de téléchargement, répertoire d'extraction pas encore créé), effacés à la fin quoi qu'il arrive."""
     work, staging = cfg.state_dir / "download", cfg.releases_dir / f".staging-{target}-{os.getpid()}"
-    shutil.rmtree(work, ignore_errors=True)
+    for stale in (work, *cfg.releases_dir.glob(".staging-*")):          # restes d'une coupure : le verrou est tenu, personne ne s'en sert
+        shutil.rmtree(stale, ignore_errors=True)
     work.mkdir(parents=True)
     try:
         yield work, staging
@@ -1264,10 +1267,7 @@ def publish_relay(cfg: Config, pub: Path = RELAY_PUB) -> dict:
     folder.mkdir(parents=True, exist_ok=True)
     if not key.is_file():
         key.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        fd, tmp = tempfile.mkstemp(dir=key.parent, prefix=".relay-")                       # 0600
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(_openssl("genpkey", "-algorithm", "ED25519"))
-        os.replace(tmp, key)
+        write_bytes_atomic(key, _openssl("genpkey", "-algorithm", "ED25519"), 0o600)
     public = _openssl("pkey", "-in", key, "-pubout")
     if not pub.is_file() or pub.read_bytes() != public:
         write_bytes_atomic(pub, public)
