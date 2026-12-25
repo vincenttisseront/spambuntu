@@ -68,7 +68,7 @@ local function has_files(task)
   for _, part in ipairs(task:get_parts() or {}) do
     if not part:is_multipart() then
       local kind, subtype = part:get_type()
-      local body = kind == "text" and (subtype == "plain" or subtype == "html") and not part:get_filename() and part:get_disposition() ~= "attachment"
+      local body = kind == "text" and (subtype == "plain" or subtype == "html") and not part:get_filename() and not part:is_attachment()
       if not body then return true end
       if subtype == "plain" then
         local content = part:get_content()
@@ -86,7 +86,10 @@ id = rspamd_config:register_symbol({
   flags = "nostat",
   augmentations = { string.format("timeout=%f", TIMEOUT) },
   callback = function(task)
-    if is_internal(task) or not has_files(task) then return end
+    if is_internal(task) then return end
+    local good, wanted = pcall(has_files, task)
+    if not good then rspamd_logger.errx(task, "spambuntu_files : structure illisible (%s)", wanted) end
+    if good and not wanted then return end                -- en cas de doute, le message est analysé
     rspamd_http.request({
       task = task,
       url = URL .. "analyze",

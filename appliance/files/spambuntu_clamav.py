@@ -156,25 +156,45 @@ def settings(directory: Path = CONF_DIR) -> dict:
 
 # --------------------------------------------------------------------------- état
 
+_REASONS = (
+    (r"couldn't resolve proxy", "le nom du proxy est introuvable (DNS)"), (r"couldn't resolve|could not resolve", "le nom du serveur est introuvable (DNS)"),
+    (r"couldn't connect|failed to connect|connection refused", "connexion au serveur impossible"), (r"timeout was reached|timed out", "le serveur ne répond pas"),
+    (r"ssl|certificate", "la connexion sécurisée au serveur a été refusée"), (r"\b407\b|proxy authentication", "le proxy refuse l'identifiant ou le mot de passe"),
+    (r"\b(?:403|429)\b|rate.?limit|cool-?down", "le serveur refuse la demande (trop de téléchargements, réessayez plus tard)"), (r"\b404\b|not found", "fichier absent du serveur"),
+    (r"no space|write", "écriture impossible (disque plein ?)"),
+)
+
+
+def reason(lines: list) -> str:
+    """Cause d'un échec de freshclam, en clair ; vide s'il n'y a pas d'erreur."""
+    errors = [line for line in lines if "ERROR" in line]
+    if not errors:
+        return ""
+    text = "\n".join(line for line in lines if re.search(r"ERROR|WARNING", line)).lower()
+    for pattern, french in _REASONS:
+        if re.search(pattern, text):
+            return french
+    return re.sub(r"^.*(?:ERROR|->):?\s*", "", errors[-1]).strip()[:200]
+
+
 def last_log(path: Path = FRESHCLAM_LOG) -> dict:
-    """Dernière tentative de freshclam d'après son journal : {"at" (secondes), "ok", "message"}."""
+    """Dernier passage de freshclam d'après son journal : {"at" (secondes), "ok", "message"} ; « ok » vaut None s'il n'est pas terminé."""
     try:
         with open(path, "rb") as fh:
             fh.seek(max(0, os.fstat(fh.fileno()).st_size - 32768))
             lines = fh.read().decode("utf-8", "replace").splitlines()
     except OSError:
         return {}
-    start = max((i for i, line in enumerate(lines) if "update process started at" in line), default=-1)
+    start = max((i for i, line in enumerate(lines) if line.endswith("-> --------------------------------------")), default=-1)
     if start < 0:
         return {}
-    block = lines[start:]
-    errors = [re.sub(r"^.*?->\s*[!^*]?|^(?:ERROR|WARNING):\s*", "", line).strip(" !^*") for line in block if re.search(r"ERROR|-> ?!|Can't|failed", line, re.I)]
-    done = any(re.search(r"up[- ]to[- ]date|updated \(version", line) for line in block)
     try:
-        at = int(time.mktime(time.strptime(lines[start].split("started at", 1)[1].strip(), "%a %b %d %H:%M:%S %Y")))
+        at = int(time.mktime(time.strptime(lines[start].split(" -> ")[0].strip(), "%a %b %d %H:%M:%S %Y")))
     except (ValueError, OverflowError):
         at = 0
-    return {"at": at, "ok": done and not errors, "message": (errors[-1] if errors else "")[:200]}
+    message = reason(lines[start:])
+    done = any(re.search(r"up[- ]to[- ]date|updated \(version", line) for line in lines[start:])
+    return {"at": at, "ok": False if message else True if done else None, "message": message}
 
 
 def _run(cmd, timeout: int = 60):
@@ -288,12 +308,11 @@ def update(run=_run) -> dict:
         if settings()["updates"]:
             run(["systemctl", "start", FRESHCLAM])
         text = (res.stdout or "") + (res.stderr or "")
-        errors = [re.sub(r"^(?:ERROR|WARNING):\s*", "", line).strip() for line in text.splitlines() if line.startswith("ERROR")]
         if res.returncode == 0:
             updated = re.findall(r"^(\S+) updated \(version: (\d+)", text, re.M)
             result = {"ok": True, "message": "Signatures mises à jour : " + ", ".join(f"{n} {v}" for n, v in updated) if updated else "Les signatures étaient déjà à jour"}
         else:
-            result = {"ok": False, "message": "Échec du téléchargement" + (f" : {errors[-1]}" if errors else f" (code {res.returncode})")}
+            result = {"ok": False, "message": f"Échec du téléchargement : {reason(text.splitlines()) or f'freshclam a rendu le code {res.returncode}'}"}
     result["at"] = int(time.time())
     result["message"] = result["message"][:300]
     write_json(RESULT_PATH, result)

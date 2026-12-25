@@ -261,10 +261,15 @@ def test_databases_and_freshclam_log(tmp_path):
     assert (main_["version"], main_["signatures"], main_["built"]) == ("62", 6647427, 1631795562)
     assert {d["name"]: d["signatures"] for d in clam.databases(tmp_path)}["local.hdb"] == 2 and clam.has_signatures(tmp_path)
     log = tmp_path / "f.log"
-    log.write_text("Thu -> ClamAV update process started at Thu Dec 24 08:00:00 2026\nThu -> daily.cvd database is up-to-date (version: 1)\n"
-                   "Fri Dec 25 08:00:00 2026 -> ClamAV update process started at Fri Dec 25 08:00:00 2026\nFri Dec 25 08:00:01 2026 -> ^Can't query current.cvd.clamav.net\n")
+    sep = "--------------------------------------"
+    log.write_text(f"Thu Dec 24 08:00:00 2026 -> {sep}\nThu Dec 24 08:00:01 2026 -> daily.cvd database is up-to-date (version: 27861)\n"
+                   f"Fri Dec 25 08:00:00 2026 -> {sep}\nFri Dec 25 08:00:01 2026 -> WARNING:  Message: Couldn't resolve host name\nFri Dec 25 08:00:02 2026 -> ERROR: Update failed for database: daily\n")
     last = clam.last_log(log)
-    assert time.strftime("%Y-%m-%d %H:%M", time.localtime(last["at"])) == "2026-12-25 08:00" and (last["ok"], last["message"]) == (False, "Can't query current.cvd.clamav.net")
+    assert time.strftime("%Y-%m-%d %H:%M", time.localtime(last["at"])) == "2026-12-25 08:00" and last["ok"] is False and "DNS" in last["message"]
+    log.write_text(log.read_text() + f"Fri Dec 25 10:00:00 2026 -> {sep}\n")
+    assert clam.last_log(log)["ok"] is None                                               # en cours
+    log.write_text(log.read_text() + "Fri Dec 25 10:00:09 2026 -> daily.cld updated (version: 27862, sigs: 2076542)\n")
+    assert clam.last_log(log)["ok"] is True and clam.reason(["ERROR: Quelque chose d'inédit"]) == "Quelque chose d'inédit"
 
 
 @pytest.mark.parametrize("mode,memory,expected", [("auto", 1900, False), ("auto", 3900, True), ("on", 1000, True), ("off", 64000, False)])

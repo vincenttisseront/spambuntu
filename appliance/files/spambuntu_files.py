@@ -318,12 +318,6 @@ def exempted(cfg: dict, context: dict) -> set:
     return out
 
 
-def _label(family: str) -> str:
-    """Nom de famille au fil d'une phrase : « programmes », « documents Office avec macros », « PDF actifs »."""
-    label = ft.FAMILIES[family][0]
-    return label if label[1].isupper() else label[0].lower() + label[1:]
-
-
 def option(text: str, limit: int = 170) -> str:
     """Texte sûr comme option d'un symbole Rspamd (il finit dans un en-tête)."""
     return re.sub(r"\s+", " ", re.sub(r"[\[\](){};,\x00-\x1f\x7f]", " ", ft.clean_name(text, limit * 2))).strip()[:limit]
@@ -418,7 +412,7 @@ def _judge(out: Decision, node: dict, path: str, cfg: dict, engines: dict, free:
         # L'extension autorisée ne vaut que pour un contenu de la même famille : pas pour un programme renommé, ni un .docx à macros.
         permitted = ext in cfg["allowed_extensions"] and not disguise and ft.EXT_FAMILY.get(ext, family) == family
         if not permitted:
-            out.policy(cfg["policy"].get(family, "allow"), f"{path} : {_label(family)}", digest)
+            out.policy(cfg["policy"].get(family, "allow"), f"{path} : famille « {ft.FAMILIES[family][0]} »", digest)
         if ext and ext in cfg["blocked_extensions"]:
             out.policy(cfg["blocked_extensions_action"], f"{path} : extension .{ext} interdite", digest)
         lowered = node["name"].lower().replace("\\", "/").rsplit("/", 1)[-1]

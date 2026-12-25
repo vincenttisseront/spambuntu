@@ -37,7 +37,7 @@
   {{ f.status_row(summary.level, summary.title, summary.detail) }}
   {% if clam.ok and clam.enabled %}
   {% if clam.manual.at %}{{ f.status_row('ok' if clam.manual.ok else 'error', 'Mise à jour demandée le ' ~ clam.manual.at|timestamp, clam.manual.message) }}{% endif %}
-  {% if clam.last.at %}{{ f.status_row('ok' if clam.last.ok else 'warn', 'Dernier passage automatique le ' ~ clam.last.at|timestamp, 'Signatures à jour.' if clam.last.ok else (clam.last.message or 'En cours, ou interrompu.')) }}{% endif %}
+  {% if clam.last.at %}{{ f.status_row('ok' if clam.last.ok else 'warn', 'Dernière vérification automatique le ' ~ clam.last.at|timestamp, 'Signatures à jour.' if clam.last.ok else ('Échec : ' ~ clam.last.message if clam.last.message else 'En cours.')) }}{% endif %}
   {% if not clam.updates %}{{ f.status_row('warn', 'Les mises à jour automatiques sont arrêtées', 'Des signatures anciennes ne reconnaissent pas les menaces récentes.') }}{% endif %}
   <form method="post" action="{{ url_for('antivirus_update') }}" class="actions">{{ f.csrf() }}
     <button type="submit"{% if clam.updating %} disabled{% endif %}>{{ icon('refresh') }}{{ 'Mise à jour en cours…' if clam.updating else 'Mettre à jour maintenant' }}</button></form>
