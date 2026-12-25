@@ -99,7 +99,10 @@ def _read(raw: bytes, policy) -> tuple:
 
 def _convert(part, policy):
     """Arbre de spambuntu_mime (profondeur et nombre de parties bornés) -> message de la bibliothèque standard."""
-    message = email.message_from_bytes(part.raw[part.start:part.body], policy=policy)
+    try:
+        message = email.message_from_bytes(part.raw[part.start:part.body], policy=policy)
+    except RecursionError:                                  # en-tête aux mille parenthèses : lu sans être interprété
+        message = email.message_from_bytes(part.raw[part.start:part.body], policy=email.policy.compat32)
     message.set_payload([_convert(child, policy) for child in part.children] if part.children
                         else part.raw[part.body:part.end].decode("ascii", "surrogateescape"))
     return message

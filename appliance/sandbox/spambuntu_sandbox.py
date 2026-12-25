@@ -462,7 +462,7 @@ def extract(raw: bytes, cfg: dict) -> dict:
                 walk(sub, depth + 1)
             return
         name = m.get_filename() or ""
-        disp = (m.get("Content-Disposition") or "").lower()
+        disp = str(m.get("Content-Disposition") or "").lower()          # octets non ASCII : objet Header, sans lower()
         is_text = ctype in ("text/plain", "text/html")
         if is_text and not name and "attachment" not in disp:
             try:

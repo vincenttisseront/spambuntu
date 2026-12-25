@@ -67,6 +67,17 @@ def test_endless_nesting_does_not_hide_the_attachment(nest):
     assert ai_text.extract(raw.encode(), 6000)["text"].startswith("bonjour")
 
 
+def test_raw_accents_in_the_file_name_do_not_stop_the_sandbox():
+    raw = mixed("Content-Type: text/plain\n\nbonjour", 'Content-Type: application/octet-stream\nContent-Disposition: attachment; filename="récap.bin"\nContent-Transfer-Encoding: base64\n\n'
+                + base64.encodebytes(CONTENT).decode())
+    assert [p["data"] for p in sb.extract(raw.encode("latin-1"), sb.validate_config({"mode": "enforce"}))["parts"]] == [CONTENT]
+
+
+def test_endless_parentheses_in_a_header():
+    raw = (HEAD + "Content-Type: text/plain; " + "((" * 40000 + "\n\nbonjour").encode()
+    assert "bonjour" in ai_text.extract(raw, 6000)["text"]
+
+
 def test_attachment_twelve_levels_down_is_read():
     inner = piece("Content-Transfer-Encoding: base64")
     for i in range(12):
