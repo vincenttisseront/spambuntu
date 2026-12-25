@@ -508,6 +508,7 @@ def test_return_to_the_requested_page_stays_on_the_console(web, wanted, target):
 
 def sample(rule):
     values = {"user": "admin", "rule_id": "inbound_spam", "queue_id": "ABCDEF123", "action": "release", "unit": "rspamd.service"}
+    rule = re.sub(r"<any\((\w+)[^)]*\):\w+>", r"\1", rule)
     return re.sub(r"<(?:(\w+):)?(\w+)>", lambda m: "1" if m.group(1) == "int" else values.get(m.group(2), "x"), rule)
 
 

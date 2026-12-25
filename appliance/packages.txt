@@ -1,38 +1,35 @@
 # Paquets Ubuntu requis par cette version (un par ligne).
-# Installés par install.sh et par le hook pre-update.sh lors d'une mise à jour.
+# Installés par install.sh et par le hook pre-update.sh lors d'une mise à jour. Dépôts : main, universe, multiverse (7zip-rar).
 python3
 python3-flask
 gunicorn
 openssl
 sudo
 ca-certificates
+logrotate
 # Passerelle de messagerie (0.2.0)
 postfix
 rspamd
 redis-server
-# Authentification (chantier auth) : contrôle DNS, clés DKIM, lecture des rapports DMARC
+# Bibliothèques communes : contrôle DNS et rapports DMARC, clés et certificats, annuaire LDAP
 python3-dnspython
 python3-cryptography
 python3-defusedxml
-# Liens (0.4.0) : codes QR des images et liens des PDF
-zbar-tools
-poppler-utils
-# Digest et portail (0.4.0) : normalisation du logo déposé dans la console (PNG, JPEG ; SVG converti)
-python3-pil
-librsvg2-bin
-# Connexion SMTP, TLS, réputation, annuaire (0.4.0) : certificats, LDAP, DNS, résolveur récursif, authentification du relais sortant
-python3-cryptography
 python3-ldap3
-python3-dnspython
+# Connexion SMTP et réputation : résolveur récursif, authentification du relais sortant
 unbound
 dns-root-data
 libsasl2-modules
-# Administration : QR code de la double authentification, chiffrement des sauvegardes, copie SFTP, connexion par annuaire
+# Liens : codes QR des images et liens des PDF
+zbar-tools
+poppler-utils
+# Digest et portail : normalisation du logo déposé dans la console (PNG, JPEG ; SVG converti)
+python3-pil
+librsvg2-bin
+# Administration : QR code de la double authentification, copie SFTP des sauvegardes
 python3-qrcode
-python3-cryptography
 openssh-client
-python3-ldap3
-# Pièces jointes et antivirus (chantier pj, 0.4.0) ; 7zip-rar (multiverse) décompresse les archives rar
+# Pièces jointes et antivirus ; 7zip-rar (multiverse) décompresse les archives rar
 7zip
 7zip-rar
 python3-yara

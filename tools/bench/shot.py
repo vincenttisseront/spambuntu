@@ -3,7 +3,7 @@
 
   tools/bench/shot.py NOM /regles sortie.png [--width 1440] [--height 900] [--dark] [--portal] [--no-full]
 Signale les erreurs de la console du navigateur et les débordements horizontaux."""
-import argparse, re, socket, subprocess, sys, threading
+import argparse, os, re, socket, subprocess, sys, threading
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -12,7 +12,7 @@ ap.add_argument("name"); ap.add_argument("path"); ap.add_argument("out")
 ap.add_argument("--width", type=int, default=1440); ap.add_argument("--height", type=int, default=900)
 ap.add_argument("--dark", action="store_true"); ap.add_argument("--portal", action="store_true"); ap.add_argument("--no-full", action="store_true")
 a = ap.parse_args()
-pid = Path(f"/srv/bench/run/{a.name}/pid").read_text().strip()
+pid = Path(f"{os.environ.get('BENCH_BASE', '/srv/bench')}/run/{a.name}/pid").read_text().strip()
 port = 8445 if a.portal else 8443
 relay = socket.create_server(("127.0.0.1", 0))
 

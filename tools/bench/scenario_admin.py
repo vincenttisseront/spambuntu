@@ -156,7 +156,8 @@ print(json.dumps({"roles": {k: list(v[2]) for k, v in acc.ROLES.items()}, "views
         c, bad, count = make(b, f"essai-{role}", role), [], 0
         token = c.token()
         for rule, methods, permission in data["views"]:
-            path = re.sub(r"<(?:\w+:)?(\w+)>", lambda m: values.get(m.group(1), "x"), rule)
+            path = re.sub(r"<any\((\w+)[^)]*\):\w+>", r"\1", rule)
+            path = re.sub(r"<(?:(\w+):)?(\w+)>", lambda m: "1" if m.group(1) == "int" else values.get(m.group(2), "x"), path)
             allowed = permission in rights or permission == "account.self"
             for method in methods:
                 if allowed and method == "POST":
@@ -343,7 +344,7 @@ class Syslog:
 
     def start(self):
         self.sock = socket.create_server(("127.0.0.1", self.port), reuse_port=False)
-        self.conns, self.on = [], True
+        self.conns, self.readers, self.on = [], [], True
         threading.Thread(target=self.loop, daemon=True).start()
 
     def loop(self):
@@ -352,7 +353,7 @@ class Syslog:
                 c, _ = self.sock.accept()
             except OSError:
                 return
-            threading.Thread(target=self.read, args=(c,), daemon=True).start()
+            self.readers.append(threading.Thread(target=self.read, args=(c,), daemon=True)); self.readers[-1].start()
 
     def read(self, c):
         buffer = b""
@@ -381,6 +382,9 @@ class Syslog:
                 c.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+        for reader in self.readers:                        # avant de fermer : sinon un lecteur en cours lirait le prochain descripteur du même numéro
+            reader.join(5)
+        for c in self.conns:
             c.close()
 
     def events(self):
