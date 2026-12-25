@@ -177,4 +177,9 @@ tools/bench/bench.sh sync monbanc                       # après une modificatio
 tools/bench/bench.sh down monbanc
 ```
 
+Le `systemctl` d'un banc est simulé. Avant une version, `tools/bench/vm.sh gateway --boots 2` puis `tools/bench/vm.sh sandbox` démarrent l'appliance
+dans une vraie machine virtuelle (noyau et systemd d'Ubuntu, cloud-init, AppArmor, installation comme l'ISO) et y rejouent les recettes. Comptez une
+heure sans KVM. Autres scénarios d'un banc : `parcours.py` (résumé et portail), `verif_pj.py`, `verif_liens.py`, `regles.py`, `scenario_admin.py`,
+`cloisonnement.py`.
+
 Un moteur a : des tests unitaires (cas nominal, limites, entrées hostiles, service absent) et une vérification sur le banc.
