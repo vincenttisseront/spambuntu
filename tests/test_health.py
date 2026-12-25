@@ -54,6 +54,7 @@ def test_units_come_from_the_manifests():
 @pytest.mark.parametrize("props, expected", [
     ("LoadState=loaded\nActiveState=active\nMainPID=0\nMemoryCurrent=1048576", "ok"), ("LoadState=loaded\nActiveState=failed\nResult=exit-code", "error"),
     ("LoadState=loaded\nActiveState=inactive\nResult=success\nConditionResult=yes", "error"), ("LoadState=loaded\nActiveState=inactive\nConditionResult=no", "off"),
+    ("Type=oneshot\nLoadState=loaded\nActiveState=inactive\nResult=success", "ok"), ("Type=oneshot\nLoadState=loaded\nActiveState=failed\nResult=exit-code", "error"),
     ("LoadState=not-found\nActiveState=inactive", "error"), ("LoadState=loaded\nActiveState=activating", "warn"), ("", "error")])
 def test_service_states(monkeypatch, props, expected):
     monkeypatch.setattr(health, "run", fake_run({"systemctl show": (0, props)}))
@@ -423,3 +424,13 @@ def test_subject_and_body_survive_encoding():
     msg = alerts.compose(CFG, title, "Détail : é « x »", "gw.exemple.fr", False)
     read = email.message_from_string(msg.as_string(), policy=policy.default)
     assert read["Subject"] == f"[Spambuntu] {title}" and "Détail : é « x »" in read.get_content() and read["From"].addresses[0].addr_spec == "alertes@gw.exemple.fr"
+
+
+def test_clamav_follows_its_own_settings(tmp_path, monkeypatch):
+    monkeypatch.setattr(health, "run", fake_run({"systemctl show": (0, "Type=simple\nLoadState=loaded\nActiveState=inactive\nResult=success")}))
+    monkeypatch.setattr(health, "CLAMAV_CONF", tmp_path / "clamav.json")
+    assert "clamav-daemon.service" not in health.manifest_units()
+    for conf, daemon, fresh in (('{"enabled": true, "updates": false}', "error", "off"), ('{"enabled": false}', "off", "off"), ('{"enabled": true}', "error", "error")):
+        (tmp_path / "clamav.json").write_text(conf)
+        assert "clamav-daemon.service" in health.manifest_units()
+        assert (health.service_state("clamav-daemon.service")["state"], health.service_state("clamav-freshclam.service")["state"]) == (daemon, fresh)

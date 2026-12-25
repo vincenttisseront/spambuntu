@@ -52,7 +52,9 @@ DOWNLOADS = Path("/var/lib/spambuntu/downloads")          # fichiers remis à la
 CLAMAV = Path("/var/lib/clamav")
 CONF_DIR = Path("/etc/spambuntu/conf.d")
 QID_RE = re.compile(r"[0-9A-Za-z]{6,25}")
-UNIT_RE = re.compile(r"[A-Za-z0-9@_.-]{1,80}\.(service|timer)")
+UNIT_RE = re.compile(r"[A-Za-z0-9@_.-]{1,80}\.(service|timer|path)")
+CLAMAV_CONF = Path("/etc/spambuntu-files/clamav.json")     # écrit par la section « antivirus » : dit si ClamAV doit tourner
+UNITS_DIR = Path("/etc/systemd/system")
 DOMAIN_RE = re.compile(r"[A-Za-z0-9.-]{1,253}")
 MAX_QUEUE, MAX_ACT, MAX_LINES = 1000, 1000, 1000
 KEEP_DAYS = 8
@@ -68,7 +70,9 @@ LABELS = {
     "clamav-freshclam.service": ("Signatures ClamAV", "Mise à jour des signatures"), "spambuntu-repd.service": ("Réputation", "Ancienneté des domaines"),
     "unbound.service": ("Unbound", "Résolveur DNS local"), "spambuntu-digest.timer": ("Résumé de quarantaine", "Envoi aux destinataires"),
     "spambuntu-update-check.timer": ("Recherche de mises à jour", "Tous les jours"), "spambuntu-health.timer": ("Supervision", "Mesures et alertes, toutes les minutes"),
-    "spambuntu-backup.timer": ("Sauvegarde planifiée", "Selon les réglages"),
+    "spambuntu-backup.timer": ("Sauvegarde planifiée", "Selon les réglages"), "spambuntu-auth.timer": ("Authentification", "Contrôle des clés DKIM et du DNS"),
+    "spambuntu-dmarc-report.timer": ("Rapports DMARC", "Envoi aux domaines qui en demandent"), "spambuntu-threats.timer": ("Menaces", "Regroupement en campagnes"),
+    "spambuntu-directory-check.timer": ("Annuaire", "Synchronisation des destinataires"), "spambuntu-quarantine-purge.timer": ("Purge de la quarantaine", "Selon la durée de conservation"),
 }
 CRITICAL = {"postfix.service", "rspamd.service", "redis-server.service"}         # sans eux, le courrier n'est plus filtré ou plus reçu
 
@@ -104,18 +108,31 @@ def manifest_units(release: Path = RELEASE) -> list:
         if ["role", "gateway"] not in lines:
             continue
         units += [line[1] for line in lines if len(line) == 2 and line[0] == "enable" and line[1] not in units]
-    return units
+    # ClamAV est piloté par ses réglages plutôt que par un manifeste.
+    return units + [u for u in ("clamav-daemon.service", "clamav-freshclam.service") if CLAMAV_CONF.is_file() and u not in units]
 
 
 def switched_off(unit: str) -> bool:
     """Service arrêté parce que sa fonction est désactivée : ce n'est pas une panne."""
     if unit == "spambuntu-siem.service":
         return not section("siem").get("enabled")
+    if unit.startswith("clamav-"):
+        clamav = read_json(CLAMAV_CONF, {}) or {}
+        return not clamav.get("enabled") or unit == "clamav-freshclam.service" and not clamav.get("updates", True)
     return False
 
 
+def runs_once(unit: str, info: dict) -> bool:
+    """Tâche de démarrage (Type=oneshot) : une fois faite, elle n'est plus active, et c'est normal."""
+    kind = info.get("Type", "")
+    if not kind and unit.endswith(".service"):
+        with contextlib.suppress(OSError):
+            kind = "".join(re.findall(r"^Type=(\S+)", (UNITS_DIR / unit).read_text(encoding="utf-8"), re.M)[-1:])
+    return kind == "oneshot"
+
+
 def show(unit: str) -> dict:
-    wanted = "LoadState,ActiveState,SubState,MainPID,NRestarts,ActiveEnterTimestamp,Result,MemoryCurrent,Description,ConditionResult,Triggers,LastTriggerUSec"
+    wanted = "Type,LoadState,ActiveState,SubState,MainPID,NRestarts,ActiveEnterTimestamp,Result,MemoryCurrent,Description,ConditionResult,Triggers,LastTriggerUSec"
     r = run(["systemctl", "show", f"--property={wanted}", unit])
     return dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
 
@@ -139,7 +156,7 @@ def service_state(unit: str) -> dict:
     info = show(unit)
     active, load = info.get("ActiveState", ""), info.get("LoadState", "")
     label, detail = LABELS.get(unit, (info.get("Description") or unit, ""))
-    out = {"unit": unit, "label": label, "about": detail, "active": active, "critical": unit in CRITICAL, "timer": unit.endswith(".timer"),
+    out = {"unit": unit, "label": label, "about": detail, "active": active, "critical": unit in CRITICAL, "timer": unit.endswith((".timer", ".path")),
            "since": info.get("ActiveEnterTimestamp", ""), "restarts": int(info["NRestarts"]) if info.get("NRestarts", "").isdigit() else 0, "memory": 0}
     if load == "not-found":
         out.update(state="error", detail="Service introuvable : relancez l'installation de cette version")
@@ -156,6 +173,8 @@ def service_state(unit: str) -> dict:
                 out.update(state="warn", detail=f"La dernière exécution a échoué ({result})")
     elif active in ("activating", "reloading"):
         out.update(state="warn", detail="Démarrage en cours")
+    elif runs_once(unit, info) and active == "inactive" and info.get("Result", "success") in ("", "success"):
+        out.update(state="ok", detail="Exécuté au démarrage", timer=True)
     elif info.get("ConditionResult") == "no":
         out.update(state="off", detail="Fonction non configurée")
     else:
@@ -564,7 +583,7 @@ def last_lines(path: Path, lines: int) -> list:
 def logs(unit: str, lines: int = 200) -> dict:
     """Journal récent d'un service : journald, sinon son fichier. Les jetons et mots de passe sont masqués."""
     known_unit(unit)
-    unit = unit.replace(".timer", ".service")
+    unit = re.sub(r"\.(timer|path)$", ".service", unit)
     lines = max(10, min(lines, MAX_LINES))
     r = run(["journalctl", "-u", unit, "-n", str(lines), "--no-pager", "-o", "short-iso", "-q"])
     found, source = [x for x in r.stdout.splitlines() if x.strip()] if r.returncode == 0 else [], "journal du système"

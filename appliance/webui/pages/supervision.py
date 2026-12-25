@@ -15,7 +15,7 @@ from kit import form_bool
 
 PROGRAM = "spambuntu-health"
 DOWNLOAD_RE = re.compile(r"(diagnostic|sauvegarde)-[A-Za-z0-9._-]{1,120}\.(tar\.gz|sbk)")
-UNIT_RE = re.compile(r"[A-Za-z0-9@_.-]{1,80}\.(service|timer)")
+UNIT_RE = re.compile(r"[A-Za-z0-9@_.-]{1,80}\.(service|timer|path)")
 ACTIONS = {"retry": "Relancer", "hold": "Retenir", "release": "Relâcher", "delete": "Supprimer"}
 CHARTS = (("cpu", "Processeur", "%", 100), ("mem", "Mémoire", "%", 100), ("disk", "Disque le plus rempli", "%", 100), ("load", "Charge", "", None),
           ("queue", "Messages en attente", "", None), ("messages", "Messages analysés", "", None), ("rejected", "Messages rejetés", "", None),
