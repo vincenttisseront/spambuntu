@@ -472,3 +472,13 @@ def test_no_pattern_explodes(make, data, name):
     files.analyze_file(data, name, make(yara_conf={"enabled": False}))
     up.find_passwords(data.decode("latin-1"))
     assert time.monotonic() - started < 6
+
+
+def test_allowed_file_does_not_cover_a_neighbour_named_after_it(make):
+    """Une dispense porte sur un contenu : un voisin d'archive nommé « notice › facture.exe » n'en profite pas."""
+    import hashlib
+    notice = b"notice publique"
+    analyzer = make(allowed_hashes=[{"sha256": hashlib.sha256(notice).hexdigest(), "note": ""}])
+    data = s.zipped({"notice": notice, "notice › facture.exe": b"MZ" + b"\0" * 58 + b"\x40\0\0\0PE\0\0" + b"\0" * 200})
+    result = files.analyze_file(data, "doc.zip", analyzer)
+    assert result["action"] == "quarantine" and {"SPAMBUNTU_HASH_ALLOWED", "SPAMBUNTU_FILE_TYPE_EXECUTABLE"} <= names(result)

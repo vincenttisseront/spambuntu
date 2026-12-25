@@ -278,12 +278,14 @@ def _any(node: dict, test) -> bool:
     return bool(test(node)) or any(_any(child, test) for child in node["children"])
 
 
-def walk(node: dict, path: str = ""):
-    """(chemin affichable, nœud) de tout l'arbre."""
+def walk(node: dict, path: str = "", closed=frozenset()):
+    """(chemin affichable, nœud) de tout l'arbre ; le contenu d'un fichier dont l'empreinte est dans `closed` n'est pas parcouru."""
     here = f"{path}{' › ' if path else ''}{ft.clean_name(node['name'], 100) or 'sans nom'}"
     yield here, node
+    if node["sha256"] and node["sha256"] in closed:
+        return
     for child in node["children"]:
-        yield from walk(child, here)
+        yield from walk(child, here, closed)
 
 
 def score_of(node: dict) -> int:
@@ -373,14 +375,11 @@ def decide(roots: list, cfg: dict, engines: dict, context: dict | None = None) -
     if cfg["max_count"] and len(attached) > cfg["max_count"] and len(free) < len(ft.FAMILIES):
         out.policy(cfg["max_count_action"], f"{len(attached)} pièces jointes, {cfg['max_count']} au plus")
     for root in roots:
-        digest, skip = root.get("digest", ""), []
-        for path, node in walk(root["node"]):
-            if skip and path.startswith(skip[-1]):
-                continue
+        digest = root.get("digest", "")
+        for path, node in walk(root["node"], closed=allowed):      # jamais d'après le chemin affiché : l'expéditeur choisit les noms
             out.path = path
             if node["sha256"] and node["sha256"] in allowed:
                 out.symbol("SPAMBUNTU_HASH_ALLOWED", path)
-                skip.append(path + " › ")
                 continue
             _judge(out, node, path, cfg, engines, free, blocked, digest)
         out.path = ft.clean_name(root["node"]["name"], 100) or "sans nom"
