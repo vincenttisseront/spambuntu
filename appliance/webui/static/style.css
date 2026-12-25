@@ -632,3 +632,4 @@ details.stored summary { color: var(--text); }
 .form .grid + .grid { margin-top: 1rem; }
 .row > strong { white-space: nowrap; }
 .map-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: .6rem; margin: 0 0 .5rem; }
+table.audit td:nth-child(5) { min-width: 12rem; }

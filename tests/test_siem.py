@@ -182,6 +182,7 @@ class Server:
 
     def stop(self):
         self.open = False
+        self.sock.shutdown(socket.SHUT_RDWR)            # réveille accept() : sinon le noyau garde le port ouvert
         self.sock.close()
         self.thread.join(2)
 

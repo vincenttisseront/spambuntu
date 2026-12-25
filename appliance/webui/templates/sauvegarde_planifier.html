@@ -28,7 +28,7 @@
     {% if scanned %}
     <div class="banner warning" role="alert"><strong>Est-ce bien votre serveur ?</strong> Comparez cette empreinte avec celle du serveur (<code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>), puis appliquez pour l'accepter.<p class="mono secret-key">{{ scanned.fingerprint }}</p></div>
     <input type="hidden" name="sftp_host_key" value="{{ scanned.host_key }}">
-    {% else %}<input type="hidden" name="sftp_host_key" value="{{ cfg.sftp_host_key }}">{% if cfg.sftp_host_key %}<p class="muted small config-state">{{ icon('check') }}Clé du serveur acceptée. Elle sera redemandée si vous changez de serveur.</p>{% endif %}{% endif %}
+    {% else %}<input type="hidden" name="sftp_host_key" value="{{ cfg.sftp_host_key }}">{% if cfg.sftp_host_key %}<p class="muted small config-state">{{ icon('check') }}Clé du serveur acceptée. Elle sera redemandée si vous changez de serveur.</p>{{ f.check('renew_key', 'Relire la clé du serveur (il a été réinstallé)', False) }}{% endif %}{% endif %}
     {% if key.public_key %}<div class="field"><label for="cle">Clé publique de l'appliance</label><textarea id="cle" rows="3" readonly>{{ key.public_key }}</textarea><p class="hint-text">À ajouter au fichier <code>~/.ssh/authorized_keys</code> du compte SFTP. L'appliance ne connaît aucun mot de passe.</p></div>
     {% elif key.error %}<div class="banner error">{{ key.error }}</div>{% else %}<p class="muted small">La clé publique de l'appliance s'affiche ici une fois le serveur indiqué.</p>{% endif %}
   </div>

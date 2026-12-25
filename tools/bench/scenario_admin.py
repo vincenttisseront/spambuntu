@@ -100,11 +100,17 @@ def subject(mail):
     return "".join(p.decode(e or "ascii") if isinstance(p, bytes) else p for p, e in header.decode_header(message_from_string(mail)["Subject"]))
 
 
-def wait_config(section, timeout=60):
-    path, start = f"/var/lib/spambuntu/conf/user/{section}", time.time()
-    while time.time() - start < timeout:
-        if not os.path.exists(path + "-request.json") and os.path.exists(path + "-status.json") and os.path.getmtime(path + "-status.json") > start - 30:
-            return json.load(open(path + "-status.json"))
+def apply(b, path, section, **data):
+    """Enregistre un formulaire de réglages et attend le résultat de CETTE application."""
+    state, start = f"/var/lib/spambuntu/conf/user/{section}", time.time()
+    if os.path.exists(state + "-status.json"):
+        os.remove(state + "-status.json")
+    status, text, _ = b.post(path, page=path, **data)
+    if status != 302:
+        return {"ok": False, "message": f"{status} {re.findall(r'role=.alert.[^>]*>([^<]+)', text)}"}
+    while time.time() - start < 90:
+        if os.path.exists(state + "-status.json") and not os.path.exists(state + "-request.json"):
+            return json.load(open(state + "-status.json"))
         time.sleep(.3)
     return {"ok": False, "message": "délai dépassé"}
 
@@ -301,8 +307,7 @@ def alertes():
     b = admin()
     if run("nc -z 127.0.0.1 2525").returncode:               # une étape précédente s'est arrêtée en route
         subprocess.Popen("cd /bench && setsid python3 fakesmtp.py > /bench/fakesmtp.out 2>&1 < /dev/null &", shell=True); time.sleep(1); run("postqueue -f"); time.sleep(3)
-    b.post("/alertes", page="/alertes", **ALERTS)
-    result = wait_config("alerts")
+    result = apply(b, "/alertes", "alerts", **ALERTS)
     check("réglages d'alerte appliqués", result["ok"], result)
     since = time.time() - 1
     text = b.post("/alertes/essai", page="/alertes")[0]
@@ -369,6 +374,7 @@ class Syslog:
 
     def stop(self):
         self.on = False
+        self.sock.shutdown(socket.SHUT_RDWR)                # réveille accept() : sinon le noyau garde le port ouvert
         self.sock.close()
         for c in self.conns:
             try:
@@ -394,8 +400,7 @@ def siem():
     for name, port, server, extra in (("TCP", 6601, Syslog(6601), {"transport": "tcp"}),
                                       ("TLS avec certificat client", 6602, Syslog(6602, context), {"transport": "tls", "ca_pem": pem("ca.crt"), "client_cert": pem("client.crt"), "client_key": pem("client.key")})):
         server.start()
-        b.post("/alertes/siem", page="/alertes/siem", **base, port=str(port), **extra)
-        result = wait_config("siem")
+        result = apply(b, "/alertes/siem", "siem", **base, port=str(port), **extra)
         if not check(f"{name} : réglages appliqués", result["ok"], result):
             continue
         time.sleep(2)
@@ -405,7 +410,7 @@ def siem():
             for _ in range(count):
                 marks.append(f"m{time.time_ns()}")
                 run(["spambuntu-audit", "append"], input=json.dumps({"event": "siem.test", "actor": marks[-1]}))
-        traffic(5); send(subject_=name)
+        traffic(5); send(rcpt=f"siem{port}{int(time.time())}@exemple.fr", subject_=name)
         end = time.time() + 20
         while time.time() < end and not ({"mail", "audit"} <= {e["stream"] for e in server.events()} and len([e for e in server.events() if e.get("user") in marks]) >= 5):
             time.sleep(.3)
@@ -429,8 +434,7 @@ def siem():
         check(f"{name} : événement d'essai", any(e["type"] == "system.test" for e in server.events()))
         server.stop()
     check("CEF dans l'aperçu", "CEF:0|Spambuntu|" in b.get("/alertes/siem?exemple=cef")[1])
-    b.post("/alertes/siem", page="/alertes/siem", **{**base, "port": "6602", "transport": "tcp"}, **{"enabled": ""})
-    result = wait_config("siem"); time.sleep(1)
+    result = apply(b, "/alertes/siem", "siem", **{**base, "port": "6602", "transport": "tcp", "enabled": ""}); time.sleep(1)
     check("désactivation : service arrêté sans être en panne", result["ok"] and any(s["unit"] == "spambuntu-siem.service" and s["state"] == "off" for s in json.loads(run("spambuntu-health status").stdout)["services"]))
 
 
@@ -489,8 +493,8 @@ def state():
 def export(path):
     b = admin()
     make(b, "sophie", "security")
-    b.post("/alertes", page="/alertes", **{**ALERTS, "webhook": "on", "webhook_url": "https://hooks.exemple.test/secret-T0", "webhook_format": "slack"})
-    check("réglages à sauvegarder", wait_config("alerts")["ok"])
+    result = apply(b, "/alertes", "alerts", **{**ALERTS, "webhook": "on", "webhook_url": "https://hooks.exemple.test/secret-T0", "webhook_format": "slack"})
+    check("réglages à sauvegarder", result["ok"], result)
     groups = ["mail", "sections", "ai", "dkim", "portal", "sandbox", "tls", "accounts", "system"]
     status, _, headers = b.post("/sauvegarde", page="/sauvegarde", passphrase=PHRASE, again=PHRASE, groups=groups)
     status, data, _ = b.request(headers["Location"], raw=True)
@@ -550,8 +554,7 @@ def restore(path):
 def sauvegarde():
     """Sur place : sauvegarde planifiée, puis retour d'une copie faite avant une restauration."""
     b = admin()
-    b.post("/sauvegarde/planifier", page="/sauvegarde/planifier", enabled="on", frequency="daily", weekday="6", hour="2", keep="3", target="local", sftp_port="22", passphrase=PHRASE)
-    result = wait_config("backup")
+    result = apply(b, "/sauvegarde/planifier", "backup", enabled="on", frequency="daily", weekday="6", hour="2", keep="3", target="local", sftp_port="22", passphrase=PHRASE)
     check("planification appliquée", result["ok"], result)
     for _ in range(4):
         run("spambuntu-backup scheduled --now"); time.sleep(1.1)
@@ -562,7 +565,42 @@ def sauvegarde():
     check("phrase secrète hors de portée de la console", "passphrase" not in secret and PHRASE not in b.get("/sauvegarde/planifier")[1])
 
 
-STEPS = {"migration": migration, "roles": roles, "totp": totp, "sessions": sessions, "audit": audit, "file": file, "alertes": alertes, "siem": siem, "systeme": systeme, "sauvegarde": sauvegarde, "blocage": blocage}
+def sftp():
+    """Copie vers un serveur SFTP (seulement si openssh-server est installé dans le banc)."""
+    if not os.path.exists("/usr/sbin/sshd"):
+        print("    ignoré : openssh-server absent du banc"); return
+    def server():
+        run(["pkill", "-f", "sshd -p 2222"]); time.sleep(.5); run(["/usr/sbin/sshd", "-p", "2222"]); time.sleep(.5)
+    b = admin()
+    os.makedirs("/run/sshd", exist_ok=True)
+    run("id copies || useradd -m copies; mkdir -p ~copies/.ssh ~copies/depot; chown -R copies ~copies; chmod 700 ~copies/.ssh")
+    server()
+    form = dict(enabled="on", frequency="daily", weekday="6", hour="2", keep="2", target="sftp", sftp_host="127.0.0.1", sftp_port="2222", sftp_user="copies", sftp_path="depot", passphrase=PHRASE)
+    status, text, _ = b.post("/sauvegarde/planifier", page="/sauvegarde/planifier", **form)
+    wanted = run("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub").stdout.split()[1]
+    check("empreinte du serveur montrée avant tout envoi", status == 200 and wanted in text, wanted)
+    host_key = re.search(r'name="sftp_host_key" value="([^"]+)"', text).group(1)
+    public = re.search(r"(ssh-ed25519 \S+ spambuntu@\S+)<", text).group(1)
+    result = apply(b, "/sauvegarde/planifier", "backup", **form, sftp_host_key=host_key)
+    check("serveur accepté", result["ok"], result)
+    first = json.loads(run("spambuntu-backup scheduled --now").stdout)
+    check("clé pas encore installée : échec expliqué, copie locale gardée", not first["ok"] and "refuse la clé" in first["message"] and "copie locale" in first["message"], first)
+    open("/home/copies/.ssh/authorized_keys", "w").write(public + "\n"); run("chown copies ~copies/.ssh/authorized_keys")
+    for _ in range(3):
+        last = json.loads(run("spambuntu-backup scheduled --now").stdout); time.sleep(1.1)
+    remote = sorted(os.listdir("/home/copies/depot"))
+    check("copies envoyées, deux gardées à distance, aucun fichier partiel", last["ok"] and len(remote) == 2 and all(n.endswith(".sbk") for n in remote), (last, remote))
+    check("copie distante identique", open(f"/home/copies/depot/{remote[-1]}", "rb").read() == open(f"/var/lib/spambuntu/backup/planned/{remote[-1]}", "rb").read())
+    run("rm /etc/ssh/ssh_host_ed25519_key*; ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key")
+    server()
+    last = json.loads(run("spambuntu-backup scheduled --now").stdout)
+    check("clé du serveur changée : refus", not last["ok"] and "clé du serveur a changé" in last["message"], last)
+    collect(1)
+    check("échec signalé dans la console", "La dernière sauvegarde planifiée a échoué" in b.get("/supervision")[1] or "backup" not in json.load(open("/etc/spambuntu/conf.d/alerts.json"))["checks"])
+    run(["pkill", "-f", "sshd -p 2222"])
+
+
+STEPS = {"migration": migration, "roles": roles, "totp": totp, "sessions": sessions, "audit": audit, "file": file, "alertes": alertes, "siem": siem, "systeme": systeme, "sauvegarde": sauvegarde, "sftp": sftp, "blocage": blocage}
 
 if __name__ == "__main__":
     args = sys.argv[1:]

@@ -176,7 +176,8 @@ def register(app, kit):
         raw.update(enabled=form_bool(form, "enabled"), passphrase=form.get("passphrase", ""))
         shown = {**config.get("backup").validate({}), **{k: v for k, v in raw.items() if k != "passphrase"}}
         old = kit.load("backup")
-        if (raw["sftp_host"].lower(), raw["sftp_port"]) != (old["sftp_host"], str(old["sftp_port"])) and raw["sftp_host_key"] == old["sftp_host_key"]:
+        moved = (raw["sftp_host"].lower(), raw["sftp_port"]) != (old["sftp_host"], str(old["sftp_port"])) and raw["sftp_host_key"] == old["sftp_host_key"]
+        if moved or form_bool(form, "renew_key"):
             raw["sftp_host_key"] = shown["sftp_host_key"] = ""          # autre serveur : l'ancienne clé acceptée ne vaut plus
         if raw["target"] == "sftp" and raw["sftp_host"] and not raw["sftp_host_key"]:
             scan = kit.tool(PROGRAM, ["sftp-scan"], stdin=json.dumps({"host": raw["sftp_host"], "port": raw["sftp_port"]}))
