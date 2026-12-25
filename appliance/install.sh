@@ -346,6 +346,8 @@ enable_services() {
     [ "$START" -eq 1 ] && have_systemd || return 0
     while read -r unit; do
         [ "$MODE" != services ] || [ "$unit" != spambuntu-webui.service ] || continue
+        # Ne sert qu'au démarrage de la machine, où c'est elle qui exécute ce script : la relancer ici l'arrêterait en plein travail, sans fin.
+        [ "$unit" != spambuntu-update-recover.service ] || continue
         case "$unit" in *.timer) systemctl start "$unit" ;; *) systemctl restart "$unit" ;; esac ||
             echo "AVERTISSEMENT : $unit n'a pas démarré (journalctl -u $unit)" >&2
     done < <(manifest enable)

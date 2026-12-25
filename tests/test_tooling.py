@@ -460,3 +460,23 @@ def test_verify_refuses_without_public_key(env, repo_copy):
     cfg.pubkey.unlink()
     with pytest.raises(upd.UpdateError, match="Clé publique"):
         upd.verify_release(cfg)
+
+
+def test_services_are_enabled_at_once_and_the_boot_recovery_never_restarts_itself(tmp_path):
+    """La reprise après une coupure exécute « install.sh --services » : si elle s'y relançait, systemd la tuerait au milieu, et elle recommencerait sans fin."""
+    text = (ROOT / "appliance/install.sh").read_text(encoding="utf-8")
+    body = text[text.index("enable_services() {"):]
+    body = body[:body.index("\n}\n") + 3]
+    log = tmp_path / "log"
+    units = "a.service spambuntu-webui.service spambuntu-update-recover.service b.timer"
+    script = f"""D= START=1 MODE=$1
+have_systemd() {{ true; }}
+manifest() {{ printf '%s\\n' {units}; }}
+systemctl() {{ echo "$*" >> {log}; }}
+{body}
+enable_services"""
+    run(["bash", "-euc", script, "essai", "services"])
+    assert log.read_text().splitlines() == [f"enable {units}", "restart a.service", "start b.timer"]
+    log.unlink()
+    run(["bash", "-euc", script, "essai", "install"])
+    assert "restart spambuntu-webui.service" in log.read_text() and "restart spambuntu-update-recover" not in log.read_text()
