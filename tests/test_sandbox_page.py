@@ -11,6 +11,8 @@ from pages import sandbox as page
 from test_sandbox_report import SHA, guest, png
 from test_webui import auth, web  # noqa: F401  (fixtures)
 
+import spambuntu_audit as audit  # noqa: E402  (chemin ajouté par test_webui)
+
 EVIL = "<img src=x onerror=alert(1)>"
 
 
@@ -187,8 +189,15 @@ def test_workers_show_their_version_and_what_the_update_became(ui):
             assert words in html and not any(w in html for k, w in shown.items() if k != state) and "0.4.0-rc.1" in html and EVIL not in html
             assert ("mettre-a-jour" in html) == (state == "failed" or state == "pending" and not due)
             assert ("0.4.0-rc.2, modification f620152" in html) == (state != "current") and "dev.2026" not in html
+    seen = []
+    ui.app.config["AUDIT_HOOK"] = None
+    ui.app.config["AUDIT_RUNNER"] = lambda action, data: seen.extend(data["entries"]) or {"ok": True}
     assert ui.client.post("/sandbox/workers/1/mettre-a-jour", data={"csrf_token": ui.token}).status_code == 302
     assert ui.calls[-1][1][:2] == ["update-worker", "1"] and "--actor" in ui.calls[-1][1]
+    for action in ("revoquer", "retirer"):
+        ui.client.post(f"/sandbox/workers/1/{action}", data={"csrf_token": ui.token, "confirm": "on"})
+    names = [e["event"] for e in seen]
+    assert names == ["sandbox.update_worker", "sandbox.revoke", "sandbox.forget"] and all(audit.EVENT_RE.fullmatch(n) and n in audit.LABELS for n in names)       # sinon l'action ne laisse pas de trace
 
 
 def test_process_tree_survives_loops_and_orphans():

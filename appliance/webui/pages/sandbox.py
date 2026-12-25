@@ -281,6 +281,6 @@ def register(app, kit):
             return redirect(url_for("sandbox_workers"))
         result = tool(command, ident, *(["--actor", kit.actor()] if command == "update-worker" else []))
         if result.get("ok"):
-            kit.audit(f"sandbox.{command}", worker=ident)
+            kit.audit(f"sandbox.{command.replace('-', '_')}", worker=ident)
         kit.flash("success" if result.get("ok") else "error", result.get("message") or result.get("error") or "Échec")
         return redirect(url_for("sandbox_workers"))

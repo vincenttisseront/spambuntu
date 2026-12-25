@@ -169,6 +169,7 @@ code, pre, .mono { font-family: var(--font-mono); }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1.5rem; margin: 0 0 .75rem; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; font: 400 .9rem/1.6 var(--font-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.facts dd .pill { font-family: var(--font-sans); }
 
 .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .85rem; }
 .actions form { margin: 0; }
