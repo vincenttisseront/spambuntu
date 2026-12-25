@@ -6,6 +6,7 @@ local ucl = require "ucl"
 
 local ok, lib = pcall(dofile, "/etc/rspamd/spambuntu/sender_lib.lua")
 if not ok or type(lib) ~= "table" then return end
+local budget = dofile("/etc/rspamd/spambuntu/budget_lib.lua")
 
 local BASE = "http://127.0.0.1:11340"
 local CODES = { "FIRST_CONTACT", "NAME_NEW_ADDRESS", "REPLYTO_CHANGED", "AUTH_BREAK", "HABIT_BREAK", "FAKE_REPLY", "THREAD_HIJACK", "NEW_IBAN" }
@@ -23,12 +24,14 @@ local id = rspamd_config:register_symbol({
       return
     end
     if task:has_pre_result() and not lib.is_internal(task) then return end
+    local wait = budget.allow(task, 4.0)
+    if not wait then return end
     rspamd_http.request({
       task = task,
       url = BASE .. "/sender",
       method = "POST",
       body = lib.body(task),
-      timeout = 4.0,
+      timeout = wait,
       headers = { ["X-Spambuntu-Meta"] = lib.meta(task) },
       callback = function(err, code, body)
         if err or code ~= 200 then return end

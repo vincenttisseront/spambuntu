@@ -45,7 +45,7 @@ local function task(m)
     get_content = function() return "contenu" end, get_size = function() return 7 end, get_metric_action = function() return "no action" end, get_metric_score = function() return { 1, 15 } end,
     has_pre_result = function() return false end, get_request_header = function() end, cache_set = function() end, insert_result = function() end, set_milter_reply = function() end,
     get_mempool = function() return { get_variable = function(_, k) return pool[k] end, set_variable = function(_, k, v) pool[k] = v end } end,
-    get_timeval = function() return { tv_sec = m.start or NOW, tv_usec = 0 } end, get_header = function() end,
+    get_timeval = function() return m.start or NOW end, get_header = function() end,
   }
 end
 
@@ -60,6 +60,18 @@ for _, name in ipairs({ "SPAMBUNTU_FILES", "SPAMBUNTU_URL", "SPAMBUNTU_REWRITE",
   symbols[name].callback(task(big))
   check(#requests == 1, name .. " : aucune demande au service")
   for header, value in pairs(requests[1] and requests[1].headers or {}) do check(#value < 65000, name .. " : en-tête " .. header .. " de " .. #value .. " octets") end
+end
+
+-- ------------------------------------------------------------------ moteurs lents : un budget commun garantit que les règles s'exécutent
+local LIMIT = tonumber(arg[2]) - 45                                    -- part des règles, de la rétention, de la réécriture et de l'apprentissage
+for _, elapsed in ipairs({ 0, 60, 120, 149, 151, 500 }) do
+  for _, name in ipairs({ "SPAMBUNTU_URL", "SPAMBUNTU_SANDBOX", "SPAMBUNTU_SENDER", "SPAMBUNTU_AI" }) do
+    requests = {}
+    symbols[name].callback(task({ start = NOW - elapsed }))
+    local wait = requests[1] and requests[1].timeout or 0
+    check(wait == 0 or elapsed + wait <= LIMIT, string.format("%s : attend %s s après %s s", name, wait, elapsed))
+    check(elapsed > 100 or wait > 0, name .. " : moteur ignoré sans raison")
+  end
 end
 
 if #failures > 0 then io.stderr:write(table.concat(failures, "\n") .. "\n"); os.exit(1) end

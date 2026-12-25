@@ -305,7 +305,8 @@ def render(cfg: dict, system_hostname: str = "localhost.localdomain", tls: bool 
             "skip_authenticated = false;\n"
         ),
         # Les réseaux de confiance (serveurs internes) ne sont pas jugés comme des expéditeurs externes.
-        "rspamd-options.inc": "# Géré par Spambuntu : ne pas modifier\n"
+        # Délai d'analyse dépassé malgré tout (machine saturée) : refus temporaire, l'expéditeur réessaie ; jamais de livraison sans règle.
+        "rspamd-options.inc": "# Géré par Spambuntu : ne pas modifier\nsoft_reject_on_timeout = true;\n"
         + (f"local_addrs = [{', '.join(chr(34) + n + chr(34) for n in cfg['trusted_networks'])}];\n"
            if cfg["trusted_networks"] else ""),
         "rspamd-redis.conf": '# Géré par Spambuntu : ne pas modifier\nservers = "127.0.0.1";\n',
