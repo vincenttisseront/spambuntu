@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Mises à jour depuis la console, à lancer DANS un banc préparé par tools/bench/github.py : tout passe par les pages, comme un administrateur."""
-import json, os, re, subprocess, sys, time
+import json, sys, time
 
 sys.path.insert(0, "/bench")
-from scenario_admin import RESULTS, Browser, admin, check, events, make, run
+from scenario_admin import RESULTS, admin, check, events, make, run
 
 BRANCH = "essai"
 
