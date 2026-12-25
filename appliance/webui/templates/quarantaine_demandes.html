@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Demandes · Quarantaine · Spambuntu{% endblock %}
+{% block content %}
+<h1>Demandes de libération</h1>
+{{ f.tabs(tabs, 'demandes') }}
+{{ f.form_error(error) }}
+<nav class="segmented" aria-label="Demandes affichées">
+  <a href="{{ url_for('quarantine_requests') }}" {% if not closed %}class="active" aria-current="page"{% endif %}>À traiter<span class="count">{{ pending }}</span></a>
+  <a href="{{ url_for('quarantine_requests', vue='traitees') }}" {% if closed %}class="active" aria-current="page"{% endif %}>Traitées</a>
+</nav>
+{% if not closed and not limits.notify %}<p class="muted small hint">Personne n'est prévenu par courriel d'une nouvelle demande : indiquez une adresse dans <a href="{{ url_for('digest_tab', tab='limites') }}">Digest et portail, onglet Limites</a>.</p>{% endif %}
+{% if not rows %}
+<section class="card empty">{% if closed %}Aucune demande traitée ces 90 derniers jours.{% else %}Aucune demande en attente.{% if limits.approval != 'all' and not actions.request %} Les utilisateurs libèrent eux-mêmes leur courrier ordinaire et ne peuvent rien demander pour les messages réservés : réglez-le dans <a href="{{ url_for('digest_tab', tab='limites') }}">Digest et portail</a>.{% endif %}{% endif %}</section>
+{% endif %}
+{% for r in rows %}
+{% set risky = r['class'] == 'admin' %}
+<section class="card msg {{ 'risk-high' if risky else 'risk-ord' }}">
+  <header><h2>{% if r.held %}<a href="{{ url_for('quarantine_detail', queue_id=r.qid) }}">{{ r.subject or '(sans objet)' }}</a>{% else %}{{ r.subject or '(sans objet)' }}{% endif %}</h2>
+    {% if closed %}<span class="pill {{ {'accepted': 'ok', 'done': 'ok', 'refused': 'error', 'expired': 'off'}.get(r.status, 'off') }}">{{ {'accepted': 'Acceptée', 'refused': 'Refusée', 'expired': 'Message parti avant la décision', 'done': 'Déjà remis'}.get(r.status, r.status) }}</span>
+    {% elif risky %}<span class="pill risk-high">À risque</span>{% endif %}</header>
+  <p class="meta"><strong>{{ r.rcpt }}</strong> demande ce message de {{ r.sender or 'expéditeur inconnu' }}{% if r.approve %} et l'approbation de l'expéditeur{% endif %}, le {{ r.at | timestamp }}{% if r.folder_name %} · dossier {{ r.folder_name }}{% endif %}{% if r.score is not none %} · score {{ r.score }}{% endif %}</p>
+  {% if r.danger %}<div class="chips">{% for d in r.danger %}<span class="pill risk-high">{{ d }}</span>{% endfor %}</div>{% endif %}
+  {% if closed %}<p class="muted small">Traitée par {{ r.actor }} le {{ r.decided | timestamp }}{% if r.comment %} : {{ r.comment }}{% endif %}</p>
+  {% elif not r.held %}<p class="muted">Ce message n'est plus en quarantaine : la demande sera classée au prochain nettoyage.</p>
+  {% else %}
+  <form method="post" action="{{ url_for('quarantine_decide', number=r.id) }}" class="decision">{{ f.csrf() }}
+    <label class="sr-only" for="c-{{ r.id }}">Commentaire envoyé à l'utilisateur en cas de refus</label>
+    <input id="c-{{ r.id }}" name="commentaire" maxlength="300" autocomplete="off" placeholder="Commentaire en cas de refus (facultatif)">
+    {% if risky and can('quarantine.danger') %}<label class="check"><input type="checkbox" name="confirm"> J'ai analysé ce message et confirme qu'il est sans danger</label>{% endif %}
+    <div class="actions">
+      <button type="submit" name="verdict" value="accept" class="{{ 'release-danger' if risky else 'primary' }}">{{ icon('unlock') }}Remettre à {{ r.rcpt }}</button>
+      <button type="submit" name="verdict" value="refuse">Refuser</button>
+      <a class="btn" href="{{ url_for('quarantine_detail', queue_id=r.qid) }}">{{ icon('eye') }}Analyser</a>
+    </div>
+  </form>{% endif %}
+</section>
+{% endfor %}
+{% endblock %}

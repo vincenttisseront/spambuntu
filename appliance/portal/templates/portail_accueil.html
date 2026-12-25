@@ -1,0 +1,28 @@
+{% extends "portail_base.html" %}
+{% block title %}{{ t('Messages retenus') }} · {{ brand.name or 'Spambuntu' }}{% endblock %}
+{% block content %}
+{% if notice %}<div class="banner info" role="status">{{ t(notice) }}</div>{% endif %}
+{% if closed %}
+<h1>{{ t('Messages retenus') }}</h1>
+<p>{{ t('Le portail est fermé par votre administrateur.') }}</p>
+{% elif sent %}
+<h1>{{ t('Demande enregistrée') }}</h1>
+<p role="status">{{ t("Si cette adresse est gérée par la passerelle, un courriel avec votre lien d'accès arrive dans quelques instants.") }}</p>
+<p class="muted">{{ t('Pensez à regarder dans vos courriers indésirables. Vous pouvez demander trois liens par heure.') }}</p>
+<p><a class="btn" href="{{ url_for('home') }}">{{ t('Demander un autre lien') }}</a></p>
+{% else %}
+<h1>{{ t('Accéder à mes messages retenus') }}</h1>
+{% if can_request_link %}
+<p>{{ t("Nous vous envoyons par courriel un lien personnel, valable une heure. Aucun mot de passe n'est nécessaire.") }}</p>
+{% if error %}<div class="banner error" role="alert" tabindex="-1" data-autofocus>{{ t(error) }}</div>{% endif %}
+<form method="post" action="{{ url_for('ask_link') }}" class="card form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="field"><label for="f-adresse">{{ t('Votre adresse de messagerie') }}</label>
+    <input id="f-adresse" name="adresse" type="email" inputmode="email" autocomplete="email" maxlength="320" required value="{{ address }}"></div>
+  <div class="actions"><button type="submit" class="primary">{{ t("Recevoir un lien d'accès") }}</button></div>
+</form>
+{% else %}
+<p>{{ t('Pour consulter vos messages retenus, ouvrez le lien du dernier résumé reçu par courriel.') }}</p>
+{% endif %}
+{% endif %}
+{% endblock %}

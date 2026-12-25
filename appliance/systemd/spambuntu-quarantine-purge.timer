@@ -1,0 +1,11 @@
+[Unit]
+Description=Spambuntu - nettoyage horaire de la quarantaine
+
+[Timer]
+OnBootSec=15min
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

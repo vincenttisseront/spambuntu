@@ -1,19 +1,33 @@
 <!doctype html>
-<html lang="fr">
+<html lang="{{ lang }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>{% block title %}{{ brand.name or 'Spambuntu' }}{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('brand_css') }}">
   <script src="{{ url_for('static', filename='theme.js') }}"></script>
   <script src="{{ url_for('static', filename='form.js') }}" defer></script>
 </head>
 <body class="portal">
-<a class="skip" href="#contenu">Aller au contenu</a>
+<a class="skip" href="#contenu">{{ t('Aller au contenu') }}</a>
 <div class="panel">
-  <div class="navbar"><div class="brand"><span class="name">{{ brand.name or 'Spambuntu' }}</span></div><span class="page-title who">{{ rcpt or '' }}</span></div>
-  <main id="contenu" class="page">{% block content %}{% endblock %}</main>
+  <header class="portal-head">
+    <div class="portal-bar">
+      {% if brand.logo %}<img class="portal-logo" src="{{ url_for('brand_logo') }}" alt="{{ brand.name or 'Spambuntu' }}">{% else %}<span class="portal-name">{{ brand.name or 'Spambuntu' }}</span>{% endif %}
+      {% if rcpt %}<span class="portal-who">{{ rcpt }}</span>{% endif %}
+      {% if active %}<form method="post" action="{{ url_for('leave') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="linklike">{{ t('Se déconnecter') }}</button></form>{% endif %}
+    </div>
+    {% if active %}
+    <nav class="tabs portal-nav" aria-label="{{ t('Menu du portail') }}">{% for key, endpoint, label in portal_pages %}<a href="{{ url_for(endpoint) }}" {% if key == active %}class="active" aria-current="page"{% endif %}>{{ t(label) }}</a>{% endfor %}</nav>
+    {% endif %}
+  </header>
+  <main id="contenu" class="page">
+    {% if flash %}<div class="banner {{ flash.kind }}" role="{{ 'alert' if flash.kind == 'error' else 'status' }}">{{ flash.text }}</div>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
 </div>
+{% block scripts %}{% endblock %}
 </body>
 </html>

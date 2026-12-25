@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Conservation · Quarantaine · Spambuntu{% endblock %}
+{% block content %}
+<h1>Conservation de la quarantaine</h1>
+{{ f.tabs(tabs, 'conservation') }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<div class="tiles">
+  <div class="tile"><span class="tile-icon">{{ icon('inbox') }}</span><div><strong>{{ usage.get('count', '?') }}</strong><span class="label">messages retenus</span></div></div>
+  <div class="tile"><span class="tile-icon">{{ icon('hard-drive') }}</span><div><strong>{{ usage.get('bytes', 0) | size }}</strong><span class="label">{% if cfg.max_mb and cfg.max_mb != '0' %}sur {{ cfg.max_mb }} Mo au plus{% else %}sans plafond{% endif %}</span></div></div>
+  <div class="tile"><span class="tile-icon">{{ icon('timer') }}</span><div><strong>{{ usage.get('expiring', 0) }}</strong><span class="label">expirent sous 3 jours</span></div></div>
+</div>
+{% if preview.get('over') %}<div class="banner warning" role="status">La quarantaine dépasse son plafond avec des messages de moins de 24 heures, que le nettoyage ne supprime pas. Libérez de la place ou relevez le plafond.</div>{% endif %}
+<form method="post" action="{{ url_for('quarantine_retention_save') }}" class="card form">{{ f.csrf() }}
+  <h2>Nettoyage automatique</h2>
+  {{ f.toggle('purge', 'Supprimer les messages expirés', cfg.purge, "Toutes les heures. Les messages déjà retenus au moment de l'activation sont gardés au moins 7 jours de plus. Sans nettoyage, la quarantaine grossit sans limite.") }}
+  <div data-show-if="purge=on">
+    <div class="grid">
+      {{ f.number('days', 'Courrier ordinaire', cfg.days, 1, 365, unit='jours') }}
+      {{ f.number('reserved_days', "Messages réservés à l'administrateur", cfg.reserved_days, 1, 365, unit='jours') }}
+      {{ f.number('max_mb', 'Taille maximale', cfg.max_mb, 0, 10000000, unit='Mo') }}
+    </div>
+    <p class="hint-text">Au-delà de la taille maximale, les messages les plus anciens sont supprimés, le courrier ordinaire d'abord, jamais un message de moins de 24 heures. 0 : pas de plafond.</p>
+    <h2>Durée propre à un dossier</h2>
+    <p class="muted small">Laissez vide pour appliquer la durée générale. Les dossiers viennent des <a href="{{ url_for('rules_page') }}">règles de filtrage</a>.</p>
+    <div class="grid">
+      {% for d in folders %}<div class="field"><label for="f-jours_{{ d.id }}">{{ d.name }} <span class="muted small">{{ 'accessible au destinataire' if d.user_access else 'réservé' }}</span></label>
+        <div class="with-unit"><input id="f-jours_{{ d.id }}" name="jours_{{ d.id }}" type="number" min="1" max="365" value="{{ cfg.folders.get(d.id, '') }}" placeholder="{{ cfg.days if d.user_access else cfg.reserved_days }}"><span class="unit">jours</span></div></div>{% endfor %}
+    </div>
+  </div>
+  {{ f.save() }}
+</form>
+{% if cfg.purge and can('quarantine.act') %}
+<section class="card"><h2>Nettoyer maintenant</h2>
+  <p>{% if preview.get('expired') or preview.get('capped') %}Avec les réglages appliqués, {{ preview.expired + preview.capped }} message(s) seraient supprimés{% if preview.capped %}, dont {{ preview.capped }} à cause du plafond{% endif %}.{% else %}Aucun message n'est expiré.{% endif %}
+  {% if usage.get('next_expiry') %}Prochaine expiration : {{ usage.next_expiry | timestamp }}.{% endif %}</p>
+  <form method="post" action="{{ url_for('quarantine_purge_now') }}">{{ f.csrf() }}<button type="submit" class="danger" {% if not (preview.get('expired') or preview.get('capped')) %}disabled{% endif %}>{{ icon('trash') }}Supprimer les messages expirés</button></form>
+</section>
+{% endif %}
+{% endblock %}

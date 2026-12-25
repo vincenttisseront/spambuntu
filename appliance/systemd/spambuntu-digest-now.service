@@ -1,0 +1,8 @@
+[Unit]
+Description=Spambuntu - envoi immédiat du résumé de quarantaine
+# Démarrée par la console (« Envoyer maintenant ») : l'envoi peut durer plusieurs minutes et ne doit pas bloquer la page.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-digest run
+TimeoutStartSec=30min
