@@ -1,6 +1,7 @@
 -- Spambuntu : fonctions communes aux modules « liens » (configuration, description du message pour le service local).
 local ucl = require "ucl"
 local rspamd_util = require "rspamd_util"
+local sender = dofile("/etc/rspamd/spambuntu/sender_auth.lua")
 
 local M = { CONF = "/etc/rspamd/local.d/spambuntu-links.json", BASE = "http://127.0.0.1:11343" }
 
@@ -35,7 +36,7 @@ function M.meta(task, extra)
     if #rcpts < 300 and r.addr and r.addr ~= "" and room > 0 then rcpts[#rcpts + 1] = r.addr; room = room - #r.addr end
   end
   local data = {
-    qid = tostring(task:get_queue_id() or ""), mid = tostring(task:get_message_id() or ""):sub(1, 400), internal = M.is_internal(task),
+    qid = tostring(task:get_queue_id() or ""), mid = tostring(task:get_message_id() or ""):sub(1, 400), internal = M.is_internal(task), authenticated = sender.authenticated(task),
     from = first(task:get_from("mime")) ~= "" and first(task:get_from("mime")) or first(task:get_from("smtp")),
     rcpts = rcpts, symbols = symbols, new_domains = fresh,
   }

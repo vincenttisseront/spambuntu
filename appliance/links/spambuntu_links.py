@@ -426,7 +426,7 @@ class Context:
     blocked: frozenset = frozenset()
     rcpts: tuple = ()
     sender_domain: str = ""                      # domaine de l'expéditeur affiché...
-    authenticated: bool = False                  # ...confirmé par DMARC ou DKIM
+    authenticated: bool = False                  # ...prouvé (DMARC, ou SPF ou DKIM du même domaine)
     new_domains: frozenset = frozenset()         # domaines récents signalés par un autre moteur
     portal_host: str = ""
 

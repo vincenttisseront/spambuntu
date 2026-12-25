@@ -209,6 +209,6 @@ def test_section_validates_and_renders():
         with pytest.raises(config.ConfigError):
             section.validate(bad)
     threats = config.get("threats")
-    assert "task_timeout = 120s" in threats.render(threats.validate({}), ctx).files[threats.WORKER].text
+    assert "task_timeout = 200s" in threats.render(threats.validate({}), ctx).files[threats.WORKER].text
     with pytest.raises(config.ConfigError):
         threats.validate({"messages_days": 100, "aggregates_days": 50})

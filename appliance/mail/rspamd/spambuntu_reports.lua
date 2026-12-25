@@ -7,6 +7,7 @@ local ucl = require "ucl"
 local rspamd_logger = require "rspamd_logger"
 
 local HEADER = "X-Spambuntu-Report"
+local sender = dofile("/etc/rspamd/spambuntu/sender_auth.lua")
 local parser = ucl.parser()
 if not parser:parse_file("/etc/rspamd/local.d/spambuntu-reports.json") then return end       -- aucune adresse de signalement
 local conf = parser:get_object()
@@ -14,6 +15,13 @@ if type(conf) ~= "table" or type(conf.addresses) ~= "table" then return end
 local wanted, domains = {}, {}
 for _, a in ipairs(conf.addresses) do wanted[tostring(a):lower()] = true end
 for _, d in ipairs(conf.domains or {}) do domains[tostring(d):lower()] = true end
+
+local function any_report(task)
+  for _, r in ipairs(task:get_recipients("smtp") or {}) do
+    if wanted[(r.addr or ""):lower()] then return true end
+  end
+  return false
+end
 
 local function to_reports(task)
   local rcpts = task:get_recipients("smtp") or {}
@@ -30,7 +38,7 @@ local function origin(task)
   if ip and ip:is_valid() and ip:is_local() then return "internal" end
   local from = (task:get_from("mime") or {})[1]
   local own = from and from.domain and domains[from.domain:lower()]
-  if own and (task:has_symbol("DMARC_POLICY_ALLOW") or task:has_symbol("R_DKIM_ALLOW") and task:has_symbol("FROM_EQ_ENVFROM")) then return "authenticated" end
+  if own and sender.authenticated(task) then return "authenticated" end
   return "external"
 end
 
@@ -47,16 +55,18 @@ rspamd_config:register_symbol({
   end,
 })
 
--- Signalement venu de l'extérieur : filtrage complet, puis provenance réelle dans l'en-tête.
+-- Tous les autres messages : filtrage complet, puis provenance réelle dans l'en-tête, même si une adresse de signalement n'est qu'un des
+-- destinataires. « ignore_passthrough » : sans lui, ce filtre serait sauté dès que les règles ont décidé, et l'en-tête écrit par
+-- l'expéditeur ferait foi.
 rspamd_config:register_symbol({
   name = "SPAMBUNTU_REPORT_ORIGIN",
   type = "postfilter",
   priority = 21,
-  flags = "nostat",
+  flags = "nostat,ignore_passthrough",
   callback = function(task)
-    if to_reports(task) and origin(task) ~= "internal" then
-      task:set_milter_reply({ remove_headers = { [HEADER] = 0 }, add_headers = { [HEADER] = origin(task) } })
-    end
+    local from = origin(task)
+    if to_reports(task) and from == "internal" then return end                                        -- déjà fait à l'arrivée
+    task:set_milter_reply({ remove_headers = { [HEADER] = 0 }, add_headers = any_report(task) and { [HEADER] = from } or nil })
   end,
 })
 rspamd_logger.infox(rspamd_config, "spambuntu_reports : %s adresse(s) de signalement", #conf.addresses)

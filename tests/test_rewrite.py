@@ -184,7 +184,7 @@ def test_only_the_most_serious_banner_is_shown():
 def test_exclusions_require_an_authenticated_sender():
     cfg = {**CFG, "banners": {**BANNERS, "exclude_senders": ["expediteur.test"]}}
     raw = "Subject: s\nContent-Type: text/plain\n\nx\n"
-    assert run(raw, cfg).banner == "externe" and not run(raw, cfg, symbols=["R_DKIM_ALLOW"]).changed
+    assert run(raw, cfg).banner == "externe" and not run(raw, cfg, authenticated=True).changed and run(raw, cfg, symbols=["R_DKIM_ALLOW", "R_SPF_ALLOW"]).banner == "externe"
     assert not run(raw, {**CFG, "banners": {**BANNERS, "exclude_recipients": ["marie@exemple.fr"]}}).changed
     assert not run(raw, {**CFG, "banners": {**BANNERS, "apply_domains": ["autre.fr"]}}).changed
 

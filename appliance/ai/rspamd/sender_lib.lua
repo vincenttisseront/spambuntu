@@ -1,6 +1,7 @@
 -- Spambuntu : ce que les modules « contexte de l'expéditeur » et « IA » transmettent au service local d'analyse.
 local rspamd_util = require "rspamd_util"
 local ucl = require "ucl"
+local sender = dofile("/etc/rspamd/spambuntu/sender_auth.lua")
 
 local M = {}
 local MAX_BODY = 1024 * 1024            -- un message plus gros est tronqué : son début suffit à l'analyse du texte
@@ -48,7 +49,7 @@ function M.meta(task)
   local meta = {
     uid = tostring(task:get_uid() or ""), qid = tostring(task:get_queue_id() or ""), env_from = addr(task:get_from("smtp")), rcpts = rcpts,
     ip = (ip and ip:is_valid()) and tostring(ip) or "", country = tostring(task:get_mempool():get_variable("country") or ""),
-    symbols = symbols, internal = M.is_internal(task), rescan = M.is_rescan(task), truncated = task:get_size() > MAX_BODY,
+    symbols = symbols, internal = M.is_internal(task), authenticated = sender.authenticated(task), rescan = M.is_rescan(task), truncated = task:get_size() > MAX_BODY,
   }
   return tostring(rspamd_util.encode_base64(ucl.to_format(meta, "json-compact")))
 end

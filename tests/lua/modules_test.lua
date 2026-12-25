@@ -19,7 +19,7 @@ local CONF = { mode = "enforce", timeout = 20.0, rewrite = true }
 local modules = {
   ucl = { parser = function() return { parse_file = function() return true end, parse_string = function() return false end, get_object = function() return CONF end } end, to_format = json },
   rspamd_logger = setmetatable({}, { __index = function() return function() end end }),
-  rspamd_util = { encode_base64 = function(s) return string.rep("x", math.ceil(#s / 3) * 4) end, get_time = function() return NOW end },
+  rspamd_util = { encode_base64 = function(s) return string.rep("x", math.ceil(#s / 3) * 4) end, get_time = function() return NOW end, get_tld = function(d) return d:match("([^.]+%.[^.]+)$") or d end },
   rspamd_http = { request = function(r) requests[#requests + 1] = r end },
 }
 local real_require, real_dofile = require, dofile
@@ -39,7 +39,7 @@ local function task(m)
   local ip = { is_valid = function() return true end, is_local = function() return false end }
   setmetatable(ip, { __tostring = function() return "203.0.113.10" end })
   return {
-    get_user = function() end, get_from_ip = function() return ip end, has_symbol = function() return false end, get_symbols_all = function() return m.symbols or {} end,
+    get_user = function() end, get_from_ip = function() return ip end, has_symbol = function() return false end, get_symbol = function() end, get_symbols_all = function() return m.symbols or {} end,
     get_from = function(_, kind) return { { addr = kind == "mime" and m.from or "a@b.fr" } } end, get_recipients = function() return m.rcpts or {} end,
     get_message_id = function() return m.mid or "x@y" end, get_queue_id = function() return "ABCDEF12" end, get_uid = function() return "u" end, get_parts = function() return { part } end,
     get_content = function() return "contenu" end, get_size = function() return 7 end, get_metric_action = function() return "no action" end, get_metric_score = function() return { 1, 15 } end,
@@ -60,6 +60,36 @@ for _, name in ipairs({ "SPAMBUNTU_FILES", "SPAMBUNTU_URL", "SPAMBUNTU_REWRITE",
   symbols[name].callback(task(big))
   check(#requests == 1, name .. " : aucune demande au service")
   for header, value in pairs(requests[1] and requests[1].headers or {}) do check(#value < 65000, name .. " : en-tête " .. header .. " de " .. #value .. " octets") end
+end
+
+-- ------------------------------------------------------------------ adresse affichée prouvée : la signature d'un autre domaine ne compte pas
+local sender = dofile("/etc/rspamd/spambuntu/sender_auth.lua")
+local function proven(names, dkim, from, env)
+  return sender.authenticated({
+    has_symbol = function(_, n) return names[n] or false end, get_symbol = function(_, n) return n == "DKIM_TRACE" and { { options = dkim } } or nil end,
+    get_from = function(_, kind) return kind == "mime" and from or { { addr = env or "x@attaquant.test" } } end,
+  })
+end
+local boss = { { addr = "pdg@exemple.fr" } }
+check(proven({ DMARC_POLICY_ALLOW = true }, {}, boss), "DMARC conforme")
+check(not proven({ R_DKIM_ALLOW = true, R_SPF_ALLOW = true }, { "attaquant.test:+" }, boss), "signature et SPF d'un autre domaine")
+check(proven({ R_DKIM_ALLOW = true }, { "attaquant.test:+", "news.exemple.fr:+" }, boss), "signature alignée")
+check(not proven({ R_DKIM_REJECT = true }, { "exemple.fr:-" }, boss), "signature fausse")
+check(proven({ R_SPF_ALLOW = true }, {}, boss, "retour@news.exemple.fr"), "SPF aligné")
+check(not proven({ DMARC_POLICY_ALLOW = true }, {}, { boss[1], { addr = "x@attaquant.test" } }), "deux adresses affichées")
+
+-- ------------------------------------------------------------------ provenance d'un signalement : jamais celle écrite par l'expéditeur
+CONF = { addresses = { "phishing@exemple.fr" }, domains = { "exemple.fr" } }
+real_dofile(ROOT .. "/mail/rspamd/spambuntu_reports.lua")
+check((symbols.SPAMBUNTU_REPORT_ORIGIN.flags or ""):find("ignore_passthrough"), "provenance : sautée quand une règle a décidé")
+for _, to in ipairs({ { "phishing@exemple.fr" }, { "phishing@exemple.fr", "marie@exemple.fr" }, { "marie@exemple.fr" } }) do
+  local rcpts, reply = {}, nil
+  for i, a in ipairs(to) do rcpts[i] = { addr = a } end
+  local t = task({ from = "pdg@exemple.fr", rcpts = rcpts })
+  t.set_milter_reply = function(_, r) reply = r end
+  symbols.SPAMBUNTU_REPORT_ORIGIN.callback(t)
+  local want = to[1]:find("phishing") and "external" or nil
+  check(reply and reply.remove_headers["X-Spambuntu-Report"] == 0 and (reply.add_headers or {})["X-Spambuntu-Report"] == want, "provenance vers " .. table.concat(to, ", "))
 end
 
 -- ------------------------------------------------------------------ moteurs lents : un budget commun garantit que les règles s'exécutent
