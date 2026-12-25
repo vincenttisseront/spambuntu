@@ -8,7 +8,7 @@ ConditionPathExists=/var/lib/spambuntu/update/status.json
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/spambuntu-update recover
-TimeoutStartSec=10min
+TimeoutStartSec=45min
 
 [Install]
 WantedBy=multi-user.target

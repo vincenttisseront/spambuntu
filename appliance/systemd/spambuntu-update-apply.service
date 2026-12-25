@@ -6,4 +6,4 @@ Description=Spambuntu - installation d'une mise à jour
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/spambuntu-update apply --from-request
-TimeoutStartSec=30min
+TimeoutStartSec=100min

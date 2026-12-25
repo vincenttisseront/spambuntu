@@ -338,8 +338,11 @@ enable_services() {
     # Active les unités déclarées ; --services et l'installation les (re)démarrent aussi. La console est redémarrée
     # par le moteur de mise à jour (contrôle de santé), jamais ici pendant une mise à jour.
     [ -z "$D" ] || return 0
-    local unit
-    while read -r unit; do systemctl enable "$unit" || echo "AVERTISSEMENT : $unit n'a pas pu être activé" >&2; done < <(manifest enable)
+    local unit units
+    mapfile -t units < <(manifest enable)
+    # En une fois : systemd relit toutes ses unités après chaque « enable ». Une à une seulement si l'une est refusée, pour la nommer.
+    systemctl enable "${units[@]}" ||
+        for unit in "${units[@]}"; do systemctl enable "$unit" || echo "AVERTISSEMENT : $unit n'a pas pu être activé" >&2; done
     [ "$START" -eq 1 ] && have_systemd || return 0
     while read -r unit; do
         [ "$MODE" != services ] || [ "$unit" != spambuntu-webui.service ] || continue

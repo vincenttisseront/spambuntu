@@ -9,4 +9,4 @@ ConditionPathExists=/etc/spambuntu/sandbox/worker.json
 Type=oneshot
 ExecStart=/usr/local/sbin/spambuntu-update node
 # Attente d'une analyse (15 min), hooks, contrôle de santé et retour arrière éventuel.
-TimeoutStartSec=90min
+TimeoutStartSec=2h

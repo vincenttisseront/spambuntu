@@ -525,6 +525,19 @@ def test_an_update_stopped_after_the_switch_never_looks_finished(env, number):
         assert env.hook_log()[-1].endswith("rollback=1")
 
 
+def test_a_hook_that_takes_too_long_is_stopped_with_everything_it_started(env, monkeypatch, tmp_path):
+    """Sinon il continuerait d'installer pendant le retour arrière."""
+    monkeypatch.setattr(upd, "HOOK_SECONDS", 1)
+    env.extra_conf.update(source="branch", branch="main")
+    late = tmp_path / "trop-tard"
+    env.github.push("main", files={"appliance/hooks/post-update.sh": f'[ -n "$SPAMBUNTU_ROLLBACK" ] || {{ (sleep 3; touch {late}) & sleep 30; }}\n'})
+    started = time.monotonic()
+    assert upd.apply_update(env.cfg()) == 1 and time.monotonic() - started < 15
+    assert "a dépassé le délai" in env.status()["message"] and env.status()["state"] == "rolled_back" and env.current() == "0.1.0"
+    time.sleep(3)
+    assert not late.exists()
+
+
 @pytest.mark.parametrize("switched", [False, True])
 def test_a_rollback_cut_by_a_power_failure_is_finished_at_boot(env, switched):
     env.publish("0.2.0")

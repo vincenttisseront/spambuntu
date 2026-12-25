@@ -65,6 +65,7 @@ API_SECONDS = 60                            # durée totale d'une réponse de l'
 BAD_ANSWER = (KeyError, TypeError, ValueError, AttributeError, OverflowError)       # réponse JSON valide, mais pas du type attendu
 UNSEEN = re.compile(r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")   # commandes, sens d'écriture inversé, UTF-16 isolé
 MAX_API_BYTES = 16 * 1024**2
+HOOK_SECONDS = 1800                         # paquets Ubuntu à télécharger, disque lent
 MAX_CHECK_BYTES = 1024**2                   # check.json : cinquante modifications ou des notes, bornées
 SOURCES = ("releases", "branch")
 REQUIRED = ("install.sh", "updater/spambuntu_update.py", "hooks/pre-update.sh", "hooks/post-update.sh")
@@ -808,14 +809,21 @@ def run_hook(p: Progress, release: Path, name: str, env_extra: dict) -> None:
         return
     p.log(f"Exécution du hook {name}")
     try:
-        r = subprocess.run(["/bin/bash", str(script)], env={**os.environ, **env_extra},
-                           capture_output=True, text=True, timeout=900, cwd=str(release))
+        # Session à part : arrêté en route, le hook l'est avec tout ce qu'il a lancé, et ne continue pas pendant le retour arrière.
+        with subprocess.Popen(["/bin/bash", str(script)], env={**os.environ, **env_extra}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, errors="replace", cwd=str(release), start_new_session=True) as r:
+            try:
+                stdout, stderr = r.communicate(timeout=HOOK_SECONDS)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.killpg(r.pid, signal.SIGKILL)
+                raise
     except subprocess.TimeoutExpired:
-        raise UpdateError(f"Le hook {name} a dépassé le délai de 15 minutes") from None
-    for line in (r.stdout + r.stderr).splitlines():
+        raise UpdateError(f"Le hook {name} a dépassé le délai de {HOOK_SECONDS // 60} minutes") from None
+    for line in (stdout + stderr).splitlines():
         p.log(f"  {line}")
     if r.returncode != 0:
-        reasons = [line.partition(":")[2].strip() for line in (r.stdout + "\n" + r.stderr).splitlines() if re.match(r"\s*erreur\s*:", line, re.I)]
+        reasons = [line.partition(":")[2].strip() for line in (stdout + "\n" + stderr).splitlines() if re.match(r"\s*erreur\s*:", line, re.I)]
         p.log(f"Le hook {name} a échoué (code {r.returncode})")
         raise UpdateError(reasons[-1][:600] if reasons else f"Le hook {name} a échoué (code {r.returncode})")
 
