@@ -235,7 +235,7 @@ def test_a_stored_token_never_follows_a_new_server(paths):
     assert not res["ok"] and "jeton" in res["message"] and not asked
     assert json.loads(paths["conf"].read_text())["endpoint"] == BASE["endpoint"] and paths["token_path"].read_text().strip() == "abc"
     assert send(paths, {**BASE, "endpoint": "https://ailleurs.example.test", "token": "neuf"})["ok"]
-    assert send(paths, {**BASE, "clear_token": True})["ok"] and not paths["token_path"].exists()
+    assert send(paths, {"mode": "off", "endpoint": ""})["ok"] and not paths["token_path"].exists()              # plus de serveur
 
 
 def test_apply_rejects_bad_input_and_changes_nothing(paths):

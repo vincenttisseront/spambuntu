@@ -98,6 +98,8 @@ def test_a_stored_secret_never_follows_a_new_server(tmp_path, name, base, secret
         with pytest.raises(config.ConfigError, match="le serveur a changé"):
             apply(attempt)
     apply({**base, **change, **{k: v.replace("s3cret", "neuf") for k, v in secret.items()}})
+    if name != "directory":                                                       # serveur retiré : le secret est oublié, sans erreur
+        assert apply({}) and (paths["secrets_dir"] / f"{name}.json").read_text().strip() == "{}"
     apply({**base, "__clear__": list(secret)})
     assert "s3cret" not in (paths["secrets_dir"] / f"{name}.json").read_text()
 

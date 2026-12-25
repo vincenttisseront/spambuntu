@@ -839,6 +839,7 @@ def apply_request(request: Path, conf: Path = CONF_PATH, token_path: Path = TOKE
         elif raw.get("ca_file") not in ("", None, str(ca_path)):
             raise AIError("Le fichier d'autorité ne peut pas être choisi depuis la console")
         cfg = validate(raw)
+        clear_token = clear_token or not token and not cfg["endpoint"]                  # plus de serveur : son jeton est oublié
         if token_path.exists() and not token and not clear_token and _server(cfg["endpoint"]) != _server(load_config(conf)["endpoint"]):
             raise AIError("Le serveur a changé : saisissez de nouveau le jeton d'accès, ou effacez celui qui est enregistré")
     except AIError as exc:

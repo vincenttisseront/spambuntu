@@ -320,14 +320,15 @@ def write_status(console_dir: Path, name: str, ok: bool, message: str) -> None:
                                     ensure_ascii=False))
 
 
-def same_target(module, key: str, new: dict, old: dict) -> bool:
-    """Le secret `key` va-t-il toujours au même serveur ? Sinon, changer l'adresse suffirait à se le faire envoyer."""
-    def value(cfg: dict, path: str):
+def target_of(module, key: str, cfg: dict) -> list:
+    """À quel serveur le secret `key` est envoyé (SECRET_TARGETS) ; vide s'il n'est lié à aucun serveur."""
+    out = []
+    for path in getattr(module, "SECRET_TARGETS", {}).get(key, ()):
+        value = cfg
         for part in path.split("."):
-            cfg = cfg[part]
-        return cfg
-    fields = getattr(module, "SECRET_TARGETS", {}).get(key, ())
-    return all(value(new, f) == value(old, f) for f in fields)
+            value = value[part]
+        out.append(value)
+    return out
 
 
 def apply_section(name: str, raw: dict, applier=None, conf_dir: Path | None = None, secrets_dir: Path | None = None,
@@ -352,7 +353,12 @@ def apply_section(name: str, raw: dict, applier=None, conf_dir: Path | None = No
                 raw[key] = stored[key]
                 kept.append(key)
     cfg = module.validate(raw)
-    if any(not same_target(module, key, cfg, load(name, conf_dir)) for key in kept):
+    # Un secret enregistré ne suit jamais un changement de serveur : il suffirait sinon de changer l'adresse pour se le faire envoyer.
+    moved = [key for key in kept if target_of(module, key, cfg) != target_of(module, key, load(name, conf_dir))]
+    gone = [key for key in moved if not target_of(module, key, cfg)[0]]                 # plus de serveur : le secret est oublié
+    if gone:
+        cfg = module.validate({**raw, **dict.fromkeys(gone, "")})
+    if len(gone) < len(moved):
         raise ConfigError(f"{module.TITLE} : le serveur a changé, saisissez de nouveau son mot de passe (ou effacez celui qui est enregistré)")
     applier = applier or mailcfg.Applier()
     applier.overlay = build_overlay(conf_dir, secrets_dir, {name: cfg})
