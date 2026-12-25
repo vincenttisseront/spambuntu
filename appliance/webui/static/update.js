@@ -71,7 +71,7 @@
 
   function commitRow(c, repo) {
     const li = node("li"), body = node("div");
-    body.append(node("span", c.title || "(sans titre)"), node("p", [formatDate(c.date), c.author].filter(Boolean).join(" · "), "muted small"));
+    body.append(node("span", c.title || "(sans titre)"), node("p", [c.author, c.date && `le ${formatDate(c.date)}`].filter(Boolean).join(", "), "muted small"));
     const link = node("a", c.commit.slice(0, 7), "mono small");
     link.href = `https://github.com/${repo}/commit/${c.commit}`;
     link.rel = "noreferrer noopener";
@@ -84,6 +84,9 @@
   function renderLatest(s) {
     const latest = s.check.latest, changes = s.check.changes, branch = latest.kind === "branch";
     const count = branch && changes ? changes.commits.length : 0;
+    const failed = s.apply && s.apply.to === latest.version && ["failed", "rolled_back"].includes(s.apply.state);
+    $("latest-failed").hidden = !failed;
+    $("latest-failed").textContent = failed ? `Déjà tentée le ${formatDate(s.apply.finished_at)}. ${s.apply.message}` : "";
     $("latest-pre").hidden = branch || !latest.prerelease;
     $("latest-notes").hidden = branch;
     $("latest-commits").hidden = !count;
