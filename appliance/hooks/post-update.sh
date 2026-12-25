@@ -7,10 +7,22 @@ set -euo pipefail
 
 NEW="${SPAMBUNTU_NEW_DIR:?SPAMBUNTU_NEW_DIR manquant}"
 
+role="$(cat "${DESTDIR:-}/etc/spambuntu/role" 2>/dev/null | tr -d '[:space:]' || true)"
+
+# Régénère les fichiers de Rspamd et de Postfix avec le code de cette version, puis relance ses services.
+# Une configuration refusée fait échouer la mise à jour (retour arrière) ; un service lent ou absent, non.
+start_version() {
+    [ -z "${DESTDIR:-}" ] || return 0
+    [ "$role" = sandbox ] || /usr/local/sbin/spambuntu-config apply --no-reload
+    bash "$NEW/install.sh" --services
+}
+
 if [ -n "${SPAMBUNTU_ROLLBACK:-}" ]; then
-    # Retour arrière : cette version reprend sa place. Ses fichiers système sont remis tels qu'ils étaient avant la mise à jour.
+    # Cette version reprend sa place : ses fichiers système sont remis tels qu'ils étaient avant la mise à jour (s'ils ont été
+    # gardés ; ils ne le sont pas quand on revient à la version la plus récente après un retour arrière).
     bash "$NEW/install.sh" --refresh
     python3 -I "$NEW/updater/spambuntu_snapshot.py" restore "$(cat "$NEW/VERSION")" --root "${DESTDIR:-/}"
+    start_version
     exit 0
 fi
 
@@ -34,7 +46,6 @@ done_file="${DESTDIR:-}/var/lib/spambuntu/migrations.done"
 mkdir -p "$(dirname "$done_file")"
 touch "$done_file"
 shopt -s nullglob
-role="$(cat "${DESTDIR:-}/etc/spambuntu/role" 2>/dev/null | tr -d '[:space:]' || true)"
 migrations_dir="$NEW/hooks/migrations"                       # passerelle (rôle par défaut)
 [ "$role" != sandbox ] || migrations_dir="$NEW/hooks/migrations-sandbox"
 for migration in "$migrations_dir"/*.sh; do   # ordre alphabétique : 0001-xxx.sh, 0002-xxx.sh…
@@ -46,9 +57,4 @@ for migration in "$migrations_dir"/*.sh; do   # ordre alphabétique : 0001-xxx.s
     bash "$migration"
     echo "$name" >> "$done_file"
 done
-# Régénère les fichiers de Rspamd et de Postfix avec le code de cette version, puis relance ses services.
-# Une configuration refusée fait échouer la mise à jour (retour arrière) ; un service lent ou absent, non.
-if [ -z "${DESTDIR:-}" ]; then
-    [ "$role" = sandbox ] || /usr/local/sbin/spambuntu-config apply --no-reload
-    bash "$NEW/install.sh" --services
-fi
+start_version
