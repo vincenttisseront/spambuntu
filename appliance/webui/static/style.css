@@ -122,7 +122,7 @@ code, pre, .mono { font-family: var(--font-mono); }
 .nav a:hover { color: var(--text); background: var(--accent-soft); }
 .nav a.active { color: var(--accent-ink); background: var(--accent-soft); }
 .nav .badge { margin-left: auto; font-size: .72rem; font-weight: 600; padding: 0 .45rem; border-radius: 999px; background: var(--risk-high-bg); color: var(--risk-high); }
-.nav-toggle { display: none; }
+.iconbtn.nav-toggle { display: none; }
 .sidebar-foot { display: flex; align-items: center; gap: .4rem; padding: .75rem .5rem 0; border-top: 1px solid var(--line); }
 .sidebar-foot .who { flex: 1; font-size: .88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-foot form { margin: 0; }
@@ -150,7 +150,7 @@ code, pre, .mono { font-family: var(--font-mono); }
   .brand .ver { display: none; }
   .nav { display: none; flex: 1 1 100%; order: 3; overflow: visible; }
   .nav-open .nav { display: block; }
-  .nav-toggle { display: inline-flex; order: 2; width: 2.75rem; height: 2.75rem; }
+  .iconbtn.nav-toggle { display: inline-flex; order: 2; width: 2.75rem; height: 2.75rem; }
   .sidebar-foot { border: 0; padding: 0; margin-left: auto; }
   .sidebar-foot .who { display: none; }
   .navbar { padding: 0 1rem; position: static; }

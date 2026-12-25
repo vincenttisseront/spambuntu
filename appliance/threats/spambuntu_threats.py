@@ -38,7 +38,7 @@ from spambuntu_threats_store import Store, StoreError  # noqa: E402
 AI = "/usr/local/sbin/spambuntu-ai"
 ACTOR_RE = re.compile(r"[\w.@ -]{1,64}")
 MAX_MESSAGE = 8 * 1024 * 1024
-SERVICES = {"ai": 11340, "sandbox": 11341, "attachments": 11342, "links": 11343, "rspamd": 11334}
+SERVICES = {"ai": 11340, "sandbox": 11341, "attachments": 11342, "links": 11343, "rspamd": 11334, "clamav": "/run/clamav/clamd.ctl"}
 
 
 def _run(cmd, stdin: bytes = b"", timeout: int = 60):
@@ -92,7 +92,12 @@ def pings(ports: dict | None = None) -> dict:
     out = {}
     for name, port in (ports or SERVICES).items():
         try:
-            socket.create_connection(("127.0.0.1", port), timeout=0.3).close()
+            if isinstance(port, str):
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as link:
+                    link.settimeout(0.3)
+                    link.connect(port)
+            else:
+                socket.create_connection(("127.0.0.1", port), timeout=0.3).close()
             out[name] = True
         except OSError:
             out[name] = False

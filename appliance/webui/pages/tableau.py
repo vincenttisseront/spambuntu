@@ -14,8 +14,8 @@ VOLUMES = (("delivered", "Livrés", "c-1"), ("tagged", "Marqués", "c-4"), ("qua
 
 # Moteurs : (nom affiché, section de configuration, vue de la page, service local). Une section absente de cette version est ignorée.
 ENGINES = (
-    ("Authentification", "auth", "auth_page", ""), ("Réputation", "reputation", "reputation_page", ""), ("Pièces jointes", "attachments", "attachments_page", "attachments"),
-    ("Antivirus", "antivirus", "antivirus_page", ""), ("Sandbox", "sandbox", "sandbox_page", "sandbox"), ("Liens", "links", "links_page", "links"),
+    ("Authentification", "auth", "auth_page", ""), ("Réputation", "reputation", "reputation_page", ""), ("Pièces jointes", "attachments", "files_page", "attachments"),
+    ("Antivirus", "antivirus", "antivirus_page", "clamav"), ("Sandbox", "sandbox", "sandbox_page", "sandbox"), ("Liens", "links", "links_page", "links"),
 )
 STATES = {
     "off": ("off", "Arrêté"),
@@ -34,6 +34,12 @@ def period(args) -> int:
 
 def mode_of(cfg: dict) -> str:
     """État déduit des réglages d'une section, quel que soit le nom de son interrupteur ; "" s'il n'y en a pas."""
+    if "policies" in cfg:                                       # authentification : SPF, DKIM et DMARC sont toujours vérifiés
+        return "active"
+    if isinstance(cfg.get("lists"), dict):                      # réputation : active dès qu'une liste est interrogée
+        return "active" if any(v.get("enabled") for v in cfg["lists"].values()) else "off"
+    if "clamav" in cfg:                                         # antivirus : « auto » démarre dès que possible
+        return "off" if cfg["clamav"] == "off" else "active"
     for key in ("mode", "enabled", "active"):
         value = cfg.get(key)
         if isinstance(value, bool):
@@ -51,6 +57,8 @@ def engine_states(kit, app, services: dict) -> list:
         level, text = STATES[mode]
         if mode != "off" and service and services.get(service) is False:
             level, text, detail = "error", "En panne", "Le service local ne répond pas : le courrier passe sans cette analyse."
+            if service == "clamav":
+                level, text, detail = "warn", "En attente", "ClamAV démarre dès que ses signatures sont téléchargées et que la mémoire suffit ; YARA et les empreintes agissent déjà."
         out.append({"name": name, "level": level, "text": text, "detail": detail, "endpoint": endpoint if endpoint in app.view_functions else ""})
     if services.get("rspamd") is False:
         add("Rspamd", "active", "", "rspamd")

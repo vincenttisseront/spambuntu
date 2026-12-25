@@ -190,6 +190,14 @@ def test_delivered_sibling_raises_an_alert(env):
     assert [(a["ident"], a["reason"]) for a in views.alerts(env.store)] == [("LIVRE01", "campaign")]
 
 
+def test_a_text_delivered_without_attachment_is_no_malware_alert(env):
+    """La même phrase d'accompagnement, sans pièce jointe, ne transporte pas le logiciel malveillant de la campagne."""
+    env.print("SAIN001", TEXT.format("Anne", 9))
+    env.write(line("delivered", "SAIN001"))
+    campaign(env, kind="malware")
+    assert views.alerts(env.store) == []
+
+
 def test_same_attachment_is_the_same_campaign(env):
     sha = "ab" * 32
     for i, body in enumerate(("Voir la pièce", "Facture impayée, document joint à ouvrir", "Scan du copieur numéro sept")):

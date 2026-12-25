@@ -485,14 +485,17 @@ class Store:
 
     def _look_back(self, cid: int) -> None:
         """Des messages d'un groupe reconnu dangereux ont-ils été livrés avant (ou malgré) cette reconnaissance ?"""
-        bad = self.one(
-            f"SELECT count(*) n FROM messages WHERE cluster=? AND threat IN ({','.join('?' * len(model.SEVERE))}) AND category IN (2,3) AND coalesce(outcome,'')<>'released'",
-            (cid, *model.SEVERE),
-        )["n"]
+        stopped = {r["threat"]: r["n"] for r in self.all(
+            f"SELECT threat, count(*) n FROM messages WHERE cluster=? AND threat IN ({','.join('?' * len(model.SEVERE))}) AND category IN (2,3) "
+            "AND coalesce(outcome,'')<>'released' GROUP BY threat", (cid, *model.SEVERE))}
+        bad = sum(stopped.values())
         if bad < 2:
             return
-        for m in self.all("SELECT id FROM messages WHERE cluster=? AND category IN (0,1) LIMIT 200", (cid,)):
-            self.alert(m["id"], "campaign", "campaign", f"{cid}:{bad}", int(self.now()))
+        # Un logiciel malveillant est dans une pièce jointe : le même texte livré sans pièce ne transporte pas la menace.
+        only_files, marker = bad - stopped.get("malware", 0) < 2, self._symbols.get("HAS_ATTACHMENT")
+        for m in self.all("SELECT id, symbols FROM messages WHERE cluster=? AND category IN (0,1) LIMIT 200", (cid,)):
+            if not only_files or f" {marker}:" in (m["symbols"] or ""):
+                self.alert(m["id"], "campaign", "campaign", f"{cid}:{bad}", int(self.now()))
 
     # ------------------------------------------------------------------ rétention
 
