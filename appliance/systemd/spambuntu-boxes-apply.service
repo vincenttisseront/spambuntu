@@ -1,0 +1,10 @@
+[Unit]
+Description=Spambuntu - application des comptes et réglages du nœud Boîtes
+# Démarrée par la console web via sudo (voir sudoers) : la console dépose une demande, ce service la valide
+# à nouveau en root avant de toucher à Dovecot et Postfix.
+ConditionPathExists=/opt/spambuntu/current/boxes/spambuntu_boxes.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-boxes apply --from-request
+TimeoutStartSec=3min

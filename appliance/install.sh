@@ -5,9 +5,10 @@
 #   sudo ./install.sh --refresh    réinstalle seulement unités, sudoers et wrappers (utilisé par
 #                                  les mises à jour, rien n'est créé ni redémarré)
 #   --no-start                     n'active pas / ne démarre pas les services (construction d'ISO)
-#   --role gateway|sandbox         rôle de cette machine : « gateway » (passerelle antispam, par défaut) ou
-#                                  « sandbox » (worker de détonation). Mémorisé dans /etc/spambuntu/role : une
-#                                  mise à jour (--refresh) conserve le rôle déjà installé.
+#   --role gateway|sandbox|boxes   rôle de cette machine : « gateway » (passerelle antispam, par défaut),
+#                                  « sandbox » (worker de détonation) ou « boxes » (nœud Boîtes : comptes, IMAP,
+#                                  soumission). Mémorisé dans /etc/spambuntu/role : une mise à jour (--refresh)
+#                                  conserve le rôle déjà installé.
 #   DESTDIR=/chemin ./install.sh   installe dans une arborescence sans toucher au système
 #                                  (ni paquets, ni utilisateur, ni systemctl) : ISO et tests
 #   SPAMBUNTU_PASSWORD_FILE=/root/spambuntu-console-password.txt
@@ -22,10 +23,10 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --refresh) MODE=refresh ;;
         --no-start) START=0 ;;
-        --role) [ $# -ge 2 ] || { echo "--role demande une valeur (gateway ou sandbox)" >&2; exit 2; }
+        --role) [ $# -ge 2 ] || { echo "--role demande une valeur (gateway, sandbox ou boxes)" >&2; exit 2; }
                 ROLE="$2"; shift ;;
         --role=*) ROLE="${1#--role=}" ;;
-        -h | --help) sed -n '2,17p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h | --help) sed -n '2,16p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "Option inconnue : $1" >&2; exit 2 ;;
     esac
     shift
@@ -53,7 +54,7 @@ SUDOERS="$D/etc/sudoers.d"
 # Rôle : option, sinon rôle déjà installé, sinon passerelle (les installations antérieures à 0.4.0 n'ont pas de fichier).
 if [ -z "$ROLE" ] && [ -f "$ETC/role" ]; then ROLE="$(tr -d '[:space:]' < "$ETC/role")"; fi
 ROLE="${ROLE:-gateway}"
-case "$ROLE" in gateway | sandbox) ;; *) die "rôle inconnu : « $ROLE » (attendu : gateway ou sandbox)" ;; esac
+case "$ROLE" in gateway | sandbox | boxes) ;; *) die "rôle inconnu : « $ROLE » (attendu : gateway, sandbox ou boxes)" ;; esac
 if [ "$MODE" = fresh ] && [ -f "$ETC/role" ] && [ "$(tr -d '[:space:]' < "$ETC/role")" != "$ROLE" ]; then
     die "cette machine est déjà installée avec le rôle « $(tr -d '[:space:]' < "$ETC/role") » : réinstallez-la pour changer de rôle"
 fi
@@ -67,7 +68,7 @@ install_packages() {
     [ -z "${SKIP_PACKAGES:-}" ] || return 0
     export DEBIAN_FRONTEND=noninteractive
     local pkgfile="packages.txt"
-    [ "$ROLE" != sandbox ] || pkgfile="packages-sandbox.txt"
+    [ "$ROLE" = gateway ] || pkgfile="packages-$ROLE.txt"
     mapfile -t packages < <(grep -vE '^\s*(#|$)' "$SRC/$pkgfile")
     if [ -f "$SRC/debconf.preseed" ] && command -v debconf-set-selections >/dev/null 2>&1; then
         debconf-set-selections "$SRC/debconf.preseed"
@@ -99,6 +100,13 @@ create_user() {
     fi
     id spambuntu >/dev/null 2>&1 ||
         useradd --system --home-dir /var/lib/spambuntu --no-create-home --shell /usr/sbin/nologin spambuntu
+    if [ "$ROLE" = boxes ]; then
+        # Propriétaire de tous les messages. Numéro fixe : une sauvegarde se restaure telle quelle sur une autre machine.
+        getent group vmail >/dev/null 2>&1 || groupadd --gid 5000 vmail
+        id vmail >/dev/null 2>&1 ||
+            useradd --uid 5000 --gid vmail --home-dir /var/vmail --no-create-home --shell /usr/sbin/nologin vmail
+        return 0
+    fi
     # Service d'analyse IA : compte distinct, seul à pouvoir lire le jeton du serveur LLM.
     id spambuntu-ai >/dev/null 2>&1 ||
         useradd --system --home-dir /var/lib/spambuntu/ai --no-create-home --shell /usr/sbin/nologin spambuntu-ai
@@ -121,8 +129,23 @@ setup_dirs_sandbox() {
     mkd 0755 root:root "$LOG"
 }
 
+setup_dirs_boxes() {
+    mkd 0755 root:root "$OPT"
+    mkd 0755 root:root "$OPT/releases"
+    mkd 0750 root:spambuntu "$ETC"
+    mkd 0755 root:root "$VAR"
+    mkd 0755 root:root "$VAR/update"
+    mkd 0755 spambuntu:spambuntu "$VAR/update/user"
+    mkd 0700 root:root "$VAR/backups"
+    mkd 0755 root:root "$VAR/boxes"
+    mkd 0755 spambuntu:spambuntu "$VAR/boxes/user"          # demandes de la console (comptes)
+    mkd 0750 vmail:vmail "$D/var/vmail"                     # messages : jamais lisibles par la console
+    mkd 0755 root:root "$LOG"
+}
+
 setup_dirs() {
     if [ "$ROLE" = sandbox ]; then setup_dirs_sandbox; return 0; fi
+    if [ "$ROLE" = boxes ]; then setup_dirs_boxes; return 0; fi
     mkd 0755 root:root "$OPT"
     mkd 0755 root:root "$OPT/releases"
     mkd 0750 root:spambuntu "$ETC"
@@ -170,6 +193,20 @@ EOF
 #!/bin/sh
 exec /usr/bin/python3 -I /opt/spambuntu/current/bin/spambuntu-passwd "$@"
 EOF
+    if [ "$ROLE" = boxes ]; then
+        cat > "$SBIN/spambuntu-boxes" <<'EOF'
+#!/bin/sh
+module=/opt/spambuntu/current/boxes/spambuntu_boxes.py
+[ -f "$module" ] || { echo "Erreur : la gestion des comptes n'est pas fournie par cette version" >&2; exit 1; }
+exec /usr/bin/python3 -I "$module" "$@"
+EOF
+        cat > "$SBIN/spambuntu-boxes-firewall" <<'EOF'
+#!/bin/sh
+exec /usr/bin/python3 -I /opt/spambuntu/current/boxes/spambuntu_boxes_firewall.py "$@"
+EOF
+        chmod 0755 "$SBIN/spambuntu-passwd" "$SBIN/spambuntu-boxes" "$SBIN/spambuntu-boxes-firewall"
+        return 0
+    fi
     cat > "$SBIN/spambuntu-mail" <<'EOF'
 #!/bin/sh
 exec /usr/bin/python3 -I /opt/spambuntu/current/mail/spambuntu_mail.py "$@"
@@ -204,6 +241,8 @@ install_units() {
     for f in "$SRC"/systemd/*; do
         case "$(basename "$f")" in
             spambuntu-sandbox-*) [ "$ROLE" = sandbox ] || continue ;;   # unités du worker
+            spambuntu-boxes-*) [ "$ROLE" = boxes ] || continue ;;       # unités du nœud Boîtes
+            spambuntu-webui.* | spambuntu-update-*) [ "$ROLE" != sandbox ] || continue ;;   # console et mises à jour
             *) [ "$ROLE" = gateway ] || continue ;;                      # unités de la passerelle
         esac
         install -m 0644 "$f" "$UNITS/$(basename "$f")"
@@ -212,15 +251,16 @@ install_units() {
 }
 
 install_sudoers() {
-    [ "$ROLE" = gateway ] || return 0      # le worker n'a pas de console : aucun droit délégué
+    [ "$ROLE" != sandbox ] || return 0      # le worker n'a pas de console : aucun droit délégué
     mkdir -p "$SUDOERS"
-    local tmp
+    local tmp name=spambuntu-webui
+    [ "$ROLE" != boxes ] || name=spambuntu-boxes
     tmp="$(mktemp)"
-    cp "$SRC/sudoers/spambuntu-webui" "$tmp"
+    cp "$SRC/sudoers/$name" "$tmp"
     if [ -z "$D" ] && command -v visudo >/dev/null 2>&1; then
         visudo -cf "$tmp" >/dev/null || { rm -f "$tmp"; die "fichier sudoers invalide"; }
     fi
-    install -m 0440 "$tmp" "$SUDOERS/spambuntu-webui"
+    install -m 0440 "$tmp" "$SUDOERS/$name"
     rm -f "$tmp"
 }
 
@@ -247,6 +287,26 @@ install_tls() {
     chmod 0640 "$dir/console.key"
     chmod 0644 "$dir/console.crt"
     own root:spambuntu "$dir/console.key"
+}
+
+install_tls_boxes() {
+    # Certificat auto-signé commun à Dovecot et Postfix. Jamais écrasé, même s'il manque l'un des deux fichiers :
+    # une clé déposée par l'administrateur ne doit pas être perdue.
+    local dir="$ETC/tls"
+    if [ -e "$dir/mail.crt" ] || [ -e "$dir/mail.key" ]; then
+        [ -e "$dir/mail.crt" ] && [ -e "$dir/mail.key" ] ||
+            echo "AVERTISSEMENT : $dir/mail.crt et mail.key doivent exister tous les deux (rien n'a été modifié)" >&2
+        return 0
+    fi
+    mkd 0750 root:spambuntu "$dir"
+    local host
+    host="$(tr -d "[:space:]" < /etc/hostname 2>/dev/null || true)"
+    [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || host=spambuntu
+    (umask 077; openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -days 3650 \
+        -subj "/CN=${host:0:64}" -addext "subjectAltName=DNS:$host" \
+        -keyout "$dir/mail.key" -out "$dir/mail.crt" 2>/dev/null) || die "création du certificat de messagerie impossible"
+    chmod 0600 "$dir/mail.key"      # lu par Dovecot et Postfix en root, jamais par la console
+    chmod 0644 "$dir/mail.crt"
 }
 
 install_role() {
@@ -293,6 +353,15 @@ install_mail() {
     "$SBIN/spambuntu-mail" init --no-reload
 }
 
+install_boxes() {
+    # Configuration statique de Dovecot et Postfix, puis configuration initiale des comptes (aucun domaine :
+    # rien n'est accepté tant que l'administrateur n'en a pas déclaré).
+    DESTDIR="$D" bash "$SRC/boxes/configure.sh"
+    [ -z "$D" ] || return 0
+    [ -f "$OPT/current/boxes/spambuntu_boxes.py" ] || return 0
+    "$SBIN/spambuntu-boxes" init --no-reload
+}
+
 install_identity() {
     # Règles Rspamd de protection d'identité et moteur de règles de filtrage (fichiers gérés par Spambuntu ;
     # la configuration est rendue par spambuntu-mail). Le moteur de règles passe en dernier : il lit les résultats des autres.
@@ -331,8 +400,23 @@ enable_services_sandbox() {
     systemctl enable spambuntu-sandbox-firewall.service || true
 }
 
+enable_services_boxes() {
+    [ -z "$D" ] || return 0
+    systemctl enable spambuntu-boxes-firewall.service spambuntu-boxes-firewall.path \
+        spambuntu-webui.service spambuntu-update-check.timer dovecot.service postfix.service || true
+    if [ "$START" -eq 1 ] && have_systemd; then
+        # Le pare-feu d'abord : le port 25 ne doit pas être joignable avant ses règles.
+        systemctl restart spambuntu-boxes-firewall.service spambuntu-boxes-firewall.path
+        sysctl -q -p /etc/sysctl.d/60-spambuntu-boxes.conf || true
+        systemctl restart spambuntu-webui.service
+        systemctl start spambuntu-update-check.timer
+        systemctl restart dovecot.service postfix.service || true
+    fi
+}
+
 enable_services() {
     if [ "$ROLE" = sandbox ]; then enable_services_sandbox; return 0; fi
+    if [ "$ROLE" = boxes ]; then enable_services_boxes; return 0; fi
     have_systemd || [ -z "$D" ] || return 0
     systemctl enable spambuntu-webui.service spambuntu-update-check.timer spambuntu-digest.timer || true
     systemctl enable redis-server.service rspamd.service postfix.service spambuntu-ai.service spambuntu-sandboxd.service || true
@@ -365,6 +449,23 @@ elif [ "$ROLE" = sandbox ]; then
     install_motd
     enable_services
     echo "Spambuntu $VERSION installé (rôle : sandbox). Prochaine étape : spambuntu-sandbox check, puis appairage avec la passerelle."
+elif [ "$ROLE" = boxes ]; then
+    install_packages
+    create_user
+    setup_dirs
+    install_release
+    install_wrappers
+    install_units
+    install_sudoers
+    install_tls
+    install_tls_boxes
+    install_config
+    install_pubkey
+    install_role
+    install_motd
+    install_boxes
+    enable_services
+    echo "Spambuntu $VERSION installé (rôle : boxes). Console : https://<adresse-ip>:8443 (certificat auto-signé)"
 else
     install_packages
     create_user

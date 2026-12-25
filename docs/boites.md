@@ -32,3 +32,15 @@ authentifié) -> relayhost = passerelle (qui signe DKIM). L'IP du nœud Boîtes 
 - Le lot 1 pose la configuration statique : `virtual_transport=lmtp:unix:private/dovecot-lmtp`, SASL par Dovecot,
   utilisateur `vmail`, messages dans `/var/vmail/<domaine>/<utilisateur>/`, passwd-file ci-dessus comme passdb/userdb,
   TLS dans `/etc/spambuntu/tls/`.
+
+## Socle (lot 1)
+- `boxes/configure.sh` pose `dovecot.conf` (remplace celui d'Ubuntu, sans `conf.d` : aucun compte système) et les réglages
+  de `boxes/postfix/main.settings`. Réglages locaux de Dovecot : `/etc/dovecot/spambuntu/local.d/*.conf` (par exemple
+  `listen = *` si IPv6 est désactivé dans le noyau). Toute modification de ces fichiers exige une migration
+  (`hooks/migrations-boxes/README.md`).
+- `vmail` a le numéro 5000. Messages dans `/var/vmail/<domaine>/<utilisateur>/Maildir`, filtres dans `sieve/`.
+- Certificat de messagerie : `/etc/spambuntu/tls/mail.crt` et `mail.key` (root, 0600), jamais écrasés.
+- IMAP 143 et ManageSieve 4190 n'écoutent que sur 127.0.0.1 (pour SOGo) ; `X-Spam: Yes` classe dans `Junk`.
+- Pare-feu : `spambuntu-boxes-firewall render|apply`, relancé à chaque changement de `boxes.json`. Port 25 fermé tant que
+  `gateway` est vide.
+- 465/587 : un compte n'envoie que depuis son adresse ou un alias (table `virtual`) dont il est destinataire.

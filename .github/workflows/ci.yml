@@ -16,6 +16,6 @@ jobs:
       - name: Dépendances de test
         run: pip install flask pytest pyyaml
       - name: shellcheck
-        run: shellcheck -S warning appliance/install.sh appliance/hooks/*.sh tools/*.sh
+        run: shellcheck -S warning appliance/install.sh appliance/boxes/*.sh appliance/hooks/*.sh tools/*.sh
       - name: Tests
         run: python -m pytest -q

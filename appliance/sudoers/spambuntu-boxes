@@ -1,0 +1,9 @@
+# Installé par install.sh dans /etc/sudoers.d/spambuntu-boxes (rôle « boxes »)
+# La console web (utilisateur « spambuntu ») ne peut lancer QUE trois unités systemd, sans aucun argument
+# libre : le travail privilégié est fait par l'unité, pas par la console.
+Cmnd_Alias SPAMBUNTU_UPDATE = \
+    /usr/bin/systemctl start --no-block spambuntu-update-apply.service, \
+    /usr/bin/systemctl start --no-block spambuntu-update-rollback.service
+Cmnd_Alias SPAMBUNTU_BOXES = \
+    /usr/bin/systemctl start --no-block spambuntu-boxes-apply.service
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_UPDATE, SPAMBUNTU_BOXES

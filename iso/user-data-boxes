@@ -1,0 +1,34 @@
+#cloud-config
+# Installation d'un nœud BOÎTES Spambuntu (messagerie : comptes, IMAP, soumission) : « autoinstall » d'Ubuntu Server.
+#
+# Même ISO que la passerelle antispam, autre entrée de menu. Le disque n'est effacé qu'après confirmation
+# explicite (le paramètre noyau « autoinstall » n'est pas passé). Le compte administrateur, le nom de la machine
+# et le réseau (adresse fixe recommandée) sont saisis pendant l'installation : aucun mot de passe par défaut.
+autoinstall:
+  version: 1
+  refresh-installer:
+    update: false
+  locale: fr_FR.UTF-8
+  keyboard:
+    layout: fr
+  timezone: Europe/Paris
+  interactive-sections:
+    - identity
+    - network
+  apt:
+    geoip: false
+    fallback: offline-install
+  storage:
+    layout:
+      name: direct
+  ssh:
+    install-server: true
+    allow-pw: true
+  late-commands:
+    - mkdir -p /target/root/spambuntu-install
+    - cp -a /cdrom/spambuntu/. /target/root/spambuntu-install/
+    - >-
+      curtin in-target --target=/target --
+      env SPAMBUNTU_PASSWORD_FILE=/root/spambuntu-console-password.txt
+      bash /root/spambuntu-install/install.sh --no-start --role boxes
+    - rm -rf /target/root/spambuntu-install

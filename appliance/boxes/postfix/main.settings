@@ -1,0 +1,48 @@
+# Réglages statiques de Postfix sur le nœud Boîtes, appliqués par boxes/configure.sh (postconf -e).
+# Les réglages qui dépendent des comptes et de la passerelle (virtual_mailbox_domains, virtual_mailbox_maps,
+# virtual_alias_maps, relayhost, myhostname) sont posés par « spambuntu-boxes apply » et jamais ici.
+
+inet_interfaces = all
+inet_protocols = all
+smtpd_banner = $myhostname ESMTP
+biff = no
+append_dot_mydomain = no
+disable_vrfy_command = yes
+
+# Aucun compte système ne reçoit de courrier : tout passe par les domaines virtuels et Dovecot (LMTP).
+mydestination =
+local_recipient_maps =
+virtual_transport = lmtp:unix:private/dovecot-lmtp
+recipient_delimiter = +
+mailbox_size_limit = 0
+# Dovecot 2.3 n'accepte pas les adresses internationalisées en LMTP : les refuser d'emblée plutôt qu'après coup.
+smtputf8_enable = no
+
+# Port 25. La passerelle n'est volontairement PAS dans mynetworks : elle ne peut que livrer aux domaines
+# hébergés, jamais relayer par ce serveur (pas de boucle entre les deux machines).
+mynetworks = 127.0.0.0/8, [::1]/128
+smtpd_helo_required = yes
+smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination
+smtpd_recipient_restrictions = permit_mynetworks, reject_non_fqdn_recipient, reject_unauth_destination
+smtpd_reject_unlisted_recipient = yes
+
+# Marge au-dessus des 50 Mo de la passerelle, qui ajoute des en-têtes. La soumission reste à 50 Mo (master.cf).
+message_size_limit = 57671680
+
+# Authentification par Dovecot : activée uniquement sur 465 et 587 (master.cf), toujours chiffrée.
+smtpd_sasl_auth_enable = no
+smtpd_sasl_type = dovecot
+smtpd_sasl_path = private/auth
+smtpd_sasl_security_options = noanonymous
+smtpd_sasl_local_domain =
+smtpd_tls_auth_only = yes
+# Un compte n'envoie que depuis son adresse ou un alias qui mène à lui.
+smtpd_sender_login_maps = unionmap:{regexp:/etc/postfix/spambuntu/sender_self.regexp, texthash:/etc/postfix/spambuntu/virtual}
+
+smtpd_tls_cert_file = /etc/spambuntu/tls/mail.crt
+smtpd_tls_key_file = /etc/spambuntu/tls/mail.key
+smtpd_tls_security_level = may
+smtpd_tls_protocols = >=TLSv1.2
+smtpd_tls_mandatory_protocols = >=TLSv1.2
+smtpd_tls_loglevel = 1
+smtp_tls_security_level = may

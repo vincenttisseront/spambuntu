@@ -1,0 +1,19 @@
+[Unit]
+Description=Spambuntu - pare-feu du nœud Boîtes
+Documentation=file:///opt/spambuntu/current/boxes/spambuntu_boxes_firewall.py
+# Chargé avant le réseau. Sans dépendances par défaut : cloud-init place le réseau AVANT sysinit.target,
+# une unité ordinaire créerait une boucle d'ordre au démarrage.
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+After=local-fs.target systemd-modules-load.service
+
+[Service]
+# Pas de RemainAfterExit : l'unité doit pouvoir être relancée par spambuntu-boxes-firewall.path.
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-boxes-firewall apply
+TimeoutStartSec=60
+
+[Install]
+WantedBy=sysinit.target

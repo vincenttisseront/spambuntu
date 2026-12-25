@@ -17,6 +17,9 @@ console web de l'appliance au moment de proposer la mise à jour.
 - Un seul ISO, deux installations : « Spambuntu — passerelle » et « Spambuntu — sandbox (worker de détonation) ».
   Le rôle est mémorisé et conservé par les mises à jour ; le worker n'a pas de console web, son pare-feu refuse
   tout sauf SSH et la passerelle, et `spambuntu-sandbox check` vérifie la virtualisation imbriquée (VMware).
+- Rôle « Boîtes » (en préparation) : troisième installation de l'ISO, qui pose Dovecot (IMAP, Sieve, quotas) et Postfix
+  (réception réservée à la passerelle, envoi authentifié sur 465 et 587, expéditeur limité à ses propres adresses),
+  avec certificat, pare-feu et mises à jour. La gestion des comptes, le webmail et la console dédiée suivent.
 
 ### Corrigé
 - La console ne démarrait pas sur une installation neuve (module `spambuntu_ai` introuvable).

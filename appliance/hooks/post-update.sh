@@ -17,7 +17,7 @@ if [ -z "${SPAMBUNTU_ROLLBACK:-}" ]; then
     shopt -s nullglob
     role="$(tr -d '[:space:]' < "${DESTDIR:-}/etc/spambuntu/role" 2>/dev/null || true)"
     migrations_dir="$NEW/hooks/migrations"                       # passerelle (rôle par défaut)
-    [ "$role" != sandbox ] || migrations_dir="$NEW/hooks/migrations-sandbox"
+    case "$role" in sandbox | boxes) migrations_dir="$NEW/hooks/migrations-$role" ;; esac
     for migration in "$migrations_dir"/*.sh; do   # ordre alphabétique : 0001-xxx.sh, 0002-xxx.sh…
         name="$(basename "$migration")"
         if grep -qxF "$name" "$done_file"; then

@@ -8,8 +8,10 @@
 #   /spambuntu/                 la release Spambuntu (bundle + dépôt apt embarqué des paquets manquants)
 #   /spambuntu-autoinstall/     la configuration d'installation de la passerelle (autoinstall, voir iso/user-data)
 #   /spambuntu-autoinstall-sandbox/   celle du nœud sandbox (voir iso/user-data-sandbox ; absente des ISO -CITEST)
-#   et deux entrées de menu GRUB : « Installer Spambuntu » (par défaut, passerelle antispam) et
-#   « Installer Spambuntu Sandbox » (worker de détonation). Même ISO, deux installations.
+#   /spambuntu-autoinstall-boxes/     celle du nœud Boîtes (voir iso/user-data-boxes ; absente des ISO -CITEST)
+#   et trois entrées de menu GRUB : « Installer Spambuntu » (par défaut, passerelle antispam),
+#   « Installer Spambuntu Boites » (messagerie : comptes, IMAP, soumission) et
+#   « Installer Spambuntu Sandbox » (worker de détonation). Même ISO, trois installations.
 # Au démarrage, l'installateur Ubuntu demande confirmation avant d'effacer le disque et crée le compte
 # administrateur ; Spambuntu est ensuite installé (sans accès à internet si l'ISO embarque ses paquets).
 #
@@ -47,7 +49,7 @@ while [ $# -gt 0 ]; do
         --pubkey) PUBKEY="${2:?}"; CUSTOM_PUBKEY=1; shift 2 ;;
         --online-install) EMBED_DEBS=0; shift ;;
         --ci-test) CI_TEST=1; shift ;;
-        -h | --help) sed -n '2,24p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h | --help) sed -n '2,25p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) die "option inconnue : $1" ;;
     esac
 done
@@ -101,6 +103,7 @@ fi
 PAYLOAD="$WORK/payload"
 SEED="$WORK/seed"
 SEED_SANDBOX="$WORK/seed-sandbox"
+SEED_BOXES="$WORK/seed-boxes"
 mkdir -p "$PAYLOAD" "$SEED" "$WORK/extract"
 
 # --- 3. Release Spambuntu (même archive que celle de la release GitHub) ---------------------------------
@@ -119,7 +122,8 @@ if [ "$EMBED_DEBS" -eq 1 ]; then
         -extract /casper/ubuntu-server-minimal.ubuntu-server.manifest "$WORK/server.manifest" >/dev/null 2>&1 \
         || die "manifestes introuvables dans l'ISO de base"
     python3 -B "$ROOT/tools/iso_debs.py" "$WORK/minimal.manifest" "$WORK/server.manifest" \
-        --packages "$ROOT/appliance/packages.txt" "$ROOT/appliance/packages-sandbox.txt" --out "$PAYLOAD/debs"
+        --packages "$ROOT/appliance/packages.txt" "$ROOT/appliance/packages-sandbox.txt" \
+        "$ROOT/appliance/packages-boxes.txt" --out "$PAYLOAD/debs"
 fi
 
 # --- 5. Configuration d'installation et GRUB ----------------------------------------------------------
@@ -127,12 +131,19 @@ cp "$ROOT/iso/meta-data" "$SEED/meta-data"
 cp "$ROOT/iso/user-data" "$SEED/user-data"
 KERNEL_ARGS='ds=nocloud\;s=/cdrom/spambuntu-autoinstall/'
 KERNEL_ARGS_SANDBOX='ds=nocloud\;s=/cdrom/spambuntu-autoinstall-sandbox/'
+KERNEL_ARGS_BOXES='ds=nocloud\;s=/cdrom/spambuntu-autoinstall-boxes/'
 WITH_SANDBOX=1
 [ "$CI_TEST" -eq 0 ] || WITH_SANDBOX=0        # les ISO de test automatisé ne contiennent que la passerelle
+WITH_BOXES="$WITH_SANDBOX"
 if [ "$WITH_SANDBOX" -eq 1 ]; then
     mkdir -p "$SEED_SANDBOX"
     cp "$ROOT/iso/meta-data" "$SEED_SANDBOX/meta-data"
     cp "$ROOT/iso/user-data-sandbox" "$SEED_SANDBOX/user-data"
+fi
+if [ "$WITH_BOXES" -eq 1 ]; then
+    mkdir -p "$SEED_BOXES"
+    cp "$ROOT/iso/meta-data" "$SEED_BOXES/meta-data"
+    cp "$ROOT/iso/user-data-boxes" "$SEED_BOXES/user-data"
 fi
 if [ "$CI_TEST" -eq 1 ]; then
     KERNEL_ARGS="autoinstall console=ttyS0,115200n8 $KERNEL_ARGS"
@@ -154,6 +165,14 @@ chmod u+w "$WORK/grub.orig"
     echo '    initrd /casper/initrd'
     echo '}'
     echo
+    if [ "$WITH_BOXES" -eq 1 ]; then
+        echo "menuentry \"Installer Spambuntu Boites $VERSION (messagerie : comptes et IMAP)\" {"
+        echo '    set gfxpayload=keep'
+        echo "    linux /casper/vmlinuz $KERNEL_ARGS_BOXES ---"
+        echo '    initrd /casper/initrd'
+        echo '}'
+        echo
+    fi
     if [ "$WITH_SANDBOX" -eq 1 ]; then
         echo "menuentry \"Installer Spambuntu Sandbox $VERSION (noeud de detonation)\" {"
         echo '    set gfxpayload=keep'
@@ -169,6 +188,9 @@ grep -q 'ds=nocloud' "$WORK/grub.cfg" || die "grub.cfg généré invalide"
 if [ "$WITH_SANDBOX" -eq 1 ]; then
     grep -q 'spambuntu-autoinstall-sandbox' "$WORK/grub.cfg" || die "entrée GRUB du nœud sandbox absente"
 fi
+if [ "$WITH_BOXES" -eq 1 ]; then
+    grep -q 'spambuntu-autoinstall-boxes' "$WORK/grub.cfg" || die "entrée GRUB du nœud Boîtes absente"
+fi
 
 # --- 6. md5sum.txt (utilisé par « vérifier le disque ») ----------------------------------------------
 xorriso -osirrox on -indev "$BASE" -extract /md5sum.txt "$WORK/md5sum.orig" >/dev/null 2>&1 || true
@@ -182,6 +204,9 @@ if [ -f "$WORK/md5sum.orig" ]; then
         if [ "$WITH_SANDBOX" -eq 1 ]; then
             (cd "$SEED_SANDBOX" && find . -type f -print0 | sort -z | xargs -0 md5sum | sed 's| \./| ./spambuntu-autoinstall-sandbox/|')
         fi
+        if [ "$WITH_BOXES" -eq 1 ]; then
+            (cd "$SEED_BOXES" && find . -type f -print0 | sort -z | xargs -0 md5sum | sed 's| \./| ./spambuntu-autoinstall-boxes/|')
+        fi
     } > "$WORK/md5sum.txt"
 fi
 
@@ -193,6 +218,7 @@ args=(-indev "$BASE" -outdev "$OUTPUT" -volid "${VOLID:0:32}" -boot_image any re
       -map "$PAYLOAD" /spambuntu
       -map "$SEED" /spambuntu-autoinstall)
 [ "$WITH_SANDBOX" -eq 0 ] || args+=(-map "$SEED_SANDBOX" /spambuntu-autoinstall-sandbox)
+[ "$WITH_BOXES" -eq 0 ] || args+=(-map "$SEED_BOXES" /spambuntu-autoinstall-boxes)
 [ ! -f "$WORK/md5sum.txt" ] || args+=(-map "$WORK/md5sum.txt" /md5sum.txt)
 xorriso "${args[@]}" -commit >"$WORK/xorriso.log" 2>&1 || { tail -20 "$WORK/xorriso.log" >&2; die "échec de xorriso"; }
 
