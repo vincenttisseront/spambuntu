@@ -16,6 +16,7 @@ import importlib
 import json
 import os
 import pkgutil
+import re
 import secrets
 import subprocess
 import sys
@@ -263,7 +264,8 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
     def after_login() -> str:
         """Page demandée avant la connexion (adresse locale seulement), sinon l'accueil du compte."""
         wanted = session.pop("suite", "")
-        return wanted if wanted.startswith("/") and not wanted.startswith(("//", "/\\")) and "\n" not in wanted else kit.home()
+        # Ni « // » ni « \\ », ni caractère de contrôle : une tabulation est retirée de l'adresse, et « /<tab>/site » mène ailleurs.
+        return wanted if re.fullmatch(r"/(?!/)[^\x00-\x20\x7f\\]*", wanted) else kit.home()
 
     def login_page(status: int = 200, error: str | None = None):
         step = "code" if kit.access.pending(session.get("pending", "")) else "password"
