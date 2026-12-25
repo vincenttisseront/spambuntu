@@ -5,7 +5,7 @@ console web de l'appliance au moment de proposer la mise à jour.
 
 ## [0.4.0] - 2026-12-25
 
-Cette version transforme le filtre en passerelle complète : onze moteurs, un sandbox sur machine dédiée, un portail pour les
+Cette version transforme le filtre en passerelle complète : neuf moteurs, un sandbox sur machine dédiée, un portail pour les
 utilisateurs et une console où tout se règle.
 
 ### À lire avant la mise à jour

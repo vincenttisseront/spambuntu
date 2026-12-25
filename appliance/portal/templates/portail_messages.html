@@ -3,7 +3,7 @@
 {% set labels = {'release': 'Libérer', 'approve': "Libérer et approuver l'expéditeur", 'block': "Bloquer l'expéditeur", 'delete': 'Supprimer'} %}
 {% block content %}
 <h1>{{ t('Messages retenus') }}</h1>
-{% if blocked and not reserved %}<div class="notice" role="note"><span>{{ blocked }} {{ t("message(s) ont été bloqués par mesure de sécurité. L'administrateur les examine.") }}</span></div>{% endif %}
+{% if blocked and not reserved %}<div class="notice" role="note"><span>{{ blocked }} {{ t("messages ont été bloqués par mesure de sécurité. L'administrateur les examine.") if blocked > 1 else t("message a été bloqué par mesure de sécurité. L'administrateur l'examine.") }}</span></div>{% endif %}
 {% if profile.rights.approval and total %}<p class="muted">{{ t('Chaque libération est d\'abord validée par votre administrateur.') }}</p>{% endif %}
 
 {% if total > 3 or f.q %}
@@ -16,7 +16,7 @@
 {% endif %}
 
 {% if not messages %}
-<section class="card empty">{{ t('Aucun message ne correspond à cette recherche.') if total else t('Aucun message retenu. Tout votre courrier vous a été remis.') }}</section>
+<section class="card empty">{{ t('Aucun message ne correspond à cette recherche.') if total else t('Aucun message à traiter de votre côté.') if blocked else t('Aucun message retenu. Tout votre courrier vous a été remis.') }}</section>
 {% else %}
 <form method="post" action="{{ url_for('message_action') }}" data-bulk>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
