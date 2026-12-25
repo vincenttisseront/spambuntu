@@ -1,0 +1,22 @@
+{% extends "portail_base.html" %}
+{% block title %}{{ t.report_done if state == 'done' else t.report_title }}{% endblock %}
+{% block content %}
+<div lang="{{ lang }}">
+{% if state == 'done' %}
+<section class="card"><h1>{{ t.report_done }}</h1><p>{{ t.report_done_lead }}</p></section>
+{% else %}
+<h1>{{ t.report_title }}</h1>
+{% if error %}<div class="banner error" role="alert" tabindex="-1" data-autofocus>{{ error }}</div>{% endif %}
+<form method="post" class="card form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <p>{{ t.report_lead }}</p>
+  {% if ask_address %}
+  <div class="field"><label for="f-address">{{ t.report_who }}</label>
+  <input id="f-address" name="address" type="email" required autocomplete="email" value="{{ address or '' }}" aria-describedby="h-address">
+  <p class="hint-text" id="h-address">{{ t.report_who_hint }}</p></div>
+  {% endif %}
+  <div class="actions"><button type="submit" class="primary">{{ t.report_send }}</button></div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

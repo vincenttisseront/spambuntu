@@ -10,3 +10,6 @@ ca-certificates
 postfix
 rspamd
 redis-server
+# Liens (0.4.0) : codes QR des images et liens des PDF
+zbar-tools
+poppler-utils
