@@ -190,11 +190,11 @@ def register(app, kit):
 
     # ------------------------------------------------------------------ jetons d'API
 
-    API_RIGHTS = ("dashboard.read", "quarantine.read", "journal.read", "system.read")
+    API_RIGHTS = ("dashboard.read", "system.read")
 
     def tokens_view(error=None, status=200, form=None, given=None):
         return render("administrateurs_jetons.html", "jetons", status, error=error, v=form or {"name": "", "days": "365", "permissions": ["dashboard.read", "system.read"]},
-                      given=given, rights=[(k, accounts.PERMISSIONS[k]) for k in API_RIGHTS])
+                      given=given, uses=kit.access.token_uses(), rights=[(k, accounts.PERMISSIONS[k]) for k in API_RIGHTS])
 
     @app.get("/administrateurs/jetons")
     @kit.require(RIGHT)

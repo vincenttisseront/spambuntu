@@ -304,25 +304,36 @@ def webhook_body(cfg: dict, note: dict, title: str, text: str, host: str, now: f
     return json.dumps(body, ensure_ascii=False).encode()
 
 
+def remote_address(host: str, port: int) -> str:
+    """Adresse à joindre, vérifiée puis utilisée telle quelle : une réponse DNS qui change entre-temps n'y peut rien."""
+    try:
+        found = [i[4][0] for i in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+        addresses = [ipaddress.ip_address(a.split("%")[0]) for a in found]
+    except (OSError, ValueError):
+        raise health.HealthError("Nom du serveur introuvable dans le DNS") from None
+    addresses = [getattr(a, "ipv4_mapped", None) or a for a in addresses]
+    if not found or any(a.is_loopback or a.is_link_local or a.is_unspecified or a.is_multicast for a in addresses):
+        raise health.HealthError("Adresse refusée : elle désigne la machine elle-même ou un réseau local de service")
+    return found[0]
+
+
 def send_webhook(url: str, body: bytes, timeout: float = 10, context: ssl.SSLContext | None = None) -> str:
     """POST HTTPS sans redirection, vers une adresse publique ou privée mais jamais la machine elle-même. « » ou motif d'échec."""
     parts = urllib.parse.urlsplit(url)
     host, port = parts.hostname or "", parts.port or 443
     if parts.scheme != "https" or not host:
         return "Adresse invalide"
-    try:
-        addresses = {ipaddress.ip_address(i[4][0].split("%")[0]) for i in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)}
-    except (OSError, ValueError):
-        return "Nom du serveur introuvable dans le DNS"
-    if any(a.is_loopback or a.is_link_local or a.is_unspecified or a.is_multicast for a in addresses):
-        return "Adresse refusée : elle désigne la machine elle-même ou un réseau local de service"
     conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=context or ssl.create_default_context())
     try:
+        address = remote_address(host, port)
+        conn._create_connection = lambda _target, *args, **kw: socket.create_connection((address, port), timeout)      # le certificat reste vérifié pour `host`
         conn.request("POST", (parts.path or "/") + (f"?{parts.query}" if parts.query else ""), body,
                      {"Content-Type": "application/json; charset=utf-8", "User-Agent": "Spambuntu"})
         response = conn.getresponse()
         response.read(4096)
         return "" if 200 <= response.status < 300 else f"Le serveur a répondu {response.status}"
+    except health.HealthError as exc:
+        return str(exc)
     except ssl.SSLCertVerificationError as exc:
         return f"Certificat refusé ({exc.verify_message})"
     except (OSError, http.client.HTTPException) as exc:

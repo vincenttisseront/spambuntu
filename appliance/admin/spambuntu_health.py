@@ -39,6 +39,7 @@ from pathlib import Path
 HERE = Path(os.path.abspath(__file__)).parent
 RELEASE = HERE.parent
 sys.path[:0] = [str(HERE), str(RELEASE / "mail"), str(RELEASE / "config"), str(RELEASE / "common")]
+import spambuntu_held as admin_held  # noqa: E402
 import spambuntu_logs as maillogs  # noqa: E402
 import spambuntu_mail as mailcfg  # noqa: E402
 import spambuntu_tail as tail  # noqa: E402
@@ -412,8 +413,7 @@ def external() -> list:
 
 def held_by_admin() -> set:
     """Messages retenus depuis cette page. La file « hold » contient aussi la quarantaine, qui a sa propre page et ses propres droits."""
-    data = read_json(STATE / "held.json", [])
-    return {q for q in data if isinstance(q, str)} if isinstance(data, list) else set()
+    return admin_held.ids(STATE / "held.json")
 
 
 def queue_counts() -> dict:

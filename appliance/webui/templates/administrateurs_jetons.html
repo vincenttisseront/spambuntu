@@ -12,9 +12,9 @@
 </section>
 {% endif %}
 <section class="card tablecard">{% if view.tokens %}<div class="scroll">
-<table class="list"><thead><tr><th>Nom</th><th>Droits</th><th>Créé</th><th>Expire</th><th class="act"></th></tr></thead><tbody>
+<table class="list"><thead><tr><th>Nom</th><th>Droits</th><th>Créé</th><th>Expire</th><th>Dernier appel</th><th class="act"></th></tr></thead><tbody>
 {% for id, t in view.tokens.items() %}
-<tr><td>{{ t.name }}</td><td class="small">{% for p in t.permissions %}{{ dict(rights).get(p, p) }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td><td class="nowrap num">{{ t.created_at|timestamp }}<div class="muted small">par {{ t.created_by }}</div></td><td class="nowrap num">{{ t.expires_at|timestamp if t.expires_at else 'Jamais' }}</td>
+<tr><td>{{ t.name }}</td><td class="small">{% for p in t.permissions %}{{ dict(rights).get(p, p) }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td><td class="nowrap num">{{ t.created_at|timestamp }}<div class="muted small">par {{ t.created_by }}</div></td><td class="nowrap num">{{ t.expires_at|timestamp if t.expires_at else 'Jamais' }}</td><td class="nowrap num">{% if id in uses %}{{ uses[id][0]|timestamp }}<div class="muted small">{{ uses[id][1] }}</div>{% else %}<span class="muted">Jamais</span>{% endif %}</td>
 <td class="nowrap act"><form method="post" action="{{ url_for('token_delete') }}" class="inline">{{ f.csrf() }}<input type="hidden" name="id" value="{{ id }}"><button type="submit" class="small-btn danger">Révoquer</button></form></td></tr>
 {% endfor %}</tbody></table></div>{% else %}<p class="card-pad muted">Aucun jeton. Une supervision (Zabbix, Centreon, Grafana…) peut lire l'état et les statistiques de l'appliance avec un jeton.</p>{% endif %}</section>
 <section class="card">

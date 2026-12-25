@@ -600,3 +600,38 @@ def test_audit_page_shows_alteration_and_exports_safe_csv(auth, tmp_path):  # no
     path.write_text(path.read_text().replace('"actor": "admin"', '"actor": "paul"', 1))
     page = auth.client.get("/audit").get_data(as_text=True)
     assert "Le journal a été altéré" in page and "a été modifié" in page
+
+
+# ------------------------------------------------------------------ API en lecture
+
+def test_api_tokens_are_limited_read_only_and_revocable(auth):  # noqa: F811
+    auth.app.config["STATS_RUNNER"] = lambda args: {"ok": True, "hours": 24, "total": 3, "counts": {}} if args[0] == "summary" else {"ok": True, "records": [
+        {"ts": 5, "sender": "a@x.test", "rcpts": ["m@exemple.fr"], "ip": "192.0.2.1", "qid": "A1", "class_scores": {"phish": 90}}, {"ts": 6, "sender": "", "rcpts": [], "ip": "", "qid": "", "class_scores": {"spam": 99}}]}
+    page = auth.client.post("/administrateurs/jetons", data={"csrf_token": auth.token, "name": "Zabbix", "days": "30", "permissions": ["dashboard.read"]}).get_data(as_text=True)
+    token = re.search(r"spb_[A-Za-z0-9_-]+", page).group(0)
+    assert token not in auth.client.get("/administrateurs/jetons").get_data(as_text=True)
+    api, headers = auth.app.test_client(), {"Authorization": f"Bearer {token}"}
+    assert api.get("/api/v1/stats", headers=headers).get_json()["total"] == 3
+    threats = api.get("/api/v1/threats?hours=999999", headers=headers).get_json()
+    assert threats["counts"]["phish"] == 2 and len(threats["threats"]) == 2 and threats["hours"] == 336
+    assert api.get("/api/v1/status", headers=headers).status_code == 403
+    assert api.get("/", headers=headers).status_code == 302 and api.get("/api/update/status", headers=headers).status_code == 401      # un jeton n'ouvre pas la console
+    for bad in ({}, {"Authorization": token}, {"Authorization": "Bearer spb_" + "x" * 43}, {"Authorization": "Basic YTpi"}):
+        assert api.get("/api/v1/stats", headers=bad).status_code == 401
+    assert auth.client.get("/api/v1/stats").status_code == 401                     # ni une session à la place d'un jeton
+    ident = next(iter(auth.app.extensions["spambuntu"].view.get()["tokens"]))
+    assert "127.0.0.1" in auth.client.get("/administrateurs/jetons").get_data(as_text=True)
+    auth.client.post("/administrateurs/jetons/supprimer", data={"csrf_token": auth.token, "id": ident})
+    assert api.get("/api/v1/stats", headers=headers).status_code == 401
+
+
+def test_api_rate_limit_and_expiry(tmp_path):
+    state = access.ConsoleState(tmp_path / "c.db")
+    assert [state.count_call("a", 2, now=1000) for _ in range(3)] == [True, True, False]
+    assert state.count_call("b", 2, now=1000) and state.count_call("a", 2, now=1060)
+
+
+@pytest.mark.parametrize("raw", [{"permissions": ["config.write"]}, {"permissions": []}, {"permissions": ["admin.users"]}, {"name": ""}, {"days": "-1"}, {"days": "x"}])
+def test_api_token_limits(store, raw):
+    with pytest.raises(acc.AccountError):
+        manage(store, ticket(store), "token_create", **{"name": "z", "days": "0", "permissions": ["system.read"], **raw})

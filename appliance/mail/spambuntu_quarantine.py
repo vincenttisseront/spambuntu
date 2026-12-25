@@ -32,7 +32,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # exécuté avec python3 -I
+sys.path.insert(1, str(Path(os.path.abspath(__file__)).parent.parent / "common"))
 import spambuntu_engines as engines  # noqa: E402
+import spambuntu_held as admin_held  # noqa: E402
 
 LOG_FILE = Path("/var/log/spambuntu/quarantine.log")
 FEEDBACK_FILE = Path("/var/lib/spambuntu/mail/feedback.jsonl")
@@ -173,13 +175,13 @@ def held(run=_run, limit: int = MAX_LIST) -> list:
     res = run(["postqueue", "-j"])
     if res.returncode != 0:
         raise QuarantineError("Lecture de la file Postfix impossible")
-    items = []
+    items, elsewhere = [], admin_held.ids()             # retenus depuis la page Supervision : ce n'est pas de la quarantaine
     for line in res.stdout.decode("utf-8", "replace").splitlines():
         try:
             d = json.loads(line)
         except ValueError:
             continue
-        if d.get("queue_name") != "hold" or not QUEUE_ID_RE.fullmatch(str(d.get("queue_id", ""))):
+        if d.get("queue_name") != "hold" or not QUEUE_ID_RE.fullmatch(str(d.get("queue_id", ""))) or d["queue_id"] in elsewhere:
             continue
         items.append(d)
     items.sort(key=lambda d: d.get("arrival_time", 0), reverse=True)

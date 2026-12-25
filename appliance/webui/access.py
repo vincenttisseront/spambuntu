@@ -32,6 +32,7 @@ CREATE INDEX IF NOT EXISTS failures_scope ON failures(scope, t);
 CREATE TABLE IF NOT EXISTS blocks(scope TEXT PRIMARY KEY, level INTEGER, until REAL, last REAL);
 CREATE TABLE IF NOT EXISTS known(user TEXT, ip TEXT, last REAL, PRIMARY KEY(user, ip));
 CREATE TABLE IF NOT EXISTS calls(token TEXT, minute INTEGER, n INTEGER, PRIMARY KEY(token, minute));
+CREATE TABLE IF NOT EXISTS used(token TEXT PRIMARY KEY, last REAL, ip TEXT);
 """
 
 
@@ -193,13 +194,20 @@ class ConsoleState:
                 con.execute("DELETE FROM failures WHERE scope = ?", (scope,))
             con.execute("DELETE FROM blocks WHERE scope = ?", (f"ip:{network_of(ip)}",))
 
-    def count_call(self, token: str, limit: int, now: float | None = None) -> bool:
+    def count_call(self, token: str, limit: int, ip: str = "", now: float | None = None) -> bool:
         """Appels d'API par minute et par jeton. Faux si la limite est dépassée."""
-        minute = int((now or time.time()) // 60)
+        now = now or time.time()
+        minute = int(now // 60)
         with self.db() as con:
+            con.execute("INSERT OR REPLACE INTO used VALUES(?,?,?)", (token, now, ip[:45]))
             con.execute("DELETE FROM calls WHERE minute < ?", (minute - 1,))
             con.execute("INSERT INTO calls VALUES(?,?,1) ON CONFLICT(token, minute) DO UPDATE SET n = n + 1", (token, minute))
             return con.execute("SELECT n FROM calls WHERE token = ? AND minute = ?", (token, minute)).fetchone()[0] <= limit
+
+    def token_uses(self) -> dict:
+        """{jeton: (dernier appel, adresse)}."""
+        with self.db() as con:
+            return {r["token"]: (r["last"], r["ip"]) for r in con.execute("SELECT * FROM used")}
 
 
 class AccountsView:

@@ -771,7 +771,7 @@ class Store:
 
     def _do_token_create(self, data, actor, ip, payload, now):
         name, permissions = _text(payload.get("name"), "Nom du jeton", 60, empty=False), permission_set(payload.get("permissions") or [])
-        allowed = {"dashboard.read", "quarantine.read", "journal.read", "system.read"}
+        allowed = {"dashboard.read", "system.read"}
         if not permissions or not set(permissions) <= allowed:
             raise AccountError("Choisissez au moins un droit de lecture")
         if len(data["tokens"]) >= MAX_TOKENS:
