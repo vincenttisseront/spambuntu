@@ -34,7 +34,7 @@ end
 
 local function addr(list)
   local first = (list or {})[1]
-  return first and first.addr or ""
+  return (first and first.addr or ""):sub(1, 320)
 end
 
 function M.meta(task)
@@ -42,7 +42,7 @@ function M.meta(task)
   for _, s in ipairs(task:get_symbols_all() or {}) do symbols[s.name] = tonumber(s.score) or 0 end
   for i, r in ipairs(task:get_recipients("smtp") or {}) do
     if i > 50 then break end
-    rcpts[#rcpts + 1] = r.addr
+    rcpts[#rcpts + 1] = (r.addr or ""):sub(1, 320)
   end
   local ip = task:get_from_ip()
   local meta = {

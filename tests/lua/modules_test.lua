@@ -1,0 +1,66 @@
+-- Modules Lua chargés dans un Rspamd simulé : ce qu'ils demandent aux services locaux face à un message piégé ou à des moteurs lents.
+-- Exécuté par tests/test_lua_modules.py (lua5.1 ou luajit) ; argument : répertoire « appliance ».
+local ROOT = arg[1]
+local failures = {}
+local function check(ok, what) if not ok then failures[#failures + 1] = what end end
+
+-- ------------------------------------------------------------------ Rspamd simulé
+local requests, symbols, NOW = {}, {}, 1000
+local function json(v)
+  if type(v) == "table" then
+    local out = {}
+    if #v > 0 or next(v) == nil then for _, x in ipairs(v) do out[#out + 1] = json(x) end return "[" .. table.concat(out, ",") .. "]" end
+    for k, x in pairs(v) do out[#out + 1] = string.format("%q", k) .. ":" .. json(x) end
+    return "{" .. table.concat(out, ",") .. "}"
+  end
+  return type(v) == "string" and string.format("%q", v) or tostring(v)
+end
+local CONF = { mode = "enforce", timeout = 20.0, rewrite = true }
+local modules = {
+  ucl = { parser = function() return { parse_file = function() return true end, parse_string = function() return false end, get_object = function() return CONF end } end, to_format = json },
+  rspamd_logger = setmetatable({}, { __index = function() return function() end end }),
+  rspamd_util = { encode_base64 = function(s) return string.rep("x", math.ceil(#s / 3) * 4) end, get_time = function() return NOW end },
+  rspamd_http = { request = function(r) requests[#requests + 1] = r end },
+}
+local real_require, real_dofile = require, dofile
+require = function(name) return modules[name] or real_require(name) end
+dofile = function(path) return real_dofile((path:gsub("^/etc/rspamd/spambuntu/", function() return ROOT .. (path:find("links_lib") and "/links/rspamd/" or path:find("sender_lib") and "/ai/rspamd/" or "/mail/rspamd/") end))) end
+unpack = unpack or table.unpack
+rspamd_config = setmetatable({}, { __index = {
+  register_symbol = function(_, def) if def.callback then symbols[def.name] = def end return 1 end,
+  set_metric_symbol = function() end, register_dependency = function() end, add_condition = function() end, add_post_init = function() end,
+} })
+for _, file in ipairs({ "files/rspamd/spambuntu_files.lua", "links/rspamd/spambuntu_links.lua", "links/rspamd/spambuntu_rewrite.lua", "sandbox/rspamd/spambuntu_sandbox.lua",
+                        "ai/rspamd/spambuntu_sender.lua", "ai/rspamd/spambuntu_ai.lua" }) do real_dofile(ROOT .. "/" .. file) end
+
+local function task(m)
+  local pool, part = {}, { is_multipart = function() return false end, get_type = function() return "application", "zip" end, get_filename = function() return "a.zip" end,
+                           is_attachment = function() return true end, is_text = function() return false end, is_image = function() return false end }
+  local ip = { is_valid = function() return true end, is_local = function() return false end }
+  setmetatable(ip, { __tostring = function() return "203.0.113.10" end })
+  return {
+    get_user = function() end, get_from_ip = function() return ip end, has_symbol = function() return false end, get_symbols_all = function() return m.symbols or {} end,
+    get_from = function(_, kind) return { { addr = kind == "mime" and m.from or "a@b.fr" } } end, get_recipients = function() return m.rcpts or {} end,
+    get_message_id = function() return m.mid or "x@y" end, get_queue_id = function() return "ABCDEF12" end, get_uid = function() return "u" end, get_parts = function() return { part } end,
+    get_content = function() return "contenu" end, get_size = function() return 7 end, get_metric_action = function() return "no action" end, get_metric_score = function() return { 1, 15 } end,
+    has_pre_result = function() return false end, get_request_header = function() end, cache_set = function() end, insert_result = function() end, set_milter_reply = function() end,
+    get_mempool = function() return { get_variable = function(_, k) return pool[k] end, set_variable = function(_, k, v) pool[k] = v end } end,
+    get_timeval = function() return { tv_sec = m.start or NOW, tv_usec = 0 } end, get_header = function() end,
+  }
+end
+
+-- ------------------------------------------------------------------ un en-tête HTTP de plus de 64 Ko est refusé par les services : aucune analyse
+local rcpts = {}
+for i = 1, 1000 do rcpts[i] = { addr = string.rep("a", 60) .. i .. "@exemple.fr" } end
+local names = {}
+for i = 1, 300 do names[i] = { name = "SYMBOLE_NUMERO_" .. i, score = 1 } end
+local big = { mid = string.rep("a", 90000) .. "@x", from = string.rep("b", 90000) .. "@expediteur.test", rcpts = rcpts, symbols = names }
+for _, name in ipairs({ "SPAMBUNTU_FILES", "SPAMBUNTU_URL", "SPAMBUNTU_REWRITE", "SPAMBUNTU_SANDBOX", "SPAMBUNTU_SENDER", "SPAMBUNTU_AI" }) do
+  requests = {}
+  symbols[name].callback(task(big))
+  check(#requests == 1, name .. " : aucune demande au service")
+  for header, value in pairs(requests[1] and requests[1].headers or {}) do check(#value < 65000, name .. " : en-tête " .. header .. " de " .. #value .. " octets") end
+end
+
+if #failures > 0 then io.stderr:write(table.concat(failures, "\n") .. "\n"); os.exit(1) end
+print("modules : conforme")
