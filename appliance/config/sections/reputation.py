@@ -30,7 +30,7 @@ LISTS = {
                     "scores": {"RBL_BLOCKLISTDE": 4.0, "RECEIVED_BLOCKLISTDE": 3.0}},
     "virusfree": {"title": "VirusFree.cz", "zone": "bip.virusfree.cz", "kind": "ip", "test": "2.0.0.127", "url": "https://www.virusfree.cz/", "group": "rbl",
                   "scores": {"RBL_VIRUSFREE_BOTNET": 2.0}},
-    "nixspam": {"title": "NiX Spam", "zone": "ix.dnsbl.manitu.net", "kind": "ip", "test": "2.0.0.127", "url": "https://www.nixspam.net/", "group": "rbl",
+    "nixspam": {"title": "NiX Spam (arrêtée en janvier 2025)", "zone": "ix.dnsbl.manitu.net", "kind": "ip", "test": "2.0.0.127", "url": "https://www.nixspam.net/", "group": "rbl",
                 "scores": {"RBL_NIXSPAM": 4.0}},
     "dnswl": {"title": "DNSWL (liste blanche)", "zone": "list.dnswl.org", "kind": "ip", "test": "2.0.0.127", "url": "https://www.dnswl.org/", "group": "rbl",
               "scores": {"RCVD_IN_DNSWL_LOW": -0.1, "RCVD_IN_DNSWL_MED": -0.2, "RCVD_IN_DNSWL_HI": -0.5}},
@@ -59,7 +59,7 @@ DNS_MODES = {"system": "Celui du système", "servers": "Serveurs choisis", "loca
 LOCAL_DNS = "127.0.0.10"                             # adresse d'écoute d'unbound (l'adresse 127.0.0.53 est celle de systemd-resolved)
 
 DEFAULTS = {
-    "lists": {name: {"enabled": True, "weight": 1} for name in LISTS},
+    "lists": {name: {"enabled": name != "nixspam", "weight": 1} for name in LISTS},
     "custom": [],                                    # {"zone": "bl.exemple.net", "kind": "ip" | "domain", "points": 3, "codes": ["127.0.0.2"]}
     "dqs_enabled": False, "dqs_key": "",
     "dns": {"mode": "system", "servers": [], "private": [], "postfix": False},

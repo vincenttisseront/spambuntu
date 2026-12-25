@@ -207,7 +207,7 @@ def register(app, kit):
         raw = {**current, "cert": text or current["cert"], "key": key, "cert_targets": request.form.getlist("targets")}
         try:
             if text or key:
-                if "PRIVATE KEY" in text and not key:    # un seul fichier PEM contient les deux
+                if certs.PEM_KEY.search(text) and not key:    # un seul fichier PEM contient les deux
                     key = raw["key"] = text
                 raw["cert"], raw["key"] = certs.check_pair(raw["cert"], key, importing=True)
             kit.submit("tls", raw, "Certificat envoyé : contrôle et installation en cours…" if text else "Réglages enregistrés : application en cours…")

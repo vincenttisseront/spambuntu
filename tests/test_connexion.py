@@ -45,7 +45,7 @@ def test_defaults_are_not_stricter_than_before():
     assert all(line.endswith("DUNNO") for line in helo)
     conf = json.loads(text(p, smtp.RSPAMD_JSON))
     assert conf["checks"] == {} and conf["limits"] == {} and conf["greylist"] is False
-    assert p.files["/etc/rspamd/local.d/rbl.conf"] is None and "enabled = false" in text(p, "/etc/rspamd/local.d/greylist.conf")
+    assert text(p, "/etc/rspamd/local.d/rbl.conf").count("enabled = false") == 1 and "enabled = false" in text(p, "/etc/rspamd/local.d/greylist.conf")
     assert p.transport == {}
 
 

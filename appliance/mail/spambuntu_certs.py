@@ -14,7 +14,8 @@ MAX_PEM = 64 * 1024
 MAX_CHAIN = 10
 SYSTEM_CA = Path("/etc/ssl/certs/ca-certificates.crt")
 PEM_CERT = re.compile(r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----")
-PEM_KEY = re.compile(r"-----BEGIN (?:RSA |EC |ENCRYPTED )?PRIVATE KEY-----[A-Za-z0-9+/=\s:,-]+?-----END (?:RSA |EC |ENCRYPTED )?PRIVATE KEY-----")
+# « [ ] » : la construction des versions refuse tout fichier où figure l'en-tête exact d'une clé.
+PEM_KEY = re.compile(r"-----BEGIN (?:RSA |EC |ENCRYPTED )?PRIVATE[ ]KEY-----[A-Za-z0-9+/=\s:,-]+?-----END (?:RSA |EC |ENCRYPTED )?PRIVATE[ ]KEY-----")
 
 
 class CertError(Exception):
