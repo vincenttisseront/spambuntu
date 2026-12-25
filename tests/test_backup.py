@@ -188,15 +188,24 @@ def test_invalid_content_is_refused_before_anything_is_written(here, tmp_path, p
 
 
 @pytest.mark.parametrize("line", ["systemctl = /tmp/x", "pubkey = /var/lib/spambuntu/backup/user/x.pem", "opt_dir = /tmp", "allow_nonroot = yes", "token_file = /etc/shadow",
-                                  "restart_units = ssh.service", "config_dir = /root"])
+                                  "restart_units = ssh.service", "config_dir = /root", "source = branch", "# commentaire\rsystemctl = /tmp/x", "# commentaire\rsource = branch"])
 def test_a_crafted_update_conf_cannot_lead_root_elsewhere(here, tmp_path, line):
     """Ces clés sont lues par le moteur de mise à jour, en root : une sauvegarde forgée ne doit pas les choisir."""
-    source = backup.collect(root=tree(tmp_path / "forge", **{"/etc/spambuntu/update.conf": f"[update]\nrepo = a/b\n{line}\n"}))
+    source = backup.collect(root=tree(tmp_path / "forge", **{"/etc/spambuntu/update.conf": f"[update]\n{line}\n"}))
     before = names(here)
     assert "update.conf" in next(i for i in backup.describe(source, {}, here)["items"] if i["id"] == "system")["error"]
     with pytest.raises(backup.BackupError, match="update.conf"):
         backup.restore(source, ["system"], here, apply=lambda: None, run=lambda *a, **k: None)
     assert names(here) == before
+
+
+@pytest.mark.parametrize("hidden", ["\u2028# --config=/tmp/x.py", "\x85# --config=/tmp/x.py", "\f# --config=/tmp/x.py", "\rSPAMBUNTU_TLS_ARGS=--config=/tmp/x.py"])
+def test_console_arguments_cannot_hide_behind_an_odd_line_break(tmp_path, hidden):
+    """systemd ne coupe les lignes qu'à \\n et \\r : tout le reste est encore dans les arguments de la console."""
+    good = "SPAMBUNTU_BIND=0.0.0.0:8443\r\n# note\nSPAMBUNTU_TLS_ARGS=--certfile=/etc/spambuntu/tls/console.crt"
+    backup.check_system({backup.WEBUI_ENV: (good.encode(), 0o644, "root:root")}, tmp_path)
+    with pytest.raises(backup.BackupError, match="webui.env"):
+        backup.check_system({backup.WEBUI_ENV: ((good + hidden).encode(), 0o644, "root:root")}, tmp_path)
 
 
 def test_an_ordinary_update_conf_is_restored(here, tmp_path):
