@@ -82,7 +82,7 @@ def parse_settings(form) -> dict:
     for key in sb.LIMITS:
         text = (form.get(key) or "").strip()
         raw[key] = int(text) if re.fullmatch(r"-?\d{1,6}", text) else text
-    for key in ("detonation", "archive_passwords", "ai_summary"):
+    for key in ("outbound", "detonation", "archive_passwords", "ai_summary"):
         raw[key] = form_bool(form, key)
     for key in ("eligible_types", "detonate_types"):
         raw[key] = form.getlist(key)

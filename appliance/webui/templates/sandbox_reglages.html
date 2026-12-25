@@ -9,6 +9,7 @@
   <h2>Mode</h2>
   {{ f.select('mode', 'Analyse des pièces jointes', [('off', 'Désactivée'), ('monitor', 'Observation : analyser sans effet sur le courrier'), ('enforce', 'Application : les verdicts servent aux règles')], cfg.mode,
      'En application, un verdict « malveillant » ou « suspect » déclenche la règle « Logiciel malveillant ou pièce jointe dangereuse ». Commencez par l\'observation pour juger des verdicts sur votre courrier.') }}
+  {{ f.toggle('outbound', 'Analyser aussi le courrier sortant', cfg.outbound, 'Messages de vos serveurs (réseaux de confiance, adresses privées) et des utilisateurs authentifiés. Sinon, seul le courrier entrant est analysé, comme dans la page Pièces jointes. La rétention s\'applique alors aussi à ces messages.') }}
 
   <h2>Détonation</h2>
   {{ f.toggle('detonation', 'Ouvrir les pièces jointes dans une machine isolée', cfg.detonation, 'Un worker (seconde machine virtuelle, voir l\'onglet Workers) ouvre le fichier dans une microVM jetable et note ce qu\'il fait. La passerelle ouvre alors le port 8444 pour les workers.') }}

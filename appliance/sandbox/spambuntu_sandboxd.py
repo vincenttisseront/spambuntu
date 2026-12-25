@@ -3,7 +3,8 @@
 
   POST /analyze   message complet ; en-têtes X-Queue-Id, X-From, X-Rcpt, X-Mid -> verdict statique, verdict de détonation
                   s'il est déjà connu, et « pending » si l'analyse d'une pièce est encore en cours
-                  (X-Skip, X-Accepted : empreintes sur lesquelles la politique des pièces jointes s'est prononcée)
+                  (X-Skip, X-Accepted : empreintes sur lesquelles la politique des pièces jointes s'est prononcée ;
+                  X-Direction : « out » pour le courrier sortant, analysé seulement si le réglage le demande)
   POST /hold      en-têtes X-Queue-Id, X-Action et X-Pending : ce que les règles ont décidé ; répond si le message doit être retenu
 
 Les pièces à faire exploser sont déposées dans la file du worker (spambuntu_sandbox_store). Configuration relue à chaque
@@ -89,6 +90,8 @@ def handle(raw: bytes, queue_id: str = "", cache: sb.VerdictCache | None = None,
            store: storage.Store | None = None, emit=events.emit) -> dict:
     """Verdict public (sans contenu des pièces) ; ne lève jamais."""
     cfg = cfg or sb.load_config()
+    if (meta or {}).get("outbound") and not cfg["outbound"]:
+        return {"ok": True, "mode": cfg["mode"], "verdict": "none", "symbols": [], "score": 0, "explanation": "", "urls": [], "pending": False, "linked": False}
     started, parts = time.time(), []
     try:
         detonate = cfg["detonation"] and cfg["mode"] != "off"
@@ -176,6 +179,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         raw = self.rfile.read(length)
         meta = {"sender": "".join(_addresses(self.headers.get("X-From", ""), 1)), "rcpts": _addresses(self.headers.get("X-Rcpt", ""), 50),
                 "mid": "".join(_addresses(self.headers.get("X-Mid", ""), 1)),
+                "outbound": self.headers.get("X-Direction", "") == "out",
                 "skip": set(SHA_RE.findall(self.headers.get("X-Skip", ""))), "accepted": set(SHA_RE.findall(self.headers.get("X-Accepted", "")))}
         self._reply(200, handle(raw, queue_id, meta=meta))
 

@@ -44,6 +44,7 @@ GROUPS = {
 }
 DEFAULTS = {
     "mode": "off",
+    "outbound": False,                  # aussi le courrier de vos serveurs et des utilisateurs authentifiés (sinon : entrant seulement, comme les pièces jointes)
     "eligible_types": list(GROUPS),
     "max_file_mb": 20,
     "max_parts": 30,
@@ -70,7 +71,7 @@ CHOICES = {"mode": MODES, "hold": ("deliver", "hold"), "hold_expired": ("deliver
 LIMITS = {"max_file_mb": (1, 100), "max_parts": (1, 100), "max_archive_depth": (0, 3), "max_archive_members": (1, 1000),
           "max_expand_mb": (1, 500), "suspicious_at": (1, 100), "malicious_at": (1, 100), "cache_ttl_hours": (1, 168),
           "detonate_seconds": (30, 300), "hold_minutes": (1, 60), "report_days": (1, 365), "sample_days": (0, 30)}
-LABELS = {"max_file_mb": "Taille maximale d'une pièce", "max_parts": "Nombre de pièces", "max_archive_depth": "Profondeur des archives", "max_archive_members": "Fichiers par archive",
+LABELS = {"outbound": "Courrier sortant", "max_file_mb": "Taille maximale d'une pièce", "max_parts": "Nombre de pièces", "max_archive_depth": "Profondeur des archives", "max_archive_members": "Fichiers par archive",
           "max_expand_mb": "Taille décompressée", "suspicious_at": "Seuil « suspect »", "malicious_at": "Seuil « malveillant »", "cache_ttl_hours": "Durée du cache",
           "detonate_seconds": "Durée d'observation", "hold_minutes": "Durée de rétention", "report_days": "Conservation des rapports", "sample_days": "Conservation des fichiers",
           "mode": "Mode", "hold": "Rétention", "hold_expired": "Sans verdict à temps", "hold_keep": "Verdict qui garde le message", "eligible_types": "Types analysés",

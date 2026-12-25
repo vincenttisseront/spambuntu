@@ -420,6 +420,16 @@ def test_a_known_verdict_records_what_the_rules_decided(store, tmp_path):
     assert store.lookup(hashes=[sha, "0" * 64])[0]["sha256"] == sha
 
 
+def test_outgoing_mail_is_only_analyzed_on_request(store, tmp_path):
+    message = mail(("doc.pdf", b"%PDF-1.4 rien"))
+
+    def send(conf, **meta):
+        return daemon.handle(message, "ABCDEF01", sb.VerdictCache(tmp_path / "c.db"), conf, str(tmp_path / "l"), meta, store, emit=lambda *a, **k: None)
+    r = send(cfg(), outbound=True)
+    assert r["ok"] and r["verdict"] == "none" and r["symbols"] == [] and not r["linked"] and store.search()[1] == 0 and not (tmp_path / "l").exists()
+    assert send(cfg())["linked"] and send(cfg(outbound=True), outbound=True)["pending"] and len(store.messages("prêt")) == 2
+
+
 def test_the_attachment_policy_is_not_contradicted(store, tmp_path):
     import hashlib
     script = b"echo bonjour"
