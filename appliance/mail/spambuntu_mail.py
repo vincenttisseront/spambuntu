@@ -19,6 +19,7 @@ import ipaddress
 import json
 import os
 import re
+import smtplib
 import subprocess
 import sys
 import tempfile
@@ -42,8 +43,8 @@ DEFAULTS = {
     "domains": [],
     "thresholds": {"tag": 5.0, "quarantine": 8.0, "reject": 15.0},
     "quarantine_enabled": True,
-    "verify_recipients": True,
-    "max_message_mb": 50,
+    "verify_recipients": True,          # repris par la page « Connexion SMTP » tant qu'elle n'a pas été enregistrée
+    "max_message_mb": 50,               # idem
     "trusted_networks": [],
     "digest_enabled": False,            # résumé quotidien de quarantaine envoyé aux destinataires
     "digest_from": "",                  # expéditeur du résumé (vide : quarantaine@<nom d'hôte>)
@@ -245,6 +246,12 @@ def validate(raw) -> dict:
 TLS_DIR = Path("/etc/spambuntu/tls")
 
 
+def postfix_network(net: str) -> str:
+    """Réseau dans une liste de main.cf : « 2001:db8::/32 » s'y écrit « [2001:db8::]/32 »."""
+    address, _, length = net.partition("/")
+    return f"[{address}]/{length or 128}" if ":" in address else net
+
+
 def render_identity(cfg: dict) -> dict:
     """Fichiers de la protection d'identité, du module DMARC et du moteur de règles. Configuration VALIDÉE uniquement."""
     th = cfg["thresholds"]
@@ -297,8 +304,6 @@ def render(cfg: dict, system_hostname: str = "localhost.localdomain", tls: bool 
             "skip_local = false;\n"
             "skip_authenticated = false;\n"
         ),
-        # Pas de greylisting par défaut : il retarde tout premier message d'un nouvel expéditeur.
-        "rspamd-greylist.conf": "# Géré par Spambuntu : ne pas modifier\nenabled = false;\n",
         # Les réseaux de confiance (serveurs internes) ne sont pas jugés comme des expéditeurs externes.
         "rspamd-options.inc": "# Géré par Spambuntu : ne pas modifier\n"
         + (f"local_addrs = [{', '.join(chr(34) + n + chr(34) for n in cfg['trusted_networks'])}];\n"
@@ -306,7 +311,7 @@ def render(cfg: dict, system_hostname: str = "localhost.localdomain", tls: bool 
         "rspamd-redis.conf": '# Géré par Spambuntu : ne pas modifier\nservers = "127.0.0.1";\n',
     }
     files.update(render_identity(cfg))
-    mynetworks = ["127.0.0.0/8", "[::1]/128", *cfg["trusted_networks"]]
+    mynetworks = ["127.0.0.0/8", "[::1]/128", *map(postfix_network, cfg["trusted_networks"])]
     size = cfg["max_message_mb"] * 1024 * 1024
     postconf = {
         "myhostname": cfg["hostname"] or system_hostname,
@@ -422,7 +427,6 @@ class Applier:
             "transport": self.p(POSTFIX_DIR / "transport"),
             "rspamd-actions.conf": self.p(RSPAMD_DIR / "override.d" / "actions.conf"),
             "rspamd-milter_headers.conf": self.p(RSPAMD_DIR / "local.d" / "milter_headers.conf"),
-            "rspamd-greylist.conf": self.p(RSPAMD_DIR / "local.d" / "greylist.conf"),
             "rspamd-options.inc": self.p(RSPAMD_DIR / "local.d" / "options.inc"),
             "rspamd-redis.conf": self.p(RSPAMD_DIR / "local.d" / "redis.conf"),
             "rspamd-identity.json": self.p(RSPAMD_DIR / "local.d" / "spambuntu-identity.json"),
@@ -435,7 +439,9 @@ class Applier:
         units: dict = {}
         if extra is not None:
             plan["postconf"].update(extra.postconf)
-            plan["files"]["transport"] += "".join(f"{addr} {hop}\n" for addr, hop in extra.transport.items())
+            lines = dict(line.split(" ", 1) for line in plan["files"]["transport"].splitlines())
+            lines.update(extra.transport)                       # une section peut remplacer le serveur d'un domaine (plusieurs destinations)
+            plan["files"]["transport"] = "".join(f"{addr} {hop}\n" for addr, hop in lines.items())
             for path, item in extra.files.items():
                 if path in targets:
                     raise MailError(f"Fichier déjà géré : {path}")
@@ -448,6 +454,8 @@ class Applier:
         old_conf = {key: self._postconf_get(key) for key in plan["postconf"]}
         native = [self.p(Path("/etc/postfix/main.cf")), self.p(Path("/etc/postfix/master.cf"))]
         saved = {path: path.read_bytes() for path in native if path.is_file()}
+        serving = self.reload and self._serving(3)              # le contrôle après rechargement n'a de sens que si le courrier circulait
+        restarted: list = []
         try:
             for name, path in targets.items():
                 if plan["files"][name] is None:
@@ -468,23 +476,56 @@ class Applier:
             res = self.run(["postfix", "check"])
             if res.returncode != 0:
                 raise MailError(f"Configuration Postfix refusée : {res.stderr.strip()[:300]}")
+            for name, path in targets.items():                  # « postfix check » ne lit pas les tables : une erreur y couperait le service
+                if plan["files"][name] and path.suffix in (".regexp", ".cidr") and str(POSTFIX_DIR) in str(path):
+                    res = self.run(["postmap", "-q", "192.0.2.1", f"{path.suffix[1:]}:{path}"])
+                    if res.stderr.strip():
+                        raise MailError(f"Table Postfix refusée ({path.name}) : {res.stderr.strip()[:300]}")
             res = self.run(["rspamadm", "configtest"])
             if res.returncode != 0:
                 raise MailError(f"Configuration Rspamd refusée : {(res.stdout + res.stderr).strip()[:300]}")
+            if not self.reload:
+                return
+            for unit, paths in units.items():                   # avant Postfix et Rspamd : ils peuvent en dépendre (résolveur DNS)
+                if any(self._changed(before.get(path), targets.get(path)) for path in paths):
+                    restarted.append(unit)
+                    res = self.run(["systemctl", "restart", unit])
+                    if res.returncode != 0:
+                        raise MailError(f"Redémarrage de {unit} impossible : {self._journal(unit) or res.stderr.strip()[:300]}")
+            for unit in ("rspamd", "postfix"):
+                restarted.append(unit)
+                res = self.run(["systemctl", "reload-or-restart", unit])
+                if res.returncode != 0:
+                    raise MailError(f"Rechargement de {unit} impossible : {res.stderr.strip()[:300]}")
+            if serving and not self._serving(20):
+                raise MailError("La passerelle n'acceptait plus le courrier avec ces réglages : la configuration précédente a été rétablie")
         except Exception:
             self._restore(targets, before, old_conf, saved)
+            for unit in restarted:                              # l'ancienne configuration reprend tout de suite le service
+                self.run(["systemctl", "reload-or-restart" if unit in ("rspamd", "postfix") else "restart", unit])
             raise
-        if not self.reload:
-            return
-        for unit in ("rspamd", "postfix"):
-            res = self.run(["systemctl", "reload-or-restart", unit])
-            if res.returncode != 0:
-                raise MailError(f"Rechargement de {unit} impossible : {res.stderr.strip()[:300]}")
-        for unit, paths in units.items():
-            if any(self._changed(before.get(path), targets.get(path)) for path in paths):
-                res = self.run(["systemctl", "restart", unit])
-                if res.returncode != 0:
-                    raise MailError(f"Redémarrage de {unit} impossible : {res.stderr.strip()[:300]}")
+
+    def _journal(self, unit: str) -> str:
+        """Dernière ligne du journal d'une unité : la vraie cause, plutôt que « Job failed »."""
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            out = self.run(["journalctl", "-u", unit, "-n", "8", "-o", "cat", "--no-pager"]).stdout
+            lines = [x for x in out.splitlines() if x.strip() and not re.match(r"(Start|Stopp|Finished|Failed to start|\S+\.service: )", x)]
+            return lines[-1][:300] if lines else ""
+        return ""
+
+    def _serving(self, timeout: float) -> bool:
+        """Postfix et Rspamd répondent-ils ? Dialogue SMTP local : un réglage illisible coupe la session, un milter absent donne 451 à MAIL."""
+        if self.root:
+            return False
+        end = time.monotonic() + timeout
+        while True:
+            with contextlib.suppress(OSError, smtplib.SMTPException):
+                with smtplib.SMTP("127.0.0.1", 25, local_hostname="localhost", timeout=8) as session:
+                    if session.ehlo()[0] == 250 and session.mail("")[0] == 250:
+                        return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.5)
 
     def _own(self, path: Path, owner: str) -> None:
         if not owner or self.root or os.geteuid() != 0:

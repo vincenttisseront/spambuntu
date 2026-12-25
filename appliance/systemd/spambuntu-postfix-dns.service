@@ -1,0 +1,10 @@
+[Unit]
+Description=Spambuntu - résolveur DNS de Postfix (environnement confiné)
+After=unbound.service postfix@-.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-smtpctl postfix-dns
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}Destinataires · Spambuntu{% endblock %}
+{% block content %}
+<h1>Connexion SMTP</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<form method="post" action="{{ url_for('smtp_save', tab='destinataires') }}" class="card form">
+  <h2>Vérification des destinataires</h2>{{ f.csrf() }}
+
+  <p class="muted">Un message pour une adresse inexistante est refusé tout de suite, au lieu d'être accepté puis renvoyé à un expéditeur souvent usurpé.</p>
+  {{ f.select('recipient_check', 'Vérifier auprès de', [('none', 'Personne : accepter toute adresse de vos domaines'), ('server', 'Du serveur de destination'), ('directory', 'De l\'annuaire'), ('both', 'De l\'annuaire, puis du serveur pour les adresses absentes')], effective) }}
+  <p class="hint-text" data-show-if="recipient_check=server">La passerelle demande au serveur de destination et retient sa réponse. Il doit refuser les adresses inconnues : l'essai de l'onglet Routage le vérifie.</p>
+  <p class="hint-text" data-show-if="recipient_check=directory">Seules les adresses de l'annuaire ou saisies à la main sont acceptées, même quand le serveur de destination est arrêté. Un domaine sans aucune adresse connue reste entièrement accepté.</p>
+  <p class="hint-text" data-show-if="recipient_check=both">Une adresse connue de l'annuaire est acceptée d'emblée ; les autres sont demandées au serveur. Rien n'est refusé à tort si l'annuaire est incomplet.</p>
+  {% if not directory_on %}<p class="banner warning" data-show-if="recipient_check=directory|both">L'annuaire ne contient encore aucune adresse. <a href="{{ url_for('directory_page') }}">Configurer l'annuaire</a></p>{% endif %}
+
+  <h2>Récolte d'adresses</h2>
+  <p class="muted">Un robot essaie des centaines d'adresses pour découvrir celles qui existent. Au-delà d'un nombre de destinataires inconnus, son adresse IP est écartée un moment.</p>
+  {{ f.select('harvest_mode', 'Réaction', [('off', 'Désactivée'), ('observe', 'Observer : inscrire au journal'), ('defer', 'Couper avec un refus temporaire'), ('refuse', 'Couper avec un refus définitif')], cfg.harvest.mode) }}
+  <div class="grid" data-show-if="harvest_mode=observe|defer|refuse">
+    {{ f.number('harvest_threshold', 'Destinataires inconnus', cfg.harvest.threshold, 2, 1000) }}
+    {{ f.number('harvest_window', 'En moins de', cfg.harvest.window, 1, 1440, 1, 'minutes') }}
+    {{ f.number('harvest_block', 'Durée du blocage', cfg.harvest.block, 1, 10080, 1, 'minutes') }}
+  </div>
+  <p class="hint-text" data-show-if="recipient_check=none">Sans vérification des destinataires, aucune adresse n'est jamais inconnue : cette protection reste sans effet.</p>
+  {{ f.save() }}
+</form>
+{% endblock %}

@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Connexion LDAP · Spambuntu{% endblock %}
+{% block content %}
+<h1>Annuaire</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+
+{% if trial %}
+<section class="card" id="essai" role="status">
+  <h2>Résultat de l'essai</h2>
+  {% if not trial.ok %}{{ f.status_row('error', 'L\'essai a échoué', trial.error) }}
+  {% else %}
+  {{ f.status_row('ok' if trial.users else 'warn', trial.users ~ ' utilisateurs et ' ~ trial.groups ~ ' groupes lus sur ' ~ trial.server, (trial.ignored ~ ' entrées sans adresse ignorées.') if trial.ignored else '') }}
+  {% if trial.sample %}<div class="scroll"><table class="list activity"><thead><tr><th>Adresse</th><th>Nom</th><th>Autres adresses</th></tr></thead><tbody>{% for u in trial.sample %}<tr><td data-label="Adresse">{{ u.address }}</td><td data-label="Nom">{{ u.name }}</td><td data-label="Autres adresses">{{ u.aliases|join(', ') }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+  {% if trial.group_sample %}<p class="small">Groupes : {% for g in trial.group_sample %}{{ g.name }} <span class="muted">({{ g.members }})</span>{% if not loop.last %}, {% endif %}{% endfor %}{% if trial.groups > trial.group_sample|length %}…{% endif %}</p>{% endif %}
+  {% endif %}
+  <p class="muted small">Rien n'a été enregistré.{% if typed_password %} Saisissez de nouveau le mot de passe avant d'appliquer.{% endif %}</p>
+</section>
+{% endif %}
+
+<form method="post" action="{{ url_for('directory_ldap_save') }}" class="card form">
+  <h2>Connexion</h2>{{ f.csrf() }}
+
+  {{ f.toggle('enabled', 'Synchroniser avec un annuaire', cfg.enabled) }}
+  <input type="hidden" name="kind" value="{{ cfg.kind }}">
+  <p class="toolbar-row"><span class="muted small">Filtres et attributs prédéfinis :</span>
+    {% for key in section.PRESETS %}<a class="btn small-btn{{ ' primary' if key == cfg.kind }}" href="{{ url_for('directory_tab', tab='ldap', modele=key) }}">{{ section.KINDS[key] }}</a>{% endfor %}</p>
+  {% if preset %}<p class="banner info" role="status">Modèle « {{ section.KINDS[preset] }} » chargé dans le formulaire, pas encore appliqué.</p>{% endif %}
+  <div class="grid">
+    {{ f.lines('servers', 'Serveurs', cfg.servers, 'Un par ligne, essayés dans l\'ordre. Le nom doit figurer dans leur certificat.', 2, 'dc1.corp.exemple.fr') }}
+    {{ f.select('security', 'Chiffrement', section.SECURITY.items(), cfg.security) }}
+    {{ f.number('port', 'Port', cfg.port, 0, 65535, hint='0 : port habituel.') }}
+  </div>
+  <div data-show-if="security=ldaps|starttls">
+    {{ f.toggle('verify', 'Vérifier le certificat du serveur', cfg.verify, 'Sans vérification, un intermédiaire pourrait lire le mot de passe du compte de lecture.') }}
+    {{ f.lines('private_ca', 'Autorité privée', cfg.private_ca, 'Format PEM. Celle de votre Active Directory si elle n\'est pas reconnue publiquement.', 3, '-----BEGIN CERTIFICATE-----') }}
+  </div>
+  <div class="grid">
+    {{ f.text('bind_dn', 'Compte de lecture', cfg.bind_dn, 'Un compte ordinaire suffit : CN=…, ou spambuntu@corp.exemple.fr pour Active Directory.') }}
+    {{ f.secret('bind_password', 'Mot de passe', 'bind_password' in state.secrets) }}
+  </div>
+  {{ f.text('base_dn', 'Base de recherche', cfg.base_dn, placeholder='DC=corp,DC=exemple,DC=fr', mono=True) }}
+
+  <h2>Contenu</h2>
+  {{ f.text('user_filter', 'Filtre des utilisateurs', cfg.user_filter, 'Toute entrée qui reçoit du courrier : personnes, boîtes partagées, contacts. Une adresse absente peut être refusée.', mono=True) }}
+  {{ f.text('group_filter', 'Filtre des groupes', cfg.group_filter, 'Vide : aucun groupe. Les groupes imbriqués sont dépliés.', mono=True) }}
+  <div class="grid">
+    {{ f.text('mail_attribute', 'Adresse principale', cfg.mail_attribute, mono=True) }}
+    {{ f.text('alias_attributes', 'Autres adresses', cfg.alias_attributes if cfg.alias_attributes is string else cfg.alias_attributes|join(' '), mono=True) }}
+    {{ f.text('name_attribute', 'Nom', cfg.name_attribute, mono=True) }}
+    {{ f.text('member_attribute', 'Membres d\'un groupe', cfg.member_attribute, mono=True) }}
+  </div>
+
+  <h2>Planification</h2>
+  <div class="grid">
+    {{ f.number('interval', 'Synchroniser toutes les', cfg.interval, 15, 1440, 1, 'minutes') }}
+    {{ f.number('max_drop', 'Garde-fou : baisse maximale', cfg.max_drop, 1, 100, 1, '%', 'Une liste vide, ou qui perd plus d\'utilisateurs d\'un coup, attend votre accord ; la précédente reste en service.') }}
+  </div>
+  <div class="actions form-actions"><button type="submit" class="primary">Appliquer</button><button type="submit" name="test" value="1">{{ icon('plug') }}Tester sans enregistrer</button></div>
+</form>
+{% endblock %}

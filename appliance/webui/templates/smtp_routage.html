@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% import "_smtp.html" as s with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Routage · Spambuntu{% endblock %}
+{% block content %}
+<h1>Connexion SMTP</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+
+{% if not domains %}
+<section class="card empty">{{ icon('server') }}<p>Aucun domaine protégé pour l'instant.</p><p><a class="btn primary" href="{{ url_for('mail_page') }}">Déclarer un domaine</a></p></section>
+{% else %}
+<form method="post" action="{{ url_for('smtp_routes_save') }}" class="card form">
+  <h2>Serveurs de destination</h2>{{ f.csrf() }}
+
+  <p class="muted">Le serveur principal vient de la page <a href="{{ url_for('mail_page') }}">Messagerie</a>. Ajoutez ici les autres serveurs du domaine : le courrier passe au suivant dès que l'un ne répond plus.</p>
+  {% for d in domains %}
+  <fieldset class="route"><legend>{{ d.name }}</legend>
+    <p class="small">Serveur principal <code>{{ d.relay }}</code></p>
+    <div class="grid">
+      <div class="field"><label for="servers-{{ d.name }}">Autres serveurs</label><textarea id="servers-{{ d.name }}" name="servers-{{ d.name }}" rows="2" spellcheck="false" placeholder="mail2.{{ d.name }}:25">{{ d.route.servers|join('\n') }}</textarea></div>
+      <div class="field"><label for="mode-{{ d.name }}">Utilisation</label><select id="mode-{{ d.name }}" name="mode-{{ d.name }}"><option value="failover"{% if d.route.mode == 'failover' %} selected{% endif %}>Secours : dans l'ordre</option><option value="balance"{% if d.route.mode == 'balance' %} selected{% endif %}>Répartition : au hasard, avec secours</option></select></div>
+      <div class="field"><label for="tls-{{ d.name }}">Chiffrement</label><select id="tls-{{ d.name }}" name="tls-{{ d.name }}">{% for key, text in smtp.ROUTE_TLS.items() %}<option value="{{ key }}"{% if key == d.route.tls %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></div>
+    </div>
+  </fieldset>
+  {% endfor %}
+  <p class="hint-text">Un serveur par ligne, port 25 sauf indication contraire. « Certificat vérifié » demande un nom d'hôte couvert par le certificat ; pour une autorité privée, importez-la dans l'onglet TLS.</p>
+  {{ f.save() }}
+</form>
+
+<form method="post" action="{{ url_for('smtp_relay_test') }}#essai" class="card form" id="essai">
+  <h2>Tester la connexion</h2>{{ f.csrf() }}
+
+  <p class="muted">Dialogue avec le serveur jusqu'au destinataire, sans envoyer de message. Un destinataire inventé vérifie que le serveur refuse bien les adresses inconnues.</p>
+  {% set t = trial or {} %}
+  <div class="grid">
+    {{ f.text('server', 'Serveur', t.server or domains[0].relay, mono=True, required=True) }}
+    {{ f.select('domain', 'Domaine', domains|map(attribute='name')|map('tuple_pair')|list, t.domain or domains[0].name) }}
+    {{ f.text('recipient', 'Destinataire de contrôle (facultatif)', t.recipient or '', placeholder='marie@' ~ domains[0].name) }}
+    {{ f.select('level', 'Chiffrement', smtp.ROUTE_TLS.items(), t.level or 'may') }}
+  </div>
+  <div class="actions"><button type="submit">{{ icon('plug') }}Tester la connexion</button></div>
+  {% if t.result %}
+  <div class="trial" role="status">
+    {% if not t.result.ok %}<p class="banner error">{{ t.result.error }}</p>{% else %}
+    <h3>{{ t.result.server }}</h3>
+    {{ s.steps(t.result.steps) }}{% endif %}
+  </div>
+  {% endif %}
+</form>
+{% endif %}
+
+<form method="post" action="{{ url_for('smtp_relay_save') }}" class="card form">
+  <h2>Relais sortant</h2>{{ f.csrf() }}
+
+  <p class="muted">Par défaut, la passerelle remet elle-même le courrier sortant (envois de vos serveurs internes, digest, avis de non-remise). Indiquez un relais si votre opérateur ou un service d'envoi l'exige.</p>
+  <div class="grid">
+    {{ f.text('relay_host', 'Serveur', cfg.relay.host, 'Laisser vide pour une remise directe.', placeholder='smtp.operateur.fr', mono=True) }}
+    {{ f.number('relay_port', 'Port', cfg.relay.port, 1, 65535) }}
+    {{ f.select('relay_tls', 'Chiffrement', smtp.ROUTE_TLS.items(), cfg.relay.tls) }}
+  </div>
+  <div class="grid">
+    {{ f.text('relay_user', 'Compte', cfg.relay.user, 'Laisser vide si le relais n\'en demande pas.') }}
+    {{ f.secret('relay_password', 'Mot de passe', 'relay_password' in state.secrets) }}
+  </div>
+  {{ f.save() }}
+</form>
+{% endblock %}

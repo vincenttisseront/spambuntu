@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% import "_smtp.html" as s with context %}
+{% block title %}Domaines et correspondants · Spambuntu{% endblock %}
+{% block content %}
+<h1>Réputation</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<form method="post" action="{{ url_for('reputation_save', tab='domaines') }}" class="card form">
+  <h2>Ancienneté des domaines</h2>{{ f.csrf() }}
+
+  <p class="muted">Un domaine d'hameçonnage vit quelques jours. L'appliance demande aux registres la date de création du domaine de l'expéditeur et de ceux des liens, puis la garde en mémoire.</p>
+  {{ f.select('age_mode', 'Domaines récents', [('off', 'Ne pas vérifier'), ('observe', 'Observer : noter l\'âge dans l\'analyse'), ('score', 'Ajouter des points selon l\'âge')], cfg.age.mode) }}
+  <div data-show-if="age_mode=observe|score">
+    {{ f.toggle('age_links', 'Vérifier aussi les domaines des liens', cfg.age.links) }}
+    <table class="edit-table narrow" aria-label="Paliers d'ancienneté"><thead><tr><th class="n">Moins de (jours)</th><th class="n">Points</th></tr></thead><tbody>
+    {% for t in cfg.age.tiers %}<tr><td class="n" data-label="Moins de (jours)">{{ s.cell_input('tier-days', 'Jours', t.days, 'number', min=1, max=3650) }}</td><td class="n" data-label="Points">{{ s.cell_input('tier-points', 'Points', t.points, 'number', min=0, max=20, step=0.5) }}</td></tr>{% endfor %}
+    <tr><td class="n" data-label="Moins de (jours)">{{ s.cell_input('tier-days', 'Jours', '', 'number', min=1, max=3650, placeholder='90') }}</td><td class="n" data-label="Points">{{ s.cell_input('tier-points', 'Points', '1', 'number', min=0, max=20, step=0.5) }}</td></tr>
+    </tbody></table>
+    <p class="hint-text">Seul le domaine le plus récent du message compte. Observés, les domaines sont notés sans points.</p>
+    <div class="grid">
+      {{ f.select('age_action', 'Expéditeur tout récent', rep.ACTIONS.items(), cfg.age.action, 'S\'ajoute aux points, pour le domaine de l\'expéditeur seulement.') }}
+      {{ f.number('age_action_days', 'De moins de', cfg.age.action_days, 1, 365, 1, 'jours') }}
+      {{ f.number('age_wait', 'Attente maximale', cfg.age.wait, 0, 2, 0.1, 'secondes', 'Pour un domaine jamais vu. Passé ce délai, le message continue ; l\'âge servira au suivant.') }}
+    </div>
+    {{ f.lines('age_exempt', 'Domaines exemptés', cfg.age.exempt, 'Un par ligne. Vos domaines le sont déjà.', 2, 'nouvelle-filiale.fr') }}
+    <details><summary>Réglage avancé</summary>{{ f.text('age_server', 'Serveur RDAP', cfg.age.server, 'Vide : chaque registre est interrogé directement, d\'après l\'annuaire de l\'IANA. Certaines extensions (.de, .eu…) ne publient pas de date.', placeholder='https://rdap.exemple.net/') }}</details>
+  </div>
+
+  <h2>Premier contact</h2>
+  {{ f.toggle('contact_enabled', 'Repérer les expéditeurs jamais vus', cfg.first_contact.enabled, 'Ajoute à l\'analyse, sans points, que l\'expéditeur n\'a encore jamais écrit à l\'organisation ou à ce destinataire. Les règles et les bannières peuvent s\'en servir. Écrire à quelqu\'un en fait un correspondant connu.') }}
+  <div class="grid" data-show-if="contact_enabled=on">
+    {{ f.number('contact_days', 'Oublier un correspondant après', cfg.first_contact.days, 7, 730, 1, 'jours', 'Sans message pendant cette durée.') }}
+    {{ f.number('contact_warmup', 'Période d\'apprentissage', cfg.first_contact.warmup, 0, 90, 1, 'jours', 'Au début, tout le monde est inconnu : rien n\'est signalé pendant ce temps.') }}
+  </div>
+  {{ f.save() }}
+</form>
+{% endblock %}

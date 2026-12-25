@@ -1,0 +1,16 @@
+{# Éléments communs aux pages Connexion SMTP, Réputation et Annuaire. #}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+
+{# Liste déroulante sans libellé visible (tableaux) : le libellé est lu par les lecteurs d'écran. #}
+{% macro cell_select(name, label, choices, value) -%}
+<select name="{{ name }}" aria-label="{{ label }}">{% for key, text in choices %}<option value="{{ key }}"{% if key == value %} selected{% endif %}>{{ text }}</option>{% endfor %}</select>
+{%- endmacro %}
+
+{% macro cell_input(name, label, value='', type='text', placeholder='', min='', max='', step='') -%}
+<input name="{{ name }}" aria-label="{{ label }}" type="{{ type }}" value="{{ value }}" autocomplete="off" spellcheck="false"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if min != '' %} min="{{ min }}"{% endif %}{% if max != '' %} max="{{ max }}"{% endif %}{% if step != '' %} step="{{ step }}"{% endif %}>
+{%- endmacro %}
+
+{% macro steps(items) -%}
+{% for s in items %}{{ f.status_row(s.level, s.name, s.detail) }}{% endfor %}
+{%- endmacro %}

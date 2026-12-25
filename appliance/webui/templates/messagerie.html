@@ -1,62 +1,36 @@
 {% extends "base.html" %}
+{% import "_forms.html" as f with context %}
 {% block title %}Messagerie · Spambuntu{% endblock %}
 {% block content %}
 <h1>Messagerie</h1>
-
-{% if pending %}<div class="banner warning" role="status">Une configuration est en cours d'application…</div>
-{% elif status %}
-<div class="banner {{ 'success' if status.ok else 'error' }}" role="status">
-  Dernière application ({{ status.at }}) : {{ status.message }}
-</div>
-{% endif %}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
 
 <form method="post" action="{{ url_for('mail_save') }}" class="card form">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <h2>Domaines protégés</h2>
-  <p class="muted small">Un domaine par ligne, suivi du serveur de messagerie qui doit recevoir le courrier
-    sain : <code>exemple.fr mail.exemple.fr:25</code>. Les domaines absents de cette liste sont refusés
-    (la passerelle n'est pas un relais ouvert).</p>
-  <textarea name="domains" rows="5" spellcheck="false" autocomplete="off">{{ domains_text }}</textarea>
+  <h2>Domaines protégés</h2>{{ f.csrf() }}
 
-  <h2>Filtrage</h2>
+  {{ f.lines('domains', 'Domaine et serveur de messagerie', v.domains, 'Un domaine par ligne, suivi du serveur qui reçoit le courrier sain. Le courrier de tout autre domaine est refusé : la passerelle n\'est pas un relais ouvert.', 5, 'exemple.fr mail.exemple.fr:25') }}
+  <p class="muted small">{% if routed %}Plusieurs serveurs pour {{ routed|join(', ') }}. {% endif %}Serveurs de secours, répartition, chiffrement et essai de connexion : <a href="{{ url_for('smtp_tab', tab='routage') }}">Connexion SMTP, Routage</a>.</p>
+
+  <h2>Seuils de filtrage</h2>
   <div class="grid">
-    <label>Seuil de marquage<input name="tag" type="number" step="0.5" min="0.5" max="50" value="{{ cfg.thresholds.tag }}"></label>
-    <label>Seuil de quarantaine<input name="quarantine" type="number" step="0.5" min="0.5" max="50" value="{{ cfg.thresholds.quarantine }}"></label>
-    <label>Seuil de rejet<input name="reject" type="number" step="0.5" min="0.5" max="100" value="{{ cfg.thresholds.reject }}"></label>
+    {{ f.number('tag', 'Marquage', v.tag, 0.5, 50, 0.5, 'points', 'Livré avec l\'en-tête X-Spam: Yes, à utiliser dans une règle de tri.') }}
+    {{ f.number('quarantine', 'Quarantaine', v.quarantine, 0.5, 50, 0.5, 'points', 'Retenu sur la passerelle.') }}
+    {{ f.number('reject', 'Rejet', v.reject, 0.5, 100, 0.5, 'points', 'Refusé : l\'expéditeur est prévenu.') }}
   </div>
-  <p class="muted small">Au-delà du seuil de marquage, le message est livré avec l'en-tête <code>X-Spam: Yes</code>
-    (à utiliser dans une règle de tri). Au-delà du seuil de quarantaine, il est retenu ici. Au-delà du seuil de rejet,
-    il est refusé à l'expéditeur.</p>
-  <label class="check"><input type="checkbox" name="quarantine_enabled" {% if cfg.quarantine_enabled %}checked{% endif %}> Activer la quarantaine</label>
-
-  <label class="check"><input type="checkbox" name="verify_recipients" {% if cfg.verify_recipients %}checked{% endif %}> Vérifier les destinataires auprès du serveur de destination</label>
-  <p class="muted small">Un message pour une adresse inexistante est refusé immédiatement, au lieu d'être accepté puis
-    rejeté plus tard vers un expéditeur souvent usurpé. Désactivez-le si votre serveur accepte tout destinataire
-    sur le moment (il ne doit pas répondre « 250 » à une adresse inconnue).</p>
+  {{ f.toggle('quarantine_enabled', 'Activer la quarantaine', v.quarantine_enabled, 'Sans quarantaine, les messages qui devraient être retenus sont livrés avec l\'en-tête de marquage.') }}
+  <p class="muted small">Ce qui arrive selon le résultat de l'analyse se règle dans <a href="{{ url_for('rules_page') }}">Règles de filtrage</a>.</p>
 
   <h2>Protection contre l'usurpation</h2>
-  <label class="check"><input type="checkbox" name="identity_enabled" {% if cfg.identity_enabled %}checked{% endif %}> Détecter les usurpations d'identité (dirigeants, domaines imitateurs, caractères trompeurs)</label>
-  <label>Dirigeants à protéger, un par ligne : <code>Prénom Nom ; adresse@domaine</code>
-    <textarea name="vip" rows="4" spellcheck="false" autocomplete="off" placeholder="Jean Dupont ; jean.dupont@exemple.fr">{{ vip_text }}</textarea></label>
-  <p class="muted small">Un message dont le nom d'affichage est celui d'un dirigeant mais qui vient d'une autre adresse externe
-    (« Jean Dupont - PDG » depuis une boîte gratuite) est retenu et réservé à l'administrateur.</p>
-  <label>Domaines de marques à protéger en plus de la liste intégrée, un par ligne
-    <textarea name="brand_domains" rows="3" spellcheck="false" autocomplete="off" placeholder="banque-exemple.fr">{{ brands_text }}</textarea></label>
-  <p class="muted small">Vos propres domaines et {{ builtin_brands|length }} marques courantes (Microsoft, Google, PayPal, impots.gouv.fr…) sont surveillés :
-    un expéditeur dont le domaine leur ressemble (<code>micr0soft.com</code>, <code>exemple.co</code>, lettres cyrilliques…) est retenu.</p>
-  <p class="muted small">Les <strong>actions</strong> prises selon le résultat de l'analyse (rejeter un échec DMARC « reject », mettre en
-    quarantaine un logiciel malveillant, livrer la liste sûre…) se règlent dans la page <a href="{{ url_for('rules_page') }}">Règles de filtrage</a>.</p>
-
-  <h2>Avancé</h2>
-  <div class="grid">
-    <label>Nom d'hôte de la passerelle<input name="hostname" value="{{ cfg.hostname }}" placeholder="(nom du système)" autocomplete="off"></label>
-    <label>Taille maximale (Mo)<input name="max_message_mb" type="number" min="1" max="500" value="{{ cfg.max_message_mb }}"></label>
+  {{ f.toggle('identity_enabled', 'Détecter les usurpations d\'identité', v.identity_enabled, 'Dirigeants, domaines qui imitent le vôtre ou celui d\'une marque, caractères trompeurs.') }}
+  <div data-show-if="identity_enabled=on">
+  {{ f.lines('vip', 'Dirigeants à protéger', v.vip, 'Un par ligne : Prénom Nom ; adresse@domaine. Un message signé de ce nom mais envoyé d\'une autre adresse externe est retenu et réservé à l\'administrateur.', 4, 'Jean Dupont ; jean.dupont@exemple.fr') }}
+  {{ f.lines('brand_domains', 'Domaines de marques à surveiller', v.brand_domains, 'Un par ligne, en plus de vos domaines et des ' ~ builtin_brands|length ~ ' marques déjà surveillées (Microsoft, Google, PayPal, impots.gouv.fr…). Un expéditeur dont le domaine leur ressemble est retenu.', 3, 'banque-exemple.fr') }}
   </div>
-  <label>Réseaux de confiance (serveurs autorisés à émettre via la passerelle), un par ligne
-    <textarea name="trusted_networks" rows="3" spellcheck="false" autocomplete="off" placeholder="10.0.0.0/24">{{ networks_text }}</textarea></label>
 
-  <p class="muted small">Le résumé de quarantaine et l'espace des utilisateurs se règlent dans la page <a href="{{ url_for('digest_page') }}">Digest et portail</a>.</p>
-
-  <div class="actions"><button type="submit" class="primary">Appliquer</button></div>
+  <h2>Passerelle</h2>
+  {{ f.text('hostname', 'Nom d\'hôte', v.hostname, 'Nom annoncé aux autres serveurs. Il doit correspondre au nom inverse de votre adresse IP publique.', placeholder='nom du système', mono=True) }}
+  {{ f.lines('trusted_networks', 'Réseaux de confiance', v.trusted_networks, 'Serveurs internes autorisés à envoyer vers l\'extérieur par la passerelle, un par ligne. Leur courrier échappe aux contrôles de connexion.', 3, '10.0.0.0/24') }}
+  <p class="muted small">Taille maximale des messages, vérification des destinataires, bannière : <a href="{{ url_for('smtp_page') }}">Connexion SMTP</a>. Résumé de quarantaine et espace des utilisateurs : <a href="{{ url_for('digest_page') }}">Digest et portail</a>.</p>
+  {{ f.save() }}
 </form>
 {% endblock %}

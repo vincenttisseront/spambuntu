@@ -1,0 +1,16 @@
+# Installé par install.sh dans /etc/sudoers.d/spambuntu-connexion
+# Pages Connexion SMTP, Réputation et Annuaire : programmes qui valident eux-mêmes leurs arguments et répondent en JSON.
+Cmnd_Alias SPAMBUNTU_CONNEXION = \
+    /usr/bin/systemctl start --no-block spambuntu-directory.service, \
+    /usr/local/sbin/spambuntu-smtpctl relay-test *, \
+    /usr/local/sbin/spambuntu-smtpctl certs, \
+    /usr/local/sbin/spambuntu-smtpctl csr *, \
+    /usr/local/sbin/spambuntu-smtpctl csr-show, \
+    /usr/local/sbin/spambuntu-smtpctl activity --hours *, \
+    /usr/local/sbin/spambuntu-smtpctl lists --resolver *, \
+    /usr/local/sbin/spambuntu-smtpctl bayes, \
+    /usr/local/sbin/spambuntu-smtpctl bayes-reset, \
+    /usr/local/sbin/spambuntu-directory accept, \
+    /usr/local/sbin/spambuntu-directory test, \
+    /usr/local/sbin/spambuntu-directory status
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_CONNEXION

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% import "_smtp.html" as s with context %}
+{% block title %}TLS · Spambuntu{% endblock %}
+{% block content %}
+<h1>Connexion SMTP</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<form method="post" action="{{ url_for('smtp_tls_save') }}" class="card form">
+  <h2>Réception</h2>{{ f.csrf() }}
+
+  {{ f.toggle('incoming', 'Proposer le chiffrement aux serveurs d\'envoi', cfg.incoming, 'Le courrier arrive chiffré dès que l\'expéditeur en est capable, en clair sinon.') }}
+  <div data-show-if="incoming=on">{{ f.lines('require_from', 'Exiger le chiffrement de ces expéditeurs', cfg.require_from, 'Un domaine par ligne, sous-domaines compris. Leur courrier en clair est refusé.', 3, 'banque.fr') }}</div>
+  {{ f.select('profile', 'Versions et suites', [('compatible', 'Compatible : TLS 1.2 et 1.3'), ('modern', 'Moderne : TLS 1.2 et 1.3, suites à clés éphémères seulement'), ('legacy', 'Ancien : accepter aussi TLS 1.0 et 1.1')], cfg.profile, 'Un serveur trop ancien pour le profil choisi se rabat sur un envoi en clair : pour le courrier, être trop strict chiffre moins.') }}
+
+  <h2>Remise vers l'extérieur</h2>
+  {{ f.select('outgoing', 'Niveau général', [('may', 'Opportuniste : chiffrer si le serveur le propose'), ('dane', 'DANE : vérifier les serveurs qui publient leur certificat dans le DNS'), ('encrypt', 'Chiffrement exigé : ne jamais envoyer en clair')], cfg.outgoing, '« Chiffrement exigé » retient le courrier des domaines qui ne savent pas chiffrer, puis le renvoie à l\'expéditeur.') }}
+  {% if not dane_ready %}<p class="banner info" data-show-if="outgoing=dane">DANE demande le résolveur DNS local, utilisé aussi par Postfix. <a href="{{ url_for('reputation_tab', tab='resolveur') }}">Régler le résolveur</a></p>{% endif %}
+  {{ f.toggle('mta_sts', 'Appliquer les politiques MTA-STS', cfg.mta_sts, 'Certains domaines publient sur leur site la liste de leurs serveurs et exigent un certificat valable (Gmail, Outlook.com…). La passerelle doit pouvoir joindre ces sites en HTTPS.') }}
+
+  <h3 id="policies">Politiques par domaine</h3>
+  <p class="muted small">Elles l'emportent sur MTA-STS et sur le niveau général. Vos propres serveurs se règlent dans <a href="{{ url_for('smtp_tab', tab='routage') }}">Routage</a>.</p>
+  <table class="edit-table" aria-labelledby="policies"><thead><tr><th>Domaine</th><th>Niveau</th><th>Nom attendu dans le certificat</th></tr></thead><tbody>
+  {% for p in cfg.policies %}<tr><td data-label="Domaine">{{ s.cell_input('policy-domain', 'Domaine', p.domain) }}</td><td data-label="Niveau">{{ s.cell_select('policy-level', 'Niveau', tls.POLICY_LEVELS.items(), p.level) }}</td><td data-label="Nom attendu">{{ s.cell_input('policy-match', 'Nom attendu dans le certificat', p.match) }}</td></tr>{% endfor %}
+  {% for n in range(3) %}<tr><td data-label="Domaine">{{ s.cell_input('policy-domain', 'Nouveau domaine', placeholder='banque.fr') }}</td><td data-label="Niveau">{{ s.cell_select('policy-level', 'Niveau', tls.POLICY_LEVELS.items(), 'encrypt') }}</td><td data-label="Nom attendu">{{ s.cell_input('policy-match', 'Nom attendu dans le certificat', placeholder='.banque.fr (facultatif)') }}</td></tr>{% endfor %}
+  </tbody></table>
+  <p class="hint-text">Avec « Certificat vérifié », indiquez le nom attendu pour ne pas dépendre du DNS ; sinon, le nom du serveur trouvé dans le DNS est accepté. Videz un domaine pour le retirer.</p>
+
+  <h2>Autorité privée</h2>
+  {{ f.lines('private_ca', 'Certificats d\'autorité à reconnaître en plus de ceux du système', cfg.private_ca, 'Format PEM. Utile quand vos serveurs internes ont un certificat signé par votre propre autorité.', 4, '-----BEGIN CERTIFICATE-----') }}
+  {{ f.save() }}
+</form>
+{% endblock %}

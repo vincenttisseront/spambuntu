@@ -1,0 +1,10 @@
+[Unit]
+Description=Synchronisation planifiée de l'annuaire Spambuntu et contrôle des certificats
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

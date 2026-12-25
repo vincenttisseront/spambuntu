@@ -22,5 +22,7 @@ document.addEventListener('DOMContentLoaded', () => {
     block.hidden = !wanted.split('|').includes(value);
   });
   document.addEventListener('change', update);
+  const tab = document.querySelector('.tabs a.active');             // onglet courant visible sur un petit écran
+  if (tab) tab.parentElement.scrollLeft = tab.offsetLeft - (tab.parentElement.clientWidth - tab.offsetWidth) / 2;
   update();
 });
