@@ -28,6 +28,7 @@ DEFAULTS = {
     "yara_custom": [],                      # [{"name", "enabled", "severity", "source"}]
 }
 SECRETS = ("proxy_password",)
+SECRET_TARGETS = {"proxy_password": ("proxy_host", "proxy_port")}
 ENGINES, CLAMAV = "/etc/spambuntu-files/engines.json", "/etc/spambuntu-files/clamav.json"
 RSPAMD, POLICY = "/etc/rspamd/local.d/antivirus.conf", "/etc/rspamd/local.d/spambuntu-antivirus.json"
 CLAMD, FRESHCLAM = str(clam.CLAMD_CONF), str(clam.FRESHCLAM_CONF)

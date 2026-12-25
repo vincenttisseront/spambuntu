@@ -792,14 +792,14 @@ def _write(path: Path, data: str, mode: int, owner: tuple | None = None) -> None
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(data)
-        os.chmod(tmp, mode)
-        if owner:
-            try:
-                import grp
-                import pwd
-                os.chown(tmp, pwd.getpwnam(owner[0]).pw_uid, grp.getgrnam(owner[1]).gr_gid)
-            except (KeyError, OSError):
-                pass
+            os.fchmod(fh.fileno(), mode)        # sur le fichier ouvert, jamais par son nom (répertoire de la console)
+            if owner:
+                try:
+                    import grp
+                    import pwd
+                    os.fchown(fh.fileno(), pwd.getpwnam(owner[0]).pw_uid, grp.getgrnam(owner[1]).gr_gid)
+                except (KeyError, OSError):
+                    pass
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -807,6 +807,12 @@ def _write(path: Path, data: str, mode: int, owner: tuple | None = None) -> None
         except OSError:
             pass
         raise
+
+
+def _server(endpoint: str) -> tuple:
+    """Serveur à qui le jeton est envoyé : un jeton enregistré ne suit jamais un changement d'adresse."""
+    parts = urllib.parse.urlsplit(endpoint)
+    return parts.scheme, parts.hostname, parts.port
 
 
 def apply_request(request: Path, conf: Path = CONF_PATH, token_path: Path = TOKEN_PATH, ca_path: Path = CA_PATH,
@@ -833,6 +839,8 @@ def apply_request(request: Path, conf: Path = CONF_PATH, token_path: Path = TOKE
         elif raw.get("ca_file") not in ("", None, str(ca_path)):
             raise AIError("Le fichier d'autorité ne peut pas être choisi depuis la console")
         cfg = validate(raw)
+        if token_path.exists() and not token and not clear_token and _server(cfg["endpoint"]) != _server(load_config(conf)["endpoint"]):
+            raise AIError("Le serveur a changé : saisissez de nouveau le jeton d'accès, ou effacez celui qui est enregistré")
     except AIError as exc:
         result = {"ok": False, "message": str(exc)}
         _status(status, result)

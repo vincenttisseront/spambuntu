@@ -78,6 +78,30 @@ def test_secrets_are_stored_apart_and_kept_when_left_blank(demo):
     assert "s3cret" not in demo.out.read_text() and config.secrets_set("demo", demo.paths["conf_dir"]) == []
 
 
+@pytest.mark.parametrize("name, base, secret, change", [
+    ("links", {"proxy": "http://proxy.fr:3128"}, {"proxy_auth": "u:s3cret"}, {"proxy": "http://ailleurs.test:3128"}),
+    ("antivirus", {"proxy_host": "proxy.fr", "proxy_user": "u"}, {"proxy_password": "s3cret"}, {"proxy_host": "ailleurs.test"}),
+    ("smtp", {"relay": {"host": "smtp.fr", "user": "u"}}, {"relay_password": "s3cret"}, {"relay": {"host": "ailleurs.test", "user": "u"}}),
+    ("directory", {"servers": ["dc1.fr"], "bind_dn": "cn=x", "base_dn": "dc=fr"}, {"bind_password": "s3cret"}, {"servers": ["ailleurs.test"]}),
+])
+def test_a_stored_secret_never_follows_a_new_server(tmp_path, name, base, secret, change):
+    """Vérifié en root : la console, même détournée, ne peut pas se faire envoyer un secret en changeant l'adresse du serveur."""
+    conf = tmp_path / "mail.json"
+    conf.write_text(json.dumps(GOOD))
+    paths = {"conf_dir": tmp_path / "conf.d", "secrets_dir": tmp_path / "secrets", "mail_conf": conf}
+    apply = lambda raw: config.apply_section(name, raw, mail.Applier(root=tmp_path / "root", run=FakeRun()), **paths)  # noqa: E731
+    apply({**base, **secret})
+    kept = (paths["secrets_dir"] / f"{name}.json").read_text()
+    apply(base)
+    assert "s3cret" in kept and (paths["secrets_dir"] / f"{name}.json").read_text() == kept
+    for attempt in ({**base, **change}, {**base, **change, **({"enabled": False} if name == "directory" else {})}):
+        with pytest.raises(config.ConfigError, match="le serveur a changé"):
+            apply(attempt)
+    apply({**base, **change, **{k: v.replace("s3cret", "neuf") for k, v in secret.items()}})
+    apply({**base, "__clear__": list(secret)})
+    assert "s3cret" not in (paths["secrets_dir"] / f"{name}.json").read_text()
+
+
 def test_managed_files_disappear_when_the_section_is_disabled(demo):
     config.apply_section("demo", {"enabled": True}, demo.applier(), **demo.paths)
     assert demo.out.exists()

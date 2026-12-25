@@ -15,6 +15,7 @@ from spambuntu_config import (ConfigError, File, Plan, as_bool, as_choice, as_em
 
 NAME, TITLE, ORDER = "smtp", "Connexion SMTP", 40
 SECRETS = ("relay_password",)
+SECRET_TARGETS = {"relay_password": ("relay.host",)}
 
 MODES = {"off": "Désactivé", "observe": "Observer", "score": "Ajouter des points", "defer": "Différer", "refuse": "Refuser"}
 ALL = tuple(MODES)
