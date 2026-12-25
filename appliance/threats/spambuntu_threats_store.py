@@ -310,6 +310,8 @@ class Store:
         text = lambda k, n=300: str(e[k])[:n] if e.get(k) not in (None, "") else None              # noqa: E731
         integer = lambda k: int(e[k]) if isinstance(e.get(k), (int, float)) and not isinstance(e[k], bool) else None      # noqa: E731
         t = float(e["t"])
+        if not 0 < t < self.now() + 86400:
+            raise ValueError("date invalide")
         rcpts = " ".join(str(r) for r in e["rcpts"][:20]) if isinstance(e.get("rcpts"), list) else None
         detail = json.dumps(e["detail"], ensure_ascii=False)[:4000] if isinstance(e.get("detail"), dict) else None
         found = self.find_message(text("qid", 25) or "", text("mid") or "", t)

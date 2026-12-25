@@ -48,7 +48,7 @@ function M.meta(task)
   local meta = {
     uid = tostring(task:get_uid() or ""), qid = tostring(task:get_queue_id() or ""), env_from = addr(task:get_from("smtp")), rcpts = rcpts,
     ip = (ip and ip:is_valid()) and tostring(ip) or "", country = tostring(task:get_mempool():get_variable("country") or ""),
-    symbols = symbols, internal = M.is_internal(task), rescan = M.is_rescan(task),
+    symbols = symbols, internal = M.is_internal(task), rescan = M.is_rescan(task), truncated = task:get_size() > MAX_BODY,
   }
   return tostring(rspamd_util.encode_base64(ucl.to_format(meta, "json-compact")))
 end

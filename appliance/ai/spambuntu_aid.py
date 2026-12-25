@@ -87,11 +87,18 @@ class Engine:
             self.base.purge(cfg["sender_retention_days"])
             self.cache.purge(max(1, cfg["similar_hours"]) * 3600)
 
+    @staticmethod
+    def _extract(raw: bytes, meta: dict, cfg: dict) -> dict:
+        parts = ai.extract(raw, cfg["max_chars"])
+        if meta.get("truncated") and parts["files"]:
+            parts["files"] = parts["files"][:-1]            # gros message coupé par Rspamd : l'empreinte de la dernière pièce serait fausse
+        return parts
+
     # -------------------------------------------------------------- 1. contexte
 
     def sender(self, raw: bytes, meta: dict) -> dict:
         cfg = self.config()
-        parts = ai.extract(raw, cfg["max_chars"])
+        parts = self._extract(raw, meta, cfg)
         meta = {**meta, "auth": authenticated(meta["symbols"]), "hour": time.localtime(self.now()).tm_hour}
         out = {"ok": True, "mode": cfg["sender_mode"], "signals": [], "ai": cfg["mode"] != "off"}
         observed = {"signals": [], "facts": [], "known": 0, "warm": False}
@@ -136,7 +143,7 @@ class Engine:
         cfg = self.config()
         with self.lock:
             seen = self.pending.get(meta["uid"]) if meta["uid"] else None
-        parts = seen["parts"] if seen else ai.extract(raw, cfg["max_chars"])
+        parts = seen["parts"] if seen else self._extract(raw, meta, cfg)
         observed = seen["observed"] if seen else {"signals": [], "facts": [], "known": 0}
         known = ai.protected()
         domain = parts["from_addr"].rpartition("@")[2]
@@ -194,7 +201,7 @@ def read_meta(headers) -> dict:
     rcpts = [str(r)[:254].lower() for r in raw["rcpts"] if isinstance(r, str)][:50] if isinstance(raw.get("rcpts"), list) else []
     country = text("country", 2).upper()
     return {"uid": re.sub(r"\W", "", text("uid", 64)), "qid": re.sub(r"\W", "", text("qid", 25)), "env_from": text("env_from", 254).lower(), "rcpts": rcpts,
-            "ip": text("ip", 45), "country": country if re.fullmatch(r"[A-Z]{2}", country) else "", "internal": raw.get("internal") is True, "rescan": raw.get("rescan") is True,
+            "ip": text("ip", 45), "country": country if re.fullmatch(r"[A-Z]{2}", country) else "", "internal": raw.get("internal") is True, "rescan": raw.get("rescan") is True, "truncated": raw.get("truncated") is True,
             "symbols": dict(list(symbols.items())[:200])}
 
 

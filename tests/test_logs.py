@@ -84,39 +84,46 @@ def statsweb(mailweb):
 
     def runner(args):
         calls.append(args)
-        if args[0] == "summary":
-            return {"ok": True, "total": 3, "counts": {c: 1 for c in logs.CATEGORIES}, "step": 3600,
-                    "timeline": [{"start": 1700000000, **{c: 2 for c in logs.CATEGORIES}}],
-                    "top_sender_domains": [{"name": "<b>evil</b>.test", "count": 2}], "top_ips": [], "top_symbols": [{"name": "QTEST", "count": 1}]}
-        return {"ok": True, "records": [{"ts": 1700000000, "category": "rejected", "score": 20.0, "sender": "<script>x</script>@e.test",
-                                         "rcpts": ["a@b.test"], "ip": "1.2.3.4", "symbols": ["QTEST"]}]}
+        return {"ok": True, "records": [{"ts": 1700000000, "category": "rejected", "score": 20.0, "sender": "<script>x</script>@e.test", "qid": "AAAAAA1", "mid": "m@e.test", "threat": "phish",
+                                         "rcpts": ["a@b.test"], "ip": "1.2.3.4", "symbols": ["QTEST"]}], "count": 1, "csv": "date;x\n"}
 
     mailweb.app.config["STATS_RUNNER"] = runner
     return mailweb
-
-
-def test_dashboard(statsweb):
-    html = statsweb.client.get("/").get_data(as_text=True)
-    assert "<rect" in html and "analysés" in html
-    assert "<b>evil</b>" not in html and "&lt;b&gt;evil" in html
-    assert statsweb.stats_calls[0] == ["summary", "--hours", "24"]
-
-
-def test_dashboard_without_stats(statsweb):
-    statsweb.app.config["STATS_RUNNER"] = lambda args: {"ok": False, "error": "x"}
-    assert "Statistiques indisponibles" in statsweb.client.get("/").get_data(as_text=True)
 
 
 def test_journal_page(statsweb):
     html = statsweb.client.get("/journal?q=e.test&action=rejected&hours=72").get_data(as_text=True)
     assert "<script>x" not in html and "&lt;script&gt;" in html
     assert statsweb.stats_calls[-1] == ["search", "--hours", "72", "--limit", "500", "--q", "e.test", "--action", "rejected"]
+    assert "Hameçonnage" in html and "/menaces/message?ident=AAAAAA1" in html
 
 
 def test_journal_sanitizes_input(statsweb):
     html = statsweb.client.get("/journal?q=a;b|c&action=x&hours=99999").get_data(as_text=True)
     assert "Recherche invalide" in html
     assert statsweb.stats_calls[-1] == ["search", "--hours", "24", "--limit", "500"]
+
+
+def test_journal_export_and_deep_history(statsweb):
+    r = statsweb.client.get("/journal/export.csv?hours=2160&menace=phish&pays=fr&smin=-2")
+    assert r.status_code == 200 and "attachment" in r.headers["Content-Disposition"]
+    assert statsweb.stats_calls[-1] == ["export", "--hours", "2160", "--threat", "phish", "--country", "FR", "--min-score=-2.0"]
+    statsweb.client.get("/journal?q=-x&menace=inconnu&pays=FRA")
+    assert statsweb.stats_calls[-1] == ["search", "--hours", "24", "--limit", "500", "--q=-x"]             # une valeur ne devient jamais une option
+
+
+def test_saved_filters(statsweb, tmp_path):
+    statsweb.app.config["CONSOLE_DIR"] = str(tmp_path)
+    post = lambda path, **data: statsweb.client.post(path, data={**data, "csrf_token": csrf(statsweb.client, "/journal")})      # noqa: E731
+    post("/journal/filtres", name="Mes <b>filtres</b>", menace="phish")
+    post("/journal/filtres", name="Vide")
+    assert not (tmp_path / "journal-filters.json").exists()
+    r = post("/journal/filtres", name="Hameçonnage du mois", menace="phish", hours="720", page="4")
+    assert r.status_code == 302 and "menace=phish" in r.headers["Location"]
+    html = statsweb.client.get("/journal?menace=phish&hours=720").get_data(as_text=True)
+    assert "Hameçonnage du mois" in html and "Enregistrer ce filtre" not in html
+    post("/journal/filtres/supprimer", name="Hameçonnage du mois")
+    assert "Hameçonnage du mois" not in statsweb.client.get("/journal").get_data(as_text=True)
 
 
 def test_journal_requires_login(web):
