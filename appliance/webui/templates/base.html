@@ -1,5 +1,6 @@
 {% from "_icons.html" import icon %}
-{% set titles = {'index': 'Tableau de bord', 'quarantine': 'Quarantaine', 'journal': 'Journal', 'ai': 'Analyse IA', 'mail': 'Messagerie', 'send': 'Envoi direct', 'rules': 'Règles de filtrage', 'update': 'Mises à jour'} %}
+{% set titles = {'index': 'Tableau de bord', 'quarantine': 'Quarantaine', 'journal': 'Journal', 'ai': 'Analyse IA', 'mail': 'Messagerie', 'send': 'Envoi direct', 'rules': 'Règles de filtrage', 'update': 'Mises à jour',
+  'accounts': 'Comptes', 'aliases': 'Alias', 'domains': 'Domaines', 'settings': 'Réglages'} %}
 <!doctype html>
 <html lang="fr">
 <head>
@@ -21,6 +22,14 @@
     </div>
     <nav class="nav" aria-label="Navigation principale">
       <a href="{{ url_for('index') }}" {% if active == 'index' %}class="active" aria-current="page"{% endif %}>{{ icon('dashboard') }}Tableau de bord</a>
+      {%- if is_boxes %}
+      <div class="nav-label">Messagerie</div>
+      {% for key, endpoint, glyph in (('accounts', 'boites.accounts_page', 'users'), ('aliases', 'boites.aliases_page', 'link'), ('domains', 'boites.domains_page', 'globe')) -%}
+      <a href="{{ url_for(endpoint) }}" {% if active == key %}class="active" aria-current="page"{% endif %}>{{ icon(glyph) }}{{ titles[key] }}</a>
+      {% endfor -%}
+      <div class="nav-label">Opérations</div>
+      <a href="{{ url_for('boites.settings_page') }}" {% if active == 'settings' %}class="active" aria-current="page"{% endif %}>{{ icon('settings') }}Réglages</a>
+      {%- else %}
       <div class="nav-label">Courrier</div>
       <a href="{{ url_for('quarantine_page') }}" {% if active == 'quarantine' %}class="active" aria-current="page"{% endif %}>{{ icon('inbox') }}Quarantaine</a>
       <a href="{{ url_for('journal_page') }}" {% if active == 'journal' %}class="active" aria-current="page"{% endif %}>{{ icon('journal') }}Journal</a>
@@ -30,6 +39,7 @@
       <div class="nav-label">Opérations</div>
       <a href="{{ url_for('mail_page') }}" {% if active == 'mail' %}class="active" aria-current="page"{% endif %}>{{ icon('mail') }}Messagerie</a>
       <a href="{{ url_for('send_page') }}" {% if active == 'send' %}class="active" aria-current="page"{% endif %}>{{ icon('mail') }}Envoi direct</a>
+      {%- endif %}
       <a href="{{ url_for('update_page') }}" {% if active == 'update' %}class="active" aria-current="page"{% endif %}>{{ icon('update') }}Mises à jour</a>
     </nav>
     <div class="sidebar-foot">

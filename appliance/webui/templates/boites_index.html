@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_boites.html" import apply_banner %}
+{% block title %}Tableau de bord · Spambuntu{% endblock %}
+{% block content %}
+<h1>Tableau de bord</h1>
+{{ apply_banner(apply, csrf_token) }}
+{% if check.update_available %}
+  <p class="banner info">
+    La version <strong>{{ check.latest.version }}</strong> est disponible.
+    <a href="{{ url_for('update_page') }}">Voir la mise à jour</a>
+  </p>
+{% endif %}
+
+<div class="tiles">
+  <div class="tile"><span class="tile-icon">{{ icon('users') }}</span><div><strong>{{ active_count }}</strong><span class="label">comptes actifs sur {{ cfg.accounts|length }}</span></div></div>
+  <div class="tile"><span class="tile-icon">{{ icon('link') }}</span><div><strong>{{ cfg.aliases|length }}</strong><span class="label">alias</span></div></div>
+  <div class="tile"><span class="tile-icon">{{ icon('globe') }}</span><div><strong>{{ cfg.domains|length }}</strong><span class="label">domaines</span></div></div>
+  <div class="tile"><span class="tile-icon">{{ icon('layers') }}</span><div><strong>{{ quota_total|quota }}</strong><span class="label">de quotas attribués</span></div></div>
+</div>
+
+<div class="cols">
+  {% if not ready %}
+  <section class="card">
+    <h2>Mise en service</h2>
+    {% for label, done, endpoint in steps %}
+    <p class="row"><a href="{{ url_for(endpoint) }}">{{ label }}</a><span class="pill {{ 'cat-delivered' if done else 'cat-tagged' }}">{{ 'Fait' if done else 'À faire' }}</span></p>
+    {% endfor %}
+  </section>
+  {% endif %}
+  <section class="card">
+    <h2>Services</h2>
+    {% for label, state in services %}
+    <p class="row"><span>{{ label }}</span>
+      <span class="pill {{ {'active': 'cat-delivered', 'failed': 'cat-rejected', 'inactive': 'cat-rejected'}.get(state, 'cat-tagged') }}">{{ {'active': 'Actif', 'failed': 'En échec', 'inactive': 'Arrêté', 'unknown': 'Inconnu'}.get(state, 'Transitoire') }}</span></p>
+    {% endfor %}
+  </section>
+  <section class="card">
+    <h2>Système</h2>
+    <dl class="facts">
+      <dt>Version</dt><dd>{{ version }}</dd>
+      <dt>Nom d'hôte</dt><dd>{{ cfg.hostname or 'non renseigné' }}</dd>
+      <dt>Passerelle</dt><dd>{{ cfg.gateway or 'non renseignée' }}</dd>
+      {% if disk %}<dt>Espace libre</dt><dd>{{ disk.free|quota }} sur {{ disk.total|quota }}</dd>{% endif %}
+    </dl>
+    {% if disk and disk.percent >= 90 %}<p class="banner warning">Le disque des messages est plein à {{ disk.percent }} %.</p>{% endif %}
+  </section>
+</div>
+{% endblock %}

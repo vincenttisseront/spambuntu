@@ -44,3 +44,11 @@ authentifié) -> relayhost = passerelle (qui signe DKIM). L'IP du nœud Boîtes 
 - Pare-feu : `spambuntu-boxes-firewall render|apply`, relancé à chaque changement de `boxes.json`. Port 25 fermé tant que
   `gateway` est vide.
 - 465/587 : un compte n'envoie que depuis son adresse ou un alias (table `virtual`) dont il est destinataire.
+
+## Console (lot 4)
+- `webui/boites.py` (blueprint `boites`, gabarits `boites_*.html`) n'est chargé que si le rôle vaut `boxes`. Les pages de
+  la passerelle y répondent 404 : une nouvelle page du nœud va dans ce blueprint, qui exige une session.
+- Toute modification passe par `change(edit)` : verrou, demande en attente ou configuration installée, validation, dépôt en
+  0600, démarrage de l'unité. Une configuration illisible bloque les modifications (elle n'est jamais prise pour vide).
+- systemd ignore un démarrage demandé pendant que l'unité tourne : la demande suivante peut alors rester en attente. La
+  console propose de relancer l'application au bout de 20 secondes.

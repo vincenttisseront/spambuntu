@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_boites.html" import apply_banner %}
+{% block title %}{{ account.address if existing else 'Nouveau compte' }} · Spambuntu{% endblock %}
+{% block content %}
+<p class="back"><a class="btn" href="{{ url_for('boites.accounts_page') }}">{{ icon('arrow-left') }}Comptes</a></p>
+<h1>{{ account.address if existing else 'Nouveau compte' }}</h1>
+{{ apply_banner(apply, csrf_token) }}
+{% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+
+<form method="post" action="{{ url_for('boites.account_update', address=account.address) if existing else url_for('boites.account_create') }}" class="card form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <h2>{{ account.address if existing else 'Nouveau compte' }}</h2>
+  {% if not existing %}
+  <div class="grid">
+    <label>Identifiant<input name="local" value="{{ account.local }}" placeholder="prenom.nom" maxlength="64" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    <label>Domaine<select name="domain">{% for d in domains %}<option value="{{ d }}" {% if d == account.domain %}selected{% endif %}>@{{ d }}</option>{% endfor %}</select></label>
+  </div>
+  {% endif %}
+  <div class="grid">
+    <label>Nom affiché<input name="name" value="{{ account.name }}" placeholder="Prénom Nom" maxlength="{{ max_name }}" autocomplete="off"></label>
+    <label>Quota (Mo)<input name="quota_mb" type="number" min="1" max="{{ max_quota }}" value="{{ account.quota_mb }}" required></label>
+  </div>
+  <label class="check"><input type="checkbox" name="enabled" {% if account.enabled %}checked{% endif %}> Compte actif</label>
+  <p class="muted small">Un compte désactivé ne peut plus se connecter ni envoyer, mais continue de recevoir son courrier.</p>
+
+  <h2>{{ 'Changer le mot de passe' if existing else 'Mot de passe' }}</h2>
+  <div class="grid">
+    <label>Mot de passe<input name="password" type="password" minlength="{{ min_password }}" autocomplete="new-password" {% if not existing %}required{% endif %}></label>
+    <label>Confirmation<input name="password2" type="password" minlength="{{ min_password }}" autocomplete="new-password" {% if not existing %}required{% endif %}></label>
+  </div>
+  <p class="muted small">{{ min_password }} caractères au minimum.{% if existing %} Laissez vide pour garder le mot de passe actuel. Le changer déconnecte les appareils du compte.{% endif %}</p>
+  <div class="actions"><button type="submit" class="primary">{{ 'Enregistrer' if existing else 'Créer le compte' }}</button></div>
+</form>
+
+{% if existing %}
+<form method="post" action="{{ url_for('boites.account_delete', address=account.address) }}" class="card form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <h2>Supprimer le compte</h2>
+  {% if used_by %}
+  <p>Ce compte reçoit le courrier de :
+    {% for a in used_by %}<a href="{{ url_for('boites.alias_edit', address=a) }}">{{ a }}</a>{{ ', ' if not loop.last }}{% endfor %}.
+    Retirez-le de ces alias avant de le supprimer.</p>
+  {% else %}
+  <p class="muted small">Le courrier déjà reçu reste sur le disque : recréer un compte à la même adresse y redonne accès.</p>
+  <label class="check"><input type="checkbox" name="confirm" required> Je confirme la suppression de {{ account.address }}</label>
+  <div class="actions"><button type="submit" class="danger">{{ icon('trash') }}Supprimer</button></div>
+  {% endif %}
+</form>
+{% endif %}
+{% endblock %}

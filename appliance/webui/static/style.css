@@ -493,3 +493,12 @@ table.list .folder-line { max-width: 7.5rem; overflow: hidden; text-overflow: el
 
 /* Enregistrements DNS : type et nom sur une ligne, la valeur se replie */
 table.journal.dns th:nth-child(-n+2), table.journal.dns td:nth-child(-n+2) { white-space: nowrap; width: 1%; }
+
+/* ---------------------------------------------------------------- nœud Boîtes */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.banner-action { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: space-between; }
+.toolbar-search { flex: 1 1 14rem; max-width: 24rem; padding: 0; }
+table.list td.addr { overflow-wrap: anywhere; }
+table.list td.addr a { font-weight: 500; text-decoration: none; }
+table.list td.addr a:hover { text-decoration: underline; }
+.row > .pill { flex: none; align-self: flex-start; white-space: nowrap; }

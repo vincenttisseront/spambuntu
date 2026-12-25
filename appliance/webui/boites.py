@@ -1,0 +1,415 @@
+"""Console du nœud Boîtes (rôle « boxes ») : tableau de bord, comptes, alias, domaines et réglages.
+
+Ce module n'est chargé que sur un nœud Boîtes (voir create_app) : la console d'une passerelle ne le voit pas.
+La console n'écrit jamais dans /etc : elle dépose la configuration complète (boxes-request.json), que l'unité root
+spambuntu-boxes-apply valide à nouveau. Un mot de passe en clair ne quitte pas le processus de la console : seule
+son empreinte ARGON2ID est écrite, et il n'est jamais renvoyé dans une page, un message ou la session.
+"""
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import ipaddress
+import os
+import re
+import shutil
+import socket
+import subprocess
+import time
+from pathlib import Path
+
+from flask import Blueprint, abort, current_app, redirect, render_template, request, session, url_for
+
+import listing
+import spambuntu_boxes as boxcfg
+import spambuntu_update as upd
+
+UNIT = "spambuntu-boxes-apply.service"
+SERVICES = (("dovecot", "Lecture du courrier (Dovecot)"), ("postfix", "Transport du courrier (Postfix)"))
+MAIL_DIR = "/var/vmail"
+STUCK_AFTER = 20        # secondes : une application dure bien moins ; au-delà, proposer de la relancer
+
+
+# --------------------------------------------------------------------------- état de la machine
+
+def service_states() -> dict:
+    """État des services (lecture seule, sans privilège). Un état inconnu n'est jamais présenté comme une panne."""
+    states = {}
+    for unit, _ in SERVICES:
+        try:
+            res = subprocess.run(["/usr/bin/systemctl", "is-active", unit], capture_output=True, text=True, timeout=5, check=False)
+            states[unit] = res.stdout.strip() or "unknown"
+        except (OSError, subprocess.SubprocessError):
+            states[unit] = "unknown"
+    return states
+
+
+def node_address(gateway: str) -> str:
+    """Adresse IPv4 de cette machine vue depuis la passerelle, "" si inconnue. connect() sur un socket UDP n'envoie
+    aucun paquet : il ne fait que choisir la route, donc l'adresse source."""
+    try:
+        target = str(ipaddress.IPv4Address(gateway))
+    except ValueError:
+        target = "192.0.2.1"        # passerelle désignée par un nom : route par défaut, sans résolution DNS
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect((target, 25))
+            address = s.getsockname()[0]
+    except OSError:
+        return ""
+    return "" if ipaddress.IPv4Address(address).is_loopback else address
+
+
+def disk_usage() -> dict | None:
+    try:
+        usage = shutil.disk_usage(MAIL_DIR)
+    except OSError:
+        return None
+    return {"total": usage.total // 2**20, "free": usage.free // 2**20, "percent": round(100 * usage.used / max(usage.total, 1))}
+
+
+# --------------------------------------------------------------------------- formulaires
+
+def split_list(text: str) -> list:
+    return [item for item in re.split(r"[\s,;]+", text or "") if item]
+
+
+def parse_quota(value: str) -> int:
+    value = (value or "").strip()
+    if not re.fullmatch(r"[0-9]{1,9}", value):
+        raise boxcfg.BoxesError("Quota invalide : nombre entier de Mo attendu")
+    return int(value)
+
+
+def new_password(form) -> str:
+    """Empreinte du mot de passe saisi deux fois. Les messages d'erreur ne le citent jamais."""
+    password = form.get("password") or ""
+    if password != (form.get("password2") or ""):
+        raise boxcfg.BoxesError("Les deux mots de passe ne sont pas identiques")
+    return current_app.config["PASSWORD_HASHER"](password)
+
+
+def users_of(cfg: dict, address: str) -> list:
+    """Alias qui distribuent directement vers cette adresse."""
+    return [a["address"] for a in cfg["aliases"] if address in a["targets"]]
+
+
+def quota_label(mb) -> str:
+    for unit, size in (("To", 1024 * 1024), ("Go", 1024)):
+        if mb >= size:
+            return f"{mb / size:.1f}".removesuffix(".0").replace(".", ",") + f" {unit}"
+    return f"{mb} Mo"
+
+
+# --------------------------------------------------------------------------- demandes
+
+def _user_dir() -> Path:
+    return Path(current_app.config["BOXES_STATE"]) / "user"
+
+
+@contextlib.contextmanager
+def _lock():
+    """Lecture, modification et dépôt d'un seul tenant : la console a plusieurs processus."""
+    _user_dir().mkdir(parents=True, exist_ok=True)
+    fd = os.open(_user_dir() / "console.lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
+
+
+def request_age() -> float | None:
+    """Âge de la demande en attente, None s'il n'y en a pas."""
+    try:
+        return max(0.0, time.time() - (_user_dir() / boxcfg.REQUEST_NAME).stat().st_mtime)
+    except OSError:
+        return None
+
+
+def working_config() -> dict:
+    """Configuration de départ d'une modification : la demande en attente si elle existe, sinon la configuration
+    installée. Une configuration illisible lève BoxesError : repartir de zéro supprimerait tous les comptes."""
+    age = request_age()
+    if age is not None and age <= boxcfg.REQUEST_MAX_AGE:
+        pending = upd.read_json(_user_dir() / boxcfg.REQUEST_NAME, None)
+        if pending is not None:         # None : l'unité vient de la traiter
+            with contextlib.suppress(boxcfg.BoxesError):
+                return boxcfg.validate(pending)
+    return boxcfg.load_config(Path(current_app.config["BOXES_CONF"]))
+
+
+def change(edit) -> None:
+    """Applique `edit(configuration)` (modification sur place), valide l'ensemble et dépose la demande."""
+    with _lock():
+        cfg = working_config()
+        edit(cfg)
+        new = boxcfg.validate(cfg)
+        target = _user_dir() / boxcfg.REQUEST_NAME
+        upd.write_json_atomic(target, new, mode=0o600)          # contient les empreintes : root et la console seulement
+        ok, message = current_app.config["UNIT_STARTER"](UNIT)
+        if not ok:
+            target.unlink(missing_ok=True)
+            raise boxcfg.BoxesError(f"application impossible : {message}")
+
+
+def apply_state() -> dict:
+    """État de la dernière application, pour la bannière commune. Retire une demande restée sans suite."""
+    age, expired = request_age(), False
+    if age is not None and age > boxcfg.REQUEST_MAX_AGE:
+        with _lock():
+            age = request_age()
+            if age is not None and age > boxcfg.REQUEST_MAX_AGE:
+                (_user_dir() / boxcfg.REQUEST_NAME).unlink(missing_ok=True)
+                age, expired = None, True
+    return {"pending": age is not None, "stuck": age is not None and age > STUCK_AFTER, "expired": expired,
+            "status": upd.read_json(_user_dir() / boxcfg.STATUS_NAME, None)}
+
+
+# --------------------------------------------------------------------------- pages
+
+def dashboard(check: dict):
+    cfg = boxcfg.public_view(working_config())
+    active = sum(1 for a in cfg["accounts"] if a["enabled"])
+    steps = [
+        ("Nom d'hôte de messagerie renseigné", bool(cfg["hostname"]), "boites.settings_page"),
+        ("Passerelle antispam déclarée", bool(cfg["gateway"]), "boites.settings_page"),
+        ("Au moins un domaine", bool(cfg["domains"]), "boites.domains_page"),
+        ("Au moins un compte", bool(cfg["accounts"]), "boites.accounts_page"),
+    ]
+    return render_template("boites_index.html", active="index", check=check, cfg=cfg, active_count=active, steps=steps,
+                           ready=all(done for _, done, _ in steps), quota_total=sum(a["quota_mb"] for a in cfg["accounts"]),
+                           services=[(label, states.get(unit, "unknown")) for states in (current_app.config["SERVICE_STATES"](),)
+                                     for unit, label in SERVICES],
+                           disk=disk_usage(), apply=apply_state())
+
+
+def create_blueprint(flash) -> Blueprint:
+    """`flash(kind, text)` est la fonction de create_app : bannière affichée à la page suivante."""
+    bp = Blueprint("boites", __name__)
+    bp.add_app_template_filter(quota_label, "quota")
+
+    @bp.before_request
+    def require_login():
+        if not session.get("user"):
+            return redirect(url_for("login"))
+        return None
+
+    @bp.after_request
+    def no_store(response):
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @bp.app_errorhandler(boxcfg.BoxesError)
+    def unreadable(exc):
+        """Configuration installée illisible : rien n'est affiché ni modifiable tant qu'elle n'est pas réparée."""
+        return render_template("boites_erreur.html", active="", error=str(exc)), 500
+
+    def attempt(edit, success: str) -> bool:
+        try:
+            change(edit)
+        except boxcfg.BoxesError as exc:
+            flash("error", f"Modification refusée : {exc}")
+            return False
+        flash("success", success)
+        return True
+
+    def find(items: list, address: str) -> dict:
+        """Élément portant cette adresse, sinon 404 (il a pu être supprimé entre-temps)."""
+        return next((i for i in items if i["address"] == address), None) or abort(404)
+
+    @bp.post("/application/relancer")
+    def retry():
+        if request_age() is None:
+            flash("info", "Aucune demande en attente")
+        else:
+            ok, message = current_app.config["UNIT_STARTER"](UNIT)
+            flash("info" if ok else "error", "Application relancée" if ok else f"Application impossible : {message}")
+        return redirect(url_for("index"))
+
+    # ------------------------------------------------------------------ comptes
+
+    @bp.get("/comptes")
+    def accounts_page():
+        cfg = boxcfg.public_view(working_config())
+        q = listing.text_arg(request.args, "q")
+        found = sorted((a for a in cfg["accounts"] if q.lower() in f"{a['address']} {a['name']}".lower()),
+                       key=lambda a: a["address"].split("@")[::-1])
+        accounts, pager = listing.paginate(found, listing.page_arg(request.args))
+        return render_template("boites_comptes.html", active="accounts", accounts=accounts, pager=pager, q=q,
+                               total=len(cfg["accounts"]), has_domains=bool(cfg["domains"]), apply=apply_state())
+
+    def account_form(cfg: dict, account: dict, existing: bool, error: str | None = None):
+        page = render_template("boites_compte.html", active="accounts", account=account, existing=existing, error=error,
+                               domains=cfg["domains"], used_by=users_of(cfg, account["address"]) if existing else [],
+                               min_password=boxcfg.MIN_PASSWORD_CHARS, max_quota=boxcfg.MAX_QUOTA_MB,
+                               max_name=boxcfg.MAX_NAME, apply=apply_state())
+        return page, 422 if error else 200
+
+    @bp.get("/comptes/nouveau")
+    def account_new():
+        cfg = working_config()
+        if not cfg["domains"]:
+            flash("error", "Déclarez d'abord un domaine")
+            return redirect(url_for("boites.domains_page"))
+        return account_form(cfg, {"local": "", "domain": cfg["domains"][0], "address": "", "name": "",
+                                  "quota_mb": boxcfg.DEFAULT_QUOTA_MB, "enabled": True}, existing=False)
+
+    @bp.post("/comptes/nouveau")
+    def account_create():
+        form = request.form
+        local, domain = (form.get("local") or "").strip(), (form.get("domain") or "").strip()
+        account = {"address": f"{local}@{domain}", "name": (form.get("name") or "").strip(), "enabled": form.get("enabled") == "on"}
+        try:
+            account["quota_mb"] = parse_quota(form.get("quota_mb"))
+            account["password_hash"] = new_password(form)
+            change(lambda cfg: cfg["accounts"].append(account))
+        except boxcfg.BoxesError as exc:
+            shown = {**account, "local": local, "domain": domain, "quota_mb": form.get("quota_mb") or ""}
+            return account_form(working_config(), shown, existing=False, error=str(exc))
+        flash("success", f"Compte {account['address'].lower()} créé : application en cours…")
+        return redirect(url_for("boites.accounts_page"))
+
+    @bp.get("/comptes/<address>/modifier")
+    def account_edit(address):
+        cfg = working_config()
+        return account_form(cfg, find(cfg["accounts"], address), existing=True)
+
+    @bp.post("/comptes/<address>/modifier")
+    def account_update(address):
+        form = request.form
+        find(working_config()["accounts"], address)
+        fields = {"name": (form.get("name") or "").strip(), "enabled": form.get("enabled") == "on"}
+        try:
+            fields["quota_mb"] = parse_quota(form.get("quota_mb"))
+            if form.get("password") or form.get("password2"):       # vide : mot de passe inchangé
+                fields["password_hash"] = new_password(form)
+            change(lambda cfg: find(cfg["accounts"], address).update(fields))
+        except boxcfg.BoxesError as exc:
+            shown = {**fields, "address": address, "quota_mb": form.get("quota_mb") or ""}
+            return account_form(working_config(), shown, existing=True, error=str(exc))
+        flash("success", f"Compte {address} modifié : application en cours…")
+        return redirect(url_for("boites.accounts_page"))
+
+    @bp.post("/comptes/<address>/supprimer")
+    def account_delete(address):
+        cfg = working_config()
+        find(cfg["accounts"], address)
+        used_by = users_of(cfg, address)
+        if request.form.get("confirm") != "on":
+            flash("error", "Cochez la case de confirmation pour supprimer le compte")
+        elif used_by:
+            flash("error", f"Retirez d'abord {address} des alias qui l'utilisent : {', '.join(used_by[:5])}")
+        elif attempt(lambda c: c["accounts"].remove(find(c["accounts"], address)), f"Compte {address} supprimé : application en cours…"):
+            return redirect(url_for("boites.accounts_page"))
+        return redirect(url_for("boites.account_edit", address=address))
+
+    # ------------------------------------------------------------------ alias
+
+    @bp.get("/alias")
+    def aliases_page():
+        cfg = working_config()
+        q = listing.text_arg(request.args, "q")
+        found = sorted((a for a in cfg["aliases"] if q.lower() in " ".join([a["address"], *a["targets"]]).lower()),
+                       key=lambda a: a["address"].split("@")[::-1])
+        aliases, pager = listing.paginate(found, listing.page_arg(request.args))
+        return render_template("boites_alias.html", active="aliases", aliases=aliases, pager=pager, q=q,
+                               total=len(cfg["aliases"]), has_accounts=bool(cfg["accounts"]), apply=apply_state())
+
+    def alias_form(cfg: dict, alias: dict, existing: bool, error: str | None = None):
+        page = render_template("boites_alias_edit.html", active="aliases", alias=alias, existing=existing, error=error,
+                               domains=cfg["domains"], apply=apply_state())
+        return page, 422 if error else 200
+
+    @bp.get("/alias/nouveau")
+    def alias_new():
+        cfg = working_config()
+        if not cfg["accounts"]:
+            flash("error", "Créez d'abord un compte : un alias distribue vers des adresses existantes")
+            return redirect(url_for("boites.accounts_page"))
+        return alias_form(cfg, {"local": "", "domain": cfg["domains"][0], "address": "", "targets_text": ""}, existing=False)
+
+    @bp.post("/alias/nouveau")
+    def alias_create():
+        local, domain = (request.form.get("local") or "").strip(), (request.form.get("domain") or "").strip()
+        alias = {"address": f"{local}@{domain}", "targets": split_list(request.form.get("targets"))}
+        try:
+            change(lambda cfg: cfg["aliases"].append(alias))
+        except boxcfg.BoxesError as exc:
+            shown = {**alias, "local": local, "domain": domain, "targets_text": "\n".join(alias["targets"])}
+            return alias_form(working_config(), shown, existing=False, error=str(exc))
+        flash("success", f"Alias {alias['address'].lower()} créé : application en cours…")
+        return redirect(url_for("boites.aliases_page"))
+
+    @bp.get("/alias/<address>/modifier")
+    def alias_edit(address):
+        cfg = working_config()
+        alias = find(cfg["aliases"], address)
+        return alias_form(cfg, {**alias, "targets_text": "\n".join(alias["targets"])}, existing=True)
+
+    @bp.post("/alias/<address>/modifier")
+    def alias_update(address):
+        find(working_config()["aliases"], address)
+        targets = split_list(request.form.get("targets"))
+        try:
+            change(lambda cfg: find(cfg["aliases"], address).update(targets=targets))
+        except boxcfg.BoxesError as exc:
+            return alias_form(working_config(), {"address": address, "targets_text": "\n".join(targets)}, existing=True, error=str(exc))
+        flash("success", f"Alias {address} modifié : application en cours…")
+        return redirect(url_for("boites.aliases_page"))
+
+    @bp.post("/alias/<address>/supprimer")
+    def alias_delete(address):
+        cfg = working_config()
+        find(cfg["aliases"], address)
+        used_by = users_of(cfg, address)
+        if used_by:
+            flash("error", f"Retirez d'abord {address} des alias qui l'utilisent : {', '.join(used_by[:5])}")
+        else:
+            attempt(lambda c: c["aliases"].remove(find(c["aliases"], address)), f"Alias {address} supprimé : application en cours…")
+        return redirect(url_for("boites.aliases_page"))
+
+    # ------------------------------------------------------------------ domaines
+
+    def domain_usage(cfg: dict) -> dict:
+        usage = {d: {"accounts": 0, "aliases": 0} for d in cfg["domains"]}
+        for kind in ("accounts", "aliases"):
+            for item in cfg[kind]:
+                usage[item["address"].split("@")[1]][kind] += 1
+        return usage
+
+    @bp.get("/domaines")
+    def domains_page():
+        return render_template("boites_domaines.html", active="domains", usage=domain_usage(working_config()), apply=apply_state())
+
+    @bp.post("/domaines")
+    def domain_add():
+        name = (request.form.get("name") or "").strip()
+        attempt(lambda cfg: cfg["domains"].append(name),
+                f"Domaine {name.lower()} ajouté : déclarez-le aussi sur la passerelle (voir Réglages).")
+        return redirect(url_for("boites.domains_page"))
+
+    @bp.post("/domaines/<name>/supprimer")
+    def domain_delete(name):
+        usage = domain_usage(working_config()).get(name) or abort(404)
+        if usage["accounts"] or usage["aliases"]:
+            flash("error", f"Supprimez d'abord les comptes et les alias de {name}")
+        else:
+            def remove(cfg):
+                cfg["domains"] = [d for d in cfg["domains"] if d != name]
+            attempt(remove, f"Domaine {name} supprimé : retirez-le aussi de la passerelle.")
+        return redirect(url_for("boites.domains_page"))
+
+    # ------------------------------------------------------------------ réglages
+
+    @bp.get("/reglages")
+    def settings_page():
+        cfg = boxcfg.public_view(working_config())
+        return render_template("boites_reglages.html", active="settings", cfg=cfg,
+                               node=current_app.config["NODE_ADDRESS"](cfg["gateway"]), apply=apply_state())
+
+    @bp.post("/reglages")
+    def settings_save():
+        values = {name: (request.form.get(name) or "").strip() for name in ("hostname", "gateway")}
+        attempt(lambda cfg: cfg.update(values), "Réglages envoyés : application en cours…")
+        return redirect(url_for("boites.settings_page"))
+
+    return bp

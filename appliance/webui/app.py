@@ -53,7 +53,19 @@ STATS_BIN = "/usr/local/sbin/spambuntu-mailstats"
 STATS_WINDOWS = {"24": 24, "72": 72, "168": 168}
 JOURNAL_CATEGORIES = ("delivered", "tagged", "quarantined", "rejected", "deferred")
 ACTION_LABELS = {"delivered": "Livré", "tagged": "Marqué", "quarantined": "Quarantaine", "rejected": "Rejeté", "deferred": "Différé"}
+ROLE_FILE = "/etc/spambuntu/role"
+# Nœud Boîtes : seules ces pages communes restent servies, en plus de celles du module « boites ».
+BOXES_ENDPOINTS = {"static", "healthz", "login", "logout", "index", "update_page",
+                   "api_status", "api_check", "api_apply", "api_rollback"}
 JOURNAL_QUERY_RE = re.compile(r"[\w@.+\-:\[\] ]{1,100}")
+
+
+def read_role(path: str | None = None) -> str:
+    """Rôle de la machine. Fichier absent (installation antérieure aux rôles) ou illisible : passerelle."""
+    try:
+        return Path(path or os.environ.get("SPAMBUNTU_ROLE_FILE", ROLE_FILE)).read_text(encoding="utf-8").strip() or "gateway"
+    except (OSError, ValueError):
+        return "gateway"
 
 
 def start_unit_via_sudo(unit: str):
@@ -169,8 +181,9 @@ def parse_mail_form(form) -> dict:
     }
 
 
-def create_app(conf_path: str | None = None, update_conf: str | None = None) -> Flask:
+def create_app(conf_path: str | None = None, update_conf: str | None = None, role: str | None = None) -> Flask:
     app = Flask(__name__)
+    is_boxes = (role or read_role()) == "boxes"
     conf_path = conf_path or os.environ.get("SPAMBUNTU_WEBUI_CONF", "/etc/spambuntu/webui.json")
     try:
         conf = json.loads(Path(conf_path).read_text(encoding="utf-8"))
@@ -220,6 +233,12 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
             if not expected or not hmac.compare_digest(sent.encode(), expected.encode()):
                 abort(403)
 
+    @app.before_request
+    def hide_gateway_pages():
+        """Sur un nœud Boîtes, les pages de la passerelle n'existent pas (liens publics de quarantaine compris)."""
+        if is_boxes and request.endpoint not in BOXES_ENDPOINTS and request.blueprint != "boites":
+            abort(404)
+
     @app.after_request
     def security_headers(response):
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -252,7 +271,7 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
 
     @app.context_processor
     def template_globals():
-        return {"csrf_token": csrf_token(), "version": VERSION, "user": session.get("user")}
+        return {"csrf_token": csrf_token(), "version": VERSION, "user": session.get("user"), "is_boxes": is_boxes}
 
     def login_required(view):
         @wraps(view)
@@ -312,6 +331,8 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
     @app.get("/")
     @login_required
     def index():
+        if is_boxes:
+            return boites.dashboard(upd.read_check(cfg()))
         stats = app.config["STATS_RUNNER"](["summary", "--hours", "24"])
         return render_template("index.html", active="index", check=upd.read_check(cfg()),
                                stats=stats if stats.get("ok") else None, bars=chart_bars(stats) if stats.get("ok") else [])
@@ -380,6 +401,20 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
     @app.context_processor
     def flash_global():
         return {"flash": session.pop("flash", None)}
+
+    if is_boxes:
+        # Module chargé seulement ici : la console d'une passerelle ne dépend pas du code du nœud Boîtes.
+        if str(RELEASE_DIR / "boxes") not in sys.path:
+            sys.path.insert(0, str(RELEASE_DIR / "boxes"))
+        import boites
+        app.config.update(
+            BOXES_CONF=os.environ.get("SPAMBUNTU_BOXES_CONF", str(boites.boxcfg.CONF_PATH)),
+            BOXES_STATE=os.environ.get("SPAMBUNTU_BOXES_STATE", str(boites.boxcfg.STATE_DIR)),
+            PASSWORD_HASHER=boites.boxcfg.hash_password,
+            SERVICE_STATES=boites.service_states,
+            NODE_ADDRESS=boites.node_address,
+        )
+        app.register_blueprint(boites.create_blueprint(flash))
 
     def mail_state_dir() -> Path:
         return Path(app.config["MAIL_STATE"]) / "user"

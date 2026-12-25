@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Configuration illisible · Spambuntu{% endblock %}
+{% block content %}
+<h1>Configuration illisible</h1>
+<div class="banner error" role="alert">{{ error }}</div>
+<section class="card">
+  <h2>Que faire ?</h2>
+  <p>La console ne modifie rien tant que la configuration ne peut pas être relue, pour ne pas supprimer de comptes.
+    Sur la machine, lancez <code>sudo spambuntu-boxes show</code> pour voir l'erreur, puis corrigez ou restaurez
+    <code>/etc/spambuntu/boxes.json</code>.</p>
+</section>
+{% endblock %}

@@ -19,7 +19,9 @@ console web de l'appliance au moment de proposer la mise à jour.
   tout sauf SSH et la passerelle, et `spambuntu-sandbox check` vérifie la virtualisation imbriquée (VMware).
 - Rôle « Boîtes » (en préparation) : troisième installation de l'ISO, qui pose Dovecot (IMAP, Sieve, quotas) et Postfix
   (réception réservée à la passerelle, envoi authentifié sur 465 et 587, expéditeur limité à ses propres adresses),
-  avec certificat, pare-feu et mises à jour. La gestion des comptes, le webmail et la console dédiée suivent.
+  avec certificat, pare-feu et mises à jour. Le webmail suit.
+- Console du nœud Boîtes : tableau de bord, comptes (quota, mot de passe, désactivation), alias, domaines et réglages,
+  avec les lignes à recopier sur la passerelle. La console des passerelles ne change pas.
 
 ### Corrigé
 - La console ne démarrait pas sur une installation neuve (module `spambuntu_ai` introuvable).
