@@ -174,7 +174,7 @@ def totp():
     c = make(b, "essai-totp", "reader")
     page = c.get("/compte/double-authentification")[1]
     secret = re.search(r'secret-key">([A-Z2-7 ]+)<', page).group(1).replace(" ", "")
-    qr = re.search(r'viewBox="0 0 (\d+) \1".*?<path d="([^"]+)"', page, re.S)
+    qr = re.search(r'class="qr" viewBox="0 0 (\d+) \1".*?<path d="([^"]+)"', page, re.S)
     if check("QR code présent dans la page", qr) and shutil.which("zbarimg"):
         side, scale = int(qr.group(1)), 6
         pixels = bytearray(b"\xff" * (side * scale) ** 2)
@@ -264,9 +264,11 @@ def send(sender="client@fournisseur.test", rcpt="marie@exemple.fr", text="Bonjou
 def file():
     """Un relais arrêté : messages différés, retenus, relâchés, supprimés, sans jamais toucher à la quarantaine."""
     b = admin()
+    rcpt = f"file{int(time.time())}@exemple.fr"              # adresse neuve : Postfix garde quelques minutes un refus passé
+    send(rcpt=rcpt, subject_="Adresse vérifiée")            # le serveur final répond : l'adresse est connue avant la panne
     run("pkill -f fakesmtp.py")
     for i in range(3):
-        send(subject_=f"Différé {i}")
+        send(rcpt=rcpt, subject_=f"Différé {i}")
     end = time.time() + 30
     while time.time() < end and json.loads(run("spambuntu-health queue").stdout)["counts"]["deferred"] < 3:
         time.sleep(.5)
@@ -297,6 +299,8 @@ ALERTS = {"enabled": "on", "recipients": "admin@exemple.fr", "min_severity": "wa
 
 def alertes():
     b = admin()
+    if run("nc -z 127.0.0.1 2525").returncode:               # une étape précédente s'est arrêtée en route
+        subprocess.Popen("cd /bench && setsid python3 fakesmtp.py > /bench/fakesmtp.out 2>&1 < /dev/null &", shell=True); time.sleep(1); run("postqueue -f"); time.sleep(3)
     b.post("/alertes", page="/alertes", **ALERTS)
     result = wait_config("alerts")
     check("réglages d'alerte appliqués", result["ok"], result)
@@ -319,7 +323,7 @@ def alertes():
     found = inbox(since, count=2)
     check("retour à la normale reçu", len(found) == 2 and "Retour à la normale" in subject(found[-1]), [subject(m) for m in found])
     run("systemctl stop postfix.service")
-    since = time.time() - 1
+    time.sleep(1.5); since = time.time()
     collect(2)
     found = inbox(since)
     check("Postfix arrêté : alerte remise directement au serveur final", len(found) == 1 and "Critique : Service « Postfix » arrêté" in subject(found[0]), [subject(m) for m in found])

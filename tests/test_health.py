@@ -315,7 +315,7 @@ def test_mail_goes_straight_to_the_relay_when_postfix_is_down(monkeypatch):
             return False
 
         def send_message(self, msg, sender, rcpts):
-            sessions.append((rcpts, msg["Subject"], msg["Importance"]))
+            sessions.append((rcpts, str(msg["Subject"]), msg["Importance"]))
     monkeypatch.setattr(alerts.smtplib, "SMTP", SMTP)
     monkeypatch.setattr(alerts.mailcfg, "load_config", lambda: {"domains": [{"name": "exemple.fr", "relay": "mail.exemple.fr:2525"}]})
     cfg = {**CFG, "recipients": ["admin@exemple.fr", "externe@ailleurs.test"]}
@@ -414,3 +414,12 @@ def test_messages_held_by_the_administrator_are_not_quarantine(monkeypatch):
     listed = "\n".join([entry("QUARANT1", "hold", ["m@exemple.fr"]), entry("HELDADM1", "hold", ["m@exemple.fr"])]).encode()
     monkeypatch.setattr(quarantine.admin_held, "ids", lambda: {"HELDADM1"})
     assert [m["queue_id"] for m in quarantine.held(lambda cmd: subprocess.CompletedProcess(cmd, 0, listed, b""))] == ["QUARANT1"]
+
+
+def test_subject_and_body_survive_encoding():
+    import email
+    from email import policy
+    title = "Retour à la normale : Service « Analyse IA » arrêté, puis encore un titre assez long pour être coupé en plusieurs morceaux « ici »"
+    msg = alerts.compose(CFG, title, "Détail : é « x »", "gw.exemple.fr", False)
+    read = email.message_from_string(msg.as_string(), policy=policy.default)
+    assert read["Subject"] == f"[Spambuntu] {title}" and "Détail : é « x »" in read.get_content() and read["From"].addresses[0].addr_spec == "alertes@gw.exemple.fr"

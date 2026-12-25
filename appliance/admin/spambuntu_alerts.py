@@ -14,7 +14,10 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import email.charset
+import email.header
 import email.message
+import email.mime.text
 import email.utils
 import http.client
 import ipaddress
@@ -240,19 +243,21 @@ def host_name() -> str:
         return socket.gethostname()
 
 
-def compose(cfg: dict, title: str, text: str, host: str, urgent: bool) -> email.message.EmailMessage:
-    msg = email.message.EmailMessage()
+def compose(cfg: dict, title: str, text: str, host: str, urgent: bool) -> email.message.Message:
+    quoted = email.charset.Charset("utf-8")
+    quoted.body_encoding = email.charset.QP                 # lisible tel quel dans un journal ou un vieux client
+    msg = email.mime.text.MIMEText(text + "\n\nMessage automatique de Spambuntu. Réglages : console, page Alertes et export.\n", "plain", quoted)
     domain = host if "." in host else f"{host}.localdomain"
     msg["From"] = email.utils.formataddr(("Spambuntu", cfg["sender"] or f"alertes@{domain}"))
     msg["To"] = ", ".join(cfg["recipients"])
-    msg["Subject"] = re.sub(r"\s+", " ", f"[Spambuntu] {title}")[:200]
+    # Header plutôt qu'EmailMessage : celui-ci perd des espaces quand il coupe un objet accentué en plusieurs morceaux.
+    msg["Subject"] = email.header.Header(re.sub(r"\s+", " ", f"[Spambuntu] {title}")[:200], "utf-8")
     msg["Date"] = email.utils.formatdate(localtime=True)
     msg["Message-ID"] = email.utils.make_msgid(domain=domain)
     msg["Auto-Submitted"] = "auto-generated"
     msg["X-Auto-Response-Suppress"] = "All"
     if urgent:
         msg["Importance"] = "High"
-    msg.set_content(text + "\n\nMessage automatique de Spambuntu. Réglages : console, page Alertes et export.\n")
     return msg
 
 
