@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}Annuaire · Administrateurs · Spambuntu{% endblock %}
+{% block content %}
+<h1>Connexion par annuaire</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}
+{% if live.stale %}<div class="banner error" role="alert"><strong>La connexion par annuaire est suspendue.</strong> {{ live.stale }}</div>{% endif %}
+<div class="split wide-left">
+<section class="card">
+  <h2>Groupes admis</h2>
+  <p>Les membres de ces groupes ouvrent la console avec leur mot de passe habituel. Leur compte est créé à la première connexion. Un compte local de même nom passe toujours avant : gardez-en au moins un pour les jours où l'annuaire ne répond pas.</p>
+  {% if not live.available %}<div class="banner warning">{{ live.reason or live.error }}</div>{% endif %}
+  <form method="post" action="{{ url_for('directory_save') }}" class="form">{{ f.csrf() }}
+    {{ f.toggle('enabled', 'Autoriser la connexion par annuaire', d.enabled, ('Serveur : ' ~ live.servers|join(', ') ~ '. Enregistrer vaut confirmation de ce serveur.') if live.available else '') }}
+    {{ f.text('attribute', 'Attribut de l\'identifiant', d.attribute, 'sAMAccountName pour Active Directory, uid pour OpenLDAP.') }}
+    <fieldset class="field"><legend>Correspondance entre groupes et rôles</legend>
+      {% for s in slots %}<div class="map-row"><input name="group" value="{{ s.group }}" maxlength="300" aria-label="Groupe {{ loop.index }}" placeholder="{{ 'Administrateurs messagerie' if loop.first else '' }}">
+        <select name="role" aria-label="Rôle du groupe {{ loop.index }}">{% for id, r in roles.items() %}<option value="{{ id }}" {% if s.role == id or (not s.role and id == 'reader') %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select></div>{% endfor %}
+      <p class="hint-text">Nom court du groupe ou nom complet (CN=…,OU=…). Si une personne est dans plusieurs groupes, la première ligne qui correspond décide. Les groupes imbriqués d'Active Directory sont pris en compte.</p>
+    </fieldset>
+    {{ f.save('Enregistrer') }}
+  </form>
+</section>
+<section class="card">
+  <h2>Essayer un compte</h2>
+  <p class="muted small">Montre le rôle qu'il obtiendrait. Aucun mot de passe n'est demandé.</p>
+  <form method="post" action="{{ url_for('directory_try') }}" class="form">{{ f.csrf() }}
+    {{ f.text('user', 'Identifiant', tried.user if tried else '', required=True) }}
+    <div class="actions"><button type="submit" {% if not live.available %}disabled{% endif %}>Chercher</button></div>
+  </form>
+  {% if tried %}{% if not tried.ok %}{{ f.status_row('error', 'Essai impossible', tried.error) }}
+  {% elif not tried.found %}{{ f.status_row('error', 'Compte introuvable', 'Vérifiez l\'attribut de l\'identifiant et la base de recherche.') }}
+  {% else %}{{ f.status_row('ok' if tried.role else 'warn', (roles[tried.role].name if tried.role in roles else 'Aucun rôle : accès refusé'), tried.name ~ ' · ' ~ tried.dn) }}<p class="muted small">Groupes : {{ tried.groups|join(', ') or 'aucun' }}</p>{% endif %}{% endif %}
+</section>
+</div>
+{% endblock %}

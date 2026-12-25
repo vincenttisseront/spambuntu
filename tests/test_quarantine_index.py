@@ -367,3 +367,16 @@ def test_command_line_always_answers_json(capsys, monkeypatch, tmp_path):
     assert quar.main(["status"]) == 1
     out = capsys.readouterr()
     assert "secret interne" not in out.out and "secret interne" in out.err
+
+
+
+def test_messages_held_from_the_supervision_page_are_not_quarantine(box, tmp_path, monkeypatch):
+    """Un message légitime mis en attente par un administrateur ne doit jamais apparaître à son destinataire."""
+    import spambuntu_held as admin_held
+    box.add("AAAAAAA001")
+    held = tmp_path / "held.json"
+    held.write_text('["AAAAAAA001"]', encoding="utf-8")
+    monkeypatch.setattr(admin_held, "PATH", held)
+    assert quar.listing(index=box.open) == []
+    held.write_text("[]", encoding="utf-8")
+    assert ids(quar.listing(index=box.open)) == ["AAAAAAA001"]

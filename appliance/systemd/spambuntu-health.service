@@ -1,0 +1,12 @@
+[Unit]
+Description=Spambuntu - mesures et alertes
+After=network.target
+# Après un retour à une version antérieure, l'unité reste installée sans son programme.
+ConditionPathExists=/opt/spambuntu/current/admin/spambuntu_health.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-health collect
+TimeoutStartSec=3min
+Nice=10
+IOSchedulingClass=idle

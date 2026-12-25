@@ -16,6 +16,8 @@ import sqlite3
 import time
 from pathlib import Path
 
+import spambuntu_held as admin_held
+
 DB_PATH = Path("/var/lib/spambuntu/quarantine/index.db")
 HOLD_DIR = Path("/var/spool/postfix/hold")
 BATCH = 200                             # messages lus par processus postcat
@@ -114,6 +116,8 @@ class Index:
                             out[entry.name] = entry.stat(follow_symlinks=False).st_mtime
                     except OSError:
                         continue
+        for ident in admin_held.ids():              # retenus depuis la page Supervision : ce n'est pas de la quarantaine
+            out.pop(ident, None)
         return out
 
     def sync(self) -> dict:

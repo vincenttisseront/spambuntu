@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Alertes · Spambuntu{% endblock %}
+{% block content %}
+<h1>Alertes</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<div class="split wide-left">
+<form method="post" action="{{ url_for('alerts_save') }}" class="form">{{ f.csrf() }}
+<section class="card">
+  <h2>Courriel</h2>
+  {{ f.toggle('enabled', 'Prévenir par courriel', cfg.enabled, 'Une alerte par problème, puis un rappel, puis le retour à la normale.') }}
+  {{ f.lines('recipients', 'Destinataires', cfg.recipients, 'Une adresse par ligne. Si Postfix est arrêté, l\'alerte part directement vers le serveur de messagerie de vos domaines : prévoyez au moins une adresse d\'un domaine protégé.', 2, 'admin@exemple.fr') }}
+  {{ f.text('sender', 'Expéditeur', cfg.sender, 'Vide : alertes@ suivi du nom de la passerelle.', type='email') }}
+</section>
+<section class="card">
+  <h2>Webhook</h2>
+  {{ f.toggle('webhook', 'Prévenir dans une messagerie d\'équipe', cfg.webhook, 'Teams, Slack, Mattermost ou tout logiciel qui reçoit du JSON en HTTPS.') }}
+  <div data-show-if="webhook=on">
+  {{ f.secret('webhook_url', 'Adresse du webhook', 'webhook_url' in state.secrets, 'Elle commence par https:// et n\'est jamais réaffichée : la connaître suffit pour écrire dans le canal.') }}
+  {{ f.select('webhook_format', 'Format', m.FORMATS.items(), cfg.webhook_format) }}
+  <div data-show-if="webhook_format=custom">{{ f.lines('webhook_template', 'Modèle JSON', cfg.webhook_template, 'Champs remplacés : ' ~ m.PLACEHOLDERS|join(', ') ~ ', à écrire entre doubles accolades.', 6, '{"message": "{{title}}", "details": "{{text}}"}') }}</div>
+  </div>
+</section>
+<section class="card">
+  <h2>Quand prévenir</h2>
+  <div class="grid">
+    {{ f.select('min_severity', 'À partir de la gravité', m.SEVERITIES.items(), cfg.min_severity) }}
+    {{ f.number('group_minutes', 'Regrouper pendant', cfg.group_minutes, 0, 120, unit='minutes', hint='Un problème critique part aussitôt.') }}
+    {{ f.number('reminder_hours', 'Rappeler après', cfg.reminder_hours, 0, 168, unit='heures', hint='0 : jamais.') }}
+  </div>
+  {{ f.toggle('recovery', 'Annoncer le retour à la normale', cfg.recovery) }}
+  {{ f.toggle('quiet', 'Heures calmes', cfg.quiet, 'Les alertes sont gardées et envoyées ensemble à la fin.') }}
+  <div data-show-if="quiet=on"><div class="grid">
+    {{ f.text('quiet_start', 'De', cfg.quiet_start, type='time') }}
+    {{ f.text('quiet_end', 'À', cfg.quiet_end, type='time') }}</div>
+    {{ f.toggle('quiet_critical', 'Envoyer quand même les alertes critiques', cfg.quiet_critical) }}</div>
+</section>
+<section class="card">
+  <h2>Ce qui est surveillé</h2>
+  {% macro limit(name, value, low, high, unit) %}<span class="inline-limit"><input name="{{ name }}" type="number" min="{{ low }}" max="{{ high }}" value="{{ value }}" aria-label="{{ unit }}"><span class="unit">{{ unit }}</span></span>{% endmacro %}
+  {% for key, label in m.CHECKS.items() %}
+  <div class="check-line">{{ f.check('checks', label, key in cfg.checks, key) }}
+    {% if key == 'queue' %}{{ limit('queue_max', cfg.queue_max, 1, 1000000, 'messages en attente') }}
+    {% elif key == 'disk' %}{{ limit('disk_percent', cfg.disk_percent, 50, 99, '% occupés') }}
+    {% elif key == 'signature' %}{{ limit('signature_days', cfg.signature_days, 1, 60, 'jours') }}
+    {% elif key == 'certificate' %}{{ limit('certificate_days', cfg.certificate_days, 1, 90, 'jours avant') }}
+    {% elif key == 'malware' %}{{ limit('malware_hour', cfg.malware_hour, 1, 1000000, 'par heure') }}
+    {% elif key == 'rejected' %}{{ limit('rejected_hour', cfg.rejected_hour, 1, 10000000, 'par heure') }}
+    {% elif key == 'login' %}{{ limit('login_failures', cfg.login_failures, 3, 10000, 'par heure') }}{% endif %}</div>
+  {% endfor %}
+  <p class="hint-text">Les pics comptent s'ils dépassent le seuil et trois fois la moyenne habituelle.</p>
+  {% if can('config.write') %}{{ f.save() }}{% endif %}
+</section>
+</form>
+<div>
+  <section class="card">
+    <h2>Problèmes en cours</h2>
+    {% if live.ok %}{% for p in live.problems %}{{ f.status_row('error' if p.severity == 'critical' else ('warn' if p.severity == 'warning' else 'off'), p.title, 'Depuis le ' ~ (p.first|timestamp) ~ (' · alerte envoyée le ' ~ (p.notified|timestamp) if p.notified)) }}{% else %}<p class="muted">Aucun.{% if live.at %} Dernier contrôle le {{ live.at|timestamp }}.{% endif %}</p>{% endfor %}{% else %}<p class="muted">{{ live.error }}</p>{% endif %}
+    {% if can('config.write') and (cfg.enabled or cfg.webhook) %}<form method="post" action="{{ url_for('alerts_test') }}">{{ f.csrf() }}<div class="actions"><button type="submit">{{ icon('send') }}Envoyer une alerte d'essai</button></div></form>{% endif %}
+  </section>
+  <section class="card">
+    <h2>Dernières alertes envoyées</h2>
+    {% for channel, last in (live.last or {}).items() %}{% if last.error %}<div class="banner error">{{ 'Courriel' if channel == 'mail' else 'Webhook' }} : {{ last.error }} ({{ last.at|timestamp }}). Nouvel essai chaque minute pendant un jour.</div>{% endif %}{% endfor %}
+    <ul class="plain-list">{% for n in (live.sent or [])[:15] %}<li><div>{{ n.title }}<p class="muted small">{{ n.at|timestamp }} · {{ n.channels|join(', ')|replace('mail', 'courriel') }}</p></div></li>{% else %}<li class="muted">Aucune pour le moment.</li>{% endfor %}</ul>
+  </section>
+</div>
+</div>
+{% endblock %}

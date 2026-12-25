@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Contenu de la sauvegarde · Spambuntu{% endblock %}
+{% block content %}
+<h1>Contenu de la sauvegarde</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}
+<section class="card"><dl class="facts"><dt>Créée</dt><dd>{{ b.meta.created|timestamp if b.meta.created else 'Date inconnue' }}</dd><dt>Machine</dt><dd>{{ b.meta.host or 'Inconnue' }}</dd><dt>Version</dt><dd>{{ b.meta.version or 'inconnue' }}{% if b.meta.version != b.installed %} (cette appliance : {{ b.installed }}){% endif %}</dd></dl></section>
+<form method="post" action="{{ url_for('restore_apply', ident=b.id) }}" class="bulk" data-bulk>{{ f.csrf() }}
+<section class="card tablecard"><div class="scroll"><table class="list">
+  <thead><tr><th class="chk"><input type="checkbox" data-select-all aria-label="Tout sélectionner"></th><th>Élément</th><th>Par rapport à l'appliance</th><th>Fichiers</th></tr></thead>
+  <tbody>{% for i in b['items'] %}{% set locked = i.error or (i.admin and not can_admin) %}
+  <tr><td class="chk"><input type="checkbox" name="items" value="{{ i.id }}" {% if locked %}disabled{% else %}data-row {% if i.state != 'same' %}checked{% endif %}{% endif %} aria-label="Restaurer {{ i.title }}"></td>
+    <td class="wrap"><strong class="strong-link">{{ i.title }}</strong><div class="muted small">{{ i.about }}</div>{% if i.error %}<div class="small text-error">Ne peut pas être restauré : {{ i.error }}</div>{% elif locked %}<div class="small muted">Réservé aux rôles qui gèrent les administrateurs</div>{% endif %}</td>
+    <td><span class="pill {{ states[i.state][0] }}">{{ states[i.state][1] }}</span></td><td class="num">{{ i.files }}</td></tr>{% endfor %}</tbody>
+</table></div></section>
+<section class="card form">
+  <h2>Restaurer la sélection</h2>
+  <p>Les éléments choisis remplacent ceux de l'appliance. Une copie de l'état actuel est gardée, puis Postfix et Rspamd contrôlent le résultat ; au moindre refus, tout est remis comme avant. Si vous restaurez les comptes, reconnectez-vous ensuite avec ceux de la sauvegarde.</p>
+  <label class="check"><input type="checkbox" name="confirm" required> Je confirme le remplacement des réglages choisis.</label>
+  <div class="actions"><button type="submit" class="primary" data-needs-selection>Restaurer</button><a class="btn" href="{{ url_for('restore_page') }}">Annuler</a></div>
+</section>
+</form>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='list.js') }}"></script>{% endblock %}

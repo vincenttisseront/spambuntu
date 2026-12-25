@@ -51,6 +51,7 @@ HERE = Path(os.path.abspath(__file__)).parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "common")]                # exécuté avec python3 -I
 import spambuntu_engines as engines  # noqa: E402
 import spambuntu_events as events  # noqa: E402
+import spambuntu_held as admin_held  # noqa: E402
 import spambuntu_inject as injector  # noqa: E402
 import spambuntu_qindex as qindex  # noqa: E402
 
@@ -201,13 +202,13 @@ def held(run=_run, limit: int = MAX_LIST) -> list:
     res = run(["postqueue", "-j"])
     if res.returncode != 0:
         raise QuarantineError("Lecture de la file Postfix impossible")
-    items = []
+    items, elsewhere = [], admin_held.ids()             # retenus depuis la page Supervision : ce n'est pas de la quarantaine
     for line in res.stdout.decode("utf-8", "replace").splitlines():
         try:
             d = json.loads(line)
         except ValueError:
             continue
-        if d.get("queue_name") != "hold" or not QUEUE_ID_RE.fullmatch(str(d.get("queue_id", ""))):
+        if d.get("queue_name") != "hold" or not QUEUE_ID_RE.fullmatch(str(d.get("queue_id", ""))) or d["queue_id"] in elsewhere:
             continue
         items.append(d)
     items.sort(key=lambda d: d.get("arrival_time", 0), reverse=True)

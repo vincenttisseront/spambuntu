@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}Règles d'accès · Administrateurs · Spambuntu{% endblock %}
+{% block content %}
+<h1>Règles d'accès</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}
+<form method="post" action="{{ url_for('access_save') }}" class="form">{{ f.csrf() }}
+<section class="card">
+  <h2>Connexion</h2>
+  {{ f.toggle('require_totp', 'Double authentification obligatoire pour tous', p.require_totp, 'Un compte qui ne l\'a pas encore activée devra le faire à sa prochaine connexion, avant toute autre page.') }}
+  {% if without %}<p class="muted small">Sans double authentification aujourd'hui : {{ without|join(', ') }}.</p>{% endif %}
+  <div class="grid">
+    {{ f.number('session_hours', 'Durée maximale d\'une session', p.session_hours, 1, 24, unit='heures') }}
+    {{ f.number('idle_minutes', 'Fermeture après inactivité', p.idle_minutes, 5, 1440, unit='minutes') }}
+  </div>
+  {{ f.lines('allowed_networks', 'Réseaux autorisés à ouvrir la console', p.allowed_networks, 'Un réseau ou une adresse par ligne (10.0.0.0/8, 2001:db8::/32). Vide : tous. Votre adresse actuelle, ' ~ my_ip ~ ', doit y figurer. En cas d\'erreur : « spambuntu-passwd --allow-all-networks » sur l\'appliance.', 3) }}
+  <p class="muted small">Après {{ 8 }} échecs en cinq minutes, une adresse est bloquée une minute, puis 5, 15 et 60 minutes si elle recommence.</p>
+</section>
+<section class="card">
+  <h2>Mots de passe</h2>
+  <div class="grid">
+    {{ f.number('min_length', 'Longueur minimale', p.min_length, 10, 64, unit='caractères') }}
+    {{ f.number('min_classes', 'Types de caractères exigés', p.min_classes, 1, 4, unit='sur 4') }}
+    {{ f.number('history', 'Anciens mots de passe refusés', p.history, 0, 24) }}
+    {{ f.number('max_age_days', 'Durée de validité', p.max_age_days, 0, 730, unit='jours', hint='0 : sans limite.') }}
+  </div>
+  <p class="muted small">Les mots de passe trop courants ou construits sur le nom du compte sont toujours refusés. Une longueur suffisante protège mieux qu'un renouvellement fréquent. Ces règles s'appliquent au prochain changement de mot de passe.</p>
+</section>
+<section class="card">
+  <h2>Journal d'audit</h2>
+  {{ f.number('audit_months', 'Conservation', p.audit_months, 3, 120, unit='mois', hint='Les événements plus anciens sont supprimés par mois entiers.') }}
+  {{ f.save('Enregistrer les règles') }}
+</section>
+</form>
+{% endblock %}

@@ -107,7 +107,7 @@ def register(app, kit):
         check = {k: v for k, v in new.items() if k not in ("token", "clear_token", "ca_pem")}
         if new.get("ca_pem"):
             check["ca_file"] = str(aicfg.CA_PATH)
-        aicfg.validate(check)
+        after, before = aicfg.validate(check), current()
         request_file = state_dir() / "ai-request.json"
         upd.write_json_atomic(request_file, new, mode=0o600)
         ok, message = app.config["UNIT_STARTER"](AI_UNIT)
@@ -115,7 +115,7 @@ def register(app, kit):
             request_file.unlink(missing_ok=True)
             kit.flash("error", f"Impossible d'appliquer la configuration : {message}")
             return False
-        kit.audit("config.update", section="ai")
+        kit.audit("config.update", section="ai", fields=[k for k, v in after.items() if v != before.get(k)], **({"secrets": ["token"]} if new.get("token") else {}))
         kit.flash("success", success)
         return True
 

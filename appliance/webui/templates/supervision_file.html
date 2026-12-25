@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import pagination %}
+{% block title %}File d'attente · Supervision · Spambuntu{% endblock %}
+{% block content %}
+<h1>File d'attente</h1>
+{{ f.tabs(tabs, tab) }}
+{% if not q.ok %}<div class="banner error" role="alert">{{ q.error }}</div>{% else %}
+<div class="page-bar"><p class="muted small">{{ q.counts.waiting }} message(s) attendent leur livraison. Postfix réessaie seul, de plus en plus rarement, puis prévient l'expéditeur au bout de cinq jours. La quarantaine n'apparaît pas ici{% if q.counts.quarantine %} ({{ q.counts.quarantine }} message(s) dans <a href="{{ url_for('quarantine_page', vue='tout') }}">Quarantaine</a>){% endif %}.</p>
+  {% if can('system.write') and q.counts.waiting %}<form method="post" action="{{ url_for('queue_action') }}">{{ f.csrf() }}<button type="submit" name="action" value="flush">{{ icon('refresh') }}Relancer toute la file</button></form>{% endif %}</div>
+{% if q.messages %}
+<div class="cols">
+  <section class="card"><h2>Par motif</h2>{% for r in q.reasons %}<p class="row"><a href="{{ url_for('queue_page', motif=r.name) }}">{{ r.name }}</a><strong class="num">{{ r.count }}</strong></p>{% else %}<p class="muted">Livraison en cours, aucun report.</p>{% endfor %}</section>
+  <section class="card"><h2>Par domaine de destination</h2>{% for d in q.domains %}<p class="row"><a href="{{ url_for('queue_page', domaine=d.name) }}">{{ d.name }}</a><strong class="num">{{ d.count }}</strong></p>{% endfor %}</section>
+</div>
+<form method="get" action="{{ url_for('queue_page') }}" class="filters card"><div class="filter-main">
+  <label class="search">{{ icon('search') }}<input type="search" name="q" value="{{ flt.q }}" maxlength="100" placeholder="Rechercher : expéditeur, destinataire, identifiant" aria-label="Recherche"></label>
+  {% if flt.domaine %}<input type="hidden" name="domaine" value="{{ flt.domaine }}">{% endif %}{% if flt.motif %}<input type="hidden" name="motif" value="{{ flt.motif }}">{% endif %}
+  <button type="submit" class="primary">{{ icon('filter') }}Filtrer</button>
+  {% if flt.q or flt.domaine or flt.motif %}<a class="btn" href="{{ url_for('queue_page') }}">{{ icon('x') }}Réinitialiser</a>{% endif %}
+</div>{% if flt.domaine or flt.motif %}<p class="muted small">{% if flt.domaine %}Domaine : {{ flt.domaine }}. {% endif %}{% if flt.motif %}Motif : {{ flt.motif }}.{% endif %}</p>{% endif %}</form>
+<form method="post" action="{{ url_for('queue_action') }}" class="bulk" data-bulk>{{ f.csrf() }}
+  <input type="hidden" name="domaine" value="{{ flt.domaine }}"><input type="hidden" name="motif" value="{{ flt.motif }}">
+  {% if can('system.write') %}
+  <div class="toolbar"><span class="muted small"><span data-selected>0</span> sélectionné(s)</span><span class="spacer"></span>
+    <button type="submit" name="action" value="retry" class="primary" data-needs-selection disabled>{{ icon('refresh') }}Relancer</button>
+    <button type="submit" name="action" value="hold" data-needs-selection disabled>{{ icon('lock') }}Retenir</button>
+    <button type="submit" name="action" value="release" data-needs-selection disabled>{{ icon('unlock') }}Relâcher</button>
+    <label class="check inline-check"><input type="checkbox" name="confirm"> Confirmer la suppression</label>
+    <button type="submit" name="action" value="delete" class="danger" data-needs-selection disabled>{{ icon('trash') }}Supprimer</button></div>
+  {% endif %}
+  <section class="card tablecard"><div class="scroll"><table class="list">
+    <thead><tr>{% if can('system.write') %}<th class="chk"><input type="checkbox" data-select-all aria-label="Tout sélectionner"></th>{% endif %}<th>Reçu</th><th>Expéditeur</th><th>Destinataire</th><th>Taille</th><th>Motif du report</th></tr></thead>
+    <tbody>{% for m in rows %}<tr>
+      {% if can('system.write') %}<td class="chk"><input type="checkbox" name="queue_id" value="{{ m.id }}" data-row aria-label="Sélectionner {{ m.id }}"></td>{% endif %}
+      <td class="nowrap num" title="{{ m.id }}">{{ m.arrived|shortdate }}</td><td class="trunc" title="{{ m.sender }}">{{ m.sender }}</td>
+      <td class="trunc" title="{{ m.recipients|map(attribute='address')|join(', ') }}">{{ m.recipients[0].address if m.recipients else '' }}{% if m.count > 1 %} <span class="muted">+{{ m.count - 1 }}</span>{% endif %}</td>
+      <td class="nowrap num">{{ m.size|size }}</td><td class="wrap small">{% if m.queue == 'hold' %}<span class="pill warn">Retenu</span> {% endif %}{{ m.reason or 'Livraison en cours' }}</td></tr>{% endfor %}</tbody></table></div></section>
+</form>
+{{ pagination(pager, url_for('queue_page', **params(page=pager.page - 1)), url_for('queue_page', **params(page=pager.page + 1))) }}
+{% if q.truncated %}<p class="muted small">Seuls les 1 000 premiers messages sont affichés. Les actions par domaine portent sur toute la file.</p>{% endif %}
+{% if can('system.write') and flt.domaine %}
+<section class="card"><h2>Tous les messages pour {{ flt.domaine }}</h2>
+  <form method="post" action="{{ url_for('queue_action') }}" class="form">{{ f.csrf() }}<input type="hidden" name="domaine" value="{{ flt.domaine }}"><input type="hidden" name="portee" value="domaine">
+    <p class="muted small">Les messages adressés aussi à d'autres domaines ne sont pas touchés.</p>
+    <label class="check"><input type="checkbox" name="confirm"> Je confirme la suppression : ces messages ne seront jamais livrés et leurs expéditeurs ne seront pas prévenus.</label>
+    <div class="actions"><button type="submit" name="action" value="retry" class="primary">Relancer</button><button type="submit" name="action" value="hold">Retenir</button><button type="submit" name="action" value="release">Relâcher</button><button type="submit" name="action" value="delete" class="danger">Supprimer</button></div>
+  </form></section>
+{% endif %}
+{% else %}<section class="card empty">{{ icon('check') }}<h2 class="plain-title">La file d'attente est vide</h2><p>Tous les messages acceptés ont été livrés.</p></section>{% endif %}
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='list.js') }}"></script>{% endblock %}

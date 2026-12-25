@@ -1,38 +1,56 @@
 #!/usr/bin/env python3
-"""Définit le mot de passe de l'administrateur de la console web.
+"""Répare l'accès à la console web depuis l'appliance (root) : mot de passe ou téléphone perdu, réseau refusé.
 
-  spambuntu-passwd                 saisie interactive
+  spambuntu-passwd                 nouveau mot de passe du premier administrateur (saisie interactive)
+  spambuntu-passwd --user NOM      agit sur le compte NOM (créé comme administrateur s'il n'existe pas)
   spambuntu-passwd --random        génère un mot de passe aléatoire et l'affiche
-  spambuntu-passwd --user NOM      change aussi le nom de l'administrateur
+  spambuntu-passwd --disable-totp  retire la double authentification du compte, sans changer le mot de passe
+  spambuntu-passwd --admin         rend au compte le rôle Administrateur
+  spambuntu-passwd --allow-all-networks   lève la restriction d'accès par réseau
+  spambuntu-passwd --list          liste les comptes
   --password-file FICHIER          avec --random : écrit le mot de passe dans ce fichier (0600)
                                    au lieu de l'afficher (installation depuis l'ISO)
   --secure-cookies                 cookies de session réservés à HTTPS (console servie en HTTPS)
+  --rotate-key                     renouvelle la clé de la console (redémarrez ensuite spambuntu-webui ; les liens
+                                   personnels des résumés déjà envoyés cessent de fonctionner)
+  --reset-accounts                 fichier des comptes illisible : repart d'un seul administrateur
 
-Crée /etc/spambuntu/webui.json s'il n'existe pas. Change la clé de session : les sessions
-ouvertes sont déconnectées.
+Crée /etc/spambuntu/webui.json s'il n'existe pas. Les sessions ouvertes du compte sont fermées aussitôt.
 """
 import argparse
 import contextlib
 import getpass
-import grp
 import json
 import os
 import secrets
 import sys
-import tempfile
+import time
 from pathlib import Path
 
-from werkzeug.security import generate_password_hash
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "admin"))
+import spambuntu_accounts as accounts  # noqa: E402
+import spambuntu_audit as auditlog  # noqa: E402
 
 MIN_LENGTH = 10
+
+
+def fail(message: str, code: int = 1) -> int:
+    print(message, file=sys.stderr)
+    return code
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--random", action="store_true", help="générer un mot de passe aléatoire")
-    ap.add_argument("--user", help="nom de l'administrateur (défaut : inchangé, sinon « admin »)")
+    ap.add_argument("--user", help="compte concerné (défaut : premier administrateur)")
     ap.add_argument("--password-file", help="écrire le mot de passe aléatoire dans ce fichier plutôt que l'afficher")
     ap.add_argument("--secure-cookies", action="store_true", help="cookies de session réservés à HTTPS")
+    ap.add_argument("--disable-totp", action="store_true", help="retirer la double authentification du compte")
+    ap.add_argument("--admin", action="store_true", help="donner le rôle Administrateur au compte")
+    ap.add_argument("--allow-all-networks", action="store_true", help="lever la restriction d'accès par réseau")
+    ap.add_argument("--rotate-key", action="store_true", help="renouveler la clé de la console")
+    ap.add_argument("--reset-accounts", action="store_true", help="repartir d'un seul administrateur")
+    ap.add_argument("--list", action="store_true", help="lister les comptes")
     args = ap.parse_args()
 
     path = Path(os.environ.get("SPAMBUNTU_WEBUI_CONF", "/etc/spambuntu/webui.json"))
@@ -41,51 +59,79 @@ def main() -> int:
     except FileNotFoundError:
         conf = {}
     except (OSError, ValueError) as exc:
-        print(f"Configuration illisible ({path}) : {exc}", file=sys.stderr)
-        return 1
+        return fail(f"Configuration illisible ({path}) : {exc}")
+    etc = path.parent
+    store = accounts.Store(etc, accounts.audit_for(etc))
 
     if args.password_file and not args.random:
-        print("--password-file s'utilise avec --random.", file=sys.stderr)
-        return 2
+        return fail("--password-file s'utilise avec --random.", 2)
+    if args.list:
+        try:
+            with store.open() as data:
+                for user, a in sorted(data["accounts"].items()):
+                    state = "actif" if a["enabled"] else "désactivé"
+                    print(f"{user:24} {a['role']:12} {state:10} {'double authentification' if a['totp'] else ''}".rstrip())
+        except accounts.AccountError as exc:
+            return fail(str(exc))
+        return 0
+
+    try:
+        user = accounts.username(args.user or conf.get("admin_user") or "admin")
+    except accounts.AccountError as exc:
+        return fail(str(exc), 2)
+    # Une réparation seule (téléphone, réseau, rôle, clé) ne change pas le mot de passe.
+    repair_only = (args.disable_totp or args.admin or args.allow_all_networks or args.rotate_key) and not args.random and bool(conf)
+    password = None
     if args.random:
         password = secrets.token_urlsafe(12)
-    else:
-        password = getpass.getpass("Nouveau mot de passe : ")
+    elif not repair_only:
+        password = getpass.getpass(f"Nouveau mot de passe de « {user} » : ")
         if password != getpass.getpass("Confirmation : "):
-            print("Les mots de passe diffèrent.", file=sys.stderr)
-            return 1
+            return fail("Les mots de passe diffèrent.")
         if len(password) < MIN_LENGTH:
-            print(f"Le mot de passe doit contenir au moins {MIN_LENGTH} caractères.", file=sys.stderr)
-            return 1
+            return fail(f"Le mot de passe doit contenir au moins {MIN_LENGTH} caractères.")
 
-    conf["admin_user"] = args.user or conf.get("admin_user", "admin")
-    conf["password_hash"] = generate_password_hash(password)
-    conf["secret_key"] = secrets.token_hex(32)
+    if args.reset_accounts and store.path.exists():
+        kept = store.path.with_name(f"accounts-{int(time.time())}.json")
+        os.replace(store.path, kept)
+        print(f"Ancien fichier des comptes conservé : {kept}")
+    if not conf.get("secret_key") or args.rotate_key:
+        conf["secret_key"] = secrets.token_hex(32)
+    if not conf.get("password_hash") or args.reset_accounts:
+        conf["admin_user"], conf["password_hash"] = user, accounts.hash_password(password or secrets.token_urlsafe(24))
     if args.secure_cookies:
         conf["cookie_secure"] = True
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".webui-")
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(conf, fh, indent=2)
-    os.chmod(tmp, 0o640)
-    with contextlib.suppress(KeyError, PermissionError, OSError):
-        os.chown(tmp, -1, grp.getgrnam("spambuntu").gr_gid)
-    os.replace(tmp, path)
+    accounts.write_private(path, conf, 0o640, "spambuntu")
+    try:
+        done = store.rescue(user, password, admin=args.admin, totp_off=args.disable_totp, all_networks=args.allow_all_networks)
+    except (accounts.AccountError, auditlog.AuditError, OSError) as exc:
+        return fail(str(exc))
 
     if args.password_file:
         target = Path(args.password_file)
         target.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(f"Console Spambuntu\nIdentifiant : {conf['admin_user']}\nMot de passe : {password}\n"
+            fh.write(f"Console Spambuntu\nIdentifiant : {user}\nMot de passe : {password}\n"
                      "Changez-le puis supprimez ce fichier : sudo spambuntu-passwd && sudo rm " + str(target) + "\n")
         print(f"Mot de passe initial de la console écrit dans {target} (lisible par root uniquement)")
     elif args.random:
-        print(f"Administrateur de la console : {conf['admin_user']}")
+        print(f"Administrateur de la console : {user}")
         print(f"Mot de passe (à noter, affiché une seule fois) : {password}")
-    else:
-        print("Mot de passe mis à jour.")
+    elif password is not None:
+        print(f"Mot de passe de « {user} » mis à jour.")
+    if args.disable_totp:
+        print(f"Double authentification retirée pour « {user} ».")
+    if args.admin:
+        print(f"« {user} » est administrateur.")
+    if args.allow_all_networks:
+        print("La console accepte de nouveau tous les réseaux.")
+    if args.rotate_key:
+        print("Clé renouvelée : lancez « systemctl restart spambuntu-webui ».")
+    if done["totp"] and password is not None:
+        print("Ce compte garde sa double authentification (--disable-totp pour la retirer).")
+    with contextlib.suppress(OSError):              # les blocages après échecs ne doivent pas gêner la réparation
+        (etc.parent.parent / "var/lib/spambuntu/console" / "unlock").touch()
     return 0
 
 

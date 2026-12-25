@@ -1,0 +1,10 @@
+[Unit]
+Description=Spambuntu - restauration d'une sauvegarde
+# Démarrée par la console via sudo : la demande désigne une sauvegarde déjà ouverte et contrôlée, gardée par root.
+# Après un retour à une version antérieure, l'unité reste installée sans son programme.
+ConditionPathExists=/opt/spambuntu/current/admin/spambuntu_backup.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-backup restore --from-request
+TimeoutStartSec=5min

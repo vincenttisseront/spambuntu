@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Restaurer · Sauvegarde · Spambuntu{% endblock %}
+{% block content %}
+<h1>Restaurer une sauvegarde</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}
+<div class="split">
+<section class="card">
+  <h2>Depuis un fichier</h2>
+  <p>L'étape suivante montre le contenu et ce qui changerait. Rien n'est modifié avant votre confirmation.</p>
+  <form method="post" action="{{ url_for('restore_open') }}" enctype="multipart/form-data" class="form">{{ f.csrf() }}
+    <div class="field"><label for="f-file">Fichier de sauvegarde (.sbk)</label><input id="f-file" name="file" type="file" accept=".sbk" required></div>
+    <div class="field"><label for="f-passphrase">Phrase secrète</label><input id="f-passphrase" name="passphrase" type="password" autocomplete="off" required></div>
+    {{ f.save('Ouvrir la sauvegarde') }}
+  </form>
+</section>
+<div>
+<section class="card">
+  <h2>Copies automatiques</h2>
+  <p class="muted small">Faites sur l'appliance avant chaque mise à jour et chaque restauration. Lisibles par root seulement, elles n'ont pas de phrase secrète.</p>
+  <ul class="plain-list">{% for b in local.automatic or [] %}<li><div>{{ b.about }}<p class="muted small">{{ b.at|timestamp }} · {{ b.size|size }}</p></div>
+    <form method="post" action="{{ url_for('restore_open') }}">{{ f.csrf() }}<input type="hidden" name="name" value="{{ b.name }}"><button type="submit" class="small-btn">Ouvrir</button></form></li>{% else %}<li class="muted">Aucune pour le moment.</li>{% endfor %}</ul>
+</section>
+<section class="card">
+  <h2>Sauvegardes planifiées</h2>
+  {% for b in local.planned or [] %}
+  <details class="stored"><summary>{{ b.at|timestamp }} · {{ b.size|size }}</summary>
+    <form method="post" action="{{ url_for('restore_open') }}" class="form">{{ f.csrf() }}<input type="hidden" name="name" value="{{ b.name }}">
+      <div class="field"><label for="p-{{ loop.index }}">Phrase secrète</label><input id="p-{{ loop.index }}" name="passphrase" type="password" autocomplete="off" required></div>
+      <div class="actions"><button type="submit" class="primary">Ouvrir</button></div></form>
+    {% if can('admin.users') %}<form method="post" action="{{ url_for('backup_file') }}">{{ f.csrf() }}<input type="hidden" name="name" value="{{ b.name }}"><div class="actions"><button type="submit" name="action" value="fetch">{{ icon('download') }}Télécharger</button><button type="submit" name="action" value="delete" class="danger">{{ icon('trash') }}Supprimer</button></div></form>{% endif %}
+  </details>{% else %}<p class="muted">Aucune. <a href="{{ url_for('backup_plan') }}">Planifier une sauvegarde</a></p>{% endfor %}
+</section>
+</div>
+</div>
+{% endblock %}

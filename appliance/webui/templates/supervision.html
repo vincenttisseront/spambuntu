@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% macro meter(percent, warn=80, bad=92) %}<svg class="meter {{ 'bad' if percent >= bad else ('warm' if percent >= warn) }}" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect class="m-bg" width="100" height="6" rx="3"/><rect class="m-fg" width="{{ [percent, 100]|min }}" height="6" rx="3"/></svg>{% endmacro %}
+{% block title %}Supervision · Spambuntu{% endblock %}
+{% block content %}
+<h1>Supervision</h1>
+{{ f.tabs(tabs, tab) }}
+{% if not s.ok %}<div class="banner error" role="alert">{{ s.error or 'Le programme de supervision ne répond pas.' }}</div>{% else %}
+{% if problems %}
+<section class="card problems"><h2>{{ problems|length }} problème(s) en cours</h2>
+  {% for p in problems %}{{ f.status_row('error' if p.severity == 'critical' else ('warn' if p.severity == 'warning' else 'off'), p.title, (p.detail ~ ' ' if p.detail) ~ 'Depuis le ' ~ (p.first|timestamp) ~ '.') }}{% endfor %}
+</section>
+{% endif %}
+{% if s.host.reboot_required %}<div class="banner warning" role="status">Une mise à jour d'Ubuntu demande un redémarrage. Choisissez un moment calme dans <a href="{{ url_for('machine_page') }}">Machine</a>.</div>{% endif %}
+
+<div class="tiles measures">
+  <div class="tile-m"><span class="label">Processeur</span><strong>{{ s.cpu|round|int }} %</strong>{{ meter(s.cpu) }}<span class="muted small">Charge {{ s.host.load|map('fr', 2)|join(' · ') }}, {{ s.host.cpus }} cœur(s)</span></div>
+  <div class="tile-m"><span class="label">Mémoire</span><strong>{{ s.memory.percent|round|int }} %</strong>{{ meter(s.memory.percent, 85, 95) }}<span class="muted small">{{ s.memory.used|size }} sur {{ s.memory.total|size }}{% if s.memory.swap_used %}, échange {{ s.memory.swap_used|size }}{% endif %}</span></div>
+  {% for d in s.disks %}<div class="tile-m"><span class="label">Disque {{ d.path }}</span><strong>{{ d.percent|round|int }} %</strong>{{ meter(d.percent) }}<span class="muted small">{{ d.free|size }} libres sur {{ d.total|size }}</span></div>{% endfor %}
+  <div class="tile-m"><span class="label">En attente de livraison</span><strong>{{ s.queue.waiting }}</strong><span class="muted small">{% if s.queue.deferred %}dont {{ s.queue.deferred }} différé(s), le plus ancien du {{ s.queue.oldest|shortdate }}{% else %}Aucun message différé{% endif %}</span></div>
+</div>
+
+<div class="split wide-left">
+<section class="card">
+  <h2>Services</h2>
+  {% for u in s.services %}
+  <div class="service-row"><div>{{ f.status_row(u.state, u.label, u.detail or u.about) }}</div>
+    <span class="num muted small">{% if u.memory %}{{ u.memory|size }}{% endif %}{% if u.restarts %}<br>{{ u.restarts }} relance(s){% endif %}</span>
+    <span class="service-actions">{% if can('system.write') and not u.timer and u.state != 'off' %}<form method="post" action="{{ url_for('service_restart') }}">{{ f.csrf() }}<input type="hidden" name="unit" value="{{ u.unit }}"><button type="submit" class="icon-btn" title="Redémarrer {{ u.label }}" aria-label="Redémarrer {{ u.label }}">{{ icon('refresh') }}</button></form>{% endif %}<a class="btn icon-btn" href="{{ url_for('logs_page', service=u.unit) }}" title="Journal de {{ u.label }}" aria-label="Journal de {{ u.label }}">{{ icon('journal') }}</a></span></div>
+  {% endfor %}
+</section>
+<div>
+  <section class="card">
+    <h2>Connexions</h2>
+    {% for e in s.external %}{{ f.status_row(e.state, e.name, e.target ~ ' · ' ~ e.detail ~ (' en ' ~ e.ms ~ ' ms' if e.ms)) }}{% else %}<p class="muted">Aucun service externe n'est configuré.</p>{% endfor %}
+    <p class="muted small">{% if s.external_at %}Vérifié le {{ s.external_at|timestamp }}. {% endif %}<a href="{{ url_for('health_page', verifier=1) }}">Vérifier maintenant</a></p>
+  </section>
+  <section class="card">
+    <h2>Certificats et signatures</h2>
+    {% for c in s.certificates %}{{ f.status_row(c.state, c.name, c.detail ~ (', le ' ~ (c.expires|timestamp)[:10] if c.expires) ~ (' · auto-signé' if c.self_signed)) }}{% endfor %}
+    {% for g in s.signatures %}{{ f.status_row('ok' if g.age_days <= 2 else ('warn' if g.age_days <= 7 else 'error'), g.name, 'Signatures du ' ~ (g.updated|timestamp)) }}{% endfor %}
+  </section>
+  <section class="card">
+    <h2>Système</h2>
+    <dl class="facts"><dt>Machine</dt><dd>{{ s.host.hostname }}</dd><dt>Spambuntu</dt><dd>{{ s.host.version }}</dd><dt>Système</dt><dd>{{ s.host.os }}, noyau {{ s.host.kernel }}</dd>
+      <dt>Démarrée depuis</dt><dd>{{ s.host.uptime|duration }}</dd><dt>Heure</dt><dd>{{ s.at|timestamp }} ({{ s.host.timezone }}){% if s.host.synced is false %}, non synchronisée{% elif s.host.synced %}, synchronisée{% endif %}</dd></dl>
+  </section>
+</div>
+</div>
+{% endif %}
+{% endblock %}

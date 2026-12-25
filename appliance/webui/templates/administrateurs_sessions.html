@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}Sessions ouvertes · Administrateurs · Spambuntu{% endblock %}
+{% block content %}
+<h1>Sessions ouvertes</h1>
+{{ f.tabs(tabs, tab) }}
+<section class="card tablecard"><div class="scroll">
+<table class="list">
+  <thead><tr><th>Compte</th><th>Adresse</th><th>Navigateur</th><th>Ouverte le</th><th>Dernière activité</th><th class="act"></th></tr></thead>
+  <tbody>{% for s in rows %}
+  <tr><td><a class="strong-link" href="{{ url_for('admin_edit', user=s.user) }}">{{ s.user }}</a></td><td class="mono small">{{ s.ip }}</td><td title="{{ s.agent }}">{{ s.browser }}</td><td class="nowrap num">{{ s.created|timestamp }}</td><td class="nowrap num">{{ s.seen|timestamp }}</td>
+    <td class="nowrap act">{% if s.current %}<span class="pill ok">Cette session</span>{% else %}<form method="post" action="{{ url_for('sessions_close') }}" class="inline">{{ f.csrf() }}<input type="hidden" name="id" value="{{ s.id }}"><button type="submit" class="small-btn danger">Fermer</button></form>{% endif %}</td></tr>
+  {% endfor %}</tbody>
+</table></div></section>
+<p class="muted small">Une session se ferme après {{ view.policy.idle_minutes }} minutes sans activité, et au plus tard {{ view.policy.session_hours }} heures après la connexion.</p>
+{% endblock %}

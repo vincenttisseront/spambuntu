@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Sauvegarde · Spambuntu{% endblock %}
+{% block content %}
+<h1>Sauvegarde</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}
+<section class="card narrow">
+  <h2>Exporter la configuration</h2>
+  <p>Un seul fichier chiffré, à restaurer sur cette appliance ou sur une neuve. Il ne contient ni courrier, ni quarantaine, ni journaux.</p>
+  <form method="post" action="{{ url_for('backup_create') }}" class="form" data-keep-enabled>{{ f.csrf() }}
+    <fieldset class="field"><legend>Contenu</legend>
+      {% for key, label, locked in groups %}<label class="check{{ ' muted' if locked }}"><input type="checkbox" name="groups" value="{{ key }}" {% if key in chosen %}checked{% endif %} {% if locked %}disabled{% endif %}> {{ label }}{% if locked %} (réservé aux rôles qui gèrent les administrateurs){% endif %}</label>{% endfor %}
+    </fieldset>
+    <div class="field"><label for="f-passphrase">Phrase secrète</label><input id="f-passphrase" name="passphrase" type="password" minlength="{{ minimum }}" autocomplete="new-password" required aria-describedby="h-passphrase">
+      <p class="hint-text" id="h-passphrase">Au moins {{ minimum }} caractères. Sans elle, le fichier est définitivement illisible : rangez-la ailleurs que la sauvegarde.</p></div>
+    <div class="field"><label for="f-again">Phrase secrète, une seconde fois</label><input id="f-again" name="again" type="password" autocomplete="new-password" required></div>
+    <div class="actions form-actions"><button type="submit" class="primary">{{ icon('download') }}Créer et télécharger</button></div>
+  </form>
+</section>
+{% endblock %}

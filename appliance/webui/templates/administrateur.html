@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ target or 'Nouveau compte' }} · Administrateurs · Spambuntu{% endblock %}
+{% block content %}
+<h1>{{ target or 'Nouveau compte' }}</h1>
+<a class="btn back" href="{{ url_for('admins_page') }}">{{ icon('arrow-left') }}Tous les comptes</a>
+{% if given %}
+<section class="card given" role="status">
+  <h2>{{ 'Compte créé' if given.new else 'Mot de passe réinitialisé' }}</h2>
+  <p>Transmettez ce mot de passe provisoire à la personne, par un autre moyen que la messagerie si possible. <strong>Il ne sera plus affiché</strong> et devra être changé à la première connexion.</p>
+  <p class="mono secret-key">{{ given.password }}</p>
+  {% if given.new %}<div class="actions"><a class="btn" href="{{ url_for('admins_page') }}">Retour aux comptes</a></div>{% endif %}
+</section>
+{% endif %}
+{{ f.form_error(error) }}
+<div class="{{ 'split' if target }}">
+<section class="card">
+  <h2>{{ 'Compte « ' ~ target ~ ' »' if target else 'Nouveau compte' }}</h2>
+  <form method="post" action="{{ url_for('admin_save', user=target) if target else url_for('admin_create') }}" class="form">{{ f.csrf() }}
+    {% if not target %}{{ f.text('user', 'Identifiant', v.user, 'Lettres sans accent, chiffres, point, tiret ou souligné. Il ne se change plus ensuite.', required=True) }}{% endif %}
+    {% if a and a.source != 'local' %}
+    <p class="muted">Ce compte vient de l'annuaire : son nom, son adresse et son rôle y sont repris à chaque connexion.</p>
+    <dl class="facts"><dt>Nom</dt><dd>{{ a.name }}</dd><dt>Adresse</dt><dd>{{ a.email }}</dd><dt>Rôle</dt><dd>{{ (roles.get(a.role) or {}).name }}</dd></dl>
+    {% else %}
+    {{ f.text('name', 'Nom affiché', v.name) }}
+    {{ f.text('email', 'Adresse de messagerie', v.email, type='email') }}
+    <fieldset class="field choices"><legend>Rôle</legend>
+      {% for id, r in roles.items() %}
+      <label class="choice"><input type="radio" name="role" value="{{ id }}" {% if v.role == id %}checked{% endif %}><span><strong>{{ r.name }}</strong><span class="muted small">{{ r.description or (r.permissions|length ~ ' droits') }}</span></span></label>
+      {% endfor %}
+    </fieldset>
+    {{ f.save('Enregistrer' if target else 'Créer le compte') }}
+    {% endif %}
+  </form>
+</section>
+{% if a %}
+<div>
+  <section class="card">
+    <h2>État</h2>
+    {{ f.status_row('ok' if a.enabled else 'off', 'Compte actif' if a.enabled else 'Compte désactivé', 'Créé le ' ~ (a.created_at|timestamp) ~ ' par ' ~ a.created_by) }}
+    {{ f.status_row('ok' if a.totp else 'warn', 'Double authentification active' if a.totp else 'Pas de double authentification', (a.recovery_left ~ ' code(s) de secours restant(s)') if a.totp else 'Ce compte n\'est protégé que par son mot de passe.') }}
+    {% if a.source == 'local' %}{{ f.status_row('warn' if a.must_change else 'ok', 'Mot de passe à changer' if a.must_change else 'Mot de passe en place', 'Changé le ' ~ (a.changed_at|timestamp)) }}{% endif %}
+    {{ f.status_row('ok' if a.last_login else 'off', 'Dernière connexion' if a.last_login else 'Jamais connecté', ((a.last_login|timestamp) ~ ', ' ~ a.last_ip) if a.last_login else '') }}
+  </section>
+  <section class="card">
+    <h2>Actions</h2>
+    {% macro act(action, label, cls='') %}<form method="post" action="{{ url_for('admin_action', user=target, action=action) }}">{{ f.csrf() }}<button type="submit" class="{{ cls }}">{{ label }}</button></form>{% endmacro %}
+    <div class="actions">
+      {% if a.source == 'local' and target != me %}{{ act('reinitialiser', 'Réinitialiser le mot de passe') }}{% if not a.must_change %}{{ act('exiger', 'Exiger un nouveau mot de passe') }}{% endif %}{% endif %}
+      {% if a.totp and target != me %}{{ act('double', 'Retirer la double authentification') }}{% endif %}
+      {{ act('fermer', 'Fermer ses sessions' if target != me else 'Fermer mes autres sessions') }}
+      {% if target != me %}{% if a.enabled %}{{ act('desactiver', 'Désactiver le compte', 'danger') }}{% else %}{{ act('activer', 'Réactiver le compte') }}{% endif %}{% endif %}
+    </div>
+    {% if target == me %}<p class="muted small">C'est votre compte : le mot de passe et la double authentification se gèrent dans <a href="{{ url_for('account_page') }}">Mon compte</a>.</p>
+    {% else %}
+    <form method="post" action="{{ url_for('admin_action', user=target, action='supprimer') }}" class="form form-actions">{{ f.csrf() }}
+      <label class="check"><input type="checkbox" name="confirm" required> Supprimer définitivement « {{ target }} ». Ses actions restent dans le journal d'audit.</label>
+      <button type="submit" class="danger">Supprimer le compte</button>
+    </form>{% endif %}
+  </section>
+</div>
+{% endif %}
+</div>
+{% endblock %}

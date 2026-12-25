@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Restauration · Spambuntu{% endblock %}
+{% block head %}{% if r.state in ('queued', 'running') %}<meta http-equiv="refresh" content="2">{% endif %}{% endblock %}
+{% block content %}
+<h1>Restauration</h1>
+{{ f.tabs(tabs, tab) }}
+<section class="card narrow" role="status">
+  <h2>{{ {'queued': 'Restauration demandée', 'running': 'Restauration en cours', 'done': 'Restauration terminée', 'failed': 'Restauration refusée'}.get(r.state, 'Restauration') }}</h2>
+  {% if r.state in ('queued', 'running') %}<progress aria-label="Restauration en cours"></progress><p class="muted">{{ r.message }} Cette page se met à jour seule.</p>
+  {% else %}{{ f.status_row('ok' if r.state == 'done' else ('error' if r.state == 'failed' else 'off'), r.message, 'Les réglages d\'avant sont gardés dans les copies automatiques.' if r.state == 'done' else '') }}
+  {% if r.relogin %}<p>Les comptes viennent maintenant de la sauvegarde : <strong>reconnectez-vous avec l'un d'eux</strong>.</p>{% endif %}
+  <div class="actions"><a class="btn" href="{{ url_for('restore_page') }}">Retour aux sauvegardes</a>{% if r.state == 'done' and can('system.read') %}<a class="btn" href="{{ url_for('health_page') }}">Vérifier les services</a>{% endif %}</div>{% endif %}
+</section>
+{% endblock %}

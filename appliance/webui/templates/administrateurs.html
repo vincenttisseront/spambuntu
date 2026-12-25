@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Administrateurs · Spambuntu{% endblock %}
+{% block content %}
+<h1>Administrateurs</h1>
+{{ f.tabs(tabs, tab) }}
+<div class="page-bar"><p class="muted small">Chaque personne a son compte : le journal d'audit dit alors qui a fait quoi.</p>
+  <a class="btn primary" href="{{ url_for('admin_new') }}">{{ icon('plus') }}Ajouter un compte</a></div>
+<section class="card tablecard"><div class="scroll">
+<table class="list admins">
+  <thead><tr><th>Compte</th><th>Rôle</th><th>État</th><th>Double authentification</th><th>Dernière connexion</th><th>Sessions</th></tr></thead>
+  <tbody>
+  {% for a in rows %}
+  <tr>
+    <td><a class="strong-link" href="{{ url_for('admin_edit', user=a.user) }}">{{ a.user }}</a>{% if a.name %}<div class="muted small">{{ a.name }}</div>{% endif %}</td>
+    <td>{{ a.role_name }}</td>
+    <td>{% if not a.enabled %}<span class="pill off">Désactivé</span>{% elif a.must_change %}<span class="pill warn">Mot de passe à changer</span>{% else %}<span class="pill ok">Actif</span>{% endif %}{% if a.source != 'local' %} <span class="pill">Annuaire</span>{% endif %}</td>
+    <td>{% if a.totp %}<span class="pill ok">Active</span>{% else %}<span class="pill {{ 'warn' if a.role == 'admin' and a.enabled else 'off' }}">Inactive</span>{% endif %}</td>
+    <td class="nowrap num">{% if a.last_login %}{{ a.last_login|timestamp }}<div class="muted small">{{ a.last_ip }}</div>{% else %}<span class="muted">Jamais</span>{% endif %}</td>
+    <td class="num">{{ a.sessions }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div></section>
+{% endblock %}

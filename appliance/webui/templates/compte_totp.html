@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Activer la double authentification · Spambuntu{% endblock %}
+{% block content %}
+<h1>Activer la double authentification</h1>
+<a class="btn back" href="{{ url_for('account_page') }}">{{ icon('arrow-left') }}Mon compte</a>
+<section class="card narrow">
+  <h2>Activer la double authentification</h2>
+  {{ f.form_error(error) }}
+  <ol class="steps">
+    <li><p>Ouvrez une application d'authentification (Aegis, FreeOTP+, Microsoft ou Google Authenticator, votre gestionnaire de mots de passe) et ajoutez un compte.</p></li>
+    <li>{% if qr %}<p>Scannez ce QR code :</p>
+      <svg class="qr" viewBox="0 0 {{ qr.size }} {{ qr.size }}" role="img" aria-label="QR code de la double authentification" shape-rendering="crispEdges"><rect width="{{ qr.size }}" height="{{ qr.size }}" fill="#fff"/><path d="{{ qr.path }}" fill="#000"/></svg>
+      <p class="small muted">Impossible de le scanner ? Saisissez cette clé (type « basé sur le temps ») :</p>{% else %}<p>Saisissez cette clé dans l'application (type « basé sur le temps ») :</p>{% endif %}
+      <p class="mono secret-key">{{ secret }}</p></li>
+    <li><form method="post" action="{{ url_for('account_totp') }}" class="form">{{ f.csrf() }}
+      <div class="field"><label for="f-code">Saisissez le code à 6 chiffres affiché par l'application</label>
+      <input id="f-code" name="code" class="mono code-input" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code" required></div>
+      {{ f.save('Activer') }}</form></li>
+  </ol>
+</section>
+{% endblock %}
