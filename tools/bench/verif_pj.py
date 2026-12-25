@@ -137,6 +137,10 @@ def main():
     check("empreinte autorisée, ClamAV compris", "livré", "HASH_ALLOWED !CLAMAV_MALWARE", m(virus(b"sur ")))
     check("trop de fichiers pour être analysé", "quarantaine", "FILE_INCOMPLETE", m([("a.zip", s.zipped({f"{n}.zip": s.zipped({"x": "y"}) for n in range(9)}))]))
     conf("attachments", **defaults["attachments"])
+    hidden = ("doc.zip", s.zipped({"facture.exe": s.fake_exe()}))
+    check("201 pièces devant un zip piégé", "quarantaine", "FILE_INCOMPLETE POLICY_QUARANTINE_ATT", m([*((f"{n}.txt", b"%d" % n) for n in range(201)), hidden]))
+    check("zip de 600 fichiers", "quarantaine", "FILE_INCOMPLETE POLICY_QUARANTINE_ATT", m([("a.zip", s.zipped({f"{n}.txt": b"%d" % n for n in range(600)}))]))
+    check("14 pièces en texte latin-1", "livré", "!FILE_INCOMPLETE", m([(f"liste{n}.csv", f"nom;prénom\nDélège;{n}\n".encode("latin-1")) for n in range(14)]))
 
     print("--- YARA et ClamAV")
     source = 'rule Zeus { meta: gravite = "malveillant" strings: $a = "projet-zeus" condition: $a }\n'
@@ -154,6 +158,11 @@ def main():
     sh("systemctl stop spambuntu-filed")
     check("service d'analyse arrêté", "livré", "FILE_ERROR", m(exe))
     check("service d'analyse arrêté, virus", "quarantaine", "FILE_ERROR CLAMAV_MALWARE", m(virus(b"panne ")))
+    for action, expected in (("quarantine", "quarantaine"), ("defer", "différé")):
+        conf("attachments", service_down_action=action)
+        check(f"service d'analyse arrêté, réglage « {action} »", expected, "FILE_ERROR POLICY_QUARANTINE_ATT" if action == "quarantine" else "", m([("cr.docx", s.docx(text=action))]))
+    check("service d'analyse arrêté, sans pièce jointe", "livré", "!FILE_ERROR", m([]))
+    conf("attachments", **defaults["attachments"])
     sh("systemctl start spambuntu-filed; systemctl stop clamav-daemon; sleep 2")
     check("clamd arrêté", "livré", "CLAMAV_ERROR", m([("cr.docx", s.docx(text="clamd"))]))
     check("clamd arrêté, programme", "quarantaine", "POLICY_QUARANTINE_ATT", m(exe))
