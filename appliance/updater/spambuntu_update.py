@@ -109,6 +109,12 @@ def branch_version(base: str, when: datetime, sha: str) -> str:
     return f"{major}.{minor}.{patch}-{pre}.{mark}" if pre else f"{major}.{minor}.{int(patch) + 1}-{mark}"
 
 
+def version_label(version: str) -> str:
+    """Version telle qu'on la lit : « 0.4.0-rc.1.dev.20261225191533.gf620152 » -> « 0.4.0-rc.1, modification f620152 »."""
+    m = re.fullmatch(r"(.+?)[.-]dev\.\d{14}\.g([0-9a-f]{7})", version)
+    return f"{m.group(1)}, modification {m.group(2)}" if m else version
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 

@@ -138,7 +138,11 @@ def evaluate(snap: dict, cfg: dict, state: dict, now: float) -> list:
         import spambuntu_update as upd
         check = upd.read_check(upd.Config.load())
         if check.get("update_available"):
-            add("update", check["latest"]["version"], "info", f"La version {check['latest']['version']} de Spambuntu est disponible", "Page Mises à jour.")
+            latest = check["latest"]
+            if latest.get("kind") == "branch":              # une seule alerte, pas une par modification
+                add("update", "branch", "info", f"De nouvelles modifications de la branche {latest['branch']} sont disponibles", "Page Mises à jour.")
+            else:
+                add("update", latest["version"], "info", f"La version {latest['version']} de Spambuntu est disponible", "Page Mises à jour.")
     return [p for p in out if p["check"] in cfg["checks"]]
 
 

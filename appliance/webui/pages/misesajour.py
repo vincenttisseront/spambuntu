@@ -1,9 +1,10 @@
-"""Mises à jour de l'appliance."""
+"""Mises à jour de l'appliance : version installée, modifications disponibles, machines, source."""
 from __future__ import annotations
 
+import json
 import time
 
-from flask import jsonify, render_template, request
+from flask import jsonify, redirect, render_template, request, url_for
 
 import spambuntu_update as upd
 
@@ -11,17 +12,60 @@ import spambuntu_update as upd
 REQUEST_TTL = 120      # secondes avant de considérer qu'une demande n'a jamais été prise en charge
 APPLY_UNIT = "spambuntu-update-apply.service"
 ROLLBACK_UNIT = "spambuntu-update-rollback.service"
+NODE_STATES = {"current": ("ok", "À jour"), "pending": ("warn", "En attente"), "updating": ("warn", "Mise à jour en cours"), "failed": ("error", "Échec")}
 
 
 def register(app, kit):
     kit.nav("Système", "update", "Mises à jour", "update", "update_page", order=90, permission="system.read")
+    cfg, version = kit.update_conf, kit.version
+
+    def tabs():
+        return [("installer", "Installer", url_for("update_page")), ("source", "Source", url_for("update_source"))]
 
     @app.get("/system/update")
     @kit.require("system.read")
     def update_page():
-        return render_template("update.html", active="update")
+        c = cfg()
+        return render_template("update.html", active="update", tabs=tabs(), tab="installer", source=c)
 
-    cfg, version = kit.update_conf, kit.version
+    # ------------------------------------------------------------------ source des mises à jour
+
+    def source_view(values: dict, error=None, status=200):
+        return kit.no_store(render_template("update_source.html", active="update", tabs=tabs(), tab="source", v=values, repo=cfg().repo, error=error), status)
+
+    @app.get("/system/update/source")
+    @kit.require("system.read")
+    def update_source():
+        c = cfg()
+        return source_view({"source": c.source, "beta": c.channel == "beta", "branch": c.branch})
+
+    @app.post("/system/update/source")
+    @kit.require("admin.users")
+    def update_source_save():
+        form = request.form
+        values = {"source": form.get("source", ""), "beta": form.get("beta") == "on", "branch": form.get("branch", "").strip()}
+        if busy(build_status(cfg())):
+            return source_view(values, "Une opération est en cours : attendez sa fin.", 409)
+        old = cfg()
+        result = kit.tool("spambuntu-update", ["source-request"], timeout=90, stdin=json.dumps({
+            "ticket": kit.account()["ticket"], "source": values["source"], "channel": "beta" if values["beta"] else "stable", "branch": values["branch"] or old.branch}))
+        if not result.get("ok"):
+            return source_view(values, result.get("error") or "La source n'a pas été enregistrée.", 422)
+        new = cfg()
+        kit.audit("system.update_source", source=new.source, channel=new.channel, branch=new.branch if new.source == "branch" else "", before=old.source)
+        kit.flash("success", "Source enregistrée.")
+        upd.check(new)
+        return redirect(url_for("update_page"))
+
+    @app.get("/api/update/branches")
+    @kit.require("admin.users")
+    def api_branches():
+        try:
+            return jsonify(branches=upd.list_branches(cfg()))
+        except upd.UpdateError as exc:
+            return jsonify(error=str(exc)), 502
+
+    # ------------------------------------------------------------------ état et actions
 
     def build_status(c: upd.Config) -> dict:
         apply = upd.read_status(c)
@@ -41,13 +85,24 @@ def register(app, kit):
                 apply = {"action": "update", "state": "failed", "step": "queued", "percent": 0,
                          "message": "Le service de mise à jour ne s'est pas lancé (demande expirée)",
                          "started_at": upd.now_iso(), "finished_at": upd.now_iso()}
+        previous = upd.previous_dir(c)
+        before = ""
+        if previous:
+            try:
+                before = upd.version_label((previous / "VERSION").read_text().strip())
+            except OSError:
+                before = previous.name
+        current = upd.current_version(c)
         return {
             "running_version": version,
-            "current": upd.current_version(c),
+            "current": current,
+            "current_label": upd.version_label(current),
+            "source": {"kind": c.source, "branch": c.branch, "channel": c.channel, "repo": c.repo},
             "check": upd.read_check(c),
             "apply": apply,
             "log": upd.log_tail(c, 40),
-            "can_rollback": upd.previous_dir(c) is not None,
+            "can_rollback": previous is not None,
+            "previous_label": before,
         }
 
     def busy(status: dict) -> bool:
@@ -57,6 +112,24 @@ def register(app, kit):
     @kit.require("system.read")
     def api_status():
         return jsonify(build_status(cfg()))
+
+    @app.get("/api/update/nodes")
+    @kit.require("system.read")
+    def api_nodes():
+        """Workers du sandbox. Ce qu'ils annoncent vient d'une autre machine : texte seulement, borné."""
+        current, out = upd.current_version(cfg()), []
+        for w in kit.tool("spambuntu-sandboxctl", ["workers"], timeout=20).get("workers") or []:
+            if w.get("revoked"):
+                continue
+            info = w.get("info") if isinstance(w.get("info"), dict) else {}
+            shown = str(w.get("version") or info.get("version") or "")[:60]
+            state = w.get("update") if w.get("update") in NODE_STATES else ("current" if shown == current else "pending")
+            level, text = NODE_STATES[state]
+            if not w.get("online"):
+                level, text = "off", "Ne répond pas"
+            out.append({"id": w.get("id"), "name": str(w.get("name") or "")[:60], "version": upd.version_label(shown) or "inconnue", "level": level, "state": text,
+                        "message": str(w.get("update_message") or "")[:300]})
+        return jsonify(nodes=out)
 
     @app.post("/api/update/check")
     @kit.require("system.write")
@@ -84,7 +157,7 @@ def register(app, kit):
         if not ok:
             request_file.unlink(missing_ok=True)
             return jsonify(error=f"Impossible de lancer la mise à jour : {message}"), 500
-        kit.audit("system.update", version=latest["version"])
+        kit.audit("system.update", version=latest["version"], **({"branch": latest.get("branch"), "commit": latest.get("commit")} if latest.get("kind") == "branch" else {}))
         return jsonify(ok=True), 202
 
     @app.post("/api/update/rollback")
@@ -101,4 +174,3 @@ def register(app, kit):
             return jsonify(error=f"Impossible de lancer le retour arrière : {message}"), 500
         kit.audit("system.rollback")
         return jsonify(ok=True), 202
-

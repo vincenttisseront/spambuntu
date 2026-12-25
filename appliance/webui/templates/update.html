@@ -1,46 +1,63 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_forms.html" as f with context %}
 {% block title %}Mises à jour · Spambuntu{% endblock %}
 {% block content %}
 <h1>Mises à jour</h1>
-
+{{ f.tabs(tabs, tab) }}
 <div id="banner" class="banner" hidden role="status"></div>
 
-<section class="card">
+<section class="card" id="update-main" data-write="{{ 'oui' if can('system.write') else 'non' }}">
   <h2>Version installée</h2>
-  <dl class="facts">
+  <dl class="facts prose">
     <dt>Version</dt><dd id="current">…</dd>
-    <dt>Dernière vérification</dt><dd id="checked-at">jamais</dd>
+    <dt>Source</dt><dd>{% if source.source == 'branch' %}Dernières modifications de la branche <strong>{{ source.branch }}</strong>, non signées{% else %}Versions publiées et signées{% if source.channel == 'beta' %}, préversions comprises{% endif %}{% endif %} (<a href="{{ url_for('update_source') }}">{{ 'modifier' if can('admin.users') else 'voir' }}</a>)</dd>
+    <dt>Dernière recherche</dt><dd id="checked-at">jamais</dd>
   </dl>
   <p id="check-error" class="banner error" hidden></p>
-  <div class="actions">
-    <button id="btn-check" type="button">Rechercher des mises à jour</button>
-    <button id="btn-rollback" type="button" class="danger" hidden>Revenir à la version précédente</button>
-  </div>
+  <p id="up-to-date" class="all-clear" hidden>{{ icon('check') }}Vous avez la dernière version.</p>
+  {% if can('system.write') %}<div class="actions"><button id="btn-check" type="button">{{ icon('refresh') }}Rechercher des mises à jour</button></div>{% endif %}
 </section>
 
-<section class="card" id="latest-card" hidden>
-  <h2>Nouvelle version disponible : <span id="latest-version"></span> <span id="latest-pre" class="tag" hidden>préversion</span></h2>
-  <p class="muted" id="latest-meta"></p>
-  <h3>Nouveautés</h3>
-  <pre id="latest-notes" class="notes"></pre>
-  <p class="muted small">
-    L'installation vérifie la signature de la version, sauvegarde la configuration, puis redémarre la console.
-    Si la nouvelle version ne démarre pas correctement, la version actuelle est rétablie automatiquement.
-  </p>
-  <div class="actions">
-    <button id="btn-apply" type="button" class="primary">Installer cette version</button>
-  </div>
-</section>
-
-<section class="card" id="progress-card" hidden>
+<section class="card" id="progress-card" hidden aria-live="polite">
   <h2>Opération <span id="state-label" class="tag"></span></h2>
-  <progress id="progress" max="100" value="0"></progress>
+  <progress id="progress" max="100" value="0" aria-label="Avancement"></progress>
   <p id="progress-message" class="muted"></p>
   <details id="log-details">
     <summary>Journal</summary>
     <pre id="log" class="log"></pre>
   </details>
 </section>
+
+<section class="card" id="latest-card" hidden>
+  <h2><span id="latest-title"></span> <span id="latest-pre" class="tag" hidden>préversion</span></h2>
+  <p class="muted" id="latest-meta"></p>
+  <ol id="latest-commits" class="ad-plain-list upd-commits" hidden></ol>
+  <p class="muted small" id="latest-more" hidden></p>
+  <pre id="latest-notes" class="notes" hidden></pre>
+  <p class="muted small">La configuration est sauvegardée, puis la console redémarre. Si la nouvelle version ne démarre pas correctement, l'actuelle est
+    rétablie toute seule.</p>
+  {% if can('system.write') %}<div class="actions"><button id="btn-apply" type="button" class="primary">{{ icon('download') }}<span id="apply-label">Installer</span></button></div>{% endif %}
+</section>
+
+<section class="card" id="nodes-card" hidden>
+  <h2>Autres machines</h2>
+  <p class="muted">Les workers du sandbox reçoivent leur version de cette passerelle, sans accès à internet.</p>
+  <ul id="nodes" class="ad-plain-list"></ul>
+</section>
+
+{% if can('system.write') %}
+<section class="card" id="rollback-card" hidden>
+  <h2>Version précédente</h2>
+  <p>Vous pouvez revenir à la version <strong id="previous-label"></strong>. Vos réglages et vos données sont conservés.</p>
+  <div class="actions"><button id="btn-rollback" type="button" class="danger">{{ icon('history') }}Revenir à cette version</button></div>
+</section>
+{% endif %}
+
+<dialog id="confirm" class="confirm-dialog" aria-labelledby="confirm-text">
+  <p id="confirm-text"></p>
+  <div class="actions"><button type="button" id="confirm-yes" class="primary"></button><button type="button" id="confirm-no">Annuler</button></div>
+</dialog>
 {% endblock %}
 {% block scripts %}
 <script src="{{ url_for('static', filename='update.js') }}"></script>
