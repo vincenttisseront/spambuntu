@@ -158,6 +158,8 @@ class Engine:
         return result
 
     def _report(self, result: dict, meta: dict, parts: dict, score) -> None:
+        if not meta["qid"] and not parts["mid"]:
+            return                              # texte soumis par un autre moteur (page web visitée) : ce n'est pas un message reçu
         common = dict(root=self.log_dir, now=self.now(), qid=meta["qid"], mid=parts["mid"], sender=meta["env_from"], rcpts=meta["rcpts"][:20])
         if result.get("failed"):
             events.emit("ai", "error", verdict="error", threat=result["reason"][:120], detail={"trigger": result["trigger"]}, **common)

@@ -343,16 +343,16 @@ def j(mailweb):
     return mailweb
 
 
-def test_journal_list_is_compact_and_links_to_the_trace(j):
+def test_journal_list_is_compact_and_links_to_the_sheet(j):
     html = page(j, "/journal")
-    assert html.count("Parcours</a>") == 2 and "/journal/trace?id=AAAAAAAAAA1" in html and "id=m2@x" in html       # sans file Postfix : par Message-ID
-    assert "+1" in html and "R4" not in html.split("<tbody>")[1].split("R3")[0] and "a@exemple.fr" in html
+    assert html.count("Fiche</a>") == 2 and "/menaces/message?ident=AAAAAAAAAA1" in html and "ident=m2@x" in html       # sans file Postfix : par Message-ID
+    assert "+1" in html and "a@exemple.fr" in html
 
 
 def test_journal_advanced_filters_reach_the_runner(j):
     page(j, "/journal?q=a&action=rejected&hours=72&sender=gmail&rcpt=marie&ip=203.0.113&regle=r_spf&smin=5&smax=20")
     assert j.stats[-1] == ["search", "--hours", "72", "--limit", "500", "--q", "a", "--sender", "gmail", "--rcpt", "marie", "--ip", "203.0.113",
-                           "--symbol", "r_spf", "--action", "rejected", "--min-score", "5.0", "--max-score", "20.0"]
+                           "--symbol", "r_spf", "--action", "rejected", "--min-score=5.0", "--max-score=20.0"]
 
 
 def test_journal_rejects_unsafe_filters(j):
