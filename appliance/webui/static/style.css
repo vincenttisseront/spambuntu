@@ -672,3 +672,5 @@ table.list td.wrap { overflow-wrap: anywhere; }
 .scroll.tall { max-height: 31rem; overflow: auto; } .scroll.tall thead th { position: sticky; top: 0; z-index: 1; }
 .wrap-any { overflow-wrap: anywhere; }
 .date-link { color: inherit; text-decoration-color: var(--line); text-underline-offset: 3px; } .date-link:hover { color: var(--accent-ink); }
+.feed-main.wrap-main .muted { white-space: normal; overflow-wrap: anywhere; } .feed-act { margin: 0; }
+@media (max-width: 640px) { .feed-act { order: 4; } }

@@ -7,11 +7,11 @@
 {{ f.tabs(tabs, tab) }}
 {% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
 {% if running or waiting %}<div class="banner warning" role="status" data-refresh="4">{% if running %}Évaluation en cours : {{ running.model }}, {{ running.done }} message{{ 's' if running.done > 1 }} sur {{ running.total }}. Cette page se met à jour toute seule.{% else %}L'évaluation va commencer…{% endif %}</div>{% endif %}
-<section class="card form">
+<section class="card">
   <h2>Évaluer un modèle</h2>
   <p>{{ count }} messages fictifs, en français et en anglais, déjà étiquetés, sont envoyés au serveur comme de vrais messages. Vous voyez combien d'attaques le modèle reconnaît et combien de messages légitimes il accuse à tort. Choisissez deux modèles pour les comparer.</p>
   {% if models_error %}<p class="muted">Liste des modèles indisponible : {{ models_error }}</p>{% endif %}
-  <form method="post" action="{{ url_for('ai_evaluate') }}">{{ f.csrf() }}
+  <form method="post" action="{{ url_for('ai_evaluate') }}" class="form">{{ f.csrf() }}
     <div class="grid">
       {% if models %}{% set choices = [] %}{% for m in models %}{% set _ = choices.append((m.name, m.name ~ (' · ' ~ m.parameters if m.parameters else ''))) %}{% endfor %}
       {{ f.select('model_a', 'Modèle', choices, cfg.model_fast) }}{{ f.select('model_b', 'Comparer avec', [('', 'Aucun')] + choices, cfg.model_deep) }}

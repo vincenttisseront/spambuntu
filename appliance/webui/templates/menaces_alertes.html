@@ -18,13 +18,12 @@
   </ol>
 </section>
 {% if not alerts and not error %}<section class="card empty">{{ 'Aucune alerte à traiter.' if state == 'open' else 'Aucune alerte traitée.' }}</section>{% endif %}
-{% if alerts %}<section class="card tablecard"><div class="scroll"><table class="list">
-  <thead><tr><th>Alerte</th><th>Motif</th><th>Expéditeur</th><th class="hide-narrow">Destinataires</th><th></th></tr></thead>
-  <tbody>{% for a in alerts %}<tr class="risk-high">
-    <td class="nowrap num">{{ a.t|shortdate }}</td>
-    <td>{{ a.text }}{% if a.engine_name or a.detail %} <span class="muted small">({{ [a.engine_name, a.detail]|select|join(', ') }})</span>{% endif %}</td>
-    <td class="trunc" title="{{ a.sender }}"><a href="{{ url_for('threat_message', ident=a.ident) }}">{{ a.sender or '(vide)' }}</a></td>
-    <td class="hide-narrow small wrap">{{ a.rcpts|join(', ') }}</td>
-    <td class="nowrap">{% if state == 'open' and can('quarantine.act') %}<form method="post" action="{{ url_for('threat_ack', aid=a.id) }}" class="inline">{{ f.csrf() }}<button type="submit" class="small-btn">Marquer comme traitée</button></form>{% elif a.acked_by %}<span class="muted small">par {{ a.acked_by }}, {{ a.acked_at|ago }}</span>{% endif %}</td></tr>{% endfor %}</tbody>
-</table></div></section>{% endif %}
+{% if alerts %}<section class="card">
+  <h2>{{ 'À traiter' if state == 'open' else 'Traitées' }}</h2>
+  <ul class="feed">{% for a in alerts %}<li>
+    <span class="feed-when num">{{ a.t|shortdate }}</span>
+    <span class="feed-main wrap-main"><a href="{{ url_for('threat_message', ident=a.ident) }}">{{ a.sender or '(expéditeur vide)' }}</a><span>{{ a.text }}{% if a.engine_name or a.detail %} <span class="muted small">({{ [a.engine_name, a.detail]|select|join(', ') }})</span>{% endif %}</span>
+      <span class="muted small">Remis le {{ a.ts|timestamp }} à {{ a.rcpts|join(', ') or '?' }}</span></span>
+    {% if state == 'open' and can('quarantine.act') %}<form method="post" action="{{ url_for('threat_ack', aid=a.id) }}" class="feed-act">{{ f.csrf() }}<button type="submit">Marquer comme traitée</button></form>{% elif a.acked_by %}<span class="muted small feed-act">par {{ a.acked_by }}, {{ a.acked_at|ago }}</span>{% endif %}</li>{% endfor %}</ul>
+</section>{% endif %}
 {% endblock %}
