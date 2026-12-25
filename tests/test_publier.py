@@ -138,3 +138,20 @@ def test_dry_run_sends_nothing(setup, tmp_path):
     assert not server.seen and {p.suffix for p in (tmp_path / "out").iterdir()} == {".gz", ".sig", ""}
     manifest = subprocess.run(["tar", "-xzOf", str(tmp_path / "out/spambuntu-0.4.0-rc.9.tar.gz"), "spambuntu-0.4.0-rc.9/manifest.json"], capture_output=True, text=True, check=True).stdout
     assert json.loads(manifest)["commit"] == SHA
+
+
+def test_the_token_only_goes_to_github(setup, monkeypatch):
+    """Ni une redirection, ni l'adresse d'envoi lue dans une réponse ne l'emmènent ailleurs."""
+    mod, server, repo, priv, pub = setup
+    other = server.base.replace("127.0.0.1", "localhost")
+    gh = mod.GitHub("vincenttisseront/spambuntu", "jeton", server.base)
+    sent = []
+    monkeypatch.setattr(Handler, "handle_any", lambda self: (sent.append((self.headers["Host"].split(":")[0], self.headers.get("Authorization"))), self.send_response(302 if len(sent) == 1 else 200),
+                                                            self.send_header("Location", other + "/x"), self.send_header("Content-Length", "0"), self.end_headers()))
+    monkeypatch.setattr(Handler, "do_GET", Handler.handle_any)
+    gh.call("GET", "/releases")
+    assert sent == [("127.0.0.1", "Bearer jeton"), ("localhost", None)]
+    for url in (other + "/upload", "https://uploads.github.com.pirate.example/x", "http://uploads.github.com/x", "file:///etc/passwd"):
+        with pytest.raises(SystemExit, match="inattendue"):
+            gh.call("POST", url, b"x")
+    assert len(sent) == 2
