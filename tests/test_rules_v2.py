@@ -17,6 +17,7 @@ import spambuntu_lists as lists
 import spambuntu_logs as logs
 import spambuntu_mail as mail
 import spambuntu_quarantine as quar
+import spambuntu_regexcost as regexcost
 import spambuntu_rulefields as rf
 import spambuntu_rules as rules
 import spambuntu_rules_history as history
@@ -87,6 +88,24 @@ def test_regular_expressions_refuse_what_is_dangerous_or_ambiguous(pattern):
 @pytest.mark.parametrize("pattern", [r"facture\s+n°\s*\d{1,8}", r"^\[?SPAM\]?", r"\b(virement|paiement)\b.{0,40}\burgent\b", "a.*b", r"[a-z0-9._-]+@pirate\.test", r"(?:ab|cd){2}x", "100 \\$", "l'été"])
 def test_ordinary_regular_expressions_are_accepted(pattern):
     assert rf.validate_regex(pattern) == pattern
+
+
+@pytest.mark.parametrize("pattern", ["a{0,1000}a{0,1000}:x", "(?:a|b){0,500}(?:a|c){0,500}:x", ".{0,500}bitcoin.{0,500}wallet"])
+def test_expressions_that_would_freeze_the_filter_are_measured(pattern):
+    """Chacune occupait Rspamd plus de dix secondes sur un message de 256 Ko, sans que la forme de l'expression la trahisse."""
+    assert rf.validate_regex(pattern) == pattern                                          # toujours valable : une règle en place n'est pas remise en cause
+    assert regexcost.too_slow(["facture", pattern]) == pattern
+
+
+def test_ordinary_expressions_pass_the_measure():
+    ordinary = [r"\b(virement|paiement)\b.{0,40}\burgent\b", r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}", r"facture.{0,200}urgent.{0,200}virement",
+                r"https?://[^\s/]+/[^\s]*\.(?:zip|exe)", r"facture\s*n?\s*\w+\s*:", r"\b[A-Z]{2}\d{2}(?: ?[0-9A-Z]{4}){3,7}\b", "facture.*impayée"]
+    assert regexcost.too_slow(ordinary) == "" and sum(map(regexcost.worth_measuring, ordinary)) >= 4
+
+
+def test_an_expression_that_cannot_be_measured_in_time_is_refused(monkeypatch):
+    monkeypatch.setattr(regexcost, "WALL", 0.0)
+    assert regexcost.too_slow([r"a{1,9}b{1,9}"]) == r"a{1,9}b{1,9}" and regexcost.too_slow(["a.*b"]) == ""
 
 
 @pytest.mark.parametrize("case", GOLDEN["conditions"], ids=lambda c: c["name"][:60])
@@ -705,6 +724,9 @@ def test_history_restore_export_and_import(rweb):
     preview = post(rweb, "/regles/importer", file=(io.BytesIO(json.dumps(export).encode()), "r.json"), mode="replace")
     html = preview.get_data(as_text=True)
     assert preview.status_code == 200 and "inbound_neuve" in html and "Importée" in html and saved(rweb) == before                          # rien n'est appliqué avant la confirmation
+    slow = {**export, "inbound": [rule("inbound_lente", conditions=[cond("subject", "regex", "a{0,1000}a{0,1000}:x")]), *export["inbound"]]}
+    for extra in ({}, {"confirm": "1"}):                                                             # la page de confirmation renvoie le fichier : recontrôlé
+        assert "trop coûteuse" in post(rweb, "/regles/importer", True, payload=json.dumps(slow), mode="merge", **extra).get_data(as_text=True)
     post(rweb, "/regles/importer", payload=json.dumps(export), mode="replace", confirm="1")
     cfg = saved(rweb)
     assert "inbound_neuve" in ids(cfg["rules"]) and [n["name"] for n in cfg["lists"]["named"]] == ["Mots", "Importée"]                      # une liste existante n'est pas écrasée

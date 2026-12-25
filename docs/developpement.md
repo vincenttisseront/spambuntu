@@ -68,6 +68,8 @@ au moindre refus, tout est restauré.
   pièces jointes : distinguez ce que le message provoque (il peut le faire exprès : `incomplete_action`), le service débordé (`defer`) et
   le service arrêté (`service_down_action`).
 * **Entrées hostiles** : tailles, profondeurs, durées et nombre d'éléments bornés ; rien n'est exécuté sur la passerelle.
+* **Durcir un contrôle** : `validate` est rejoué sur la configuration en place à chaque application. Une exigence nouvelle qu'elle pourrait ne
+  pas remplir va dans la console, sur ce qui change seulement (exemple : `ruleforms.refuse_costly`, coût des expressions).
 * **Lire un message** : `common/spambuntu_message.py` (`parse`), jamais `email.message_from_bytes` seul. Il décode ce que les messageries
   décodent (encodage mal écrit, message joint encodé, S/MIME signé en bloc) et supporte une imbrication sans fin.
 * **Attendre** : un post-filtre demande son délai à `budget_lib.lua` (150 s pour tous les moteurs, sur les 200 s d'analyse de Rspamd). Un moteur

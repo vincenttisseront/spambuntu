@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import spambuntu_directory as directory
 import spambuntu_lists as listcfg
+import spambuntu_regexcost as regexcost
 import spambuntu_rulefields as rf
 import spambuntu_rules as rulescfg
 
@@ -47,6 +48,21 @@ FIELD_HINTS = {
     "body": "Texte visible du message, sans les balises HTML. Les 256 premiers Ko sont examinés.",
     "hostname": "Nom confirmé par le DNS. Vide si le serveur n'en a pas.", "url_count": "Liens web du message, y compris ceux du texte HTML.",
 }
+
+
+def _expressions(cfg: dict) -> list:
+    """Expressions régulières des règles, motifs personnalisés compris."""
+    conditions = [c for key in ("rules", "rules_out") for r in cfg.get(key, []) for c in rulescfg.flat_conditions(r)]
+    return [c["value"] for c in conditions if c["op"] == "regex"] + [c["value"]["pattern"] for c in conditions if c["field"] == "sensitive" and c["value"].get("pattern")]
+
+
+def refuse_costly(before: dict, after: dict) -> None:
+    """Refuse une expression qui n'était pas déjà en place et dont le coût est démesuré (RulesError)."""
+    known = set(_expressions(before))
+    slow = regexcost.too_slow(dict.fromkeys(e for e in _expressions(after) if e not in known))
+    if slow:
+        raise rulescfg.RulesError(f"L'expression « {slow} » est trop coûteuse : un message fabriqué pour cela bloquerait l'analyse du courrier. "
+                                  "Bornez ses répétitions au plus juste (« .{0,200} » plutôt que « .* ») et évitez d'en placer plusieurs à la suite")
 
 
 def mail_directory(kit) -> dict:

@@ -134,6 +134,7 @@ def register(app, kit):
         raw, line_errors = ruleforms.parse_rule(request.form, original_id)
         try:
             rule, new = check(raw, line_errors, original_id, key, request.form)
+            ruleforms.refuse_costly(working_config(), new)
         except (rulescfg.RulesError, mailcfg.MailError) as exc:
             messages = [f"Condition {n + 1} : {text}" for n, text in line_errors] or [str(exc)]
             return rule_form_page(raw, original_id, key == "rules_out", messages, 422, ruleforms.position(request.form, rulescfg.MAX_RULES))

@@ -116,6 +116,7 @@ def register(app, kit):
                 raise rulescfg.RulesError("choisissez un export JSON de 4 Mo au plus")
             text = raw.decode("utf-8-sig")
             new = plan(text, mode)
+            ruleforms.refuse_costly(kit.working_config(), new)
         except (rulescfg.RulesError, mailcfg.MailError, UnicodeDecodeError) as exc:
             kit.flash("error", f"Import refusé : {exc if not isinstance(exc, UnicodeDecodeError) else 'fichier illisible'}")
             return redirect(url_for("rules_history"))

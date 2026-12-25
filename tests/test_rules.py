@@ -611,6 +611,19 @@ def test_invalid_rule_forms_are_redisplayed_with_the_entries(rweb, override, mes
     assert not (rweb.mail_dir / "mail-request.json").exists()
 
 
+def test_a_costly_expression_is_refused_when_saved_but_not_when_already_in_place(rweb):
+    slow, asked = "a{0,1000}a{0,1000}:x", {**NEW, "cond_field_1": "subject", "cond_op_1": "regex"}
+    r = post(rweb, "/regles/nouvelle", **{**asked, "cond_value_1": slow})
+    assert r.status_code == 422 and "trop coûteuse" in r.get_data(as_text=True) and not (rweb.mail_dir / "mail-request.json").exists()
+    sensitive = {**NEW, "cond_field_1": "sensitive", "cond_op_1": "found", "cond_value_1": f"custom ; motif {slow}"}
+    assert post(rweb, "/regles/nouvelle", **sensitive).status_code == 422
+    cfg = mail.validate({**BASE, "rules": [{**custom(id="ancienne"), "conditions": [cond("subject", "regex", slow)]}, *default()]})
+    Path(rweb.app.config["MAIL_CONF"]).write_text(json.dumps(cfg))                                      # règle enregistrée avant ce contrôle
+    r = post(rweb, "/regles/ancienne/modifier", id="ancienne", description="Libellé changé", match="all", enabled="on",
+             cond_field_0="subject", cond_op_0="regex", cond_value_0=slow, disposition="quarantine", folder="Spam", explain="on")
+    assert r.status_code == 302 and rule_of(saved(rweb), "ancienne")["description"] == "Libellé changé"
+
+
 def test_form_output_is_escaped(rweb):
     r = post(rweb, "/regles/nouvelle", **{**NEW, "description": "<img src=x onerror=alert(1)>", "folder": "<b>x</b>"})
     html = r.get_data(as_text=True)

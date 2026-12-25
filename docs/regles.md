@@ -44,6 +44,9 @@ négations.
   glissés dans un mot. Les expressions régulières ignorent la casse, mais tiennent compte des accents.
 * **Expressions régulières** : 200 caractères au plus, 60 dans l'ensemble des règles ; groupes `( )`, classes `[ ]`, `\d \w \s \b` et
   répétitions. Références arrière, assertions et répétitions imbriquées sont refusées : elles peuvent bloquer l'analyse.
+  À l'enregistrement (ou à l'import), une expression nouvelle est aussi essayée sur des textes hostiles, avec un temps limité : trop lente, elle
+  est refusée. Bornez alors les répétitions au plus juste, `facture.{0,200}virement` plutôt que `.{0,500}facture.*virement`. Les règles
+  déjà en place ne sont pas recontrôlées.
 * **Texte examiné** : les 256 premiers Ko du texte visible. Le contenu des fichiers joints (PDF, Office) n'est pas lu.
 * **Information inconnue** : si le pays, la langue, SPF, DKIM, DMARC ou ARC n'a pas pu être déterminé, la condition est fausse, y compris
   avec « n'est pas ». Une panne de DNS ne déclenche donc pas « pays ≠ France ». De même pour une liste ou un groupe supprimé.
