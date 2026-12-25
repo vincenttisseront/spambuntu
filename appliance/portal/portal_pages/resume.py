@@ -1,6 +1,8 @@
 """Liens d'action du résumé : une page de confirmation, puis l'action. Un simple GET (aperçu, antivirus de liens) ne fait rien."""
 from __future__ import annotations
 
+import hashlib
+
 from flask import g
 
 import spambuntu_tokens as tokens
@@ -47,7 +49,9 @@ def register(app, kit):
         action, qid, rcpt = read(token)
         if not kit.allow("action", 60):
             return kit.page("portail_erreur.html", 429, error="Trop de demandes : patientez quelques minutes puis recommencez.")
-        result = kit.user("act", rcpt, "--id", qid, "--action", action, "--via", "resume", "--token", token)
+        # Usage unique : le programme root retient l'empreinte du lien. Le jeton lui-même ne paraît ni dans les processus ni dans les journaux.
+        used = hashlib.sha256(token.encode()).hexdigest()
+        result = kit.user("act", rcpt, "--id", qid, "--action", action, "--via", "resume", "--token", used)
         if not result.get("ok"):
             return show(token, action, 409, error=result.get("error") or "Le service ne répond pas")
         return show(token, action, done=result.get("message"))

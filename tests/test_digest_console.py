@@ -94,7 +94,7 @@ def test_invalid_input_is_shown_again_with_its_error(console, tab, data, message
 
 
 def image(fmt="PNG", size=(900, 300)):
-    from PIL import Image
+    Image = pytest.importorskip("PIL.Image")
     out = io.BytesIO()
     picture = Image.new("RGB", size, (29, 78, 216))
     picture.save(out, fmt, **({"comment": b"secret"} if fmt == "JPEG" else {}))
@@ -121,12 +121,14 @@ SVG = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 50"><rect width
 @pytest.mark.parametrize("evil", [b"<script>alert(1)</script>", b'<image href="http://x.test/a.png"/>', b'<a xlink:href="file:///etc/passwd"/>', b'<g onload="x()"/>',
                                   b"<foreignObject/>", b'<rect style="fill:url(http://x.test/)"/>', b"<style>@import 'http://x.test/a.css';</style>"])
 def test_logo_refuses_active_or_external_svg(evil):
+    pytest.importorskip("PIL")
     with pytest.raises(config.ConfigError, match="code ou des références"):
         logotype.to_png(SVG % evil)
 
 
 @pytest.mark.skipif(not __import__("shutil").which("rsvg-convert"), reason="rsvg-convert absent")
 def test_plain_svg_becomes_png():
+    pytest.importorskip("PIL")
     assert config.get("digest").check_png(logotype.to_png(SVG % b""))[0] > 100
     with pytest.raises(config.ConfigError):
         logotype.to_png(b'<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]>' + SVG % b"<text>&x;</text>")
@@ -139,6 +141,7 @@ def test_logo_refuses_other_files(bad):
 
 
 def test_png_check_refuses_extra_blocks():
+    pytest.importorskip("PIL")
     section, png = config.get("digest"), logotype.to_png(image())
     import struct
     import zlib

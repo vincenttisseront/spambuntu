@@ -4,7 +4,7 @@
 Portail, toujours pour UN destinataire (l'adresse vient d'un jeton signé que le portail a vérifié) :
   spambuntu-portalctl user messages    --recipient ADRESSE
   spambuntu-portalctl user message     --recipient ADRESSE --id ID
-  spambuntu-portalctl user act         --recipient ADRESSE --id ID --action release|approve|block|delete|report|request [--via resume|portail] [--token JETON]
+  spambuntu-portalctl user act         --recipient ADRESSE --id ID --action release|approve|block|delete|report|request [--via resume|portail] [--token EMPREINTE]
   spambuntu-portalctl user lists       --recipient ADRESSE [--add safe|block | --remove safe|block] [--entry ADRESSE_OU_DOMAINE]
   spambuntu-portalctl user prefs       --recipient ADRESSE [--lang fr|en] [--freq all|daily|weekly|never]
   spambuntu-portalctl user link        --recipient ADRESSE      envoie un lien d'accès ; réponse et durée identiques dans tous les cas
@@ -140,6 +140,8 @@ def user_command(args) -> dict:
                 return {**around, **user_messages(box, settings, store, people, index, now)}
             if args.what == "message":
                 return {**around, **user_message(box, args.id, settings, store, people, index, now)}
+            if args.via == "resume" and not re.fullmatch(r"[0-9a-f]{64}", args.token):
+                raise users.UserError("Ce lien n'est pas valide")
             result = quarantine.user_act(args.action, args.id, args.recipient, index=index, store=store, settings=settings, people=people, via=args.via,
                                          token=args.token, reports=report_message if can_report() else None, now=now)
             return {**around, **result}

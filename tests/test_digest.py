@@ -300,8 +300,7 @@ def test_hostile_content_stays_inert(store, post):
 def test_presentation_settings(store, post):
     import io
 
-    from PIL import Image
-
+    Image = pytest.importorskip("PIL.Image")
     import logotype
     import base64
     out = io.BytesIO()

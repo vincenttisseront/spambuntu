@@ -1,4 +1,5 @@
 """Portail des utilisateurs : accès, session, confirmation des liens, messages, listes, préférences, cloisonnement ; programme root associé."""
+import hashlib
 import inspect
 import json
 import re
@@ -155,7 +156,7 @@ def test_opening_an_action_link_does_nothing(portal):
     client, link = portal.browser(), act_link()
     for _ in range(3):
         r = client.get(link, **HTTPS)
-        assert r.status_code == 200 and "Confirmer : libérer ce message" in r.get_data(as_text=True)
+        assert r.status_code == 200 and "Confirmer\u00a0: libérer ce message" in r.get_data(as_text=True)
     client.head(link, **HTTPS)
     assert acts(portal) == [] and r.headers["Cache-Control"] == "no-store" and r.headers["Referrer-Policy"] == "no-referrer"
 
@@ -165,7 +166,7 @@ def test_confirming_acts_once_with_the_token(portal):
     assert client.post(link, **HTTPS).status_code == 403 and acts(portal) == []                               # sans jeton de formulaire
     r = client.post(link, data={"csrf_token": form_token(client, link)}, **HTTPS)
     assert r.status_code == 200 and "Message supprimé" in r.get_data(as_text=True)
-    assert acts(portal) == [["spambuntu-portalctl", "user", "act", "--recipient", ME, "--id", QID, "--action", "block", "--via", "resume", "--token", link[3:]]]
+    assert acts(portal) == [["spambuntu-portalctl", "user", "act", "--recipient", ME, "--id", QID, "--action", "block", "--via", "resume", "--token", hashlib.sha256(link[3:].encode()).hexdigest()]]
     portal.result["act"] = {"ok": False, "error": "Ce lien a déjà été utilisé"}
     r = client.post(link, data={"csrf_token": form_token(client, "/")}, **HTTPS)
     assert r.status_code == 409 and "déjà été utilisé" in r.get_data(as_text=True)
@@ -408,6 +409,13 @@ def test_messages_shown_to_a_user(cli):
     for qid in ("AAAAAAA002", "AAAAAAA003"):
         assert "accessible" in cli.cli("user", "message", "--recipient", ME, "--id", qid)["error"]
     assert cli.cli("user", "message", "--recipient", ME, "--id", "AAAAAAA001")["message"]["content"]["text"] == "Bonjour"
+
+
+def test_a_digest_link_needs_its_fingerprint(cli):
+    cli.add("AAAAAAA001")
+    act = lambda *more: cli.cli("user", "act", "--recipient", ME, "--id", "AAAAAAA001", "--action", "delete", "--via", "resume", *more)  # noqa: E731
+    assert "pas valide" in act()["error"] and "pas valide" in act("--token", "x")["error"] and cli.ids() == ["AAAAAAA001"]
+    assert act("--token", "a" * 64)["ok"] and "déjà été utilisé" in act("--token", "a" * 64)["error"]
 
 
 def test_user_commands_are_refused_outside_the_protected_domains(cli):

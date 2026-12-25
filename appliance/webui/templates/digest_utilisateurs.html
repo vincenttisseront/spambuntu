@@ -11,6 +11,7 @@
     <dt>Reçoit le résumé</dt><dd>{% if not cfg.enabled %}non, le résumé est désactivé{% elif not person.concerned %}non, exclu par les réglages{% elif person.prefs.freq == 'never' and cfg.recipients.unsubscribe %}non, désinscrit{% else %}oui{% endif %}</dd>
     <dt>Dernier résumé</dt><dd>{{ person.last.at | timestamp if person.last else 'jamais' }}</dd>
   </dl>
+  {% if can('quarantine.read') %}<p><a class="btn" href="{{ url_for('digest_preview', boite=person.address) }}" target="_blank" rel="noopener">{{ icon('eye') }}Voir le résumé de cette boîte à cet instant</a></p>{% endif %}
   {% if can('config.write') %}
   <form method="post" action="{{ url_for('digest_person_save') }}" class="form">{{ f.csrf() }}<input type="hidden" name="adresse" value="{{ person.address }}">
     <div class="grid">
