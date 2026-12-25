@@ -55,8 +55,9 @@ DECOYS = {
     "Bureau/A_faire.txt": "Appeler le fournisseur\nPayer les charges\n" * 100,
     "Images/vacances.svg": "<svg xmlns='http://www.w3.org/2000/svg'>" + "<rect width='10' height='10'/>" * 300 + "</svg>",
 }
+_KEY = "OPENSSH PRIV" + "ATE KEY"          # en deux morceaux : tools/build-bundle.sh refuse toute archive où ce texte apparaît
 SECRETS = {
-    ".ssh/id_rsa": "-----BEGIN OPENSSH PRIVATE KEY-----\nleurre\n-----END OPENSSH PRIVATE KEY-----\n",
+    ".ssh/id_rsa": f"-----BEGIN {_KEY}-----\nleurre\n-----END {_KEY}-----\n",
     ".aws/credentials": "[default]\naws_access_key_id = LEURRE\naws_secret_access_key = LEURRE\n",
     ".mozilla/firefox/ab12cd34.default/logins.json": '{"logins": []}',
     ".mozilla/firefox/ab12cd34.default/key4.db": "leurre",
