@@ -42,7 +42,7 @@ LIMITS = {"ip_messages": "Messages par adresse IP", "ip_recipients": "Destinatai
 DEFAULTS = {
     "checks": {name: {"mode": "refuse" if name in ("helo_missing", "blocked_ip") else "off", "points": 2.0} for name in CHECKS},
     "allow": [], "block": [],                       # adresses ou réseaux
-    "smuggling": "off",
+    "smuggling": "normalize",
     "screen_enabled": False,
     "screen_pregreet": "observe", "screen_wait": 6, "screen_deep": False,
     "screen_dnsbl": "observe", "screen_threshold": 3,

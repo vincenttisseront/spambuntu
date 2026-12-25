@@ -34,7 +34,7 @@ Limites à connaître :
 * Le filtre d'entrée ne sait qu'observer ou refuser. Avec les contrôles approfondis, le premier message d'une adresse inconnue est
   retardé : elle doit se représenter.
 * Un nom inverse incohérent ne peut pas être traité plus sévèrement qu'un nom absent (limite de Postfix).
-* **Contrebande SMTP : « Normaliser » est conseillé.** Le réglage est désactivé après une mise à jour, et la page le rappelle.
+* **Contrebande SMTP : « Normaliser » par défaut**, y compris après une mise à jour : le second message caché est neutralisé, les serveurs corrects ne voient aucune différence.
 * Les réseaux de confiance (page Messagerie) échappent à tout. Un serveur web hébergé ailleurs qui écrit au nom de votre domaine
   doit être ajouté aux adresses toujours acceptées avant de refuser les HELO usurpés.
 * Les points de cette page s'ajoutent à ceux que Rspamd donne déjà pour l'infrastructure d'envoi (règles `HFILTER_*`).
