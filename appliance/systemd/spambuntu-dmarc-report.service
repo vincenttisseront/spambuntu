@@ -8,3 +8,6 @@ Type=oneshot
 # Sans effet tant que l'envoi n'est pas activé dans la console (Authentification, Rapports DMARC).
 ExecStart=/usr/local/sbin/spambuntu-dmarc send
 TimeoutStartSec=40min
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes

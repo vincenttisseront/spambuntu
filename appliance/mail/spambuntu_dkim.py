@@ -144,7 +144,7 @@ def read_private(data: bytes) -> tuple:
         raise DkimError("Cette clé est protégée par un mot de passe : exportez-la sans mot de passe")
     try:
         if text.startswith(b"-----BEGIN"):
-            if b"PRIVATE KEY" not in text.split(b"\n", 1)[0]:
+            if b" PRIVATE " not in text.split(b"\n", 1)[0]:
                 raise DkimError("Ce fichier ne contient pas de clé privée")
             return export(ser.load_pem_private_key(text, None))
         raw = base64.b64decode(b"".join(text.split()), validate=True)

@@ -24,9 +24,9 @@
     pour ce domaine. C'est la signature d'une fraude interne, ou celle d'un service qui écrit pour vous sans être déclaré.</p>
   {{ row('own_spoof', 'Usurpation', 'Expéditeur « interne » non authentifié', 'Les réseaux de confiance et les comptes authentifiés ne sont pas concernés.', spoof_actions.items(), cfg.own_spoof.action, cfg.own_spoof.points) }}
   {% if spoof_seen is not none %}
-  <p class="small auth-note">{{ icon('search') }}<span>{% if spoof_seen %}<strong>{{ spoof_seen }}{% if spoof_seen >= 500 %} ou plus{% endif %} message{{ 's' if spoof_seen > 1 }}</strong> en 7 jours.
-    <a href="{{ url_for('journal_page', regle='SPAMBUNTU_AUTH_OWN_SPOOF', hours=168) }}">Voir dans le journal</a>{% if cfg.own_spoof.action == 'observe' %} : si tous sont des fraudes, passez à « Quarantaine ». Un service légitime se déclare dans
-    <a href="{{ url_for('auth_exceptions') }}">Exceptions</a>.{% endif %}{% else %}Aucun message concerné en 7 jours.{% if cfg.own_spoof.action == 'observe' %} Vous pouvez passer à « Quarantaine » sans risque apparent.{% endif %}{% endif %}</span></p>
+  <p class="small auth-note">{{ icon('search') }}<span>{% if spoof_seen %}<strong>{{ spoof_seen }}{% if spoof_seen >= 500 %} ou plus{% endif %} message{{ 's' if spoof_seen > 1 }}</strong> en 24 heures.
+    <a href="{{ url_for('journal_page', regle='SPAMBUNTU_AUTH_OWN_SPOOF', hours=168) }}">Voir 7 jours dans le journal</a>{% if cfg.own_spoof.action == 'observe' %} : si tous sont des fraudes, passez à « Quarantaine ». Un service légitime se déclare dans
+    <a href="{{ url_for('auth_exceptions') }}">Exceptions</a>.{% endif %}{% else %}Aucun message concerné en 24 heures. <a href="{{ url_for('journal_page', regle='SPAMBUNTU_AUTH_OWN_SPOOF', hours=168) }}">Voir 7 jours dans le journal</a>{% if cfg.own_spoof.action == 'observe' %} avant de passer à « Quarantaine »{% endif %}.{% endif %}</span></p>
   {% endif %}
   <p class="muted small">La protection des dirigeants, des domaines imitateurs et des caractères trompeurs se règle dans <a href="{{ url_for('mail_page') }}">Messagerie</a>.</p>
 </section>

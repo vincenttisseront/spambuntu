@@ -64,7 +64,7 @@
   <div class="field"><label for="i-domain">Domaine</label><select id="i-domain" name="domain">{% for d in domains %}<option>{{ d }}</option>{% endfor %}</select></div>
   <div class="field"><label for="i-selector">Sélecteur</label><input id="i-selector" name="selector" maxlength="63" required autocomplete="off" spellcheck="false" placeholder="selector1"></div>
   <div class="field"><label for="i-file">Clé privée (PEM, RSA ou Ed25519, sans mot de passe)</label><input id="i-file" name="key_file" type="file" accept=".pem,.key,.txt,.private"></div>
-  <details><summary class="small">Coller le contenu plutôt qu'un fichier</summary><textarea name="key_text" rows="4" spellcheck="false" autocomplete="off" aria-label="Clé privée au format PEM" placeholder="-----BEGIN PRIVATE KEY-----"></textarea></details>
+  <details><summary class="small">Coller le contenu plutôt qu'un fichier</summary><textarea name="key_text" rows="4" spellcheck="false" autocomplete="off" aria-label="Clé privée au format PEM" placeholder="Contenu du fichier, première et dernière lignes comprises"></textarea></details>
   {{ f.save('Importer la clé') }}
 </form>
 </div>

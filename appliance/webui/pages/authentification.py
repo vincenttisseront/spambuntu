@@ -124,7 +124,7 @@ def register(app, kit):
         return kit.submit_mail_config(mailcfg.validate({**base, "rules": rules}), "Politiques enregistrées : application en cours…")
 
     def policies_page(cfg, rule, error=None, status=200):
-        seen = kit.stats(["search", "--symbol", "SPAMBUNTU_AUTH_OWN_SPOOF", "--hours", "168", "--limit", "500"])
+        seen = kit.stats(["search", "--symbol", "SPAMBUNTU_AUTH_OWN_SPOOF", "--hours", "24", "--limit", "500"])
         rows = {name: [{"key": r[0], "label": r[6], "hint": r[7], "defer": r[5], "policy": cfg["policies"].get(r[0], {"action": r[3], "points": r[4]})}
                        for r in auth.RESULTS if r[1] == name] for name, _, _ in FAMILIES}
         return render("auth_politiques.html", "politiques", status, cfg=cfg, rule=rule, rows=rows, families=FAMILIES, actions=auth.ACTIONS, spoof_actions=auth.SPOOF_ACTIONS,

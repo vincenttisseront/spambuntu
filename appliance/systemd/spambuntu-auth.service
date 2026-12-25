@@ -10,3 +10,5 @@ ExecStart=-/usr/local/sbin/spambuntu-dkim tick
 # Noms inverses des sources d'envoi et durée de conservation (le programme abandonne aussitôt ses droits root).
 ExecStart=-/usr/local/sbin/spambuntu-dmarc maintain
 TimeoutStartSec=10min
+PrivateTmp=yes
+ProtectHome=yes
