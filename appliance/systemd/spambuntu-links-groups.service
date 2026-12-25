@@ -1,0 +1,6 @@
+[Unit]
+Description=Spambuntu - transmission des groupes au service des liens
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-links groups

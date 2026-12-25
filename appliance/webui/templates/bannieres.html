@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Bannières · Spambuntu{% endblock %}
+{% block content %}
+<h1>Bannières</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<form method="post" action="{{ url_for('banners_save') }}" class="card form">{{ f.csrf() }}
+  <h2>Affichage</h2>
+  {{ f.toggle('enabled', 'Ajouter une bannière aux messages reçus', cfg.enabled, 'Le message est modifié : sa signature DKIM d\'origine ne correspond plus. Les messages signés, chiffrés et les invitations restent intacts.') }}
+  <div class="grid">
+  {{ f.select('language', 'Langue', [('fr', 'Français'), ('en', 'Anglais'), ('both', 'Français puis anglais')], cfg.language) }}
+  {{ f.number('learning_days', 'Premier contact : apprentissage', cfg.learning_days, 0, 90, unit='jours', hint='Avant ce délai, tous les expéditeurs seraient « nouveaux ».') }}
+  </div>
+  {{ f.toggle('report_button', 'Ajouter le lien « Signaler ce message »', cfg.report_button, 'Le destinataire signale le message depuis sa messagerie, sans se connecter. Le signalement arrive sur la page Signalements.' if portal_ready else 'Réglez d\'abord l\'adresse du portail sur la page Liens.') }}
+  {{ f.save() }}
+</form>
+
+<div class="toolbar-row"><p class="muted small list-note">Une seule bannière par message : la première de la liste dont la condition est remplie.</p><span class="spacer"></span>
+{% if can('config.write') %}<a class="btn" href="{{ url_for('banner_new') }}">{{ icon('plus') }}Ajouter une bannière</a>{% endif %}</div>
+
+<section class="card tablecard{% if not cfg.enabled %} is-disabled{% endif %}"><div class="scroll">
+<table class="list banner-table stacked">
+  <thead><tr><th>Active</th><th>Bannière</th><th class="col-why">Quand</th><th class="col-to">Priorité</th><th></th></tr></thead>
+  <tbody>
+  {% for b in cfg.banners %}
+  <tr{% if not b.enabled %} class="is-off"{% endif %}>
+    <td><form class="inline" method="post" action="{{ url_for('banner_action', ident=b.id, action='activer') }}">{{ f.csrf() }}<button type="submit" class="switch{% if b.enabled %} on{% endif %}" role="switch" aria-checked="{{ 'true' if b.enabled else 'false' }}" aria-label="{{ b.title_fr or b.id }}"{% if not can('config.write') %} disabled{% endif %}><span class="knob"></span></button></form></td>
+    <td class="banner-name grow"><a class="rule-link banner-link" href="{{ url_for('banner_edit', ident=b.id) }}">{{ b.title_fr or b.id }}</a><div class="muted small">{{ b.text_fr }}</div></td>
+    <td class="col-why banner-when">{{ triggers[b.trigger][0] }}{% if b['values'] %}<div class="muted small mono">{{ b['values'][:3] | join(', ') }}{% if b['values']|length > 3 %} +{{ b['values']|length - 3 }}{% endif %}</div>{% endif %}
+      {% if b.trigger == 'link' and links_mode != 'enforce' %}<div class="muted small">Sans effet : l'analyse des liens n'est pas active.</div>{% endif %}</td>
+    <td class="nowrap ord col-to">
+      {% for action, ic, text, off in (('monter', 'arrow-up', 'Monter', loop.first), ('descendre', 'arrow-down', 'Descendre', loop.last)) %}
+      <form class="inline" method="post" action="{{ url_for('banner_action', ident=b.id, action=action) }}">{{ f.csrf() }}<button type="submit" class="icon-btn" title="{{ text }}" aria-label="{{ text }} : {{ b.title_fr or b.id }}"{% if off or not can('config.write') %} disabled{% endif %}>{{ icon(ic) }}</button></form>
+      {% endfor %}
+    </td>
+    <td class="nowrap act"><a class="btn small-btn" href="{{ url_for('banner_edit', ident=b.id) }}">{{ icon('pencil') }}Modifier</a></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div></section>
+{% endblock %}

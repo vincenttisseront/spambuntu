@@ -912,4 +912,55 @@ table.list th.r, table.list td.r { text-align: right; }
   .diff-changes { grid-template-columns: 1fr; gap: 0; }
   .diff-changes dd { margin-bottom: .5rem; }
   .history-table td:nth-child(3), .history-table th:nth-child(3) { display: none; }
+/* ---------------------------------------------------------------- liens et bannières */
+.form > .card > h2:first-child, .form .lists-grid > .card > h2:first-child { margin: -1.1rem -1.25rem .95rem; }
+.form .lists-grid > .card { display: flex; flex-direction: column; }
+.plain-set { border: 0; padding: 0; margin: .8rem 0; }
+.plain-set legend { font-weight: 500; padding: 0; margin: 0 0 .3rem; }
+.check-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0 1rem; max-height: 14rem; overflow: auto; }
+.row-actions { display: flex; gap: .35rem; justify-content: flex-end; }
+.pill.big.ok, .pill.big.warn, .pill.big.error { border-color: transparent; }
+/* page de clic : l'adresse réelle d'abord, le nom du site en évidence */
+.link-verdict { border-top: 4px solid var(--amber); padding: 1.5rem 1.6rem; }
+.link-verdict.blocked { border-top-color: var(--danger); }
+.link-verdict h1 { margin: .4rem 0 .5rem; }
+.link-verdict h2 { margin: 1.2rem 0 .35rem; font-size: .92rem; color: var(--muted); font-weight: 500; }
+.link-sign { margin: 0; line-height: 0; color: var(--amber); }
+.link-sign svg { width: 2.5rem; height: 2.5rem; }
+.link-verdict.blocked .link-sign { color: var(--danger); }
+.link-address { margin: 0; padding: .7rem .85rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); font: 400 .92rem/1.6 var(--font-mono); overflow-wrap: anywhere; color: var(--muted); }
+.link-address strong { color: var(--text); font-weight: 500; font-size: 1.05rem; }
+.link-reasons { margin: 0 0 1rem; padding-left: 1.15rem; }
+.link-reasons li { margin: .25rem 0; overflow-wrap: anywhere; }
+.link-verdict .actions { align-items: center; }
+.banner-table .switch:disabled { opacity: .6; }
+.banner-table tr.is-off .banner-name, .banner-table tr.is-off .banner-when, .card.is-disabled .banner-name, .card.is-disabled .banner-when { opacity: .6; }
+.banner-table td { vertical-align: top; padding-top: .6rem; padding-bottom: .6rem; }
+.banner-table .banner-name { min-width: 14rem; }
+.banner-table .banner-name .muted { max-width: 34rem; margin-top: .1rem; }
+.banner-table .banner-link { font: 500 .92rem var(--font-sans); }
+.banner-table .banner-when { min-width: 11rem; }
+.list-note { margin: 0; }
+.banner-edit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.preview-card { position: sticky; top: 4.5rem; }
+.preview-card select { width: auto; font: inherit; padding: .4rem .6rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--text); }
+.mail-preview { display: block; width: 100%; height: 20rem; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+.color-row { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; align-items: center; margin: .3rem 0 .7rem; }
+.color-row[hidden] { display: none; }
+.form label.color-field { display: inline-flex; align-items: center; gap: .5rem; margin: 0; font-weight: 400; }
+.form .color-field input[type=color] { width: 2.75rem; height: 2.1rem; padding: .15rem; }
+.trigger-help { margin-bottom: .6rem; }
+.delete-card { padding: .6rem 1.25rem; }
+@media (max-width: 1000px) { .banner-edit { grid-template-columns: 1fr; } .preview-card { position: static; } }
+/* listes à plusieurs colonnes : une fiche par ligne sur petit écran */
+@media (min-width: 761px) { .only-small { display: none; } }
+@media (max-width: 760px) {
+  table.list.stacked thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  table.list.stacked, table.list.stacked tbody { display: block; }
+  table.list.stacked tr { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; padding: .75rem .9rem; border-bottom: 1px solid var(--line); }
+  table.list.stacked tbody tr:last-child { border-bottom: 0; }
+  table.list.stacked td, table.list.stacked td.col-to, table.list.stacked td.col-why { display: block; padding: 0; border: 0; max-width: none; min-width: 0; width: auto; white-space: normal; overflow-wrap: anywhere; }
+  table.list.stacked td.full, table.list.stacked td.full.col-why { flex: 1 1 100%; }
+  table.list.stacked td.grow { flex: 1 1 60%; }
+  table.list.stacked td.act { margin-left: auto; }
 }

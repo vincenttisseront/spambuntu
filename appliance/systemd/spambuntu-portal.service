@@ -12,7 +12,8 @@ Environment=PORTAL_BIND=0.0.0.0:8445
 Environment="PORTAL_TLS_ARGS=--certfile=/etc/spambuntu-portal/portal.crt --keyfile=/etc/spambuntu-portal/portal.pem"
 Environment=PYTHONDONTWRITEBYTECODE=1
 EnvironmentFile=-/etc/spambuntu-portal/portal.env
-ExecStart=/usr/bin/gunicorn --workers 2 --threads 4 --bind ${PORTAL_BIND} $PORTAL_TLS_ARGS --access-logfile - "portal_app:create_app()"
+# Pas de journal des accès : les adresses contiennent des jetons personnels (liens, destinataires).
+ExecStart=/usr/bin/gunicorn --workers 2 --threads 4 --bind ${PORTAL_BIND} $PORTAL_TLS_ARGS "portal_app:create_app()"
 Restart=on-failure
 RestartSec=3
 PrivateTmp=yes

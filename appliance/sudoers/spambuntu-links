@@ -1,0 +1,9 @@
+# Installé par install.sh dans /etc/sudoers.d/spambuntu-links
+# Console : lecture de l'état et du journal des clics, essai d'un lien, actualisation des listes. Le programme valide ses arguments.
+Cmnd_Alias SPAMBUNTU_LINKS = \
+    /usr/local/sbin/spambuntu-links status, \
+    /usr/local/sbin/spambuntu-links portal, \
+    /usr/local/sbin/spambuntu-links refresh, \
+    /usr/local/sbin/spambuntu-links clicks *, \
+    /usr/local/sbin/spambuntu-links check *
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_LINKS

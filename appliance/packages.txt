@@ -14,3 +14,6 @@ redis-server
 python3-dnspython
 python3-cryptography
 python3-defusedxml
+# Liens (0.4.0) : codes QR des images et liens des PDF
+zbar-tools
+poppler-utils

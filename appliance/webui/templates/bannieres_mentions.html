@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}Mention légale · Spambuntu{% endblock %}
+{% block content %}
+<h1>Mention légale</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<form method="post" action="{{ url_for('banners_disclaimers') }}" class="form">{{ f.csrf() }}
+{% for r in rows %}
+<section class="card"><h2>{{ 'Tous vos domaines' if r.domain == '*' else r.domain }}</h2>
+  {% if loop.first %}<p class="muted small">Texte ajouté à la fin des messages que vos utilisateurs envoient à l'extérieur par cette passerelle. Un texte propre à un domaine remplace le texte commun. Il n'est pas répété dans une réponse qui le cite déjà, ni ajouté aux messages signés ou chiffrés. La signature DKIM de la passerelle est calculée après l'ajout.</p>{% endif %}
+  <input type="hidden" name="domain_{{ loop.index0 }}" value="{{ r.domain }}">
+  {{ f.toggle('enabled_' ~ loop.index0, 'Ajouter la mention', r.enabled) }}
+  {{ f.lines('text_' ~ loop.index0, 'Texte', r.text, rows=4) }}
+</section>
+{% endfor %}
+<div class="actions"><button type="submit" class="primary">Appliquer</button></div>
+</form>
+{% endblock %}

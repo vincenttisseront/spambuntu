@@ -1,0 +1,113 @@
+{
+  "SPAMBUNTU_URL_MALICIOUS": {
+    "category": "Liens",
+    "text": "Lien dangereux (hameçonnage, site bloqué ou présent dans une liste de menaces)",
+    "signals": {
+      "phish": 90
+    },
+    "danger": "Lien dangereux"
+  },
+  "SPAMBUNTU_URL_MALWARE": {
+    "category": "Liens",
+    "text": "Lien vers un fichier malveillant",
+    "signals": {
+      "malware": 100
+    },
+    "danger": "Lien vers un fichier malveillant"
+  },
+  "SPAMBUNTU_URL_SUSPICIOUS": {
+    "category": "Liens",
+    "text": "Lien suspect : plusieurs anomalies relevées",
+    "signals": {
+      "phish": 40
+    }
+  },
+  "SPAMBUNTU_URL_MONITOR": {
+    "category": "Liens",
+    "text": "Verdict de l'analyse des liens en mode observation (sans effet sur la livraison)"
+  },
+  "SPAMBUNTU_URL_ERROR": {
+    "category": "Liens",
+    "text": "Les liens de ce message n'ont pas pu être analysés"
+  },
+  "SPAMBUNTU_URL_BLOCKED": {
+    "category": "Liens",
+    "text": "Lien vers un site bloqué par l'administrateur"
+  },
+  "SPAMBUNTU_URL_FEED": {
+    "category": "Liens",
+    "text": "Lien présent dans une liste de menaces ou déjà reconnu dangereux"
+  },
+  "SPAMBUNTU_URL_HOMOGLYPH": {
+    "category": "Liens",
+    "text": "Nom de site qui mélange des alphabets pour paraître légitime"
+  },
+  "SPAMBUNTU_URL_LOOKALIKE": {
+    "category": "Liens",
+    "text": "Nom de site qui imite votre domaine ou une marque"
+  },
+  "SPAMBUNTU_URL_OBFUSCATED": {
+    "category": "Liens",
+    "text": "Adresse déguisée : adresse IP, identifiants avant « @ », port ou nom encodé"
+  },
+  "SPAMBUNTU_URL_MISMATCH": {
+    "category": "Liens",
+    "text": "Le texte du lien affiche une autre adresse que sa cible"
+  },
+  "SPAMBUNTU_URL_SHORTENER": {
+    "category": "Liens",
+    "text": "Adresse raccourcie : destination masquée"
+  },
+  "SPAMBUNTU_URL_REDIRECTOR": {
+    "category": "Liens",
+    "text": "Lien qui passe par la redirection d'un autre site"
+  },
+  "SPAMBUNTU_URL_FREEHOST": {
+    "category": "Liens",
+    "text": "Site ou formulaire sur un hébergement gratuit"
+  },
+  "SPAMBUNTU_URL_DOWNLOAD": {
+    "category": "Liens",
+    "text": "Lien vers un programme"
+  },
+  "SPAMBUNTU_URL_TARGETED": {
+    "category": "Liens",
+    "text": "L'adresse du destinataire figure dans un lien"
+  },
+  "SPAMBUNTU_URL_ACTIVE": {
+    "category": "Liens",
+    "text": "Formulaire, redirection automatique ou code dans le message"
+  },
+  "SPAMBUNTU_URL_QRCODE": {
+    "category": "Liens",
+    "text": "Lien placé dans un code QR"
+  },
+  "SPAMBUNTU_URL_NEW_DOMAIN": {
+    "category": "Liens",
+    "text": "Lien vers un domaine enregistré récemment"
+  },
+  "SPAMBUNTU_URL_PAGE": {
+    "category": "Liens",
+    "text": "Page de destination trompeuse ou masquée (exploration du lien)"
+  },
+  "SPAMBUNTU_POLICY_REJECT_URL": {
+    "category": "Liens",
+    "text": "La politique des liens demande le rejet de ce message"
+  },
+  "SPAMBUNTU_POLICY_QUARANTINE_URL": {
+    "category": "Liens",
+    "text": "La politique des liens demande la quarantaine de ce message"
+  },
+  "SPAMBUNTU_POLICY_TAG_URL": {
+    "category": "Liens",
+    "text": "La politique des liens demande le marquage de ce message"
+  },
+  "SPAMBUNTU_REWRITTEN": {
+    "category": "Liens",
+    "text": "Message modifié à la livraison : liens protégés, bannière ou pièces retirées"
+  },
+  "SPAMBUNTU_REWRITE_ERROR": {
+    "category": "Liens",
+    "text": "Le message n'a pas pu être modifié (service des liens indisponible)"
+  }
+}

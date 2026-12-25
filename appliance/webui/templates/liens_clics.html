@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f_ with context %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import pagination %}
+{% block title %}Clics · Spambuntu{% endblock %}
+{% block content %}
+<h1>Journal des clics</h1>
+{{ f_.tabs(tabs, tab) }}
+{% if cfg.click.log == 'off' %}<div class="banner info">Le journal des clics est désactivé (onglet Réglages) : les nouveaux clics ne sont pas enregistrés.</div>{% endif %}
+<div class="tiles">
+  {% for key, name, ic, cls in (('clean', 'Liens ouverts, sains', 'check', 'cat-delivered'), ('suspicious', 'Clics sur un lien suspect', 'alert', 'cat-tagged'), ('malicious', 'Clics sur un lien dangereux', 'ban', 'risk-high')) %}
+  <div class="tile {{ cls if counts.get(key) else '' }}"><span class="tile-icon">{{ icon(ic) }}</span><div><strong>{{ counts.get(key, 0) }}</strong><span class="label">{{ name }}</span></div></div>
+  {% endfor %}
+</div>
+<form method="get" action="{{ url_for('links_clicks') }}" class="filters card">
+  <div class="filter-main">
+    <label class="search">{{ icon('search') }}<input type="search" name="q" value="{{ f.q }}" maxlength="100" placeholder="Rechercher : adresse, destinataire, expéditeur" aria-label="Recherche"></label>
+    <select name="verdict" aria-label="Verdict"><option value="">Tous les verdicts</option>{% for key, (name, _) in verdicts.items() %}<option value="{{ key }}"{% if key == f.verdict %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+    <select name="periode" aria-label="Période">{% for key, name in periods.items() %}<option value="{{ key }}"{% if key == f.periode %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+    <button type="submit" class="primary">{{ icon('filter') }}Filtrer</button>
+    {% if clicks %}<a class="btn" href="{{ url_for('links_clicks_csv', **keep(page=1)) }}">{{ icon('download') }}Exporter (CSV)</a>{% endif %}
+  </div>
+</form>
+{% if error %}<div class="banner error" role="alert">{{ error }}</div>
+{% elif not clicks %}<section class="card empty">{{ 'Aucun clic ne correspond à ces critères.' if (f.q or f.verdict) else ('Aucun clic sur cette période.' if cfg.rewrite.enabled else 'Aucun clic : la réécriture des liens n\'est pas activée (onglet Réglages).') }}</section>
+{% else %}
+<section class="card tablecard"><div class="scroll">
+<table class="list stacked">
+  <thead><tr><th>Date</th><th>Verdict</th><th class="col-to">Suite</th><th>Destinataire</th><th>Lien</th><th class="col-why">Motif</th><th></th></tr></thead>
+  <tbody>
+  {% for c in clicks %}
+  <tr>
+    <td class="nowrap num">{{ c.at | shortdate }}</td>
+    <td><span class="pill {{ verdicts[c.verdict][1] if c.verdict in verdicts else 'off' }}">{{ verdicts[c.verdict][0] if c.verdict in verdicts else c.verdict }}</span></td>
+    <td class="col-to nowrap">{{ actions.get(c.action, c.action) }}</td>
+    <td class="trunc grow" title="{{ c.rcpt }}{% if c.ip %} ({{ c.ip }}){% endif %}">{% if c.others %}<span title="Message envoyé à {{ c.others + 1 }} personnes : l'une d'elles a cliqué">L'un des {{ c.others + 1 }} destinataires</span>{% else %}{{ c.rcpt or 'Anonyme' }}{% endif %}</td>
+    <td class="trunc subj mono small full" title="{{ c.url }}">{{ c.url }}</td>
+    <td class="trunc subj col-why muted{% if c.reasons %} full{% endif %}" title="{{ c.reasons | join(' ; ') }}">{{ c.reasons[0] if c.reasons else '' }}</td>
+    <td class="nowrap act"><div class="row-actions">
+      {% if c.qid %}<a class="btn icon-btn" href="{{ url_for('journal_trace', id=c.qid) }}" title="Parcours du message" aria-label="Parcours du message">{{ icon('eye') }}</a>{% endif %}
+      {% if can('config.write') %}<form class="inline" method="post" action="{{ url_for('links_site') }}">{{ f_.csrf() }}<input type="hidden" name="back" value="clics"><input type="hidden" name="site" value="{{ c.host }}"><button type="submit" class="icon-btn danger" title="Bloquer {{ c.host }} pour tous" aria-label="Bloquer {{ c.host }} pour tous">{{ icon('ban') }}</button></form>{% endif %}
+    </div></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div></section>
+{{ pagination(pager, url_for('links_clicks', **keep(page=pager.page - 1)), url_for('links_clicks', **keep(page=pager.page + 1))) }}
+{% endif %}
+<p class="muted small">Le destinataire est celui à qui le lien a été envoyé : si le message a été transféré, quelqu'un d'autre a pu cliquer. Conservation : {{ cfg.click.keep_days }} jours.</p>
+{% endblock %}

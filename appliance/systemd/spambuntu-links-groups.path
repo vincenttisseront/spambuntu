@@ -1,0 +1,9 @@
+[Unit]
+Description=Spambuntu - annuaire synchronisé (groupes dont les liens sont protégés)
+
+[Path]
+PathChanged=/var/lib/spambuntu/directory/ldap.json
+Unit=spambuntu-links-groups.service
+
+[Install]
+WantedBy=multi-user.target

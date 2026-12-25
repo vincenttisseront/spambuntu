@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ 'Nouvelle bannière' if new else b.title_fr or b.id }} · Spambuntu{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='banners.js') }}" defer></script>{% endblock %}
+{% block content %}
+<h1>{{ 'Nouvelle bannière' if new else b.title_fr or b.id }}</h1>
+<p class="back"><a class="btn" href="{{ url_for('banners_page') }}">{{ icon('arrow-left') }}Toutes les bannières</a></p>
+{{ f.form_error(error) }}
+<div class="banner-edit">
+<form method="post" id="banner-form" action="{{ url_for('banner_new') if new else url_for('banner_edit', ident=b.id) }}" class="card form">{{ f.csrf() }}
+  <h2>{{ 'Nouvelle bannière' if new else b.title_fr or b.id }}</h2>
+  {{ f.toggle('enabled', 'Active', b.enabled) }}
+  {{ f.select('trigger', 'Quand l\'afficher', choices, b.trigger) }}
+  {% for key, (_, help) in triggers.items() %}<p class="hint-text trigger-help" data-show-if="trigger={{ key }}">{{ help }}.{% if key == 'rule' and not new %} Identifiant à indiquer dans la règle : <code>{{ b.id }}</code>{% endif %}</p>{% endfor %}
+  <div data-show-if="trigger=symbols|senders|recipients">{{ f.lines('values', 'Valeurs', b['values'], 'Une par ligne : noms de règles Rspamd, ou adresses et domaines.', rows=3) }}</div>
+  {{ f.text('title_fr', 'Titre', b.title_fr) }}
+  {{ f.lines('text_fr', 'Texte', b.text_fr, '{adresse} et {domaine} sont remplacés par ceux de l\'expéditeur.', rows=3) }}
+  <details{% if cfg.language != 'fr' %} open{% endif %}><summary>Version anglaise</summary>
+    {{ f.text('title_en', 'Titre en anglais', b.title_en) }}
+    {{ f.lines('text_en', 'Texte en anglais', b.text_en, 'Vide : la version française est utilisée.', rows=3) }}
+  </details>
+  <fieldset class="plain-set"><legend>Couleurs</legend>
+    <div class="color-row">{% for key, label in colors %}<label class="color-field"><input type="color" name="{{ key }}" value="{{ b[key] }}"><span>{{ label }}</span></label>{% endfor %}</div>
+    <div class="color-row presets" data-presets hidden>{% for key, name in (('danger', 'Danger'), ('warning', 'Attention'), ('info', 'Information'), ('neutral', 'Neutre')) %}<button type="button" class="small-btn" data-colors="{{ levels[key] | join(',') }}">{{ name }}</button>{% endfor %}</div>
+  </fieldset>
+  {{ f.save('Enregistrer la bannière') }}
+</form>
+<section class="card preview-card">
+  <h2>Aperçu</h2>
+  <form method="{{ 'post' if new else 'get' }}" action="{{ url_for('banners_preview') }}" target="apercu" id="preview-form" class="toolbar-row">
+    {% if new %}{{ f.csrf() }}{% else %}<input type="hidden" name="id" value="{{ b.id }}">{% endif %}
+    <label class="sr-only" for="p-format">Format</label><select id="p-format" name="format"><option value="html">HTML</option><option value="texte">Texte brut</option></select>
+    <label class="sr-only" for="p-langue">Langue</label><select id="p-langue" name="langue"><option value="fr"{% if cfg.language == 'fr' %} selected{% endif %}>Français</option><option value="en"{% if cfg.language == 'en' %} selected{% endif %}>Anglais</option><option value="both"{% if cfg.language == 'both' %} selected{% endif %}>Les deux</option></select>
+    <button type="submit" class="small-btn">{{ icon('eye') }}Afficher</button>
+  </form>
+  <iframe name="apercu" class="mail-preview" sandbox title="Aperçu de la bannière dans un message"{% if not new %} src="{{ url_for('banners_preview', id=b.id) }}"{% endif %}></iframe>
+  <p class="muted small">Rendu identique à celui des messages livrés, sur fond blanc comme dans la plupart des messageries.</p>
+</section>
+</div>
+{% if not new and can('config.write') %}
+<form method="post" action="{{ url_for('banner_action', ident=b.id, action='supprimer') }}">{{ f.csrf() }}
+  <details class="card delete-card"><summary>Supprimer cette bannière</summary><p class="muted small">Pour ne plus l'afficher sans la perdre, désactivez-la plutôt.</p><button type="submit" class="danger">{{ icon('trash') }}Supprimer définitivement</button></details>
+</form>{% endif %}
+{% endblock %}
