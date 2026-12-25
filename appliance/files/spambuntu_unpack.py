@@ -411,7 +411,10 @@ def read_mail(raw: bytes, max_parts: int = 200) -> tuple:
             data = node.get_payload(decode=True) or b""
         except Exception:                                   # noqa: BLE001 - codage invalide : contenu brut
             data = str(payload).encode("utf-8", "replace")
-        if kind in ("text/plain", "text/html") and not name and not disposition.startswith("attachment"):
+        body = kind in ("text/plain", "text/html") and not name and not disposition.startswith("attachment")
+        if body and not ft.looks_textual(data) and ft.KIND_FAMILY[ft.kind_of(data[:200_000])] not in ("text", "html", "message", "unknown"):
+            body = False                                    # programme ou archive annoncé comme du texte
+        if body:
             text = ft.as_text(data, 500_000)
             texts.append(html.unescape(re.sub(r"<br\s*/?>|</(?:p|div|td|tr|li)>|<[^>]{0,2000}>", _tag, _without_code(text))) if kind == "text/html" else text)
             if kind == "text/plain":

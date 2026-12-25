@@ -15,11 +15,13 @@ local function json(v)
   end
   return type(v) == "string" and string.format("%q", v) or tostring(v)
 end
+ANSWERS, ANSWER = {}, nil                                              -- réponses simulées des services : texte -> objet
 local CONF = { mode = "enforce", timeout = 20.0, rewrite = true }
 local modules = {
-  ucl = { parser = function() return { parse_file = function() return true end, parse_string = function() return false end, get_object = function() return CONF end } end, to_format = json },
+  ucl = { parser = function() return { parse_file = function() return true end, parse_string = function(_, s) return ANSWERS[s] and true or false end, get_object = function() return ANSWER or CONF end } end, to_format = json },
   rspamd_logger = setmetatable({}, { __index = function() return function() end end }),
   rspamd_util = { encode_base64 = function(s) return string.rep("x", math.ceil(#s / 3) * 4) end, get_time = function() return NOW end, get_tld = function(d) return d:match("([^.]+%.[^.]+)$") or d end },
+  rspamd_cryptobox_hash = { create_specific = function() local v = ""; return { update = function(_, s) v = v .. s end, hex = function() return "sha:" .. v end } end },
   rspamd_http = { request = function(r) requests[#requests + 1] = r end },
 }
 local real_require, real_dofile = require, dofile
@@ -90,6 +92,24 @@ for _, to in ipairs({ { "phishing@exemple.fr" }, { "phishing@exemple.fr", "marie
   symbols.SPAMBUNTU_REPORT_ORIGIN.callback(t)
   local want = to[1]:find("phishing") and "external" or nil
   check(reply and reply.remove_headers["X-Spambuntu-Report"] == 0 and (reply.add_headers or {})["X-Spambuntu-Report"] == want, "provenance vers " .. table.concat(to, ", "))
+end
+
+-- ------------------------------------------------------------------ pièce vue par Rspamd seulement : soumise à part, une fois
+do
+  local function part(name, content)
+    return { is_multipart = function() return false end, get_type = function() return "application", "zip" end, get_filename = function() return name end,
+             is_attachment = function() return true end, get_content = function() return content end }
+  end
+  local t = task({})
+  t.get_parts = function() return { part("a.zip", "vue"), part("fac\"ture\r\n.zip", "cachée") } end
+  requests = {}
+  symbols.SPAMBUNTU_FILES.callback(t)
+  ANSWERS.un, ANSWER = true, { ok = true, symbols = {}, strip = {}, seen = { "sha:vue" } }
+  requests[1].callback(nil, 200, "un")
+  check(#requests == 2 and requests[2].body:find("filename%*=utf%-8''fac%%22ture%%0D%%0A.zip\r\n", 1) ~= nil, "seconde lecture : pièce manquante non soumise")
+  requests[2].callback(nil, 200, "un")
+  check(#requests == 2, "seconde lecture : elle ne doit pas se répéter")
+  ANSWERS, ANSWER = {}, nil
 end
 
 -- ------------------------------------------------------------------ moteurs lents : un budget commun garantit que les règles s'exécutent

@@ -276,7 +276,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if action in files.POLICY_SYMBOLS:
                     symbols.append({"name": files.POLICY_SYMBOLS[action], "options": [f"analyse impossible : {error}"]})
                 return self._reply(200, {"ok": True, "error": error, "symbols": symbols, "strip": []})
-            return self._reply(200, {k: result.get(k) for k in ("ok", "verdict", "action", "symbols", "strip")})
+            # « seen » : ce qui a été analysé ; le module Lua soumet à part les pièces que Rspamd voit en plus.
+            seen = {"seen": [f["sha256"] for f in result["files"] if f["sha256"]]} if "files" in result else {}
+            return self._reply(200, {**{k: result.get(k) for k in ("ok", "verdict", "action", "symbols", "strip")}, **seen})
         if self.path == "/test":
             return self._reply(200, self.server.pool.run({"op": "test", "name": self._header("X-Name")[:300] or "fichier", "text": self._header("X-Text")[:4000]}, body, deadline_seconds() + 10))
         if self.path == "/event":

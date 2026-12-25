@@ -4,6 +4,7 @@
 local rspamd_http = require "rspamd_http"
 local rspamd_logger = require "rspamd_logger"
 local rspamd_util = require "rspamd_util"
+local hash = require "rspamd_cryptobox_hash"
 local ucl = require "ucl"
 
 local URL = "http://127.0.0.1:11342/"
@@ -71,6 +72,8 @@ local function has_files(task)
       local kind, subtype = part:get_type()
       local body = kind == "text" and (subtype == "plain" or subtype == "html") and not part:get_filename() and not part:is_attachment()
       if not body then return true end
+      local start = part:get_content()
+      if start and #start > 0 and tostring(#start > 512 and start:span(1, 512) or start):find("%z") then return true end      -- octets nuls : pas du texte
       if subtype == "plain" then
         local content = part:get_content()
         if content and #content < 30000000 and tostring(content):find("begin %d%d%d%d? [^\r\n]+\r?\n[!-`]") then return true end
@@ -78,6 +81,30 @@ local function has_files(task)
     end
   end
   return false
+end
+
+-- Pièces vues par Rspamd mais pas par le service : deux lecteurs ne comprennent pas toujours de la même façon un message volontairement mal
+-- formé (délimiteur en double, ligne parasite dans les en-têtes…), et la messagerie du destinataire peut suivre l'un ou l'autre.
+local MAX_MISSED = 10
+local function missed_parts(task, seen)
+  local known_digest, out = {}, {}
+  for _, digest in ipairs(seen) do known_digest[digest] = true end
+  for _, part in ipairs(task:get_parts() or {}) do
+    local kind, name = part:get_type(), part:get_filename() or ""
+    if #out < MAX_MISSED and not part:is_multipart() and kind ~= "message" and (kind ~= "text" or name ~= "") then
+      local content = part:get_content()
+      if content and #content > 0 then
+        local h = hash.create_specific("sha256")
+        h:update(content)
+        if not known_digest[h:hex()] then
+          local safe = name:gsub("[^%w._-]", function(c) return string.format("%%%02X", c:byte()) end):sub(1, 900)
+          out[#out + 1] = "Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename*=utf-8''" .. (safe ~= "" and safe or "piece")
+            .. "\r\nContent-Transfer-Encoding: base64\r\n\r\n" .. tostring(rspamd_util.encode_base64(content, 76))
+        end
+      end
+    end
+  end
+  return out
 end
 
 local id
@@ -92,36 +119,45 @@ id = rspamd_config:register_symbol({
     if not good then rspamd_logger.errx(task, "spambuntu_files : structure illisible (%s)", wanted) end
     if good and not wanted then return end                -- en cas de doute, le message est analysé
     task:cache_set("spambuntu_files", "attente")
-    rspamd_http.request({
-      task = task,
-      url = URL .. "analyze",
-      method = "POST",
-      body = task:get_content(),
-      timeout = TIMEOUT,
-      headers = { ["X-Context"] = context(task) },
-      callback = function(err, code, body)
-        task:cache_set("spambuntu_files", "fini")
-        local res = not err and code == 200 and read_json(body)
-        if not res or not res.ok then
-          rspamd_logger.warnx(task, "spambuntu_files : service indisponible (%s)", err or code)
-          task:insert_result("SPAMBUNTU_FILE_ERROR", 0.0, "service indisponible")
-          return
-        end
-        for _, item in ipairs(type(res.symbols) == "table" and res.symbols or {}) do
-          if type(item.name) == "string" and known[item.name] then
-            task:insert_result(item.name, 0.0, unpack(type(item.options) == "table" and item.options or {}))
+    local meta, strip, pending = context(task), {}, 0
+    local function ask(body, last)
+      pending = pending + 1
+      rspamd_http.request({
+        task = task,
+        url = URL .. "analyze",
+        method = "POST",
+        body = body,
+        timeout = TIMEOUT,
+        headers = { ["X-Context"] = meta },
+        callback = function(err, code, answer)
+          pending = pending - 1
+          if pending == 0 then task:cache_set("spambuntu_files", "fini") end
+          local res = not err and code == 200 and read_json(answer)
+          if not res or not res.ok then
+            rspamd_logger.warnx(task, "spambuntu_files : service indisponible (%s)", err or code)
+            task:insert_result("SPAMBUNTU_FILE_ERROR", 0.0, "service indisponible")
+            return
           end
-        end
-        -- Contrat commun : seul spambuntu-linkd réécrit les messages ; on lui donne les empreintes des pièces à retirer.
-        if type(res.strip) == "table" and #res.strip > 0 then
-          local list = {}
-          for _, digest in ipairs(res.strip) do
-            if type(digest) == "string" and digest:match("^%x+$") and #digest == 64 then list[#list + 1] = digest end
+          for _, item in ipairs(type(res.symbols) == "table" and res.symbols or {}) do
+            if type(item.name) == "string" and known[item.name] then
+              task:insert_result(item.name, 0.0, unpack(type(item.options) == "table" and item.options or {}))
+            end
           end
-          task:get_mempool():set_variable("spambuntu_strip", ucl.to_format(list, "json-compact"))
-        end
-      end,
-    })
+          -- Contrat commun : seul spambuntu-linkd réécrit les messages ; on lui donne les empreintes des pièces à retirer.
+          if type(res.strip) == "table" and #res.strip > 0 then
+            for _, digest in ipairs(res.strip) do
+              if type(digest) == "string" and digest:match("^%x+$") and #digest == 64 then strip[#strip + 1] = digest end
+            end
+            task:get_mempool():set_variable("spambuntu_strip", ucl.to_format(strip, "json-compact"))
+          end
+          if not last and type(res.seen) == "table" then
+            local good_parts, parts = pcall(missed_parts, task, res.seen)
+            for _, part in ipairs(good_parts and parts or {}) do ask(part, true) end
+          end
+        end,
+      })
+    end
+    ask(task:get_content(), false)
   end,
 })
 rspamd_config:set_metric_symbol({ name = "SPAMBUNTU_FILES", score = 0.0, description = "Analyse des pièces jointes" })
