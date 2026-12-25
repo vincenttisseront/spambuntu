@@ -9,6 +9,7 @@ from flask import render_template, request
 
 import listing
 from kit import config
+from spambuntu_accounts import PERMISSIONS
 from spambuntu_audit import LABELS
 
 RIGHT = "admin.users"
@@ -25,8 +26,8 @@ KEYS = {"user": "compte", "role": "rôle", "name": "nom", "fields": "champs", "s
 HIDDEN = {"login.ok": {"role"}, "access.denied": {"method"}}
 
 
-def describe(entry: dict) -> str:
-    """Détail lisible d'un événement, sur une ligne."""
+def describe(entry: dict, roles: dict | None = None) -> str:
+    """Détail lisible d'un événement, sur une ligne. `roles` : pour afficher leur nom plutôt que leur identifiant."""
     parts = []
     for key, value in (entry.get("detail") or {}).items():
         if key in HIDDEN.get(entry.get("event"), ()) or value in (None, "", [], False):
@@ -34,6 +35,10 @@ def describe(entry: dict) -> str:
         if key == "section":
             module = config.sections().get(value)
             value = {"mail": "Messagerie", "ai": "Analyse IA"}.get(value) or (module.TITLE if module else value)
+        if key in ("permission", "permissions"):
+            value = [PERMISSIONS.get(v, v) for v in (value if isinstance(value, list) else [value])]
+        elif key == "role":
+            value = ((roles or {}).get(value) or {}).get("name", value)
         text = "oui" if value is True else (", ".join(str(v) for v in value) if isinstance(value, list) else str(value))
         parts.append(f"{KEYS.get(key, key)} : {text}")
     return " · ".join(parts)
@@ -63,7 +68,7 @@ def register(app, kit):
         f = filters(request.args)
         result = query(f, verify=True)
         entries, pager = listing.paginate(result.get("entries", []), f["page"])
-        rows = [{**e, "label": LABELS.get(e["event"], e["event"]), "text": describe(e),
+        rows = [{**e, "label": LABELS.get(e["event"], e["event"]), "text": describe(e, kit.view.get()["roles"]),
                  "level": "bad" if e["event"] in ("login.fail", "login.blocked", "login.totp_fail", "access.denied", "access.network", "backup.open_fail") else ""}
                 for e in entries]
         params = lambda **over: {k: v for k, v in {**f, **over}.items() if v not in ("", None) and {"periode": "30j", "page": 1}.get(k) != v}  # noqa: E731
@@ -81,7 +86,7 @@ def register(app, kit):
         writer.writerow(["numero", "date", "compte", "adresse", "evenement", "libelle", "detail", "empreinte"])
         for e in result["entries"]:
             writer.writerow([csv_cell(v) for v in (e["n"], time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e["t"])), e["actor"], e["ip"], e["event"],
-                                                   LABELS.get(e["event"], ""), describe(e), e["hash"])])
+                                                   LABELS.get(e["event"], ""), describe(e, kit.view.get()["roles"]), e["hash"])])
         kit.audit("audit.export", rows=len(result["entries"]))
         response = app.response_class("\ufeff" + out.getvalue(), mimetype="text/csv")
         response.headers["Content-Disposition"] = f'attachment; filename="audit-{time.strftime("%Y%m%d")}.csv"'

@@ -2,6 +2,8 @@
 Description=Spambuntu - export des événements vers un SIEM
 After=network-online.target rspamd.service
 Wants=network-online.target
+# Après un retour à une version antérieure, l'unité reste installée sans son programme.
+ConditionPathExists=/opt/spambuntu/current/admin/spambuntu_siem.py
 
 [Service]
 # root en lecture seule : les journaux suivis appartiennent à des comptes différents. Le service n'écoute rien, ne lance rien et

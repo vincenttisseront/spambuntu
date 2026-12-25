@@ -35,6 +35,8 @@ class Directory:
     def settings(self) -> dict:
         """Section « directory » appliquée, mot de passe de lecture compris. AccountError si elle est absente ou inactive."""
         import spambuntu_config as config
+        if "directory" not in config.sections():
+            raise accounts.AccountError("Cette version n'a pas de page Annuaire : la connexion par annuaire n'est pas possible")
         try:
             cfg = config.load("directory", self.etc / "conf.d", self.etc / "secrets")
         except config.ConfigError as exc:

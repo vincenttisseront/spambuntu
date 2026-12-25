@@ -2,6 +2,8 @@
 Description=Spambuntu - sauvegarde planifiée
 After=network-online.target
 Wants=network-online.target
+# Après un retour à une version antérieure, l'unité reste installée sans son programme.
+ConditionPathExists=/opt/spambuntu/current/admin/spambuntu_backup.py
 
 [Service]
 Type=oneshot

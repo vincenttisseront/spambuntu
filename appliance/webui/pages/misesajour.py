@@ -84,6 +84,7 @@ def register(app, kit):
         if not ok:
             request_file.unlink(missing_ok=True)
             return jsonify(error=f"Impossible de lancer la mise à jour : {message}"), 500
+        kit.audit("system.update", version=latest["version"])
         return jsonify(ok=True), 202
 
     @app.post("/api/update/rollback")
@@ -98,5 +99,6 @@ def register(app, kit):
         ok, message = app.config["UNIT_STARTER"](ROLLBACK_UNIT)
         if not ok:
             return jsonify(error=f"Impossible de lancer le retour arrière : {message}"), 500
+        kit.audit("system.rollback")
         return jsonify(ok=True), 202
 

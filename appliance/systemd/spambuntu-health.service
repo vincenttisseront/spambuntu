@@ -1,6 +1,8 @@
 [Unit]
 Description=Spambuntu - mesures et alertes
 After=network.target
+# Après un retour à une version antérieure, l'unité reste installée sans son programme.
+ConditionPathExists=/opt/spambuntu/current/admin/spambuntu_health.py
 
 [Service]
 Type=oneshot

@@ -60,6 +60,7 @@ def register(app, kit):
             if new["ca_pem"]:
                 check["ca_file"] = str(aicfg.CA_PATH)
             aicfg.validate(check)
+            before = aicfg.load_config(Path(app.config["AI_CONF"])) if Path(app.config["AI_CONF"]).exists() else {}
         except aicfg.AIError as exc:
             kit.flash("error", f"Configuration refusée : {exc}")
             return redirect(url_for("ai_page"))
@@ -71,5 +72,6 @@ def register(app, kit):
             request_file.unlink(missing_ok=True)
             kit.flash("error", f"Impossible d'appliquer la configuration : {message}")
         else:
+            kit.audit("config.update", section="ai", fields=[k for k, v in check.items() if v != before.get(k)], secrets=["token"] if new["token"] else [])
             kit.flash("success", "Configuration envoyée : application et test de connexion en cours…")
         return redirect(url_for("ai_page"))
