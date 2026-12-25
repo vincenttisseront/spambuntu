@@ -33,6 +33,7 @@ import contextlib
 import fcntl
 import gzip
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -57,6 +58,9 @@ DEFAULT_CONF = "/etc/spambuntu/update.conf"
 USER_AGENT = "spambuntu-updater"
 MAX_BUNDLE_BYTES = 1024**3
 MAX_EXTRACTED_BYTES = 2 * 1024**3
+API_SECONDS = 60                            # durée totale d'une réponse de l'API, quel que soit son débit
+BAD_ANSWER = (KeyError, TypeError, ValueError, AttributeError, OverflowError)       # réponse JSON valide, mais pas du type attendu
+UNSEEN = re.compile(r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")   # commandes, sens d'écriture inversé, UTF-16 isolé
 MAX_API_BYTES = 16 * 1024**2
 SOURCES = ("releases", "branch")
 REQUIRED = ("install.sh", "updater/spambuntu_update.py", "hooks/pre-update.sh", "hooks/post-update.sh")
@@ -131,7 +135,7 @@ def read_json(path: Path, default=None):
 
 
 def write_json_atomic(path: Path, obj, mode: int = 0o644) -> None:
-    write_bytes_atomic(path, json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8"), mode)
+    write_bytes_atomic(path, json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8", "replace"), mode)
 
 
 def write_bytes_atomic(path: Path, data: bytes, mode: int = 0o644) -> None:
@@ -474,15 +478,21 @@ def http_open(cfg: Config, url: str, accept: str = "application/vnd.github+json"
         if exc.code in (401, 403):
             raise UpdateError(f"Accès refusé par GitHub (HTTP {exc.code}) : jeton invalide ou limite d'API atteinte") from None
         raise UpdateError(f"Erreur HTTP {exc.code} lors de l'appel à GitHub") from None
-    except (urllib.error.URLError, OSError) as exc:
+    except (OSError, http.client.HTTPException, ValueError) as exc:
         raise UpdateError(f"Connexion impossible à GitHub : {getattr(exc, 'reason', exc)}") from None
 
 
 def parse_release(rel: dict):
     """Transforme une release GitHub en dictionnaire exploitable, ou None si inutilisable."""
-    if not isinstance(rel, dict) or rel.get("draft"):
+    with contextlib.suppress(*BAD_ANSWER):
+        return _release(rel)
+    return None
+
+
+def _release(rel: dict):
+    if rel.get("draft"):
         return None
-    tag = str(rel.get("tag_name") or "")
+    tag = str(rel.get("tag_name") or "")[:100]
     try:
         version_key(tag)
     except ValueError:
@@ -493,32 +503,24 @@ def parse_release(rel: dict):
     sig = assets.get(f"spambuntu-{version}.tar.gz.sig")
     if not bundle or not sig:
         return None
-    if any(a.get("state", "uploaded") != "uploaded" for a in (bundle, sig)):
+    if any(a.get("state", "uploaded") != "uploaded" or not isinstance(a["url"], str) for a in (bundle, sig)):
         return None
     return {
         "version": version,
         "tag": tag,
-        "name": rel.get("name") or tag,
-        "notes": rel.get("body") or "",
-        "published_at": rel.get("published_at"),
-        "html_url": rel.get("html_url"),
+        "name": str(rel.get("name") or tag)[:200],
+        "notes": str(rel.get("body") or "")[:20_000],
+        "published_at": str(rel.get("published_at") or "")[:40],
+        "html_url": str(rel.get("html_url") or "")[:300],
         "prerelease": bool(rel.get("prerelease")),
         "size": int(bundle.get("size") or 0),
-        "asset_url": bundle.get("url"),
-        "sig_url": sig.get("url"),
+        "asset_url": bundle["url"],
+        "sig_url": sig["url"],
     }
 
 
 def find_release(cfg: Config, version: str | None = None):
-    url = f"{cfg.api_base.rstrip('/')}/repos/{cfg.repo}/releases?per_page=30"
-    with http_open(cfg, url) as resp:
-        try:
-            payload = json.load(resp)
-        except ValueError:
-            raise UpdateError("Réponse GitHub illisible") from None
-    if not isinstance(payload, list):
-        raise UpdateError("Réponse GitHub inattendue")
-    candidates = [r for r in map(parse_release, payload) if r]
+    candidates = [r for r in map(parse_release, api_json(cfg, "/releases?per_page=30", list)) if r]
     if version:
         wanted = normalize(version)
         return next((r for r in candidates if r["version"] == wanted), None)
@@ -530,11 +532,20 @@ def find_release(cfg: Config, version: str | None = None):
 # --------------------------------------------------------------------------- suivi d'une branche du dépôt
 
 def api_get(cfg: Config, path: str, accept: str = "application/vnd.github+json", missing: str = "") -> bytes:
+    body, deadline = bytearray(), time.monotonic() + API_SECONDS
     with http_open(cfg, f"{cfg.api_base.rstrip('/')}/repos/{cfg.repo}{path}", accept, missing) as resp:
-        body = resp.read(MAX_API_BYTES + 1)
-    if len(body) > MAX_API_BYTES:
-        raise UpdateError("Réponse GitHub trop longue")
-    return body
+        try:
+            while chunk := resp.read1(1 << 16):
+                body += chunk
+                if len(body) > MAX_API_BYTES:
+                    raise UpdateError("Réponse GitHub trop longue")
+                if time.monotonic() > deadline:
+                    raise UpdateError("GitHub répond trop lentement")
+        except (OSError, http.client.HTTPException) as exc:
+            raise UpdateError(f"Connexion à GitHub coupée : {exc}") from None
+        if resp.length:
+            raise UpdateError("Réponse GitHub incomplète")
+    return bytes(body)
 
 
 def api_json(cfg: Config, path: str, kind: type, missing: str = ""):
@@ -554,8 +565,8 @@ def _commit(raw: dict) -> dict:
         raise ValueError(sha)
     when = datetime.fromisoformat(str(meta["committer"]["date"]).replace("Z", "+00:00"))
     title = (str(meta["message"]).strip().splitlines() or [""])[0]
-    return {"commit": sha, "title": re.sub(r"[\x00-\x1f\x7f]", " ", title)[:200], "date": when.astimezone(timezone.utc).isoformat(timespec="seconds"),
-            "author": re.sub(r"[\x00-\x1f\x7f]", " ", str((meta.get("author") or {}).get("name") or ""))[:80]}
+    return {"commit": sha, "title": UNSEEN.sub(" ", title)[:200], "date": when.astimezone(timezone.utc).isoformat(timespec="seconds"),
+            "author": UNSEEN.sub(" ", str((meta.get("author") or {}).get("name") or ""))[:80]}
 
 
 def list_branches(cfg: Config) -> list:
@@ -568,7 +579,7 @@ def find_commit(cfg: Config) -> dict:
     try:
         tip = _commit(api_json(cfg, f"/branches/{urllib.parse.quote(cfg.branch, safe='')}", dict, f"Branche « {cfg.branch} » introuvable dans {cfg.repo}")["commit"])
         base = api_get(cfg, f"/contents/VERSION?ref={tip['commit']}", "application/vnd.github.raw+json").decode("ascii", "replace")[:64]
-    except (KeyError, TypeError, ValueError):
+    except BAD_ANSWER:
         raise UpdateError("Réponse GitHub inattendue") from None
     version = branch_version(base, datetime.fromisoformat(tip["date"]), tip["commit"])
     return {"kind": "branch", "branch": cfg.branch, "commit": tip["commit"], "version": version, "name": tip["title"], "notes": "", "published_at": tip["date"],
@@ -580,7 +591,7 @@ def list_changes(cfg: Config, tip: str, installed: str, limit: int = 50) -> dict
     """Modifications arrivées depuis la version installée, de la plus récente à la plus ancienne."""
     try:
         found = [_commit(c) for c in api_json(cfg, f"/commits?sha={tip}&per_page={limit}", list)]
-    except (KeyError, TypeError, ValueError):
+    except BAD_ANSWER:
         raise UpdateError("Réponse GitHub inattendue") from None
     known = next((i for i, c in enumerate(found) if c["commit"] == installed), None)
     return {"commits": found if known is None else found[:known], "complete": known is not None}

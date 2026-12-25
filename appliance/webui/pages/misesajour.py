@@ -147,7 +147,8 @@ def register(app, kit):
         if busy(status):
             return jsonify(error="Une opération est déjà en cours"), 409
         latest = status["check"].get("latest") or {}
-        wanted = (request.get_json(silent=True) or {}).get("version")
+        body = request.get_json(silent=True)
+        wanted = body.get("version") if isinstance(body, dict) else None
         if not status["check"].get("update_available") or wanted != latest.get("version"):
             return jsonify(error="Aucune mise à jour correspondante : relancez la recherche"), 400
         request_file = c.user_dir / "apply-request.json"
