@@ -306,7 +306,9 @@ def render(cfg: dict, system_hostname: str = "localhost.localdomain", tls: bool 
         ),
         # Les réseaux de confiance (serveurs internes) ne sont pas jugés comme des expéditeurs externes.
         # Délai d'analyse dépassé malgré tout (machine saturée) : refus temporaire, l'expéditeur réessaie ; jamais de livraison sans règle.
-        "rspamd-options.inc": "# Géré par Spambuntu : ne pas modifier\nsoft_reject_on_timeout = true;\n"
+        # Taille : Postfix décide (500 Mo au plus, encodage compris). Au-delà de ses 50 Mo d'origine, Rspamd refusait la demande et le
+        # message, accepté par la page Connexion SMTP, était différé sans fin.
+        "rspamd-options.inc": "# Géré par Spambuntu : ne pas modifier\nsoft_reject_on_timeout = true;\nmax_message = 550M;\n"
         + (f"local_addrs = [{', '.join(chr(34) + n + chr(34) for n in cfg['trusted_networks'])}];\n"
            if cfg["trusted_networks"] else ""),
         "rspamd-redis.conf": '# Géré par Spambuntu : ne pas modifier\nservers = "127.0.0.1";\n',
