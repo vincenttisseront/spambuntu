@@ -120,7 +120,9 @@ def _clamd(cfg: dict) -> str:
     options = [
         ("LocalSocket", clam.SOCKET), ("FixStaleSocket", "yes"), ("LocalSocketGroup", "clamav"), ("LocalSocketMode", "660"), ("User", "clamav"),
         ("DatabaseDirectory", str(clam.DB_DIR)), ("LogFile", "/var/log/clamav/clamav.log"), ("LogTime", "yes"), ("LogRotate", "yes"), ("LogFileMaxSize", "20M"),
-        ("MaxThreads", "4"), ("MaxQueue", "64"), ("MaxConnectionQueueLength", "64"), ("ReadTimeout", "60"), ("CommandReadTimeout", "10"), ("IdleTimeout", "30"), ("ExitOnOOM", "yes"),
+        ("MaxThreads", "4"), ("MaxQueue", "64"), ("MaxConnectionQueueLength", "64"), ("ReadTimeout", "60"), ("CommandReadTimeout", "10"), ("ExitOnOOM", "yes"),
+        # Sans rechargement concurrent, clamd attend la fin de ses fils inactifs avant de relire les signatures : 30 s par défaut, sans rien analyser.
+        ("IdleTimeout", "3"),
         ("SelfCheck", "1800"), ("ConcurrentDatabaseReload", _yes(cfg["clamav_reload"] == "seamless")),
         ("StreamMaxLength", f"{size}M"), ("MaxFileSize", f"{size}M"), ("MaxScanSize", f"{size * 4}M"), ("MaxRecursion", "12"), ("MaxFiles", "2000"), ("MaxScanTime", "20000"),
         ("HeuristicAlerts", _yes(cfg["clamav_heuristics"])), ("AlertBrokenExecutables", _yes(cfg["clamav_heuristics"])), ("AlertOLE2Macros", _yes(cfg["clamav_macros"])),

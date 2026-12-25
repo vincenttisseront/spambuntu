@@ -260,6 +260,8 @@ def ensure(run=_run, directory: Path = DB_DIR, conf_dir: Path = CONF_DIR, state_
         run(["systemctl", "restart", FRESHCLAM])
         done.append("mise à jour des signatures redémarrée")
     if not has_signatures(directory):
+        if active(CLAMD_SOCKET_UNIT):                       # une socket ouverte ferait démarrer clamd en vain à chaque message
+            run(["systemctl", "stop", CLAMD_SOCKET_UNIT])
         done.append("aucune signature : clamd attend le premier téléchargement")
         new["clamd"] = ""
     elif not active(CLAMD):

@@ -103,8 +103,10 @@ def _serve(analyzer: files.Analyzer, request: dict, body: bytes) -> dict:
         name = request.get("name", "fichier")
         if files.ft.kind_of(body, name) == "eml":
             message = files.up.email.message_from_bytes(body[:200000])
-            sender = re.search(r"[\w.+-]+@[\w.-]+", str(message.get("From", "")))
-            return {**files.analyze(body, analyzer, {"sender": sender.group(0) if sender else "", "recipients": []}, clam_all=True), "message": True}
+            addresses = lambda *names: re.findall(r"[\w.+-]+@[\w.-]+", " ".join(str(message.get(n, "")) for n in names))      # noqa: E731
+            # Essai : l'expéditeur affiché est supposé authentifié, pour montrer l'effet des exceptions.
+            context = {"sender": next(iter(addresses("From")), ""), "recipients": addresses("To", "Cc"), "authenticated": True}
+            return {**files.analyze(body, analyzer, context, clam_all=True), "message": True}
         return files.analyze_file(body, name, analyzer, request.get("text", ""))
     if not analyzer.cfg["enabled"]:
         return {"ok": True, "enabled": False, "symbols": [], "strip": [], "verdict": "clean", "action": "allow", "count": 0}
@@ -218,7 +220,7 @@ def clean_context(raw: str) -> dict:
     text = lambda key, size: data[key][:size] if isinstance(data.get(key), str) else ""      # noqa: E731
     rcpts = data.get("recipients")
     return {"qid": re.sub(r"[^A-Za-z0-9_-]", "", text("qid", 40)), "mid": text("mid", 300).strip("<>"), "sender": text("sender", 320), "authenticated": data.get("authenticated") is True,
-            "recipients": [r[:320] for r in rcpts if isinstance(r, str)][:1000] if isinstance(rcpts, list) else []}
+            "recipients": [r[:320] for r in rcpts if isinstance(r, str)] if isinstance(rcpts, list) else []}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

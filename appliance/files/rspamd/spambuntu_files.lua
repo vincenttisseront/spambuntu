@@ -51,10 +51,13 @@ local function context(task)
   local mime_from, env_from = address(task:get_from("mime")), address(task:get_from("smtp"))
   local authenticated = task:has_symbol("DMARC_POLICY_ALLOW")
     or (task:has_symbol("R_SPF_ALLOW") and aligned(mime_from:match("@(.+)$") or "", env_from:match("@(.+)$") or ""))
-  local recipients = {}
+  -- Au-delà de 32 Ko d'adresses, aucune n'est transmise : une liste coupée ferait croire que tous les destinataires sont exemptés.
+  local recipients, size = {}, 0
   for _, r in ipairs(task:get_recipients("smtp") or {}) do
-    if r.addr and #recipients < 1000 then recipients[#recipients + 1] = r.addr:lower() end
+    recipients[#recipients + 1] = (r.addr or ""):lower()
+    size = size + #recipients[#recipients]
   end
+  if size > 32768 then recipients = {} end
   local data = { qid = tostring(task:get_queue_id() or ""), mid = tostring(task:get_message_id() or ""), sender = mime_from ~= "" and mime_from or env_from,
                  authenticated = authenticated and true or false, recipients = recipients }
   return tostring(rspamd_util.encode_base64(ucl.to_format(data, "json-compact")))

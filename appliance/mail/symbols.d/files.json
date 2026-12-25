@@ -25,9 +25,6 @@
   "SPAMBUNTU_FILE_DISGUISED": {
     "category": "Pièces jointes",
     "text": "Pièce jointe déguisée : son nom cache sa vraie nature",
-    "signals": {
-      "malware": 40
-    },
     "danger": "Pièce jointe déguisée"
   },
   "SPAMBUNTU_FILE_OBSERVED": {

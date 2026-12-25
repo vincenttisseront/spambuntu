@@ -129,7 +129,7 @@
 {% else %}
 <form method="post" action="{{ url_for('files_test') }}" enctype="multipart/form-data" class="card form">{{ f.csrf() }}
   <h2>Tester un fichier</h2>
-  <p class="hint-text">Le fichier passe par tous les moteurs, avec la configuration en vigueur. Il n'est ni conservé, ni exécuté, ni inscrit dans les journaux. Déposez un message complet (.eml) pour tester aussi les exceptions et les mots de passe écrits dans le texte.</p>
+  <p class="hint-text">Le fichier passe par tous les moteurs, avec la configuration en vigueur. Il n'est ni conservé, ni exécuté, ni inscrit dans les journaux. Déposez un message complet (.eml) pour tester aussi les exceptions (l'expéditeur est supposé authentifié) et les mots de passe écrits dans le texte.</p>
   <div class="grid">
     <div class="field"><label for="f-file">Fichier ou message (.eml)</label><input id="f-file" name="file" type="file" required aria-describedby="h-file"><p class="hint-text" id="h-file">{{ test_max }} Mo au plus.</p></div>
     {{ f.text('password', "Mot de passe de l'archive", '', 'Facultatif.') }}

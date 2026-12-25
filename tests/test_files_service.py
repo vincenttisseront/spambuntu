@@ -100,7 +100,9 @@ def test_testing_a_file_leaves_no_trace(service):
     status, answer = service.call("POST", "/test", s.docm(), **{"X-Name": name})
     assert status == 200 and answer["files"][0]["name"] == "rapport é.docm" and answer["verdict"] == "malicious"
     assert service.events() == [] and files.Cache(str(service.state / "cache.db")).count() == 0
-    assert service.call("POST", "/test", s.message([("a.exe", s.fake_exe())]), **{"X-Name": base64.b64encode(b"m.eml").decode()})[1]["message"] is True
+    (service.conf / "attachments.json").write_text(json.dumps({"exceptions": [{"type": "recipient", "value": "marie@exemple.fr", "families": []}]}))
+    answer = service.call("POST", "/test", s.message([("a.exe", s.fake_exe())]), **{"X-Name": base64.b64encode(b"m.eml").decode()})[1]
+    assert answer["message"] is True and answer["action"] == "allow"                      # les exceptions s'appliquent à l'essai d'un message
 
 
 @pytest.mark.parametrize("method,path,body,headers,code", [
