@@ -4,8 +4,6 @@ Le message est une entrée hostile : rien n'est exécuté ni chargé, tailles et
 """
 from __future__ import annotations
 
-import email
-import email.policy
 import email.utils
 import hashlib
 import html
@@ -301,7 +299,7 @@ def strip_html(markup: str) -> _Html:
 def squeeze(text: str) -> str:
     text = CONTROL_RE.sub(" ", text)
     text = re.sub(r"[ \t\xa0]+", " ", text)
-    return re.sub(r"\s*\n\s*\n\s*(?:\n\s*)*", "\n\n", text).strip()
+    return re.sub(r"\s+", lambda m: "\n\n" if m.group(0).count("\n") > 1 else m.group(0), text).strip()
 
 
 def header(msg, name: str, limit: int = 300) -> str:
@@ -321,7 +319,7 @@ def _addresses(msg, name: str) -> list:
 
 def extract(raw: bytes, max_chars: int) -> dict:
     """Extrait du message ce qui sert à l'analyse : en-têtes utiles, texte, liens, pièces jointes, particularités."""
-    msg = spambuntu_message.parse(raw, email.policy.default)
+    msg = spambuntu_message.parse(raw, spambuntu_message.MODERN)
     body, plain, attachments, files, hosts, tags, hidden, forms = [], [], [], [], [], [], [], 0
     for index, part in enumerate(msg.walk()):
         if index >= MAX_PARTS:

@@ -683,12 +683,12 @@ def _lnk(data: bytes, report: Report) -> None:
 
 def _url_file(data: bytes, report: Report) -> None:
     text = ft.as_text(data, 200_000)
-    target = re.search(r"(?im)^\s*(?:URL|BASEURL|IconFile|Command|full address:s|<url>|<string>)\s*[=:>]?\s*(.+)$", text)
+    target = re.search(r"(?im)^[ \t]*(?:URL|BASEURL|IconFile|Command|full address:s|<url>|<string>)\s*[=:>]?\s*(.+)$", text)
     where = _short(target.group(1), 160) if target else ""
     report.add("url_shortcut", 20, f"Raccourci vers {where or 'une adresse masquée'}")
-    if re.search(r"(?im)^\s*URL\s*=\s*(?:file:|\\\\|mhtml:|ms-|search-ms:|javascript:|\w+script:)", text) or re.search(r"(?i)<url>\s*(?:file:|\\\\)|<simplelocation>", text):
+    if re.search(r"(?im)^[ \t]*URL\s*=\s*(?:file:|\\\\|mhtml:|ms-|search-ms:|javascript:|\w+script:)", text) or re.search(r"(?i)<url>\s*(?:file:|\\\\)|<simplelocation>", text):
         report.add("url_exec", 70, "Le raccourci ouvre un fichier d'un serveur distant sans avertissement de Windows")
-    elif re.search(r"(?im)^\s*(?:IconFile|WorkingDirectory)\s*=\s*(?:file:(?://)?)?(?:\\\\|//)(?!localhost)", text):
+    elif re.search(r"(?im)^[ \t]*(?:IconFile|WorkingDirectory)\s*=\s*(?:file:(?://)?)?(?:\\\\|//)(?!localhost)", text):
         report.add("url_leak", 60, "Le raccourci envoie l'empreinte du mot de passe Windows à un serveur distant")
     if "full address:s:" in text.lower():
         report.add("rdp", 40, "Fichier de connexion à un bureau distant")
@@ -822,7 +822,7 @@ def _odf(data: bytes, report: Report) -> None:
 def _text(data: bytes, name: str, report: Report) -> None:
     text = ft.as_text(data, MAX_TEXT)
     if ft.ext_of(name) in ("csv", "tsv", "txt", ""):
-        found = re.search(r"(?m)(?:^|[,;\t\"])\s*[=+\-@]\s*[\w.()+\-*/\"& ]{0,60}\|\s*'?[^'\n]{1,300}'?\s*!\s*\w", text)
+        found = re.search(r"(?m)(?:^|[,;\t\"])[ \t]{0,10}[=+\-@]\s{0,10}[\w.()+\-*/\"& ]{0,60}\|\s*'?[^'\n]{1,300}'?\s*!\s*\w", text)
         if found:
             report.add("dde", 80, f"Une cellule lance une commande à l'ouverture dans un tableur (« {_short(found.group(0), 90)} »)")
 

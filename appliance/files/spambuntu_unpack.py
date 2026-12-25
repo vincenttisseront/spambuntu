@@ -96,6 +96,7 @@ COMMON_PASSWORDS = ("infected", "password", "1234", "12345", "123456", "0000", "
 def find_passwords(text: str, limit: int = 24) -> list:
     """Mots de passe probables d'une archive, d'après le texte du message ; les plus plausibles d'abord."""
     text = re.sub(r"[\u200b-\u200f\u2060\ufeff\u00ad]", "", text[:200_000]).replace("\u00a0", " ")
+    text = re.sub(r"\s{4,}", lambda m: "\n" if "\n" in m.group(0) else " ", text)     # des milliers de lignes vides feraient exploser la recherche
     out: list = []
 
     def add(value):
@@ -412,7 +413,7 @@ def read_mail(raw: bytes, max_parts: int = 200) -> tuple:
             data = str(payload).encode("utf-8", "replace")
         if kind in ("text/plain", "text/html") and not name and not disposition.startswith("attachment"):
             text = ft.as_text(data, 500_000)
-            texts.append(html.unescape(re.sub(r"(?s)<(style|script)\b.*?</\1>|<br\s*/?>|</(?:p|div|td|tr|li)>|<[^>]{0,2000}>", _tag, text)) if kind == "text/html" else text)
+            texts.append(html.unescape(re.sub(r"<br\s*/?>|</(?:p|div|td|tr|li)>|<[^>]{0,2000}>", _tag, _without_code(text))) if kind == "text/html" else text)
             if kind == "text/plain":
                 parts.extend(MailPart(prefix + n, "application/octet-stream", d) for n, d in uudecode(data))
             return
@@ -426,9 +427,24 @@ def read_mail(raw: bytes, max_parts: int = 200) -> tuple:
     return parts, "\n".join(texts), truncated
 
 
+def _without_code(text: str) -> str:
+    """HTML sans ses styles ni ses scripts, en une seule passe (une balise jamais fermée n'est cherchée qu'une fois)."""
+    out, pos, low, absent = [], 0, text.lower(), set()
+    for found in re.finditer(r"<(style|script)\b", low):
+        name = found.group(1)
+        if found.start() < pos or name in absent:
+            continue
+        end = low.find(f"</{name}>", found.end())
+        if end < 0:
+            absent.add(name)
+            continue
+        out.append(text[pos:found.start()])
+        pos = end + len(name) + 3
+    return "".join([*out, text[pos:]])
+
+
 def _tag(found) -> str:
-    token = found.group(0)[:6].lower()
-    return "" if token.startswith(("<style", "<scrip")) else ("\n" if token.startswith(("<br", "</p", "</div", "</td", "</tr", "</li")) else "")
+    return "\n" if found.group(0)[:6].lower().startswith(("<br", "</p", "</div", "</td", "</tr", "</li")) else ""
 
 
 def _guess_ext(kind: str) -> str:

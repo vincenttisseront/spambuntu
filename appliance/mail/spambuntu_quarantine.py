@@ -33,7 +33,6 @@ import base64
 import email
 import email.header
 import email.message
-import email.policy
 import email.utils
 import hashlib
 import html.parser
@@ -54,6 +53,7 @@ import spambuntu_events as events  # noqa: E402
 import spambuntu_held as admin_held  # noqa: E402
 import spambuntu_holds as holds  # noqa: E402  (motif réel d'un message gardé par le sandbox)
 import spambuntu_inject as injector  # noqa: E402
+import spambuntu_message as msgs  # noqa: E402
 import spambuntu_qindex as qindex  # noqa: E402
 
 LOG_FILE = Path("/var/log/spambuntu/quarantine.log")
@@ -512,7 +512,7 @@ def content_preview(raw: bytes, chars: int, with_links: bool = True) -> dict:
     """Aperçu borné du contenu : texte brut, pièces jointes, liens neutralisés. Aucun contenu actif n'est conservé."""
     out = {"text": "", "truncated": False, "attachments": [], "links": []}
     try:
-        msg = email.message_from_bytes(raw, policy=email.policy.default)
+        msg = msgs.parse(raw, msgs.MODERN)
         body = msg.get_body(preferencelist=("plain", "html"))
         text, links = "", []
         if body is not None:

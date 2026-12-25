@@ -19,6 +19,16 @@ _BASE64 = re.compile(r"[A-Za-z0-9+/=\s]{40,}")
 MAX_ENCODED_MESSAGES = 20                   # messages joints encodés, rouverts dans un même message
 
 
+class _Modern(email.policy.EmailPolicy):
+    """email.policy.default dont les en-têtes sont coupés avant leur analyse : le coût de celle-ci est quadratique."""
+
+    def header_fetch_parse(self, name, value):
+        return super().header_fetch_parse(name, value[:2000 if name.lower().startswith("content-") else 4000] if type(value) is str else value)
+
+
+MODERN = _Modern()
+
+
 def transfer_encoding(values, sample: str = "") -> str:
     """Encodage de transfert effectif d'une partie, d'après ses en-têtes (« base64 », « base64; », « "base64" », en double…).
     `sample` : début du contenu, pour trancher entre deux en-têtes contradictoires ou deviner un nom inconnu. Vide : aucun en-tête."""

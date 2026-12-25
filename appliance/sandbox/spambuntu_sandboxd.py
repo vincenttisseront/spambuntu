@@ -53,7 +53,7 @@ def passwords_of(raw: bytes) -> list:
             text = (part.get_payload(decode=True) or b"")[:200_000].decode("utf-8", "replace")
         except (ValueError, LookupError):
             continue
-        text = re.sub(r"<[^>]*>", " ", text) if part.get_content_type() == "text/html" else text
+        text = re.sub(r"<[^<>]*>", " ", text) if part.get_content_type() == "text/html" else text
         for word in _NEAR.findall(text):
             for candidate in (word, word.rstrip(".,;:!?)")):
                 if candidate not in found and len(found) < 10:

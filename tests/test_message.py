@@ -73,3 +73,54 @@ def test_attachment_twelve_levels_down_is_read():
         inner = f'Content-Type: multipart/mixed; boundary="n{i}"\n\n--n{i}\n{inner}\n--n{i}--\n'
     parts, _, truncated = up.read_mail((HEAD + inner).encode())
     assert [p.data for p in parts] == [CONTENT] and not truncated
+
+
+def _mail(kind, body):
+    return (HEAD + f"Content-Type: {kind}; charset=utf-8\n\n" + body).encode()
+
+
+HOSTILE = {
+    "lignes vides après « mdp »": _mail("text/plain", "le mot de passe" + "\n" * 60000 + "< a"),
+    "styles jamais fermés": _mail("text/html", "<style\n" * 60000),
+    "styles ouverts sans fin": _mail("text/html", "<style>" * 60000),
+    "chevrons": _mail("text/html", "<" * 200000),
+    "mot sans espace": _mail("text/plain", "0" * 200000),
+    "espaces cadratin": _mail("text/plain", "\u2003" * 60000 + "x"),
+    "destinataires illisibles": HEAD.replace("c@d.fr", "1 " * 45000).encode() + b"\nbonjour",
+    "type MIME illisible": _mail("text/plain; " + "a " * 45000, "bonjour"),
+}
+
+
+@pytest.mark.parametrize("name", HOSTILE)
+def test_hostile_text_has_a_bounded_cost(name):
+    import time
+
+    import spambuntu_quarantine as quarantine
+    import spambuntu_sandboxd as sandboxd
+    import spambuntu_similarity as similar
+    raw = HOSTILE[name]
+
+    def ai():
+        parts = ai_text.extract(raw, 6000)
+        similar.fingerprint(parts["subject"], parts["full_text"], parts["tags"], parts["hosts"])
+    for step in (lambda: up.find_passwords(up.read_mail(raw)[1]), lambda: sandboxd.passwords_of(raw), ai, lambda: quarantine.content_preview(raw, 4000)):
+        started = time.process_time()
+        step()
+        assert time.process_time() - started < 2
+
+
+@pytest.mark.parametrize("kind, name, line", [("url", "a.url", "\n"), ("text", "a.csv", "\t"), ("text", "a.csv", "\n ")])
+def test_blank_file_has_a_bounded_cost(kind, name, line):
+    import time
+
+    import spambuntu_static as static
+    started = time.process_time()
+    static.examine((line * 200000).encode(), kind, name)
+    assert time.process_time() - started < 2
+
+
+def test_passwords_and_visible_text_are_still_found():
+    assert "Soleil-2026" in up.find_passwords("Le mot de passe est :\n\n\n\n\n   Soleil-2026\n")
+    text = up.read_mail(_mail("text/html", "<STYLE>p{}</STYLE><p>Mot de passe</p><script>var a='<p>x</p>'</script><b>Lune42</b>"))[1]
+    assert "p{}" not in text and "var a" not in text and "Mot de passe" in text and "Lune42" in text
+    assert ai_text.squeeze("a \n \n\n b\n c") == "a\n\nb\n c"
