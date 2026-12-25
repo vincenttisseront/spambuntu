@@ -30,7 +30,7 @@ analyse), avec une seule ISO et le choix du rôle à l'installation. Rien de cel
 | Quarantaine | file « hold » de Postfix et index SQLite sur la passerelle | copie des messages vers la gestion, ordres de libération et de suppression à distance |
 | Journaux et événements | fichiers JSON par moteur, lus par la page Menaces | transport vers la gestion, avec reprise après coupure |
 | Confiance entre nœuds | autorité interne, appairage par code et révocation (sandbox) | la même mécanique pour la gestion |
-| Mises à jour | `spambuntu-update` sur chaque machine, rôle mémorisé | pilotage depuis la gestion, contrôle de compatibilité entre versions |
+| Mises à jour | la passerelle signe une copie de sa version et les workers la suivent (`spambuntu-update relay` et `node`) | la même copie, envoyée par la gestion aux passerelles, avec contrôle de compatibilité |
 | Nœud IA | client Ollama complet | rôle « IA » de l'ISO : Ollama, modèles, certificat |
 
 Le rôle « Boîtes » (Dovecot, SOGo, Postfix), développé sur sa propre branche, se place derrière la passerelle : il est alors le serveur de
