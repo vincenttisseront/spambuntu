@@ -129,11 +129,14 @@ Ce qu'elle a reçu puis perdu avant de l'écrire est hors de portée de syslog. 
 ## Mises à jour
 
 * **Source** (onglet du même nom, administrateurs) : versions publiées et signées, ou dernières modifications d'une branche. Le choix est écrit par un programme root
-  qui revérifie la session : une console compromise ne peut ni le changer, ni désigner un autre dépôt.
+  qui revérifie la session et l'inscrit lui-même au journal d'audit. Une console compromise ne peut jamais désigner un autre dépôt ; elle ne peut changer la source
+  qu'avec la session d'un administrateur connecté depuis moins de 24 heures, et ce changement laisse une trace.
 * **Suivre une branche** : root demande lui-même à GitHub le dernier commit de la branche enregistrée, et refuse si ce n'est plus celui que la page affichait (« relancez la
   recherche »). Une branche dont l'historique a été réécrit, ou revenue en arrière, est proposée comme telle.
 * **Numéro de version** : une version de branche s'affiche « 0.4.0-rc.1, modification f95d066 ». Une version publiée plus récente reste proposée si vous revenez aux versions publiées.
 * **Échec** : si la console ne répond pas dans la nouvelle version, la précédente est rétablie toute seule et la page garde le motif.
+* **Coupure** : une installation arrêtée proprement (extinction, délai dépassé) revient en arrière. Après une coupure de courant pendant les dernières étapes, la page
+  indique que l'installation est incomplète : revenez à la version précédente, puis recommencez.
 * **Workers du sandbox** : ils prennent la version de la passerelle quand ils n'ont pas d'analyse en cours ; leur état est affiché sur la même page (voir `docs/sandbox.md`).
 * **En root** : `spambuntu-update source branch --branch NOM`, `source releases`, `check`, `apply`, `rollback`, `status`.
 
