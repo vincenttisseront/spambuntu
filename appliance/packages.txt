@@ -10,3 +10,9 @@ ca-certificates
 postfix
 rspamd
 redis-server
+# Pièces jointes et antivirus (chantier pj, 0.4.0) ; 7zip-rar (multiverse) décompresse les archives rar
+7zip
+7zip-rar
+python3-yara
+clamav-daemon
+clamav-freshclam

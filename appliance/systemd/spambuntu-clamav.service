@@ -1,0 +1,12 @@
+[Unit]
+Description=Spambuntu - mise en accord de ClamAV avec la configuration
+# Démarre clamd dès que des signatures existent, l'arrête si l'antivirus est désactivé (voir spambuntu_clamav.py).
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-clamav ensure
+TimeoutStartSec=5min
+
+[Install]
+WantedBy=multi-user.target

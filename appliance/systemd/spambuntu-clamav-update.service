@@ -1,0 +1,9 @@
+[Unit]
+Description=Spambuntu - téléchargement immédiat des signatures antivirus
+# Démarrée par la console (bouton « Mettre à jour maintenant ») via sudo ; le résultat est écrit dans clamav-update.json.
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-clamav update
+TimeoutStartSec=30min
