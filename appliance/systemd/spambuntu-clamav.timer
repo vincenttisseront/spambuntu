@@ -1,0 +1,9 @@
+[Unit]
+Description=Spambuntu - contrôle régulier de ClamAV
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target

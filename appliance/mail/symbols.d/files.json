@@ -1,0 +1,159 @@
+{
+  "SPAMBUNTU_FILE_MALICIOUS": {
+    "category": "Pièces jointes",
+    "text": "Pièce jointe jugée malveillante par l'analyse de son contenu",
+    "signals": {
+      "malware": 100
+    },
+    "danger": "Pièce jointe malveillante"
+  },
+  "SPAMBUNTU_FILE_SUSPICIOUS": {
+    "category": "Pièces jointes",
+    "text": "Pièce jointe suspecte : son contenu ressemble à un piège",
+    "signals": {
+      "malware": 30
+    }
+  },
+  "SPAMBUNTU_FILE_PHISHING": {
+    "category": "Pièces jointes",
+    "text": "Pièce jointe contenant un faux formulaire de connexion",
+    "signals": {
+      "phish": 85
+    },
+    "danger": "Hameçonnage par pièce jointe"
+  },
+  "SPAMBUNTU_FILE_DISGUISED": {
+    "category": "Pièces jointes",
+    "text": "Pièce jointe déguisée : son nom cache sa vraie nature",
+    "danger": "Pièce jointe déguisée"
+  },
+  "SPAMBUNTU_FILE_OBSERVED": {
+    "category": "Pièces jointes",
+    "text": "Détection dans une pièce jointe, réglée en observation (sans effet)"
+  },
+  "SPAMBUNTU_FILE_STRIP": {
+    "category": "Pièces jointes",
+    "text": "Pièce jointe à retirer du message avant livraison"
+  },
+  "SPAMBUNTU_FILE_INCOMPLETE": {
+    "category": "Pièces jointes",
+    "text": "Pièces jointes analysées en partie : une limite de temps, de taille ou de nombre a été atteinte"
+  },
+  "SPAMBUNTU_FILE_ERROR": {
+    "category": "Pièces jointes",
+    "text": "L'analyse des pièces jointes n'a pas abouti"
+  },
+  "SPAMBUNTU_FILE_TYPE_EXECUTABLE": {
+    "category": "Pièces jointes",
+    "text": "Contient un programme"
+  },
+  "SPAMBUNTU_FILE_TYPE_SCRIPT": {
+    "category": "Pièces jointes",
+    "text": "Contient un script"
+  },
+  "SPAMBUNTU_FILE_TYPE_SHORTCUT": {
+    "category": "Pièces jointes",
+    "text": "Contient un raccourci"
+  },
+  "SPAMBUNTU_FILE_TYPE_DISK_IMAGE": {
+    "category": "Pièces jointes",
+    "text": "Contient une image disque"
+  },
+  "SPAMBUNTU_FILE_TYPE_OFFICE_MACRO": {
+    "category": "Pièces jointes",
+    "text": "Contient un document Office avec macros"
+  },
+  "SPAMBUNTU_FILE_TYPE_PDF_ACTIVE": {
+    "category": "Pièces jointes",
+    "text": "Contient un PDF actif (JavaScript, lancement ou fichier incorporé)"
+  },
+  "SPAMBUNTU_FILE_TYPE_ENCRYPTED": {
+    "category": "Pièces jointes",
+    "text": "Contient une archive ou un document chiffré, resté fermé"
+  },
+  "SPAMBUNTU_FILE_TYPE_UNREADABLE": {
+    "category": "Pièces jointes",
+    "text": "Contient une archive impossible à contrôler"
+  },
+  "SPAMBUNTU_FILE_TYPE_HTML": {
+    "category": "Pièces jointes",
+    "text": "Contient une page HTML ou une image SVG"
+  },
+  "SPAMBUNTU_FILE_TYPE_ONENOTE": {
+    "category": "Pièces jointes",
+    "text": "Contient un bloc-notes OneNote"
+  },
+  "SPAMBUNTU_YARA_MALWARE": {
+    "category": "Pièces jointes",
+    "text": "Une règle YARA de gravité « malveillant » s'est déclenchée",
+    "signals": {
+      "malware": 100
+    },
+    "danger": "Pièce jointe malveillante (YARA)"
+  },
+  "SPAMBUNTU_YARA_SUSPICIOUS": {
+    "category": "Pièces jointes",
+    "text": "Une règle YARA de gravité « suspect » s'est déclenchée",
+    "signals": {
+      "malware": 30
+    }
+  },
+  "SPAMBUNTU_YARA_OBSERVED": {
+    "category": "Pièces jointes",
+    "text": "Une règle YARA s'est déclenchée en observation (sans effet)"
+  },
+  "SPAMBUNTU_HASH_BLOCKED": {
+    "category": "Pièces jointes",
+    "text": "L'empreinte du fichier est sur la liste interdite",
+    "signals": {
+      "malware": 100
+    },
+    "danger": "Fichier interdit (empreinte)"
+  },
+  "SPAMBUNTU_HASH_ALLOWED": {
+    "category": "Pièces jointes",
+    "text": "L'empreinte du fichier est sur la liste autorisée : fichier non contrôlé"
+  },
+  "SPAMBUNTU_CLAMAV_MALWARE": {
+    "category": "Pièces jointes",
+    "text": "ClamAV a trouvé un virus",
+    "signals": {
+      "malware": 100
+    },
+    "danger": "Virus trouvé par ClamAV"
+  },
+  "SPAMBUNTU_CLAMAV_DOUBTFUL": {
+    "category": "Pièces jointes",
+    "text": "Détection douteuse de ClamAV (heuristique ou programme indésirable)"
+  },
+  "SPAMBUNTU_CLAMAV_ENCRYPTED": {
+    "category": "Pièces jointes",
+    "text": "ClamAV signale un contenu chiffré"
+  },
+  "SPAMBUNTU_CLAMAV_MACRO": {
+    "category": "Pièces jointes",
+    "text": "ClamAV signale un document avec macros"
+  },
+  "SPAMBUNTU_CLAMAV_OBSERVED": {
+    "category": "Pièces jointes",
+    "text": "ClamAV a trouvé un virus (action réglée sur marquer ou observer)"
+  },
+  "SPAMBUNTU_CLAMAV_ERROR": {
+    "category": "Pièces jointes",
+    "text": "ClamAV n'a pas répondu : pièce jointe non contrôlée par l'antivirus"
+  },
+  "SPAMBUNTU_POLICY_REJECT_ATT": {
+    "category": "Pièces jointes",
+    "text": "La politique des pièces jointes demande de rejeter ce message",
+    "danger": "Pièce jointe interdite"
+  },
+  "SPAMBUNTU_POLICY_QUARANTINE_ATT": {
+    "category": "Pièces jointes",
+    "text": "La politique des pièces jointes demande de mettre ce message en quarantaine",
+    "danger": "Pièce jointe interdite"
+  },
+  "SPAMBUNTU_POLICY_TAG_ATT": {
+    "category": "Pièces jointes",
+    "text": "La politique des pièces jointes demande de marquer ce message"
+  }
+}

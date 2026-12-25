@@ -1,3 +1,6 @@
 # Réponses automatiques à l'installation de Postfix (aucune question pendant l'installation).
 postfix postfix/main_mailer_type select Internet Site
 postfix postfix/mailname string spambuntu.localdomain
+# La configuration de clamd est écrite par Spambuntu (page « Antivirus et YARA »), pas par le paquet.
+clamav-daemon clamav-daemon/debconf boolean false
+clamav-freshclam clamav-freshclam/autoupdate_freshclam select daemon

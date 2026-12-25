@@ -1250,3 +1250,52 @@ fieldset.readonly button:not(.switch, [role=switch]), fieldset.readonly .form-ac
 fieldset.readonly input, fieldset.readonly textarea, fieldset.readonly select { opacity: .8; cursor: default; }
 .readonly-note { margin: 0 0 .75rem; }
 fieldset.readonly .chk { display: none; }
+/* ---------------------------------------------------------------- pièces jointes et antivirus (chantier pj) */
+.policy-row { display: grid; grid-template-columns: minmax(0, 1fr) 15.5rem; gap: .35rem 1.5rem; align-items: center; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+.policy-row:has(+ .form-actions), .policy-row:has(+ h2), .rule-toggle:has(+ .form-actions), .rule-toggle:has(+ h3) { border-bottom: 0; }
+.policy-row .hint-text { margin: .1rem 0 0; }
+.policy-name { font-weight: 500; }
+.family-set { border: 0; padding: 0; margin: 1rem 0 .5rem; }
+.family-set legend { font-weight: 500; padding: 0; }
+.check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0 1rem; }
+.form .check-grid label.check { margin: .35rem 0; }
+.file-node { padding: .75rem 0 .75rem 0; border-bottom: 1px solid var(--line); }
+.file-node:last-child { border-bottom: 0; }
+.file-node header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .6rem; }
+.file-node header strong { overflow-wrap: anywhere; font-weight: 600; }
+.file-node .digest { margin: .3rem 0 0; font: 400 .74rem/1.4 var(--font-mono); color: var(--muted); overflow-wrap: anywhere; }
+.file-node.depth-1 { margin-left: 1.25rem; } .file-node.depth-2 { margin-left: 2.5rem; } .file-node.depth-3 { margin-left: 3.75rem; }
+.file-node.depth-4 { margin-left: 5rem; } .file-node.depth-5 { margin-left: 6.25rem; } .file-node.depth-6 { margin-left: 7.5rem; }
+table.rules .pill { white-space: nowrap; }
+.exception-list { list-style: none; margin: 0; padding: 0; }
+.exception-list li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: .5rem 1.25rem; align-items: center; padding: .65rem 0; border-bottom: 1px solid var(--line); }
+.exception-list li:last-child { border-bottom: 0; }
+.exception-list span.small, .exception-list strong { display: block; overflow-wrap: anywhere; }
+.exception-list .chips { margin: 0; }
+.symbol-list { list-style: none; margin: 0; padding: 0; }
+.symbol-list li { padding: .5rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.symbol-list li:last-child { border-bottom: 0; }
+.symbol-list code { display: block; font-size: .84rem; font-weight: 500; }
+.symbol-list span { display: block; margin-top: .15rem; font-size: .85rem; color: var(--muted); }
+.form .hint-text + .grid, .form .grid + .grid, .form .grid + .plain-title { margin-top: 1.1rem; }
+.finding { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: .6rem; margin: .35rem 0 0; font-size: .9rem; overflow-wrap: anywhere; }
+.finding-engine { font-size: .78rem; font-weight: 600; color: var(--muted); padding-top: .1rem; }
+.finding.error .finding-engine { color: var(--danger); }
+.finding.warn .finding-engine { color: var(--amber); }
+.finding code { font-size: .8rem; color: var(--muted); }
+.rule-toggle { display: grid; grid-template-columns: 1.25rem minmax(0, 1fr) auto; gap: .2rem .7rem; align-items: start; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.rule-toggle input { margin: .3rem 0 0; }
+.form .rule-toggle label { margin: 0; font-weight: 400; }
+.rule-toggle .rule-name { display: block; font: 500 .82rem/1.5 var(--font-mono); color: var(--muted); overflow-wrap: anywhere; }
+.field.wide-field { max-width: none; }
+textarea.code { font-size: .84rem; line-height: 1.5; min-height: 24rem; white-space: pre; overflow-x: auto; tab-size: 4; }
+input[type=file] { max-width: 100%; }
+@media (max-width: 640px) {
+  .policy-row { grid-template-columns: 1fr; padding: .75rem 0; }
+  .exception-list li { grid-template-columns: minmax(0, 1fr) auto; }
+  .exception-list .chips { grid-column: 1 / -1; grid-row: 2; }
+  .file-node.depth-1, .file-node.depth-2, .file-node.depth-3, .file-node.depth-4, .file-node.depth-5, .file-node.depth-6 { margin-left: 0; padding-left: .8rem; border-left: 3px solid var(--line); }
+  .finding { grid-template-columns: 1fr; gap: 0; }
+  .rule-toggle { grid-template-columns: 1.25rem minmax(0, 1fr); }
+  .rule-toggle .pill { grid-column: 2; justify-self: start; }
+}

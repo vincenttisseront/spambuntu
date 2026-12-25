@@ -1,0 +1,6 @@
+# Installé par install.sh dans /etc/sudoers.d : pages « Pièces jointes » et « Antivirus et YARA » de la console.
+# État de ClamAV (lecture seule) et téléchargement des signatures par une unité dédiée ; aucun argument libre.
+Cmnd_Alias SPAMBUNTU_FILES = \
+    /usr/local/sbin/spambuntu-clamav status, \
+    /usr/bin/systemctl start --no-block spambuntu-clamav-update.service
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_FILES

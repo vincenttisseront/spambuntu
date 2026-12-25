@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ original or 'Nouveau jeu de règles' }} · Spambuntu{% endblock %}
+{% block content %}
+<p class="back"><a class="btn" href="{{ url_for('antivirus_page', onglet='yara') }}">{{ icon('arrow-left') }}Règles YARA</a></p>
+<h1>{{ original or 'Nouveau jeu de règles' }}</h1>
+{{ f.form_error(error) }}
+<form method="post" action="{{ url_for('yara_save') }}" enctype="multipart/form-data" class="card form">{{ f.csrf() }}<input type="hidden" name="original" value="{{ original }}">
+  <h2>{{ 'Modifier « ' ~ original ~ ' »' if original else 'Nouveau jeu de règles' }}</h2>
+  <div class="grid">
+    {{ f.text('name', 'Nom', item.name, "Vide : le nom du fichier déposé." if not original else '') }}
+    {{ f.select('severity', 'Gravité par défaut', severities.items()|list, item.severity, 'Pour les règles sans métadonnée gravite, severity ou score.') }}
+  </div>
+  {{ f.toggle('enabled', 'Jeu actif', item.enabled) }}
+  <div class="field"><label for="f-file">Déposer un fichier .yar</label><input id="f-file" name="file" type="file" accept=".yar,.yara,.txt" aria-describedby="h-file"><p class="hint-text" id="h-file">Facultatif, 256 Ko au plus. Son contenu remplace le texte ci-dessous.</p></div>
+  <div class="field wide-field"><label for="f-source">Règles</label>
+    <textarea id="f-source" name="source" class="code" rows="24" spellcheck="false" autocomplete="off" aria-describedby="h-source">{{ item.source }}</textarea>
+    <p class="hint-text" id="h-source">Les règles sont compilées et essayées avant d'être enregistrées ; une erreur est signalée avec son numéro de ligne. Modules permis : {{ modules|join(', ') }}. « include » est interdit. Variables disponibles : filename, extension, filetype (« vba » pour le code des macros, « script », « lnk », « pdf-js », « html » pour les contenus décodés).</p></div>
+  {{ f.save('Contrôler et enregistrer') }}
+</form>
+{% if original %}
+<form method="post" action="{{ url_for('yara_action', action='supprimer') }}" class="card form">{{ f.csrf() }}<input type="hidden" name="name" value="{{ original }}">
+  <h2>Supprimer ce jeu de règles</h2>
+  {{ f.check('confirm', 'Je confirme la suppression définitive de « ' ~ original ~ ' »', False) }}
+  <div class="actions"><button type="submit" class="danger">{{ icon('trash') }}Supprimer le jeu de règles</button></div>
+</form>
+{% endif %}
+{% endblock %}
