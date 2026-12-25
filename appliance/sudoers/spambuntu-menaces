@@ -1,0 +1,35 @@
+# Installé par install.sh dans /etc/sudoers.d/spambuntu-menaces
+# Pages « Menaces », « Signalements » et « Analyse IA » : programmes root qui valident eux-mêmes leurs arguments. Toute
+# analyse par le LLM est faite sous le compte spambuntu-ai (le programme abandonne ses droits).
+Cmnd_Alias SPAMBUNTU_THREATS = \
+    /usr/local/sbin/spambuntu-threats dashboard *, \
+    /usr/local/sbin/spambuntu-threats overview *, \
+    /usr/local/sbin/spambuntu-threats campaigns *, \
+    /usr/local/sbin/spambuntu-threats campaign *, \
+    /usr/local/sbin/spambuntu-threats message *, \
+    /usr/local/sbin/spambuntu-threats alerts *, \
+    /usr/local/sbin/spambuntu-threats ack *, \
+    /usr/local/sbin/spambuntu-threats export *, \
+    /usr/local/sbin/spambuntu-threats analyze *, \
+    /usr/local/sbin/spambuntu-threats note *, \
+    /usr/local/sbin/spambuntu-threats correct *, \
+    /usr/local/sbin/spambuntu-threats ai-quality *, \
+    /usr/local/sbin/spambuntu-mailstats export *
+Cmnd_Alias SPAMBUNTU_REPORTS = \
+    /usr/local/sbin/spambuntu-reports list *, \
+    /usr/local/sbin/spambuntu-reports show *, \
+    /usr/local/sbin/spambuntu-reports decide *, \
+    /usr/local/sbin/spambuntu-reports analyze *
+Cmnd_Alias SPAMBUNTU_AI = \
+    /usr/bin/systemctl start --no-block spambuntu-ai-evaluate.service, \
+    /usr/local/sbin/spambuntu-ai check, \
+    /usr/local/sbin/spambuntu-ai models, \
+    /usr/local/sbin/spambuntu-ai example, \
+    /usr/local/sbin/spambuntu-ai evaluation, \
+    /usr/local/sbin/spambuntu-ai corrections, \
+    /usr/local/sbin/spambuntu-ai forget *, \
+    /usr/local/sbin/spambuntu-ai senders, \
+    /usr/local/sbin/spambuntu-ai senders --clear
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_THREATS, SPAMBUNTU_REPORTS, SPAMBUNTU_AI
+# Le portail signale un message au nom de SON destinataire, vérifié par un jeton signé (contrat 6).
+spambuntu-portal ALL=(root) NOPASSWD: /usr/local/sbin/spambuntu-reports submit --recipient * --qid * --source portail

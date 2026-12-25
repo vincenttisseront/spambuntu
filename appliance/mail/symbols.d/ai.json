@@ -1,0 +1,111 @@
+{
+  "SPAMBUNTU_AI_SPAM": {
+    "category": "IA",
+    "text": "L'IA y voit du courrier indésirable"
+  },
+  "SPAMBUNTU_AI_PHISHING": {
+    "category": "IA",
+    "text": "L'IA y voit de l'hameçonnage"
+  },
+  "SPAMBUNTU_AI_BEC": {
+    "category": "IA",
+    "text": "L'IA y voit une fraude par usurpation (dirigeant, collègue, fournisseur)"
+  },
+  "SPAMBUNTU_AI_SCAM": {
+    "category": "IA",
+    "text": "L'IA y voit une escroquerie"
+  },
+  "SPAMBUNTU_AI_MALWARE_LURE": {
+    "category": "IA",
+    "text": "L'IA y voit un leurre de logiciel malveillant"
+  },
+  "SPAMBUNTU_AI_OTHER": {
+    "category": "IA",
+    "text": "L'IA juge le message suspect, sans certitude"
+  },
+  "SPAMBUNTU_AI_IMPERSONATION": {
+    "category": "IA",
+    "text": "L'IA pense que l'expéditeur se fait passer pour un autre"
+  },
+  "SPAMBUNTU_AI_CREDENTIALS": {
+    "category": "IA",
+    "text": "L'IA relève une demande d'identifiants"
+  },
+  "SPAMBUNTU_AI_PAYMENT": {
+    "category": "IA",
+    "text": "L'IA relève une demande de paiement"
+  },
+  "SPAMBUNTU_AI_GIFT_CARDS": {
+    "category": "IA",
+    "text": "L'IA relève une demande de cartes cadeaux"
+  },
+  "SPAMBUNTU_AI_INVOICE_CHANGE": {
+    "category": "IA",
+    "text": "L'IA relève un changement de coordonnées bancaires"
+  },
+  "SPAMBUNTU_AI_PROMPT_INJECTION": {
+    "category": "IA",
+    "text": "Le message contient des consignes destinées à manipuler l'IA"
+  },
+  "SPAMBUNTU_AI_CREDENTIAL_THEFT": {
+    "category": "IA",
+    "text": "Nature de l'attaque selon l'IA : vol d'identifiants"
+  },
+  "SPAMBUNTU_AI_ADMIN_IMPERSONATION": {
+    "category": "IA",
+    "text": "Nature de l'attaque selon l'IA : usurpation d'une administration, d'une banque ou d'un transporteur"
+  },
+  "SPAMBUNTU_AI_CALLBACK": {
+    "category": "IA",
+    "text": "Nature de l'attaque selon l'IA : rappel téléphonique"
+  },
+  "SPAMBUNTU_AI_CEO_FRAUD": {
+    "category": "IA",
+    "text": "Nature de l'attaque selon l'IA : fraude au président"
+  },
+  "SPAMBUNTU_AI_INVOICE_FRAUD": {
+    "category": "IA",
+    "text": "Nature de l'attaque selon l'IA : fausse facture"
+  },
+  "SPAMBUNTU_AI_BANK_CHANGE": {
+    "category": "IA",
+    "text": "Nature de l'attaque selon l'IA : faux changement de RIB"
+  },
+  "SPAMBUNTU_AI_GIFT_CARD_FRAUD": {
+    "category": "IA",
+    "text": "Nature de l'attaque selon l'IA : cartes cadeaux"
+  },
+  "SPAMBUNTU_AI_EXTORTION": {
+    "category": "IA",
+    "text": "Nature de l'attaque selon l'IA : extorsion",
+    "signals": {
+      "impostor": 30
+    }
+  },
+  "SPAMBUNTU_AI_NEWSLETTER": {
+    "category": "IA",
+    "text": "L'IA reconnaît une lettre d'information",
+    "signals": {
+      "bulk": 60
+    }
+  },
+  "SPAMBUNTU_AI_PROSPECTING": {
+    "category": "IA",
+    "text": "L'IA reconnaît de la prospection commerciale",
+    "signals": {
+      "bulk": 40
+    }
+  },
+  "SPAMBUNTU_AI_SIMILAR": {
+    "category": "IA",
+    "text": "Verdict repris d'un message quasi identique, sans nouvel appel à l'IA"
+  },
+  "SPAMBUNTU_AI_SHADOW": {
+    "category": "IA",
+    "text": "Verdict de l'IA en mode fantôme (sans effet sur la livraison)"
+  },
+  "SPAMBUNTU_AI_ERROR": {
+    "category": "IA",
+    "text": "L'IA n'a pas pu analyser ce message"
+  }
+}

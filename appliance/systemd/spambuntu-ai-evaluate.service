@@ -1,0 +1,12 @@
+[Unit]
+Description=Spambuntu - évaluation des modèles d'IA sur des messages étiquetés
+# Démarrée par la console via sudo : la demande ne contient que des noms de modèles. Le programme lit la demande en root,
+# puis abandonne ses droits au profit du compte spambuntu-ai avant tout accès au réseau.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-ai evaluate --from-request
+TimeoutStartSec=2h
+Nice=5
+PrivateTmp=yes
+ProtectHome=yes

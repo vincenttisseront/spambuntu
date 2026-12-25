@@ -1,0 +1,13 @@
+[Unit]
+Description=Spambuntu - base des menaces : journal, événements, campagnes, signalements
+After=rspamd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-threats collect
+ExecStart=/usr/local/sbin/spambuntu-reports process
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=15min
+PrivateTmp=yes
+ProtectHome=yes

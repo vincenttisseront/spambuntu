@@ -1,0 +1,62 @@
+{
+  "SPAMBUNTU_SENDER_FIRST_CONTACT": {
+    "category": "Identité",
+    "text": "Premier message de cet expéditeur à ce destinataire"
+  },
+  "SPAMBUNTU_SENDER_NAME_NEW_ADDRESS": {
+    "category": "Identité",
+    "text": "Le nom affiché est celui d'un correspondant connu, avec une adresse nouvelle",
+    "signals": {
+      "impostor": 40
+    },
+    "danger": "Correspondant connu, adresse nouvelle"
+  },
+  "SPAMBUNTU_SENDER_REPLYTO_CHANGED": {
+    "category": "Identité",
+    "text": "Adresse de réponse inhabituelle pour cet expéditeur",
+    "signals": {
+      "impostor": 30
+    }
+  },
+  "SPAMBUNTU_SENDER_AUTH_BREAK": {
+    "category": "Identité",
+    "text": "Expéditeur d'ordinaire authentifié, plus cette fois",
+    "signals": {
+      "impostor": 30
+    }
+  },
+  "SPAMBUNTU_SENDER_HABIT_BREAK": {
+    "category": "Identité",
+    "text": "Plusieurs habitudes de l'expéditeur sont rompues (pays, logiciel, heure, signature)",
+    "signals": {
+      "impostor": 20
+    }
+  },
+  "SPAMBUNTU_SENDER_FAKE_REPLY": {
+    "category": "Identité",
+    "text": "Fausse réponse : « Re: » sans échange d'origine, d'un expéditeur peu connu",
+    "signals": {
+      "impostor": 20
+    }
+  },
+  "SPAMBUNTU_SENDER_THREAD_HIJACK": {
+    "category": "Identité",
+    "text": "Réponse à un échange connu, envoyée par une adresse qui n'y participait pas",
+    "signals": {
+      "impostor": 50
+    },
+    "danger": "Fil de conversation détourné"
+  },
+  "SPAMBUNTU_SENDER_NEW_IBAN": {
+    "category": "Identité",
+    "text": "IBAN jamais utilisé par ce partenaire",
+    "signals": {
+      "impostor": 50
+    },
+    "danger": "Nouvelles coordonnées bancaires"
+  },
+  "SPAMBUNTU_SENDER_MONITOR": {
+    "category": "Identité",
+    "text": "Signaux de contexte en observation (sans effet sur la livraison)"
+  }
+}

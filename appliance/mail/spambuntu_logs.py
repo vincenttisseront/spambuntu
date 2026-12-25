@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
-"""Statistiques et recherche de messages à partir du journal de Rspamd (une ligne par message analysé).
+"""Statistiques et recherche de messages : base des menaces (spambuntu-threats), complétée par le journal de Rspamd.
 
   spambuntu-mailstats summary [--hours N]
   spambuntu-mailstats search [--q TEXTE] [--action A] [--hours N] [--limit N] [--sender S] [--rcpt R] [--ip IP]
                              [--symbol RÈGLE] [--rule CLASSIFICATION] [--min-score N] [--max-score N]
+                             [--threat TYPE] [--country CC]
+  spambuntu-mailstats export  (mêmes filtres)     jusqu'à 20 000 messages, au format CSV
   spambuntu-mailstats trace IDENTIFIANT [--hours N]
 
 Exécuté en root via sudo par la console (le journal n'est pas lisible par l'utilisateur de la console) :
 tous les arguments sont validés ici. Seules des métadonnées sont exposées (expéditeur, destinataires, score,
-règles) : ni objet ni contenu. La profondeur disponible est celle de la rotation du journal (≈ 5 jours).
+règles) : ni objet ni contenu. La base garde les métadonnées aussi longtemps que la section « threats » le demande ;
+si elle est indisponible, le journal de Rspamd (≈ 5 jours) est relu directement.
 """
 from __future__ import annotations
 
 import argparse
 import collections
 import datetime
+import functools
 import gzip
 import json
 import re
@@ -24,8 +28,10 @@ from pathlib import Path
 
 LOG_FILE = Path("/var/log/rspamd/rspamd.log")
 MAIL_LOG = Path("/var/log/mail.log")
-MAX_HOURS = 24 * 14
+MAX_HOURS = 24 * 14                         # lecture directe du journal
+MAX_STORE_HOURS = 24 * 366
 MAX_LIMIT = 500
+MAX_EXPORT = 20000
 QUERY_RE = re.compile(r"[\w@.+\-:\[\] ]{1,100}")
 IDENT_RE = re.compile(r"[\w.@+\-=%$#/!*]{3,200}")             # identifiant de file Postfix ou Message-ID (sans chevrons)
 QID_RE = re.compile(r"[0-9A-Za-z]{6,25}")
@@ -59,6 +65,20 @@ CLASS_NAMES = ("spam", "malware", "phish", "impostor", "bulk")
 SYMBOL_RE = re.compile(r"([A-Z][A-Z0-9_]+)\((-?[\d.]+)\)(?:\{([^}]*)\})?")
 
 
+@functools.lru_cache(maxsize=4096)
+def _minute(text: str):
+    try:
+        return int(time.mktime(time.strptime(text, "%Y-%m-%d %H:%M")))
+    except (ValueError, OverflowError):
+        return None
+
+
+def _stamp(text: str):
+    """« 2026-12-25 10:14:16 » -> secondes ; la conversion coûteuse n'est faite qu'une fois par minute de journal."""
+    base = _minute(text[:16])
+    return None if base is None else base + int(text[17:19])
+
+
 def parse_line(line: str):
     """Une ligne du journal -> enregistrement, ou None si ce n'est pas un bilan d'analyse."""
     m = LINE_RE.match(line.rstrip("\n"))
@@ -69,11 +89,10 @@ def parse_line(line: str):
     if not verdict:
         return None
     _, action, score, limit, symbols = verdict.groups()
-    try:
-        ts = time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S"))
-    except ValueError:
+    ts = _stamp(stamp)
+    if ts is None:
         return None
-    record = {"ts": int(ts), "action": action, "category": ACTIONS.get(action, "delivered"),
+    record = {"ts": ts, "action": action, "category": ACTIONS.get(action, "delivered"),
               "score": float(score), "limit": float(limit)}
     for name, regex in FIELD_RES.items():
         found = regex.search(rest)
@@ -84,10 +103,11 @@ def parse_line(line: str):
     record["symbols"] = [name for name, weight, _ in found if abs(float(weight)) >= 1.0][:10]
     record["sym_all"] = [{"name": n, "score": float(w), "options": o[:120]} for n, w, o in found][:80]
     record["time_ms"] = float(record["time_ms"] or 0)
-    applied = next((x["options"].split(";") for x in record["sym_all"] if x["name"] == "SPAMBUNTU_RULE"), [])
+    applied = next((o[:200].split(";") for n, _, o in found if n == "SPAMBUNTU_RULE"), [])
     record["rule"] = applied[0] if applied and RULE_ID_RE.fullmatch(applied[0]) else ""        # règle de filtrage appliquée
-    record["folder"] = applied[1] if len(applied) > 1 and applied[1] not in ("-", "") else ""
-    record["class_scores"] = {k: int(v) for k, _, v in (o.partition(":") for o in applied[3:]) if k in CLASS_NAMES and v.isdigit()}
+    record["folder"] = applied[1] if len(applied) > 1 and applied[1] not in ("-", "") and ":" not in applied[1] else ""
+    # Rspamd dédoublonne les options (« - » ; « - ») : les scores se reconnaissent à leur forme, pas à leur position.
+    record["class_scores"] = {k: int(v) for k, _, v in (o.partition(":") for o in applied[1:]) if k in CLASS_NAMES and v.isdigit()}
     return record
 
 
@@ -102,7 +122,8 @@ def log_files(log_file: Path = LOG_FILE, since: float = 0):
     return sorted((p for p in files if p.stat().st_mtime >= since), key=lambda p: p.stat().st_mtime)
 
 
-def read_records(hours: int, now: float | None = None, log_file: Path = LOG_FILE):
+def read_records(hours: int, now: float | None = None, log_file: Path = LOG_FILE, needle: str = ""):
+    """Bilans d'analyse du journal sur la période ; `needle` : seulement les lignes qui contiennent ce texte (bien plus rapide)."""
     now = now or time.time()
     since = now - hours * 3600
     records = []
@@ -110,7 +131,7 @@ def read_records(hours: int, now: float | None = None, log_file: Path = LOG_FILE
         try:
             with _open(path) as fh:
                 for line in fh:
-                    if "rspamd_task_write_log" not in line:
+                    if needle and needle not in line or "rspamd_task_write_log" not in line:
                         continue
                     rec = parse_line(line)
                     if rec and since <= rec["ts"] <= now + 60:
@@ -232,39 +253,76 @@ def trace(records: list, ident: str, hours: int, now: float | None = None, mail_
     return {"verdicts": list(reversed(matches))[:10], "delivery": read_delivery(qids[0], hours, now, mail_log) if qids else []}
 
 
+def store_open():
+    """Base des menaces, complétée par les dernières lignes du journal ; None si elle n'est pas utilisable ici."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "threats"))
+        import spambuntu_threats_store as threats
+        if not threats.available():
+            return None
+        store = threats.Store()
+        store.sync(wait=0.5)
+        return store
+    except Exception as exc:                 # noqa: BLE001 - repli sur la lecture du journal
+        print(f"base des menaces indisponible : {type(exc).__name__}: {exc}", file=sys.stderr)
+        return None
+
+
+EXPORT_HEADER = ("date", "résultat", "score", "expéditeur", "destinataires", "ip", "pays", "règle", "menace", "dossier", "taille", "file", "message-id", "symboles")
+
+
+def export(records: list) -> str:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "threats"))
+    from spambuntu_stix import to_csv
+    return to_csv(list(EXPORT_HEADER), ([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["ts"])), r["category"], f"{r['score']:.2f}", r["sender"], " ".join(r["rcpts"]), r["ip"], r.get("country", ""),
+                                         r.get("rule", ""), r.get("threat", ""), r.get("folder", ""), r["size"], r["qid"], r["mid"], " ".join(r["symbols"])] for r in records))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="spambuntu-mailstats", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("summary")
     s.add_argument("--hours", type=int, default=24)
-    q = sub.add_parser("search")
-    q.add_argument("--q", default="")
-    q.add_argument("--action", default="", choices=("",) + CATEGORIES)
-    q.add_argument("--hours", type=int, default=24)
-    q.add_argument("--limit", type=int, default=100)
-    for name in ("sender", "rcpt", "ip", "symbol", "rule"):
-        q.add_argument(f"--{name}", default="")
-    q.add_argument("--min-score", type=float, default=None)
-    q.add_argument("--max-score", type=float, default=None)
+    for name in ("search", "export"):
+        q = sub.add_parser(name)
+        q.add_argument("--q", default="")
+        q.add_argument("--action", default="", choices=("",) + CATEGORIES)
+        q.add_argument("--hours", type=int, default=24)
+        q.add_argument("--limit", type=int, default=100 if name == "search" else MAX_EXPORT)
+        for option in ("sender", "rcpt", "ip", "symbol", "rule", "threat", "country"):
+            q.add_argument(f"--{option}", default="")
+        q.add_argument("--min-score", type=float, default=None)
+        q.add_argument("--max-score", type=float, default=None)
     t = sub.add_parser("trace")
     t.add_argument("ident")
     t.add_argument("--hours", type=int, default=MAX_HOURS)
     args = ap.parse_args(argv)
-    hours = max(1, min(args.hours, MAX_HOURS))
     try:
+        for value in [getattr(args, k, "") for k in ("q", "sender", "rcpt", "ip", "symbol", "rule", "threat", "country")]:
+            if value and not QUERY_RE.fullmatch(value):
+                raise ValueError("Recherche invalide (lettres, chiffres et @ . + - : seulement)")
+        if args.cmd == "trace" and not IDENT_RE.fullmatch(args.ident):
+            raise ValueError("Identifiant invalide")
+        now, store = time.time(), store_open()
+        hours = max(1, min(args.hours, MAX_STORE_HOURS if store else MAX_HOURS))
+        if store:
+            import spambuntu_threats_views as views
         if args.cmd == "summary":
-            result = {"ok": True, **summarize(read_records(hours), hours)}
+            result = {"ok": True, **(views.summary(store, hours, now) if store else summarize(read_records(hours), hours))}
         elif args.cmd == "trace":
-            if not IDENT_RE.fullmatch(args.ident):
-                raise ValueError("Identifiant invalide")
-            result = {"ok": True, **trace(read_records(hours), args.ident, hours)}
+            found = trace(read_records(MAX_HOURS, needle=args.ident), args.ident, MAX_HOURS)      # le journal garde le détail de chaque règle
+            if store and not found["verdicts"]:
+                rows = store.all("SELECT * FROM messages WHERE qid=? OR mid=? ORDER BY ts DESC LIMIT 10", (args.ident, args.ident))
+                found = trace([store.record(r, detail=True) for r in reversed(rows)], args.ident, MAX_HOURS)
+            result = {"ok": True, **found}
         else:
-            for value in (args.q, args.sender, args.rcpt, args.ip, args.symbol, args.rule):
-                if value and not QUERY_RE.fullmatch(value):
-                    raise ValueError("Recherche invalide (lettres, chiffres et @ . + - : seulement)")
-            result = {"ok": True, "records": search(read_records(hours), args.q, args.action, max(1, min(args.limit, MAX_LIMIT)),
-                                                    sender=args.sender, rcpt=args.rcpt, ip=args.ip, symbol=args.symbol, rule=args.rule,
-                                                    min_score=args.min_score, max_score=args.max_score)}
+            limit = max(1, min(args.limit, MAX_LIMIT if args.cmd == "search" else MAX_EXPORT))
+            filters = {k: getattr(args, k) for k in ("sender", "rcpt", "ip", "symbol", "rule", "min_score", "max_score")}
+            if store:
+                records = views.search(store, hours, now, query=args.q, action=args.action, threat=args.threat, country=args.country.upper(), limit=limit, **filters)
+            else:
+                records = search(read_records(hours), args.q, args.action, limit, **filters)
+            result = {"ok": True, "records": records} if args.cmd == "search" else {"ok": True, "count": len(records), "csv": export(records)}
     except (OSError, ValueError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 1
