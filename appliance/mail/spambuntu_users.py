@@ -72,7 +72,7 @@ def load_settings(conf_dir: Path | None = None, mail_conf: Path | None = None) -
 
 
 def directory():
-    """Annuaire (contrat du chantier « regles ») : {"users", "groups"}, vide s'il n'est pas installé."""
+    """Annuaire : {"users", "groups"}, vide s'il n'est pas installé."""
     try:
         import spambuntu_directory
         data = spambuntu_directory.load()

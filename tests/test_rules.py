@@ -396,7 +396,7 @@ def test_golden_file_is_up_to_date():
     """Les tables partagées (signaux, repli de casse) du fichier de référence sont celles du code."""
     rendered = rules.render(rules.default_rules(), {"block": [], "safe": []}, GOLDEN_DATA["thresholds"], True)
     declared = {n for spec in rules.engines.declared().values() for n in spec["signals"]}
-    if not declared:                                                                   # les moteurs des autres chantiers ajoutent leurs signaux
+    if not declared:                                                                   # les autres moteurs ajoutent leurs signaux
         assert GOLDEN_DATA["signals"] == json.loads(json.dumps(rendered["signals"]))
     assert GOLDEN_DATA["fold"] == rf.FOLD and GOLDEN_DATA["clean"] == rf.CLEAN
 

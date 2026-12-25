@@ -105,7 +105,7 @@ def read_json(path: Path, default=None):
 
 
 def section(name: str) -> dict:
-    """Réglages d'une section, lus sans dépendre du chantier qui la fournit ({} si elle n'existe pas)."""
+    """Réglages d'une section, lus sans dépendre du module qui la fournit ({} si elle n'existe pas)."""
     data = read_json(CONF_DIR / f"{name}.json", {})
     return data if isinstance(data, dict) else {}
 

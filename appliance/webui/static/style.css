@@ -538,7 +538,7 @@ table.list .folder-line { max-width: 7.5rem; overflow: hidden; text-overflow: el
 .pill.off { color: var(--muted); background: var(--panel); border-color: var(--line); }
 .dns-record { display: grid; gap: .3rem; padding: .7rem .85rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); font: 400 .84rem/1.5 var(--font-mono); overflow-wrap: anywhere; margin: .4rem 0; }
 
-/* ---------------------------------------------------------------- page Authentification (chantier auth) */
+/* ---------------------------------------------------------------- page Authentification */
 .auth-form .card > h2:first-child { margin-top: -1.1rem; }
 .auth-save { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; padding: .8rem 0; background: var(--bg); border-top: 1px solid var(--line); }
 .auth-row { display: grid; grid-template-columns: minmax(0, 1fr) 13rem 9rem; gap: .5rem 1rem; align-items: center; padding: .65rem 0; border-top: 1px solid var(--line); }
@@ -760,7 +760,7 @@ table.list td.mn-wrap { overflow-wrap: anywhere; }
 .feed-main.wrap-main .muted { white-space: normal; overflow-wrap: anywhere; } .feed-act { margin: 0; }
 @media (max-width: 640px) { .feed-act { order: 4; } }
 
-/* ---------------------------------------------------------------- chantier « regles » : règles v2, listes, essai, historique, groupes */
+/* ---------------------------------------------------------------- règles, listes, essai, historique, groupes */
 .scroll { position: relative; }                                   /* contient les textes réservés aux lecteurs d'écran */
 .rule-title code { font-weight: 600; }
 .rule-title { margin: 0 0 1rem; }
@@ -970,7 +970,7 @@ table.list th.r, table.list td.r { text-align: right; }
   table.list.li-stacked td.act { margin-left: auto; }
 }
 
-/* ---------------------------------------------------------------- digest, portail, quarantaine (chantier digest) */
+/* ---------------------------------------------------------------- digest, portail, quarantaine */
 .indent { margin-left: 3.3rem; }
 .tile strong.tile-text { font-size: 1.05rem; line-height: 1.35; }
 .break { overflow-wrap: anywhere; }
@@ -1158,7 +1158,7 @@ input[type=file] { max-width: 100%; }
 .cert-grid { margin-bottom: 1rem; }
 .cert-grid .card { margin-bottom: 0; }
 
-/* ---------------------------------------------------------------- administration (chantier admin) */
+/* ---------------------------------------------------------------- administration */
 .sidebar-foot a.who { display: flex; align-items: center; gap: .55rem; padding: .3rem .4rem; border-radius: var(--radius); color: var(--text); text-decoration: none; }
 .sidebar-foot a.who:hover, .sidebar-foot a.who[aria-current] { background: var(--accent-soft); }
 .sidebar-foot a.who .icon { color: var(--muted); }
@@ -1259,7 +1259,7 @@ fieldset.readonly input, fieldset.readonly textarea, fieldset.readonly select { 
 .readonly-note { margin: 0 0 .75rem; }
 fieldset.readonly .chk { display: none; }
 
-/* ---------------------------------------------------------------- pièces jointes et antivirus (chantier pj) */
+/* ---------------------------------------------------------------- pièces jointes et antivirus */
 .policy-row { display: grid; grid-template-columns: minmax(0, 1fr) 15.5rem; gap: .35rem 1.5rem; align-items: center; padding: .6rem 0; border-bottom: 1px solid var(--line); }
 .policy-row:has(+ .form-actions), .policy-row:has(+ h2), .rule-toggle:has(+ .form-actions), .rule-toggle:has(+ h3) { border-bottom: 0; }
 .policy-row .hint-text { margin: .1rem 0 0; }
@@ -1309,7 +1309,7 @@ input[type=file] { max-width: 100%; }
   .rule-toggle .pill { grid-column: 2; justify-self: start; }
 }
 
-/* ---------------------------------------------------------------- sandbox (chantier « sandbox ») */
+/* ---------------------------------------------------------------- sandbox */
 .detail > * { min-width: 0; }
 .sandbox-why { min-width: 16rem; max-width: 30rem; font-size: .88rem; overflow-wrap: anywhere; }
 table.list tr.suspect td:first-child { box-shadow: inset 3px 0 0 var(--amber); }

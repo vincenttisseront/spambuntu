@@ -44,7 +44,7 @@ MAX_USER_MESSAGES = 1000
 
 
 def report_message(recipient: str, qid: str) -> str:
-    """Signalement par l'utilisateur (contrat du chantier « menaces »)."""
+    """Signalement par l'utilisateur."""
     try:
         res = subprocess.run([str(digest.REPORTS), "submit", "--recipient", recipient, "--qid", qid, "--source", "portail"],
                              capture_output=True, text=True, timeout=60, check=False, stdin=subprocess.DEVNULL)

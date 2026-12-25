@@ -261,6 +261,11 @@ def ensure(run=_run, directory: Path = DB_DIR, conf_dir: Path = CONF_DIR, state_
         done.append("unités relues")
     if state.get("boot") is None:                           # les services sont pilotés ici, pas par l'activation au démarrage
         run(["systemctl", "disable", CLAMD_SOCKET_UNIT, CLAMD, FRESHCLAM])
+    if conf["mode"] == "auto" and bool(conf["enabled"]) != effective("auto"):
+        # Mémoire ajoutée ou retirée à la machine depuis le dernier réglage : la configuration est rendue à nouveau, dans une unité à
+        # part (elle relance celle-ci).
+        run(["systemd-run", "--no-block", "--collect", "--quiet", "/usr/local/sbin/spambuntu-config", "apply"])
+        done.append("mémoire de la machine modifiée : le choix automatique est refait")
     if not conf["enabled"]:
         for unit in (CLAMD_SOCKET_UNIT, CLAMD, FRESHCLAM):
             if active(unit):
@@ -282,6 +287,8 @@ def ensure(run=_run, directory: Path = DB_DIR, conf_dir: Path = CONF_DIR, state_
     if not has_signatures(directory):
         if active(CLAMD_SOCKET_UNIT):                       # une socket ouverte ferait démarrer clamd en vain à chaque message
             run(["systemctl", "stop", CLAMD_SOCKET_UNIT])
+        run(["systemctl", "stop", CLAMD])                   # essai fait par le paquet au premier démarrage : ni relance, ni panne affichée
+        run(["systemctl", "reset-failed", CLAMD])
         done.append("aucune signature : clamd attend le premier téléchargement")
         new["clamd"] = ""
     elif not active(CLAMD):

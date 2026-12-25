@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -293,6 +294,7 @@ def clam_env(tmp_path, monkeypatch):
         monkeypatch.setattr(clam, name, tmp_path / name)
         (tmp_path / name).write_text("a\n")
     monkeypatch.setattr(clam, "DROPINS", (tmp_path / "d1", tmp_path / "d2"))
+    monkeypatch.setattr(clam, "memory_mb", lambda *a: 8000)
 
     def ensure(run, **settings):
         (conf / "clamav.json").write_text(json.dumps({"enabled": True, "mode": "auto", **settings}))
@@ -320,6 +322,20 @@ def test_updates_can_be_stopped_and_allowed_hashes_reach_clamav(clam_env):
     assert clam.FRESHCLAM not in units.active and (clam_env.db / clam.ALLOW_FILE).read_text() == f"{digest}:*:Spambuntu.autorisee:73\n"
     clam_env.ensure(units, allowed=[])
     assert not (clam_env.db / clam.ALLOW_FILE).exists()
+
+
+def test_automatic_choice_follows_the_memory_of_the_machine(clam_env, monkeypatch):
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return types.SimpleNamespace(returncode=1, stdout="", stderr="")
+    monkeypatch.setattr(clam, "memory_mb", lambda *a: 8000)
+    done = clam_env.ensure(run, mode="auto", enabled=False)                          # installée avec 2 Go, agrandie depuis
+    assert any("mémoire" in line for line in done) and ["systemd-run", "--no-block", "--collect", "--quiet", "/usr/local/sbin/spambuntu-config", "apply"] in calls
+    calls.clear()
+    clam_env.ensure(run, mode="off", enabled=False)                                   # arrêté par l'administrateur : jamais relancé
+    assert not any("systemd-run" in cmd for cmd in calls)
 
 
 def test_databases_and_freshclam_log(tmp_path):

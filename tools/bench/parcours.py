@@ -40,15 +40,21 @@ def send(subject, body, sender="Alice Martin <alice@expediteur.test>", to="marie
     msg["From"], msg["To"], msg["Subject"] = sender, to, subject
     msg["Date"], msg["Message-ID"] = email.utils.formatdate(), email.utils.make_msgid(domain="expediteur.test")
     msg.set_content(body)
-    with smtplib.SMTP("127.0.0.1", 25, local_hostname="mx.expediteur.test", source_address=("203.0.113.10", 0), timeout=150) as s:
-        s.sendmail(email.utils.parseaddr(sender)[1], [to], msg.as_bytes())
+    for attempt in range(60):                        # 451 pendant que Rspamd relit ses réglages : un vrai expéditeur réessaie aussi
+        try:
+            with smtplib.SMTP("127.0.0.1", 25, local_hostname="mx.expediteur.test", source_address=("203.0.113.10", 0), timeout=150) as s:
+                return s.sendmail(email.utils.parseaddr(sender)[1], [to], msg.as_bytes())
+        except smtplib.SMTPResponseException as exc:
+            if exc.smtp_code // 100 != 4 or attempt == 59:
+                raise
+            time.sleep(10)
 
 
 def inbox():
     return {f: email.message_from_bytes(Path(f).read_bytes(), policy=email.policy.default) for f in glob.glob("/bench/inbox/*.eml")}
 
 
-def wait(test, seconds=40):
+def wait(test, seconds=90):
     end = time.time() + seconds
     while time.time() < end:
         for path, msg in sorted(inbox().items(), reverse=True):
