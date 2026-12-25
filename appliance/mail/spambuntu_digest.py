@@ -312,7 +312,7 @@ def notify_requests(settings, store, now: float, sender=send) -> int:
 def send_link(settings, address: str, store, people, now: float, sender=send) -> bool:
     """Envoie un lien d'accès au portail à une boîte d'un domaine protégé. False si rien n'est parti (l'appelant ne le dit pas)."""
     box = people.primary(address)
-    if box.rsplit("@", 1)[-1] not in settings.domains or (people.known and box not in people.known) or not store.allow_link(box, now):
+    if box.rsplit("@", 1)[-1] not in settings.domains or (people.known and box not in people.known) or not store.allow_link(box, now, box in people.known):
         return False
     lang = users().language_of(box, settings.digest, people, store.prefs(box)["lang"])
     url = PortalLinks(settings.portal["public_url"], tokens.load_key(), settings.portal["generation"], 1, now).portal(box)

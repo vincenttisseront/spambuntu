@@ -65,11 +65,15 @@ au moindre refus, tout est restauré.
   dans `spambuntu_rules.lua` (exception : le module de rétention du sandbox, après les règles).
 * **Échec ouvert** : un moteur absent, lent ou en erreur n'empêche jamais la livraison ; il ajoute au plus un symbole `*_ERROR`.
 * **Entrées hostiles** : tailles, profondeurs, durées et nombre d'éléments bornés ; rien n'est exécuté sur la passerelle.
-* **Service local** : `127.0.0.1` uniquement, compte dédié, unité systemd durcie (modèle : `spambuntu-sandboxd.service`).
+* **Service local** : `127.0.0.1` uniquement, compte dédié, unité systemd durcie (modèle : `spambuntu-sandboxd.service`). Déclarer qui peut le joindre
+  dans son manifeste (`port 11342 _rspamd,spambuntu`) et confiner son compte s'il n'a besoin de rien d'autre (`confine COMPTE`) : tout autre compte est
+  refusé par nftables (`admin/spambuntu_local.py`). Un nouveau client d'un port s'y ajoute, sinon il reçoit « connexion refusée ».
   Ports pris : 11332 à 11334 (Rspamd), 11340 (IA), 11341 (sandbox), 11342 (fichiers : YARA, politique), 11343 (liens et
   réécriture), 11344 à 11346 (réputation et contrôles SMTP), 8443 (console), 8444 (worker sandbox → passerelle), 8445 (portail).
 * **Événements** : `common/spambuntu_events.py`, `emit("moteur", "genre", qid=…, verdict=…, threat=…)`, dans
-  `/var/log/spambuntu/<moteur>/events.jsonl` (répertoire déclaré dans le manifeste). Jamais de contenu ni de secret.
+  `/var/log/spambuntu/<moteur>/events.jsonl` (répertoire déclaré dans le manifeste : `install.sh` en tire aussi la rotation, faite avec le compte
+  propriétaire). Jamais de contenu ni de secret. La console et le portail masquent les jetons de leurs journaux (`common/spambuntu_weblog.py`) : une
+  nouvelle adresse qui porte un jeton s'ajoute à `PATHS`.
 * **Lua** : LuaJIT dans Rspamd 3.8.1. Les options d'un symbole identiques entre elles sont **dédoublonnées** par Rspamd :
   ne pas compter sur leur position si deux valeurs peuvent être égales, et les nommer (`folder:spam`, `spam:22`).
 * **Ordre des post-filtres** : analyses lentes (8, 9), règles (20), rétention du sandbox (25), réécriture (30), signature DKIM et

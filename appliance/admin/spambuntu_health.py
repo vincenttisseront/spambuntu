@@ -40,6 +40,7 @@ HERE = Path(os.path.abspath(__file__)).parent
 RELEASE = HERE.parent
 sys.path[:0] = [str(HERE), str(RELEASE / "mail"), str(RELEASE / "config"), str(RELEASE / "common")]
 import spambuntu_held as admin_held  # noqa: E402
+import spambuntu_local as local  # noqa: E402
 import spambuntu_logs as maillogs  # noqa: E402
 import spambuntu_mail as mailcfg  # noqa: E402
 import spambuntu_tail as tail  # noqa: E402
@@ -82,6 +83,7 @@ LABELS = {
     "spambuntu-clamav.timer": ("Choix de l'antivirus, suivi", "Selon la mémoire et les réglages"),
     "spambuntu-groups.path": ("Groupes des règles", "Réagit à une synchronisation de l'annuaire"),
     "spambuntu-links-groups.path": ("Groupes des bannières", "Réagit à une synchronisation de l'annuaire"),
+    "spambuntu-local.service": ("Cloisonnement local", "Réserve chaque service interne aux comptes qui en ont besoin"),
     "spambuntu-rules-notify.timer": ("Notifications des règles", "Envoi aux personnes désignées par une règle"),
 }
 CRITICAL = {"postfix.service", "rspamd.service", "redis-server.service"}         # sans eux, le courrier n'est plus filtré ou plus reçu
@@ -168,7 +170,9 @@ def service_state(unit: str) -> dict:
     label, detail = LABELS.get(unit, (info.get("Description") or unit, ""))
     out = {"unit": unit, "label": label, "about": detail, "active": active, "critical": unit in CRITICAL, "timer": unit.endswith((".timer", ".path")),
            "since": info.get("ActiveEnterTimestamp", ""), "restarts": int(info["NRestarts"]) if info.get("NRestarts", "").isdigit() else 0, "memory": 0}
-    if load == "not-found":
+    if unit == local.UNIT and load != "not-found":                       # les règles elles-mêmes comptent, pas l'unité qui les a posées
+        out.update(local.status(), timer=True)
+    elif load == "not-found":
         out.update(state="error", detail="Service introuvable : relancez l'installation de cette version")
     elif switched_off(unit):
         out.update(state="off", detail="Fonction désactivée dans les réglages")

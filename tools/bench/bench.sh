@@ -74,7 +74,7 @@ up() {
         mount -t overlay overlay -o "lowerdir=$rootfs,upperdir=$run/data/u,workdir=$run/data/w" "$run/data/m"; m="$run/data/m"
         mount -t proc proc "$m/proc"; mount -t tmpfs tmpfs "$m/run"; mount -t tmpfs tmpfs "$m/tmp"; chmod 1777 "$m/tmp"; mkdir -p "$m/dev"; mount -t tmpfs tmpfs "$m/dev"
         for d in null zero random urandom tty full; do touch "$m/dev/$d"; mount --bind "/dev/$d" "$m/dev/$d"; done
-        ln -s /proc/self/fd "$m/dev/fd"; mkdir "$m/dev/shm" "$m/dev/pts"; mount -t tmpfs tmpfs "$m/dev/shm"; mount -t devpts -o newinstance,ptmxmode=0666 devpts "$m/dev/pts"; ln -s pts/ptmx "$m/dev/ptmx"
+        ln -s /proc/self/fd "$m/dev/fd"; ln -s fd/0 "$m/dev/stdin"; ln -s fd/1 "$m/dev/stdout"; ln -s fd/2 "$m/dev/stderr"; mkdir "$m/dev/shm" "$m/dev/pts"; mount -t tmpfs tmpfs "$m/dev/shm"; mount -t devpts -o newinstance,ptmxmode=0666 devpts "$m/dev/pts"; ln -s pts/ptmx "$m/dev/ptmx"
         mkdir -p "$m/run/lock" "$m/run/systemd/system" "$m/host"; mount --bind "$run" "$m/host"
         hostname passerelle.exemple.test; echo passerelle.exemple.test > "$m/etc/hostname"
         printf "127.0.0.1 localhost passerelle.exemple.test passerelle\n" > "$m/etc/hosts"

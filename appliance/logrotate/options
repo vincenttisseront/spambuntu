@@ -1,0 +1,10 @@
+# Options communes de /etc/logrotate.d/spambuntu, écrit par install.sh : une strophe par répertoire de journaux des manifestes
+# (« dir … /var/log/spambuntu/<moteur> »), tournée avec le compte propriétaire du répertoire.
+    weekly
+    maxsize 50M
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate

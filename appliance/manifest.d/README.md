@@ -14,6 +14,8 @@ Une directive par ligne, champs séparés par des espaces, `#` pour un commentai
 | `wrapper NOM CHEMIN.py` | commande `/usr/local/sbin/NOM` qui lance ce programme de la version active |
 | `lua ORDRE CHEMIN.lua` | module Rspamd chargé dans cet ordre ; `lua - CHEMIN.lua` installe une bibliothèque sans la charger |
 | `seed MODE UTILISATEUR:GROUPE CHEMIN SOURCE` | fichier créé une seule fois (jamais écrasé) |
+| `port NUMÉRO[/udp] COMPTE,COMPTE` | service local : seuls ces comptes, et root, peuvent s'y connecter (`admin/spambuntu_local.py`) |
+| `confine COMPTE` | ce compte n'ouvre en local que les ports où il est cité, et le DNS |
 | `enable UNITÉ` | unité systemd activée au démarrage et redémarrée après une mise à jour |
 
 Chemins relatifs (`CHEMIN.py`, `CHEMIN.lua`, `SOURCE`) : depuis la racine de la release (`appliance/`).
