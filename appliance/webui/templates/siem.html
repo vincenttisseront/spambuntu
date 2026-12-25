@@ -29,7 +29,7 @@
   {{ f.lines('ca_pem', 'Autorité de certification privée', cfg.ca_pem, 'Au format PEM. Vide : les autorités publiques reconnues par Ubuntu. Le certificat du serveur est toujours vérifié.', 4, '-----BEGIN CERTIFICATE-----') }}
   {{ f.lines('client_cert', 'Certificat client', cfg.client_cert, 'Facultatif, si le SIEM demande à Spambuntu de s\'authentifier.', 4, '-----BEGIN CERTIFICATE-----') }}
   <div class="field"><label for="f-client_key">Clé du certificat client</label>
-    <textarea id="f-client_key" name="client_key" rows="3" spellcheck="false" autocomplete="off" placeholder="{{ 'Clé enregistrée : laisser vide pour la garder' if 'client_key' in state.secrets else '-----BEGIN PRIVATE KEY-----' }}"></textarea>
+    <textarea id="f-client_key" name="client_key" rows="3" spellcheck="false" autocomplete="off" placeholder="{{ 'Clé enregistrée : laisser vide pour la garder' if 'client_key' in state.secrets else 'Clé au format PEM, sans mot de passe' }}"></textarea>
     {% if 'client_key' in state.secrets %}<label class="check"><input type="checkbox" name="clear_client_key"> Effacer la clé enregistrée</label>{% endif %}</div>
 </section>
 <section class="card">

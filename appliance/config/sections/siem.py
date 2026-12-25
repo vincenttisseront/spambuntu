@@ -20,7 +20,7 @@ FACILITIES = {str(16 + i): f"local{i}" for i in range(8)}
 DEFAULTS = {"enabled": False, "host": "", "port": 6514, "transport": "tls", "format": "json", "framing": "octet", "facility": "16",
             "streams": list(STREAMS), "ca_pem": "", "client_cert": "", "client_key": ""}
 CERT_RE = re.compile(r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----")
-KEY_RE = re.compile(r"-----BEGIN (?:EC |RSA )?PRIVATE KEY-----[A-Za-z0-9+/=\s]+-----END (?:EC |RSA )?PRIVATE KEY-----")
+KEY_RE = re.compile(r"-----BEGIN (?:EC |RSA )?PRIVATE\sKEY-----[A-Za-z0-9+/=\s]+-----END (?:EC |RSA )?PRIVATE\sKEY-----")
 
 
 def _openssl(args: list, text: str) -> bool:

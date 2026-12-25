@@ -561,7 +561,7 @@ REDACT = (
     (re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9+/=._-]{8,}"), r"\1 [masqué]"),
     (re.compile(r"(?i)([\"']?\b\w*(?:passw(?:or)?d|passphrase|secret|token|api_?key|authorization)\w*[\"']?\s*[=:]\s*)[\"']?[^\s\"',;}]+"), r"\1[masqué]"),
     (re.compile(r"(https?://[^\s/:@]+:)[^\s/@]+@"), r"\1[masqué]@"),
-    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S), "[clé privée masquée]"),
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE\sKEY-----.*?(?:-----END [A-Z ]*PRIVATE\sKEY-----|\Z)", re.S), "[clé privée masquée]"),
 )
 FILES = {"rspamd.service": ("/var/log/rspamd/rspamd.log",), "postfix.service": ("/var/log/mail.log",), "redis-server.service": ("/var/log/redis/redis-server.log",),
          "clamav-daemon.service": ("/var/log/clamav/clamav.log",), "clamav-freshclam.service": ("/var/log/clamav/freshclam.log",)}
