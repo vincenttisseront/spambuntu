@@ -54,6 +54,10 @@ CREATE INDEX IF NOT EXISTS parts_analysis ON parts (analysis);
 # retenu (attend un verdict), libéré, gardé, traité (sorti de la quarantaine à la main pendant l'analyse).
 
 
+def _extension(name: str) -> str:
+    return re.split(r"[\\/]", name)[-1].lower().rstrip(" .").rpartition(".")[2]
+
+
 class StoreError(Exception):
     """Opération refusée (message affichable)."""
 
@@ -118,11 +122,22 @@ class Store:
 
     # ------------------------------------------------------------------ dépôt
 
-    def known(self, sha256: str, report_days: int, now: float | None = None) -> dict | None:
+    @staticmethod
+    def _same(db, sha256: str, states: str, name: str, kind: str):
+        """Analyse la plus récente du même contenu ouvert de la même façon : une page .html rejouée en .hta est un autre fichier."""
+        rows = db.execute(f"SELECT * FROM analyses WHERE sha256 = ? AND state IN {states} ORDER BY id DESC LIMIT 20", (sha256,)).fetchall()
+        return next((r for r in rows if r["kind"] == kind and _extension(r["name"]) == _extension(name)), None)
+
+    def known(self, sha256: str, report_days: int, name: str, kind: str, passwords=(), now: float | None = None) -> dict | None:
         """Dernière analyse terminée de cet échantillon, encore valable."""
         now = now or time.time()
         with self.db() as db:
-            row = db.execute("SELECT * FROM analyses WHERE sha256 = ? AND state IN ('fini', 'échec') ORDER BY id DESC LIMIT 1", (sha256,)).fetchone()
+            row = self._same(db, sha256, "('fini', 'échec')", name, kind)
+            report = db.execute("SELECT report FROM reports WHERE analysis = ?", (row["id"],)).fetchone() if row is not None and passwords else None
+        if report is not None:                                  # archive restée fermée, dont ce message donne enfin le mot de passe
+            seen = {b["id"] for b in json.loads(report["report"]).get("behaviors", [])}
+            if "encrypted_archive" in seen and "password_in_mail" not in seen:
+                return None
         if row is None or row["finished"] < now - (report_days * 86400 if row["state"] == "fini" else RETRY_FAILED):
             return None
         return dict(row)
@@ -133,12 +148,15 @@ class Store:
         now = int(now or time.time())
         sha256 = hashlib.sha256(data).hexdigest()
         if not force:
-            done = self.known(sha256, report_days, now)
+            done = self.known(sha256, report_days, name, kind, passwords, now)
             if done:
                 return done
         with self.db(write=True) as db:
-            row = db.execute("SELECT * FROM analyses WHERE sha256 = ? AND state IN ('attente', 'cours', 'rapport') ORDER BY id DESC LIMIT 1", (sha256,)).fetchone()
+            row = self._same(db, sha256, "('attente', 'cours', 'rapport')", name, kind)
             if row:
+                merged = list(dict.fromkeys([*json.loads(row["passwords"]), *passwords]))[:10]
+                if row["state"] == "attente" and passwords:
+                    db.execute("UPDATE analyses SET passwords = ? WHERE id = ?", (json.dumps(merged, ensure_ascii=False), row["id"]))
                 if priority > row["priority"]:
                     db.execute("UPDATE analyses SET priority = ? WHERE id = ?", (priority, row["id"]))
                 return dict(row)

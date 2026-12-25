@@ -72,6 +72,25 @@ def test_a_sample_is_analyzed_once_until_its_report_expires(store):
     assert store.rerun(a["id"], "admin", now=1003 + 92 * 86400) != a["id"]
 
 
+def test_a_harmless_twin_does_not_clear_a_dangerous_file(store):
+    """Même contenu, ouvert autrement, ou archive dont le mot de passe n'arrive qu'au second message : une nouvelle analyse."""
+    w = store.add_worker("w", "f" * 64, "10.0.0.2")
+    page = store.submit(b"<html>", "page.html", "html", now=1000)
+    finish(store, w, now=1001)
+    store.finish(page["id"], "clean", 0, "", None, now=1002)
+    assert store.submit(b"<html>", "autre.HTML", "html", now=1003)["verdict"] == "clean"
+    assert store.submit(b"<html>", "page.hta", "script", now=1003)["state"] == "attente"
+    finish(store, w, now=1004)
+    closed = store.submit(b"PK", "doc.zip", "archive", now=1010)
+    finish(store, w, "encrypted_archive", now=1011)
+    store.finish(closed["id"], "clean", 40, "", None, now=1012)
+    assert store.submit(b"PK", "doc.zip", "archive", now=1013)["id"] == closed["id"]
+    second = store.submit(b"PK", "doc.zip", "archive", passwords=["Lune42"], now=1014)
+    assert second["id"] != closed["id"] and second["state"] == "attente"
+    assert store.submit(b"PK", "doc.zip", "archive", passwords=["Soleil"], now=1015)["id"] == second["id"]
+    assert json.loads(store.get(second["id"])["passwords"]) == ["Lune42", "Soleil"]
+
+
 def test_leases_expire_and_work_is_given_to_another_worker(store):
     w1, w2 = store.add_worker("a", "1" * 64, ""), store.add_worker("b", "2" * 64, "")
     store.submit(b"abc", "a", "pdf", passwords=["secret"], now=1000)

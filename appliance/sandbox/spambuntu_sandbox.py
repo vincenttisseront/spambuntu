@@ -575,10 +575,10 @@ def analyze_message(raw: bytes, cfg: dict | None = None, cache: VerdictCache | N
             entry["note"] = f"plus grand que {cfg['max_file_mb']} Mo : non analysé"
             parts_out.append(entry)
             continue
-        key = f"{digest}:{fp}"
+        key = f"{digest}:{ext_of(name)}:{fp}"           # le même contenu nommé .txt puis .js n'a pas le même effet sur le poste
         found = cache.get(key) if cache else None
         if found is None:
-            found = analyze_content(data, name, name, cfg)
+            found = analyze_content(data, name, "", cfg)       # chemin relatif à la pièce : son nom peut changer d'un message à l'autre
             if cache:
                 cache.put(key, found, cfg["cache_ttl_hours"])
         else:
@@ -589,7 +589,7 @@ def analyze_message(raw: bytes, cfg: dict | None = None, cache: VerdictCache | N
         if sink:
             sink(entry, data)
         scores.append(part_score)
-        findings.extend({**f, "part": f["part"].replace(name, name, 1)} for f in found)
+        findings.extend({**f, "part": name + f["part"]} for f in found)
         parts_out.append(entry)
     score = fuse(scores)
     verdict = verdict_for(score, cfg) if ex["parts"] else "none"
