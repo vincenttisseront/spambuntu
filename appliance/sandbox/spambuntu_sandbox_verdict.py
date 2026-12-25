@@ -99,7 +99,7 @@ class Verdicts:
                 return "", "", 0
             why = "Analyse du sandbox non terminée dans le délai"
         elif failed:
-            why = f"Le sandbox n'a pas pu analyser {failed['name']}"
+            why = f"Le sandbox n'a pas pu analyser {failed['name']}" + (f" : {failed['error']}" if failed["error"] else "")
         else:
             return "release", "Rien d'anormal", 0
         return ("keep" if cfg["hold_expired"] == "keep" else "release"), why, 0

@@ -473,6 +473,33 @@ def test_a_broken_queue_never_blocks_the_mail(tmp_path):
     assert r["ok"] and r["verdict"] == "clean" and not r["pending"] and daemon.confirm_hold("ABCDEF01", "no action", cfg(hold_expired="keep"), broken) is False
 
 
+@pytest.mark.parametrize("limit,why", [("MAX_QUEUE", "File d'attente du sandbox pleine"), ("MAX_STORE", "Espace des échantillons plein")])
+def test_a_full_queue_keeps_the_message_when_the_setting_says_so(store, tmp_path, monkeypatch, limit, why):
+    """« Garder à l'échéance » : une pièce que la file ne peut pas prendre n'aura jamais de verdict ; le message est gardé, pas livré."""
+    def send(qid, conf, *files_):
+        r = daemon.handle(mail(*files_), qid, sb.VerdictCache(tmp_path / f"{qid}.db"), conf, str(tmp_path / "l"), {}, store, emit=lambda *a, **k: None)
+        return r["pending"], r["linked"] and daemon.confirm_hold(qid, "no action", conf, store, r["pending"])
+    pdf, other, keep = ("doc.pdf", b"%PDF-1.4 rien"), ("autre.pdf", b"%PDF-1.4 autre"), cfg(hold_expired="keep")
+    monkeypatch.setattr(storage, limit, 0)
+    assert send("ABCDEF01", cfg(), pdf) == (False, False) and send("ABCDEF02", cfg(mode="monitor", hold_expired="keep"), pdf) == (False, False)
+    assert store.search()[1] == 0                                                                    # « livrer » : rien ne change
+    assert send("ABCDEF03", keep, pdf, other) == (True, True) and send("ABCDEF04", keep, pdf) == (True, True)
+    assert store.search()[1] == 2                                                                    # une trace par échantillon, pas par message
+    v = verdicts.Verdicts(store, lambda: keep, lambda r: {"used": False}, Held(), lambda *a, **k: None)
+    assert v.messages() == 2 and {c[:2] for c in v.hold_tool.calls} == {("keep", "ABCDEF03"), ("keep", "ABCDEF04")} and why in v.hold_tool.calls[0][2]
+    monkeypatch.undo()
+    assert store.submit(pdf[1], pdf[0], "pdf")["state"] == "attente"                                 # de la place : analysé dès le prochain message
+
+
+def test_a_sample_already_known_to_fail_does_not_go_through(store, tmp_path):
+    w, data = store.add_worker("w", secrets_hex(), ""), b"%PDF-1.4 illisible"
+    a = store.submit(data, "doc.pdf", "pdf")
+    store.fail(w, a["id"], store.lease(w)["lease"], "panne", True)
+    for policy, held in (("deliver", False), ("keep", True)):
+        r = daemon.handle(mail(("doc.pdf", data)), f"ABCDEF{held:02d}", sb.VerdictCache(tmp_path / "c.db"), cfg(hold_expired=policy), str(tmp_path / "l"), {}, store, emit=lambda *a, **k: None)
+        assert r["pending"] is held
+
+
 @pytest.mark.parametrize("body,expected", [("Mot de passe : Tulipe42.", "Tulipe42"), ("password: infected", "infected"), ("The passcode is 4821", "4821"), ("mdp = Zeb!re", "Zeb!re"), ("Bonjour, rien ici", None)])
 def test_archive_passwords_are_found_in_the_text(body, expected):
     found = daemon.passwords_of(mail(("a.zip", zipped({"a": "b"})), body=body))

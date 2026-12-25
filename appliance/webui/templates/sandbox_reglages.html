@@ -29,7 +29,7 @@
      'Seules les pièces jamais vues font attendre : un fichier déjà analysé a son verdict immédiatement. La rétention demande le mode « Application ».') }}
   <div data-show-if="hold=hold">
     <div class="grid">{{ f.number('hold_minutes', 'Attente maximale', cfg.hold_minutes, 1, 60, unit='minutes') }}</div>
-    {{ f.select('hold_expired', 'Sans verdict à temps, ou si l\'analyse échoue', [('deliver', 'Livrer le message'), ('keep', 'Garder le message en quarantaine')], cfg.hold_expired, 'Avec « Livrer », un message n\'est pas retenu quand aucun worker ne répond.') }}
+    {{ f.select('hold_expired', 'Sans verdict à temps, ou si l\'analyse échoue', [('deliver', 'Livrer le message'), ('keep', 'Garder le message en quarantaine')], cfg.hold_expired, 'Vaut aussi quand la file du sandbox est pleine. Avec « Livrer », un message n\'est pas retenu quand aucun worker ne répond.') }}
     {{ f.select('hold_keep', 'Garder le message en quarantaine', [('suspicious', 'Si une pièce est suspecte ou malveillante'), ('malicious', 'Seulement si une pièce est malveillante')], cfg.hold_keep) }}
   </div>
 

@@ -66,23 +66,32 @@ def passwords_of(raw: bytes) -> list:
 
 
 def second_level(raw: bytes, parts: list, qid: str, meta: dict, cfg: dict, store: storage.Store) -> dict:
-    """Dépose les pièces éligibles. {"score", "text", "pending", "linked"} ; lève sqlite3.Error, OSError ou StoreError.
-    « linked » : le message est rattaché à une analyse et attend de savoir ce que les règles décident."""
+    """Dépose les pièces éligibles. {"score", "text", "pending", "linked"} ; lève sqlite3.Error ou OSError.
+    « linked » : le message est rattaché à une analyse et attend de savoir ce que les règles décident.
+    « pending » : un verdict manque. Avec « garder à l'échéance », une pièce qui ne peut pas être analysée (file pleine, analyse
+    échouée) compte aussi : le message est retenu, et le service des verdicts le garde aussitôt."""
+    keep = cfg["mode"] == "enforce" and cfg["hold"] == "hold" and cfg["hold_expired"] == "keep"
     wanted = [(p, d) for p, d in parts if p["kind"] in cfg["detonate_types"]]
     if not wanted:
         return {"score": 0, "text": "", "pending": False, "linked": False}
     passwords = passwords_of(raw) if cfg["archive_passwords"] and any(p["kind"] in ("archive", "iso") for p, _ in wanted) else []
     score, text, threat, pending, links = 0, "", "malware", False, []
     for part, data in wanted:
-        a = store.submit(data, part["filename"], part["kind"], passwords=passwords, report_days=cfg["report_days"])
+        try:
+            a = store.submit(data, part["filename"], part["kind"], passwords=passwords, report_days=cfg["report_days"])
+        except storage.StoreError as exc:           # file ou espace plein
+            print(f"dépôt pour le worker impossible : {exc}", file=sys.stderr, flush=True)
+            if not keep:
+                continue
+            a = store.refuse(data, part["filename"], part["kind"], str(exc))
         links.append((a["id"], part["filename"]))
         if a["state"] == "fini":
             if (a["score"] or 0) > score:
                 score, text = a["score"], f"{a['summary']} ({part['filename']})"
                 threat = reports.threat_of(store.get_report(a["id"])[0])
-        elif a["state"] in storage.ACTIVE:
+        elif a["state"] in storage.ACTIVE or keep:
             pending = True
-    linked = bool(QID_RE.fullmatch(qid))
+    linked = bool(links and QID_RE.fullmatch(qid))
     if linked:
         store.link(qid, meta.get("sender", ""), meta.get("rcpts", []), meta.get("mid", ""), links)
     return {"score": score, "text": text, "threat": threat, "pending": pending, "linked": linked}
@@ -106,7 +115,7 @@ def handle(raw: bytes, queue_id: str = "", cache: sb.VerdictCache | None = None,
     if parts:
         try:
             second = second_level(raw, parts, queue_id, meta or {}, cfg, store or storage.Store())
-        except Exception as exc:                    # noqa: BLE001 - file pleine, base verrouillée : l'analyse statique suffit
+        except Exception as exc:                    # noqa: BLE001 - base verrouillée ou abîmée : l'analyse statique suffit
             print(f"dépôt pour le worker impossible : {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
     if second["score"] > r["score"]:
         r["score"], r["explanation"] = second["score"], ("Détonation : " + second["text"])[:300]

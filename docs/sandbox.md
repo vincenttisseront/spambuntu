@@ -75,10 +75,11 @@ reprend la même adresse IP, ils se reconnectent d'eux-mêmes ; avec une autre a
   signale le message et ses destinataires, et un événement `late_verdict` est écrit pour les alertes et l'export SIEM.
 * **Retenir jusqu'au verdict** (mode Application) : le message attend en quarantaine, dossier « Analyse en cours ». Il est
   libéré dès que rien d'anormal n'est trouvé, ou gardé dans le dossier « Retenu par le sandbox » avec le vrai motif.
-  Au terme du délai, ou si l'analyse échoue, il est livré ou gardé selon votre réglage.
+  Au terme du délai, ou si l'analyse échoue, il est livré ou gardé selon votre réglage. Avec « garder », une pièce que le sandbox ne
+  peut pas prendre (500 fichiers en attente, espace de 4 Go plein) ou dont l'analyse vient d'échouer fait garder le message aussitôt.
 
 Seuls les fichiers jamais vus font attendre. Avec « livrer à l'échéance », un message n'est pas retenu quand aucun worker ne
-répond. Une panne du sandbox ne bloque jamais le courrier.
+répond. Une panne du service local (`spambuntu-sandboxd`) ne bloque jamais le courrier.
 
 Votre décision l'emporte : un message que vous libérez, supprimez ou déplacez pendant l'analyse n'est plus touché. Si vous l'avez
 libéré et que sa pièce se révèle dangereuse, la page Menaces vous alerte. Un arrêt de la passerelle ne consomme pas le délai : au

@@ -154,7 +154,7 @@ class Store:
             seen = {b["id"] for b in json.loads(report["report"]).get("behaviors", [])}
             if "encrypted_archive" in seen and "password_in_mail" not in seen:
                 return None
-        if row is None or row["finished"] < now - (report_days * 86400 if row["state"] == "fini" else RETRY_FAILED):
+        if row is None or row["state"] == "échec" and not row["attempts"] or row["finished"] < now - (report_days * 86400 if row["state"] == "fini" else RETRY_FAILED):
             return None
         return dict(row)
 
@@ -181,6 +181,17 @@ class Store:
             self._put_sample(data, sha256)
             cur = db.execute("INSERT INTO analyses (sha256, name, kind, size, source, actor, state, priority, passwords, created) VALUES (?,?,?,?,?,?,'attente',?,?,?)",
                              (sha256, name[:200], kind, len(data), source, actor[:64], priority, json.dumps(list(passwords)[:10], ensure_ascii=False), now))
+            return dict(db.execute("SELECT * FROM analyses WHERE id = ?", (cur.lastrowid,)).fetchone())
+
+    def refuse(self, data: bytes, name: str, kind: str, error: str, now: float | None = None) -> dict:
+        """Trace d'un échantillon que la file n'a pas pu prendre : une analyse échouée sans aucun essai, que le prochain dépôt retente."""
+        now, sha256 = int(now or time.time()), hashlib.sha256(data).hexdigest()
+        with self.db(write=True) as db:
+            row = self._same(db, sha256, "('échec')", name, kind)
+            if row and not row["attempts"] and row["finished"] > now - RETRY_FAILED:
+                return dict(row)
+            cur = db.execute("INSERT INTO analyses (sha256, name, kind, size, source, state, created, finished, error) VALUES (?,?,?,?,'courrier','échec',?,?,?)",
+                             (sha256, name[:200], kind, len(data), now, now, error[:300]))
             return dict(db.execute("SELECT * FROM analyses WHERE id = ?", (cur.lastrowid,)).fetchone())
 
     def rerun(self, analysis: int, actor: str, now: float | None = None) -> int:
