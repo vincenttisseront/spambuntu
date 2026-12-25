@@ -137,7 +137,7 @@ class Verdicts:
             self.store.close_message(m["id"], "gardé" if action == "keep" else "libéré", reason)
             worst = self._worst(m)
             self.emit("sandbox", action, qid=m["qid"], mid=m["mid"], sender=m["sender"], rcpts=m["rcpts"], verdict=worst if action == "keep" or worst != "error" else None,
-                      threat=self._threat(m, analysis) or reason if action == "keep" else None, detail={"reason": reason, "waited_s": int(now - m["created"])})
+                      threat=self._threat(m, analysis) or reason if action == "keep" else None, detail={"reason": reason, "waited_s": int(now - m["created"]), **({"analysis": analysis} if analysis else {})})
         return count
 
     def orphans(self) -> int:

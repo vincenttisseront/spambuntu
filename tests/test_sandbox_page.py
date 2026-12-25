@@ -216,6 +216,7 @@ def test_attachment_test_shows_what_the_sandbox_already_saw(ui):
     r = ui.client.post("/pieces-jointes/essai", data={"csrf_token": ui.token, "file": (io.BytesIO(b"abc"), "a.html")}, content_type="multipart/form-data")
     html = r.get_data(as_text=True)
     assert r.status_code == 200 and "Déjà ouvert, suspect : Demande un mot de passe" in html and "/sandbox/analyse/5" in html
+    assert "Déjà jugé suspect (75/100)" in html
 
 
 @pytest.mark.parametrize("key,expected", [("allowed_hashes", "Empreinte autorisée"), ("blocked_hashes", "Empreinte interdite")])

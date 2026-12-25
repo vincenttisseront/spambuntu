@@ -743,10 +743,14 @@ def test_console_commands_answer_in_json(store, authority, monkeypatch, capsys):
     code, data = call("report", str(a))
     assert code == 0 and data["analysis"]["report"]["behaviors"][0]["title"].startswith("Utilise DDE") and data["analysis"]["worker_name"] == "w" and "passwords" not in data["analysis"] and "lease" not in data["analysis"]
     assert call("preview", str(a))[1]["png"] == "" and call("rerun", str(a), "--actor", "admin")[1]["id"] == a + 1 and call("report", "999")[0] == 1
+    store.link("ABCDEF12", "a@b.fr", [], "", [(a, "a.pdf")])
+    sha = store.get(a)["sha256"]
+    assert [x["verdict"] for x in call("lookup", "--sha256", sha, "--sha256", "0" * 64)[1]["analyses"]] == ["suspicious"]
+    assert [x["id"] for x in call("lookup", "--qid", "ABCDEF12", "--arrived", str(int(time.time())))[1]["analyses"]] == [a]
     pair = call("pair", "--actor", "admin")[1]
     assert pki.read_code(pair["code"]) and call("workers")[1]["pairing"]["valid"] is True
     assert call("revoke", str(w))[1]["ok"] and call("revoke", str(w))[0] == 1 and call("forget", str(w))[1]["ok"] and call("workers")[1]["workers"] == []
-    for bad in (["list", "--verdict", "x"], ["report", "abc"], ["report", "-1"], ["pair", "--actor", "a b;c"], ["list", "--days", "0"]):
+    for bad in (["list", "--verdict", "x"], ["report", "abc"], ["report", "-1"], ["pair", "--actor", "a b;c"], ["list", "--days", "0"], ["lookup", "--qid", "../x"], ["lookup", "--sha256", "x"]):
         with pytest.raises(SystemExit):
             ctl.main(bad)
     monkeypatch.setattr(store, "search", lambda **k: (_ for _ in ()).throw(sqlite3.OperationalError("verrou")))

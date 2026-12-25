@@ -102,7 +102,7 @@ def run(args, store: storage.Store) -> dict:
         rows, total = store.search(verdict=args.verdict, text=args.text[:100], since=since, state="actif" if args.active else "", offset=(args.page - 1) * PER_PAGE, limit=PER_PAGE)
         return {"analyses": rows, "total": total, "per_page": PER_PAGE, "counts": store.counts(since), "alive": store.alive()}
     if args.cmd == "lookup":
-        return {"analyses": store.lookup(args.qid, args.arrived, args.sha256[:100])}
+        return {"analyses": store.lookup(args.qid or "", args.arrived, args.sha256[:100])}
     if args.cmd == "report":
         return {"analysis": report_view(store, args.id)}
     if args.cmd == "preview":
@@ -166,7 +166,7 @@ def parser() -> argparse.ArgumentParser:
     ls.add_argument("--active", action="store_true")
     ls.add_argument("--page", type=bounded(1, 100000), default=1)
     lk = sub.add_parser("lookup", help="analyses d'un message ou d'une empreinte")
-    lk.add_argument("--qid", type=matching(r"[0-9A-Za-z]{6,25}", "identifiant"), default="")
+    lk.add_argument("--qid", type=matching(r"[0-9A-Za-z]{6,25}", "identifiant"), default=None)
     lk.add_argument("--arrived", type=bounded(0, 1 << 40), default=0)
     lk.add_argument("--sha256", type=matching(r"[0-9a-f]{64}", "empreinte"), action="append", default=[])
     for name in ("report", "preview", "rerun", "revoke", "forget"):

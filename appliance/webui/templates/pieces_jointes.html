@@ -146,6 +146,7 @@
   <dl class="facts">
     <dt>Décision</dt><dd>{{ dict(actions)[result.action] if result.action != 'allow' else ('Retenu comme logiciel malveillant ou hameçonnage' if result.verdict == 'malicious' and result.symbols|selectattr('name', 'in', ['SPAMBUNTU_FILE_MALICIOUS', 'SPAMBUNTU_FILE_PHISHING', 'SPAMBUNTU_YARA_MALWARE', 'SPAMBUNTU_CLAMAV_MALWARE'])|list else 'Autoriser') }}</dd>
     {% if result.threat %}<dt>Menace</dt><dd>{{ result.threat }}</dd>{% endif %}
+    {% set seen = detonated.values() | rejectattr('verdict', 'equalto', 'clean') | sort(attribute='score', reverse=true) | first %}{% if seen %}<dt>Sandbox</dt><dd>Déjà jugé {{ 'malveillant' if seen.verdict == 'malicious' else 'suspect' }} ({{ seen.score }}/100) : son verdict s'ajoute à celui-ci</dd>{% endif %}
     <dt>Fichiers vus</dt><dd>{{ result.count }}</dd>
     <dt>Durée</dt><dd>{{ result.ms }} ms</dd>
     {% if result.incomplete %}<dt>Incomplet</dt><dd>{{ result.incomplete }}</dd>{% endif %}

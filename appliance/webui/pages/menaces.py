@@ -294,7 +294,8 @@ def timeline(data: dict) -> list:
         threat = schema.CATEGORY_INFO[e["threat"]][2] if e["threat"] in schema.CATEGORY_INFO else e["threat"]
         verdict = EVENT_VERDICTS.get(e["verdict"], "")
         text = EVENT_KINDS.get(e["kind"], e["kind"]) + (f" : {verdict}" if verdict else "") + (f" ({threat})" if threat and e["kind"] != "sender" else "")
-        out.append({"ts": e["t"], "rank": 1, "title": e["engine_name"], "text": text, "code": e["url"] or "", "late": e["late"]})
+        out.append({"ts": e["t"], "rank": 1, "title": e["engine_name"], "text": text, "code": e["url"] or "", "late": e["late"],
+                    "analysis": e["detail"].get("analysis") if e["engine"] == "sandbox" and isinstance(e["detail"].get("analysis"), int) else None})
     states = {"sent": "Remis", "bounced": "Refusé par le serveur", "deferred": "Reporté", "expired": "Abandonné"}
     for d in data["delivery"]:
         if d["status"]:
