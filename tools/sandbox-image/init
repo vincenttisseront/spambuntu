@@ -1,0 +1,30 @@
+#!/bin/sh
+# Processus 1 de la microVM de détonation. La racine (squashfs) reste en lecture seule ; tout ce qui est écrit va dans
+# une couche en mémoire, perdue à l'arrêt. L'agent et l'échantillon arrivent par le disque d'entrée (archive tar brute).
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 HOME=/root
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+[ -c /dev/vda ] || mount -t devtmpfs -o nosuid devtmpfs /dev 2>/dev/null
+modprobe overlay
+mount -t tmpfs -o size=55%,mode=0755 tmpfs /overlay
+mkdir /overlay/haut /overlay/travail /overlay/racine
+mount -t overlay overlay -o lowerdir=/,upperdir=/overlay/haut,workdir=/overlay/travail /overlay/racine
+cd /overlay/racine || exit 1
+mount -n --move /proc proc
+mount -n --move /sys sys
+mount -n --move /dev dev
+mkdir -p dev/pts dev/shm run/spambuntu
+mount -t devpts -o mode=0620,ptmxmode=0666 devpts dev/pts
+mount -t tmpfs -o nosuid,nodev,mode=1777 tmpfs dev/shm
+ln -s /proc/self/fd dev/fd
+for n in 0:stdin 1:stdout 2:stderr; do ln -s "/proc/self/fd/${n%%:*}" "dev/${n#*:}"; done
+pivot_root . overlay
+exec chroot . /bin/sh -c '
+    hostname PC-COMPTA-07
+    tar -xf /dev/vdb -C /run/spambuntu --no-same-owner 2>/dev/null
+    python3 -I /run/spambuntu/agent/agent.py > /dev/console 2>&1
+    echo "agent termine : $?" > /dev/console
+    sync
+    echo o > /proc/sysrq-trigger
+    while :; do read -r _ || :; done
+' < /dev/console

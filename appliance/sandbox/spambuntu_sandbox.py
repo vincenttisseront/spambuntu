@@ -34,7 +34,7 @@ from pathlib import Path
 
 CONFIG_PATH = "/etc/spambuntu-sandbox/sandbox.json"
 CACHE_PATH = "/var/lib/spambuntu/sandbox/cache.db"
-ANALYSIS_VERSION = 1            # à incrémenter quand les heuristiques changent (invalide le cache)
+ANALYSIS_VERSION = 2            # à incrémenter quand les heuristiques changent (invalide le cache)
 
 MODES = ("off", "monitor", "enforce")
 GROUPS = {
@@ -164,8 +164,8 @@ def sniff(data: bytes, filename: str = "") -> str:
             names = zipfile.ZipFile(io.BytesIO(data)).namelist()
         except (zipfile.BadZipFile, OSError, ValueError):
             names = []
-        if "[Content_Types].xml" in names and any(n.startswith(("word/", "xl/", "ppt/")) for n in names):
-            return "office"
+        if "[Content_Types].xml" in names and any(n.startswith(("word/", "xl/", "ppt/")) for n in names) or "mimetype" in names and "content.xml" in names:
+            return "office"                             # Microsoft Office (OOXML) ou OpenDocument
         return "archive"
     if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
         return "office"
@@ -230,6 +230,13 @@ def _analyze_office(data: bytes, part: str, ooxml: bool) -> list[dict]:
             names = zf.namelist()
         except (zipfile.BadZipFile, OSError, ValueError):
             return [_f("malformed", 30, "Document Office illisible (archive corrompue)", part)]
+        if any(n.startswith(("Basic/", "Scripts/")) and not n.endswith(("script-lc.xml", "script-lb.xml", "/")) for n in names):
+            out.append(_f("macro", 45, "Contient des macros (OpenDocument)", part))
+            try:
+                if b"script:event-listener" in zf.read("content.xml")[:5_000_000]:
+                    out.append(_f("autoexec", 20, "Les macros se lancent à l'ouverture du document", part))
+            except (KeyError, zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError):
+                pass
         vba = [n for n in names if n.lower().endswith("vbaproject.bin")]
         if vba:
             out.append(_f("macro", 45, "Contient des macros VBA", part))

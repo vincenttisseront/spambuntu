@@ -1,0 +1,36 @@
+# Paquets Ubuntu de l'image de détonation (en plus de debootstrap --variant=minbase). Un par ligne.
+# Tout ce qui est ici est exposé à du code malveillant dans une microVM jetable, sans réseau.
+# Agent et observation
+python3
+strace
+iproute2
+nftables
+kmod
+procps
+util-linux
+openssl
+ca-certificates
+# Documents bureautiques (LibreOffice sans affichage, piloté par UNO)
+libreoffice-writer-nogui
+libreoffice-calc-nogui
+libreoffice-impress-nogui
+python3-uno
+fonts-dejavu-core
+# PDF
+poppler-utils
+qpdf
+# Moteur JavaScript (émulation WScript, ActiveX et DOM fournie par l'agent)
+quickjs
+# Archives et images disque
+7zip
+libarchive-tools
+# Analyse statique des exécutables Windows et des conteneurs OLE
+python3-pefile
+python3-olefile
+# Commandes que les scripts malveillants appellent souvent : leur présence les laisse aller au bout
+curl
+wget
+netcat-openbsd
+perl
+file
+cron
