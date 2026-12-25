@@ -58,7 +58,7 @@ ExecStart=/bin/bash /bench/vm_essai.sh $ROLE
 StandardOutput=tty
 StandardError=tty
 TTYPath=/dev/ttyS0
-TimeoutStartSec=2400
+TimeoutStartSec=4200
 [Install]
 WantedBy=graphical.target
 UNIT
@@ -68,7 +68,7 @@ accel=tcg,thread=multi; cpu=max; [ ! -w /dev/kvm ] || { accel=kvm; cpu=host; }
 code=0
 for i in $(seq "$BOOTS"); do
     echo "== Démarrage $i ($accel)"
-    timeout 2700 qemu-system-x86_64 -accel "$accel" -cpu "$cpu" -smp 2 -m "${VM_MEM:-2560}" -kernel "$BASE/vm/modele/vmlinuz" -append "root=/dev/vda rw console=ttyS0 systemd.default_timeout_start_sec=900 systemd.show_status=0 quiet net.ifnames=1" \
+    timeout 4500 qemu-system-x86_64 -accel "$accel" -cpu "$cpu" -smp 2 -m "${VM_MEM:-2560}" -kernel "$BASE/vm/modele/vmlinuz" -append "root=/dev/vda rw console=ttyS0 systemd.default_timeout_start_sec=900 systemd.show_status=0 quiet net.ifnames=1" \
         -drive "file=$W/disque.img,format=raw,if=virtio" -nic user,model=virtio-net-pci -nographic -no-reboot < /dev/null > "$W/serie-$i.log" 2>&1 || true
     sed -n '/^=== DEBUT/,/^=== FIN/p' "$W/serie-$i.log" | tr -d '\r'
     grep -q '^=== FIN 0' "$W/serie-$i.log" || code=1

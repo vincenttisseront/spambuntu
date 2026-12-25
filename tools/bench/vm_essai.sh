@@ -34,7 +34,10 @@ if [ "$ROLE" = gateway ]; then
         touch /bench/pret
     fi
     systemctl restart spambuntu-clamav.service || ko "ClamAV"
-    sleep 30
+    for port in 11332 11342 11343 8445 25; do        # sous émulation, Rspamd met plusieurs minutes à charger ses modules
+        for _ in $(seq 180); do nc -z 127.0.0.1 "$port" && break; sleep 5; done; nc -z 127.0.0.1 "$port" || ko "port $port fermé"
+    done
+    sleep 20
     for essai in recette parcours; do echo "-- $essai"; python3 "$essai.py" > "/bench/$essai.log" 2>&1 || ko "$essai"; tail -14 "/bench/$essai.log"; done
     echo "-- unités en échec après la recette"; systemctl --failed --no-legend --plain | grep . && ko "unités en échec après la recette"
     journalctl -b --no-pager -o short -p warning -u 'spambuntu*' -u rspamd -u postfix -u clamav-daemon | tail -15 | cut -c1-240
