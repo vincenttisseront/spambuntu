@@ -169,6 +169,7 @@ install_units() {
     local f
     for f in "$SRC"/systemd/*; do
         case "$(basename "$f")" in
+            spambuntu-sandbox-gw.service) [ "$ROLE" = gateway ] || continue ;;    # service des workers, côté passerelle
             spambuntu-sandbox-*) [ "$ROLE" = sandbox ] || continue ;;   # unités du worker
             *) [ "$ROLE" = gateway ] || continue ;;                      # unités de la passerelle
         esac

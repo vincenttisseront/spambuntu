@@ -1,0 +1,120 @@
+"""Autorité interne du sandbox : elle ne signe que le certificat de la passerelle (port 8444) et ceux des workers.
+
+Créée une fois, sur la passerelle, par `spambuntu-sandboxctl init` (root, avant le démarrage du service). La clé n'est
+lisible que par root et par le compte du service. Le droit d'un worker tient à l'empreinte de son certificat, enregistrée
+à l'appairage : la révocation est donc immédiate et ne dépend d'aucune liste à distribuer.
+
+Le code d'appairage contient un secret (60 bits, à usage unique) et le début de l'empreinte de l'autorité (100 bits) : le
+worker vérifie qu'il parle à la bonne passerelle avant de lui envoyer quoi que ce soit.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import os
+import re
+import secrets
+import ssl
+import subprocess
+import tempfile
+from pathlib import Path
+
+DIRECTORY = Path("/etc/spambuntu-sandbox/pki")
+SERVER_NAME = "passerelle.sandbox.spambuntu.internal"
+ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"           # base32 de Crockford : ni I, ni L, ni O, ni U
+SECRET_CHARS, CA_CHARS = 12, 20
+DAYS = "3650"
+
+
+class PkiError(Exception):
+    pass
+
+
+def _openssl(*args: str, stdin: bytes | None = None) -> bytes:
+    r = subprocess.run(["openssl", *args], input=stdin, capture_output=True, check=False, timeout=60)
+    if r.returncode != 0:
+        raise PkiError(f"openssl {args[0]} : {r.stderr.decode('utf-8', 'replace').strip().splitlines()[-1][:200] if r.stderr else 'échec'}")
+    return r.stdout
+
+
+def fingerprint(pem_or_der: bytes) -> str:
+    der = ssl.PEM_cert_to_DER_cert(pem_or_der.decode("ascii")) if pem_or_der.lstrip()[:10] == b"-----BEGIN" else pem_or_der
+    return hashlib.sha256(der).hexdigest()
+
+
+def new_key(path: Path, mode: int = 0o600) -> None:
+    data = _openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+    os.chmod(path, mode)
+
+
+def init(directory: Path = DIRECTORY, group: str = "spambuntu-sandbox-gw") -> bool:
+    """Crée l'autorité et le certificat de la passerelle s'ils n'existent pas. Renvoie True s'ils viennent d'être créés."""
+    if all((directory / n).is_file() for n in ("ca.crt", "ca.key", "passerelle.crt", "passerelle.key")):
+        return False
+    directory.mkdir(parents=True, exist_ok=True)
+    os.chmod(directory, 0o750)
+    if not (directory / "ca.crt").is_file():
+        new_key(directory / "ca.key", 0o640)
+        _openssl("req", "-x509", "-new", "-key", str(directory / "ca.key"), "-days", DAYS, "-subj", "/O=Spambuntu/CN=Sandbox Spambuntu " + secrets.token_hex(4),
+                 "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-out", str(directory / "ca.crt"))
+    new_key(directory / "passerelle.key", 0o640)
+    public = _openssl("pkey", "-in", str(directory / "passerelle.key"), "-pubout")
+    (directory / "passerelle.crt").write_bytes(sign(public, "/O=Spambuntu/CN=passerelle", f"subjectAltName=DNS:{SERVER_NAME}\nextendedKeyUsage=serverAuth", directory))
+    with contextlib.suppress(KeyError, PermissionError, ImportError):
+        import grp
+        gid = grp.getgrnam(group).gr_gid
+        for path in (directory, *directory.iterdir()):
+            os.chown(path, 0, gid)
+    return True
+
+
+def sign(public_key: bytes, subject: str, extensions: str, directory: Path = DIRECTORY) -> bytes:
+    """Certificat (PEM) pour une clé publique ; sujet et extensions choisis ici, jamais par le demandeur."""
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "pub.pem").write_bytes(public_key)
+        (Path(tmp) / "ext").write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n" + extensions + "\n", encoding="ascii")
+        return _openssl("x509", "-new", "-force_pubkey", f"{tmp}/pub.pem", "-subj", subject, "-CA", str(directory / "ca.crt"), "-CAkey", str(directory / "ca.key"),
+                        "-set_serial", "0x" + secrets.token_hex(16).lstrip("0"), "-days", DAYS, "-extfile", f"{tmp}/ext")
+
+
+def sign_request(csr: bytes, directory: Path = DIRECTORY) -> bytes:
+    """Certificat client d'un worker à partir de sa demande (seule sa clé publique est reprise, après contrôle de sa signature)."""
+    if len(csr) > 4096 or not re.fullmatch(rb"\s*-----BEGIN CERTIFICATE REQUEST-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE REQUEST-----\s*", csr):
+        raise PkiError("Demande de certificat invalide")
+    public = _openssl("req", "-verify", "-noout", "-pubkey", stdin=csr)
+    text = _openssl("pkey", "-pubin", "-noout", "-text", stdin=public)
+    if b"prime256v1" not in text:
+        raise PkiError("Type de clé refusé")
+    return sign(public, "/O=Spambuntu/CN=worker-" + secrets.token_hex(4), "extendedKeyUsage=clientAuth", directory)
+
+
+def new_request(key: Path) -> bytes:
+    return _openssl("req", "-new", "-key", str(key), "-subj", "/CN=worker")
+
+
+# --------------------------------------------------------------------------- code d'appairage
+
+def _encode(value: int, count: int) -> str:
+    return "".join(ALPHABET[value >> (5 * i) & 31] for i in reversed(range(count)))
+
+
+def ca_mark(ca_fingerprint: str) -> str:
+    return _encode(int(ca_fingerprint, 16) >> (256 - 5 * CA_CHARS), CA_CHARS)
+
+
+def new_code(ca_fingerprint: str) -> tuple:
+    """(code affiché, secret)."""
+    secret = _encode(secrets.randbits(5 * SECRET_CHARS), SECRET_CHARS)
+    text = secret + ca_mark(ca_fingerprint)
+    return "-".join(text[i: i + 4] for i in range(0, len(text), 4)), secret
+
+
+def read_code(code: str) -> tuple:
+    """(secret, marque de l'autorité). Tolère minuscules, espaces, et les confusions I/L/O."""
+    text = re.sub(r"[\s-]", "", code).upper().translate(str.maketrans("ILO", "110"))
+    if len(text) != SECRET_CHARS + CA_CHARS or set(text) - set(ALPHABET):
+        raise PkiError(f"Code d'appairage mal recopié ({SECRET_CHARS + CA_CHARS} caractères attendus)")
+    return text[:SECRET_CHARS], text[SECRET_CHARS:]

@@ -1,0 +1,20 @@
+[Unit]
+Description=Spambuntu - sandbox : verdicts, libération des messages retenus
+After=network.target postfix.service
+
+[Service]
+User=spambuntu-sandboxd
+Group=spambuntu-sandboxd
+SupplementaryGroups=spambuntu-sandbox-gw
+UMask=0007
+# Ni NoNewPrivileges ni option qui l'implique (filtres seccomp) : deux commandes précises passent par sudo (sudoers/spambuntu-sandbox).
+ExecStart=/usr/bin/python3 -I /opt/spambuntu/current/sandbox/spambuntu_sandbox_verdict.py
+Restart=always
+RestartSec=5
+PrivateTmp=yes
+ProtectHome=yes
+ProtectControlGroups=yes
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

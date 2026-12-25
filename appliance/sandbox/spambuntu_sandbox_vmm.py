@@ -15,7 +15,6 @@ réseau, mémoire et processeurs bornés, arrêt forcé au terme du délai, rép
 from __future__ import annotations
 
 import contextlib
-import ctypes
 import grp
 import json
 import os
@@ -215,6 +214,7 @@ PR_SET_PDEATHSIG, PR_SET_NO_NEW_PRIVS = 1, 38
 
 
 def _confine(vm: Vm, uid: int, gid: int, groups: list, drop: bool, cpu_seconds: int):
+    import ctypes                                                   # ici seulement : le worker importe ce module sous des restrictions mémoire strictes
     libc = ctypes.CDLL(None, use_errno=True)
 
     def run():                                                      # dans le processus fils, avant exec

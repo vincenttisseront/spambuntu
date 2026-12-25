@@ -32,7 +32,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # exécuté avec python3 -I
+sys.path.insert(1, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "common"))
 import spambuntu_engines as engines  # noqa: E402
+import spambuntu_holds as holds  # noqa: E402  (motif réel d'un message gardé par le sandbox)
 
 LOG_FILE = Path("/var/log/spambuntu/quarantine.log")
 FEEDBACK_FILE = Path("/var/lib/spambuntu/mail/feedback.jsonl")
@@ -196,7 +198,7 @@ def listing(run=_run, limit: int = MAX_LIST) -> list:
         flags = [x[len("SPAMBUNTU_AI_"):].lower() for x in every if x.startswith("SPAMBUNTU_AI_")]
         rule = rule_of(h.get("x-spamd-result", ""))
         cls, reasons = classify(every, flags, score_of(h.get("x-spamd-result", "")), rule, names)
-        out.append({
+        out.append(holds.apply({
             "class": cls, "danger": reasons,
             "rule": rule.get("id", ""), "folder": rule.get("folder", ""), "folder_name": names.get(rule.get("folder", ""), rule.get("folder", "")),
             "id": d["queue_id"],
@@ -210,7 +212,7 @@ def listing(run=_run, limit: int = MAX_LIST) -> list:
             "symbols": [s for s in symbols_of(h.get("x-spamd-result", ""), 14) if not s.startswith(("SPAMBUNTU_AI", "SPAMBUNTU_RULE"))][:12],
             "ai": ai_explanation(h.get("x-spamd-result", "")),
             "ai_flags": flags,
-        })
+        }))
     return out
 
 
@@ -337,7 +339,7 @@ def show(queue_id: str, run=_run) -> dict:
         body = run(["postcat", "-qb", queue_id])
         if body.returncode == 0:
             preview.update(content_preview(raw_head + b"\n" + body.stdout[:PREVIEW_MAX_BYTES], PREVIEW_CHARS))
-    return {
+    return holds.apply({
         "id": queue_id, "class": cls, "danger": reasons, "score": score, "reject_limit": float(limit.group(1)) if limit else None,
         "sender": str(item.get("sender", ""))[:200],
         "recipients": [str(r.get("address", ""))[:200] for r in item.get("recipients", [])][:50],
@@ -348,7 +350,7 @@ def show(queue_id: str, run=_run) -> dict:
         "rule": rule.get("id", ""), "folder": rule.get("folder", ""), "folder_name": names.get(rule.get("folder", ""), rule.get("folder", "")),
         "folder_access": rule.get("access", ""), "class_scores": rule.get("scores", {}),
         "preview": preview,
-    }
+    })
 
 
 def show_for_user(queue_id: str, recipient: str, run=_run, max_score=None) -> dict:
