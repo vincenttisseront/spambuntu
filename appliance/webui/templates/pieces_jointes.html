@@ -113,7 +113,7 @@
   <h2>Archives</h2>
   {{ f.toggle('open_passwords', 'Ouvrir les archives chiffrées dont le mot de passe est dans le message', cfg.open_passwords, "Écrire le mot de passe dans le corps du message est un procédé courant pour passer les antivirus. Les mots de passe trouvés servent seulement à ouvrir l'archive ; ils ne sont ni affichés ni conservés.") }}
   <div class="grid">
-    {{ f.number('max_depth', "Niveaux d'imbrication", cfg.max_depth, 1, 10, hint='Archive dans une archive. Au-delà : « impossible à contrôler ».') }}
+    {{ f.number('max_depth', "Niveaux d'imbrication", cfg.max_depth, 1, 10, hint='Archive dans une archive. Au-delà, l’analyse est incomplète.') }}
     {{ f.number('max_files', 'Fichiers par message', cfg.max_files, 10, 5000, hint='Contenu des archives compris. Au-delà, l’analyse est incomplète.') }}
     {{ f.number('max_unpacked_mb', 'Volume décompressé par message', cfg.max_unpacked_mb, 10, 1000, unit='Mo') }}
   </div>
