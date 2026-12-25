@@ -71,6 +71,7 @@ def test_rendered_values_never_contain_line_breaks_from_user_input():
         assert "\n" not in value, key
     assert plan["files"]["transport"] == "exemple.fr smtp:[mail.exemple.fr]:25\n"
     assert plan["files"]["relay_domains"] == "exemple.fr OK\n"
+    assert "relay_domains" not in plan["postconf"]["parent_domain_matches_subdomains"]    # un sous-domaine non déclaré n'est pas relayé
     assert plan["postconf"]["mynetworks"] == "127.0.0.0/8, [::1]/128, 10.0.0.0/8"
     assert 'local_addrs = ["10.0.0.0/8"];' in plan["files"]["rspamd-options.inc"]
     assert "max_message = 550M;" in plan["files"]["rspamd-options.inc"]                   # plus que le maximum réglable de Postfix (500 Mo)

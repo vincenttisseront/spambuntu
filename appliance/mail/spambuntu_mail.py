@@ -322,6 +322,9 @@ def render(cfg: dict, system_hostname: str = "localhost.localdomain", tls: bool 
         "mydestination": "",
         "mynetworks": ", ".join(mynetworks),
         "relay_domains": f"texthash:{POSTFIX_DIR}/relay_domains",
+        # Valeur de Postfix sans « relay_domains » : seuls les domaines déclarés sont relayés. Sinon, le courrier de tout sous-domaine
+        # (hébergé ailleurs ou inexistant) était accepté, puis envoyé à un tiers ou renvoyé à un faux expéditeur.
+        "parent_domain_matches_subdomains": "debug_peer_list, fast_flush_domains, mynetworks, permit_mx_backup_networks, qmqpd_authorized_clients, smtpd_access_maps",
         "transport_maps": f"texthash:{POSTFIX_DIR}/transport",
         "relay_recipient_maps": "",
         "local_recipient_maps": "",
