@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import configparser
 import contextlib
 import getpass
 import grp
@@ -91,6 +92,12 @@ PLACES = (
     ("sandbox", "/etc/spambuntu", r"sandbox/[A-Za-z0-9._/-]+"),
     ("system", "/etc/spambuntu", r"webui\.env|update\.conf|secrets/backup_ed25519(\.pub)?"),
 )
+UPDATE_CONF, WEBUI_ENV = "/etc/spambuntu/update.conf", "/etc/spambuntu/webui.env"
+# Réglages d'update.conf que le moteur de mise à jour suit en root (programmes, chemins, clé de confiance) : une sauvegarde, même envoyée par
+# un administrateur de la console, ne les choisit pas. Admis : la valeur déjà en place sur cette machine, ou celle de l'installation.
+ROOT_ONLY = {"systemctl": "systemctl", "pubkey": "/etc/spambuntu/update-pubkey.pem", "opt_dir": "/opt/spambuntu", "state_dir": "/var/lib/spambuntu/update",
+             "backup_dir": "/var/lib/spambuntu/backups", "config_dir": "/etc/spambuntu", "log_file": "/var/log/spambuntu/update.log",
+             "restart_units": "spambuntu-webui.service", "allow_nonroot": "", "token_file": "/etc/spambuntu/github-token"}
 RENDERED = {"/etc/spambuntu-portal"}                        # seuls les fichiers cités ci-dessus : le reste est produit par les sections
 
 
@@ -271,7 +278,30 @@ def section_names(files: dict) -> list:
     return sorted(names)
 
 
-def check(files: dict, chosen: set) -> dict:
+def _update_settings(text: str) -> dict:
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read_string(text)
+    return {k: v.strip() for k, v in parser["update"].items()} if parser.has_section("update") else {}
+
+
+def check_system(files: dict, root: Path) -> None:
+    """Fichiers de l'appliance : rien qui fasse exécuter ou lire autre chose à root, ni à la console."""
+    if UPDATE_CONF in files:
+        wanted = _update_settings(files[UPDATE_CONF][0].decode("utf-8"))
+        try:
+            here = _update_settings((root / UPDATE_CONF.lstrip("/")).read_text(encoding="utf-8"))
+        except (OSError, ValueError, configparser.Error):
+            here = {}
+        for key, default in ROOT_ONLY.items():
+            if wanted.get(key, "") not in ("", default, here.get(key, "")):
+                raise BackupError(f"update.conf change « {key} », un réglage réservé à root : modifiez-le sur l'appliance, puis restaurez")
+    if WEBUI_ENV in files:
+        for line in files[WEBUI_ENV][0].decode("utf-8").splitlines():
+            if line.strip() and not re.fullmatch(r"\s*(#.*|SPAMBUNTU_BIND=[A-Za-z0-9.:\[\]-]+|SPAMBUNTU_TLS_ARGS=(\s*--(certfile|keyfile)=/etc/spambuntu/tls/[A-Za-z0-9._-]+)*)\s*", line):
+                raise BackupError("webui.env contient autre chose que l'adresse d'écoute et le certificat de la console")
+
+
+def check(files: dict, chosen: set, root: Path = Path("/")) -> dict:
     """Valide chaque élément choisi avec le code de CETTE version. {élément: message d'erreur ou « »}."""
     out = {}
     for item in chosen:
@@ -289,6 +319,8 @@ def check(files: dict, chosen: set) -> dict:
                     spambuntu_ai.validate(raw)
             elif item == "accounts":
                 check_accounts(files)
+            elif item == "system":
+                check_system(files, root)
             elif item in ("sandbox", "portal"):
                 [_json(files, n) for n in files if group_of(n) == item and n.endswith(".json")]
             out[item] = ""
@@ -352,7 +384,7 @@ def needs_admin(item: str) -> bool:
 def describe(files: dict, meta: dict, root: Path = Path("/")) -> dict:
     """Aperçu pour la console : ce que contient l'archive, ce qui changerait, ce qui serait refusé. Aucun secret."""
     items = items_of(files)
-    errors, out = check(files, set(items)), []
+    errors, out = check(files, set(items), root), []
     for item in items:
         paths, new, changed = paths_of(files, item), 0, 0
         for name in paths:
@@ -511,7 +543,8 @@ def cmd_delete(payload: dict) -> dict:
 
 # --------------------------------------------------------------------------- restauration
 
-ALLOWED_OWNERS = re.compile(r"(root|_rspamd|spambuntu[a-z-]*):(root|_rspamd|spambuntu[a-z-]*)")
+# Propriétaires d'origine : root, sauf le jeton d'IA. Jamais la console ni le portail : ils pourraient ensuite réécrire le fichier eux-mêmes.
+ALLOWED_OWNERS = re.compile(r"(root|spambuntu-ai):(root|_rspamd|spambuntu[a-z-]*)")
 
 
 def write_file(path: Path, data: bytes, mode: int, owner: str) -> None:
@@ -557,7 +590,7 @@ def restore(files: dict, items: list, root: Path = Path("/"), apply=apply_config
     items = [i for i in present if i in items]
     if not items:
         raise BackupError("Choisissez au moins un élément à restaurer")
-    refused = {i: e for i, e in check(files, set(items)).items() if e}
+    refused = {i: e for i, e in check(files, set(items), root).items() if e}
     if refused:
         item, error = next(iter(refused.items()))
         raise BackupError(f"{label_of(item)[0]} : {error}")
