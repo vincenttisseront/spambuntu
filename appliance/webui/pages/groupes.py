@@ -7,7 +7,6 @@ from flask import abort, redirect, render_template, request, url_for
 
 import listing
 import ruleforms
-import spambuntu_directory as directory
 import spambuntu_lists as listcfg
 import spambuntu_rules as rulescfg
 from kit import config

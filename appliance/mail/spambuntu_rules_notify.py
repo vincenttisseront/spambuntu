@@ -29,7 +29,6 @@ sys.path.insert(1, str(Path(os.path.abspath(__file__)).parent.parent / "common")
 import spambuntu_events as events  # noqa: E402
 import spambuntu_logs as logs  # noqa: E402
 import spambuntu_mail as mailcfg  # noqa: E402
-import spambuntu_rules as rulescfg  # noqa: E402
 
 STATE_FILE = Path("/var/lib/spambuntu/mail/rules-notify.json")
 SENDMAIL = "/usr/sbin/sendmail"

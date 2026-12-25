@@ -4,7 +4,7 @@
   tools/bench/bench.sh exec NOM python3 /bench/recette.py [--only MOT]
 
 Sorts : livré, marqué, quarantaine, rejeté, différé. Échantillons inoffensifs, fabriqués ici."""
-import argparse, base64, email.message, email.utils, glob, io, json, os, re, smtplib, subprocess, sys, time, zipfile
+import argparse, email.message, email.utils, glob, io, json, re, smtplib, subprocess, sys, time, zipfile
 
 EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
 EXT, OTHER, NOPOLICY, INSIDE = "203.0.113.10", "198.51.100.20", "192.0.2.30", "10.20.0.1"

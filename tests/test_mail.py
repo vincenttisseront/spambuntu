@@ -179,6 +179,19 @@ def test_apply_from_request_revalidates_and_keeps_old_config(tmp_path):
     assert status["ok"] is False and "invalide" in status["message"]
 
 
+def test_settings_refused_by_postfix_do_not_stay_in_the_configuration(tmp_path):
+    """Sinon chaque réglage suivant, d'une autre page, échouerait pour la même raison."""
+    conf, state, apply = run_apply(tmp_path)
+    write_request(state, GOOD)
+    assert apply() == 0
+    good = conf.read_text()
+    write_request(state, {**GOOD, "domains": [{"name": "autre.fr", "relay": "x.fr"}]})
+    refusing = mail.Applier(root=tmp_path / "r", run=FakeRun(fail={"postfix check": (1, "refusé")}), reload=False)
+    assert mail.cmd_apply(SimpleNamespace(from_request=True), refusing, conf, state) == 1
+    assert conf.read_text() == good
+    assert json.loads((state / "user" / "mail-status.json").read_text())["ok"] is False
+
+
 def test_apply_from_request_refuses_stale_symlink_and_oversized(tmp_path):
     conf, state, apply = run_apply(tmp_path)
     write_request(state, GOOD, age=mail.REQUEST_MAX_AGE + 60)
