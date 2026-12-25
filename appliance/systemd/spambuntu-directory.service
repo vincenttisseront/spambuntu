@@ -1,0 +1,8 @@
+[Unit]
+Description=Spambuntu - synchronisation de l'annuaire
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-directory sync
+TimeoutStartSec=10min

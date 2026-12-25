@@ -1,0 +1,25 @@
+[Unit]
+Description=Spambuntu - réputation (ancienneté des domaines, MTA-STS, récolte d'adresses)
+After=network.target
+
+[Service]
+User=spambuntu-repd
+Group=spambuntu-repd
+ExecStart=/usr/bin/python3 -I /opt/spambuntu/current/reputation/spambuntu_repd.py
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryMax=256M
+ReadWritePaths=/var/lib/spambuntu/reputation /var/log/spambuntu/reputation
+
+[Install]
+WantedBy=multi-user.target

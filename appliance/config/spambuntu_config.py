@@ -420,4 +420,6 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Les sections importent ce module par son nom : on lance cette même copie, sinon ses classes (File, ConfigError) existeraient en double.
+    import spambuntu_config
+    sys.exit(spambuntu_config.main())

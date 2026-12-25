@@ -1,0 +1,9 @@
+[Unit]
+Description=Spambuntu - synchronisation de l'annuaire si l'intervalle est écoulé, contrôle des certificats
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-directory sync --if-due
+ExecStart=/usr/local/sbin/spambuntu-smtpctl certs --watch
+TimeoutStartSec=10min

@@ -10,3 +10,10 @@ ca-certificates
 postfix
 rspamd
 redis-server
+# Connexion SMTP, TLS, réputation, annuaire (0.4.0) : certificats, LDAP, DNS, résolveur récursif, authentification du relais sortant
+python3-cryptography
+python3-ldap3
+python3-dnspython
+unbound
+dns-root-data
+libsasl2-modules
