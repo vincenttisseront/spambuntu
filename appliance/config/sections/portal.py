@@ -65,7 +65,7 @@ def render(cfg, ctx) -> Plan:
     public = {
         "enabled": cfg["enabled"], "public_url": cfg["public_url"], "pages": cfg["pages"], "request_link": cfg["request_link"] and bool(cfg["public_url"]),
         "session_minutes": cfg["session_minutes"], "generation": cfg["generation"],
-        "language": (digest.get("language") or {}).get("default", "fr"),
+        "language": (digest.get("language") or {}).get("default", "fr"), "timezone": (digest.get("schedule") or {}).get("timezone", ""),
         "brand": {"name": brand.get("name", ""), "color": brand.get("color", ""), "logo": bool(brand.get("logo"))},
     }
     files = {

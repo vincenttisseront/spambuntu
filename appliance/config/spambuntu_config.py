@@ -37,6 +37,10 @@ sys.path.insert(0, str(HERE.parent / "mail"))
 sys.path.insert(0, str(HERE))
 import spambuntu_mail as mailcfg  # noqa: E402
 
+# Lancé comme programme, ce module s'appelle « __main__ » : les sections doivent importer celui-ci, pas une seconde copie
+# (File, Plan et ConfigError seraient sinon deux classes différentes).
+sys.modules.setdefault("spambuntu_config", sys.modules[__name__])
+
 CONF_DIR = Path("/etc/spambuntu/conf.d")                # <section>.json, 0640 root:spambuntu (lisible par la console)
 SECRETS_DIR = Path("/etc/spambuntu/secrets")            # <section>.json, 0600 root
 CONSOLE_DIR = Path("/var/lib/spambuntu/conf/user")      # demandes et états, inscriptible par la console

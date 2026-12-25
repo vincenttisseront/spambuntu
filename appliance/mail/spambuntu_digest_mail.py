@@ -263,8 +263,8 @@ def subject_of(letter: Letter, cfg: dict) -> str:
     t, texts = T[letter.lang], cfg["texts"][letter.lang]
     count = letter.total or len(letter.fresh) + len(letter.old)
     template = texts["subject"] or (t["subject"] if count else t["subject_empty"])
-    if not texts["subject"] and count == 1:
-        template = {"fr": "1 message en quarantaine", "en": "1 quarantined message"}[letter.lang]
+    if not texts["subject"] and count:
+        template = {"fr": "{nombre} message%s en quarantaine", "en": "{nombre} quarantined message%s"}[letter.lang] % ("s" if count > 1 else "")
     values = {"nombre": count, "date": day_text(letter.now, letter.lang, cfg["schedule"]["timezone"], True), "organisation": cfg["brand"]["name"] or "Spambuntu",
               "destinataire": letter.recipient}
     return clean(fold_variables(template, values), 180)

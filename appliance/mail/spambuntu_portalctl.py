@@ -95,7 +95,10 @@ def user_message(box: str, qid: str, settings, store, people, index, now: float)
     found = user_messages(box, settings, store, people, index, now)
     entry = next((m for m in found["messages"] if m["id"] == qid), None)
     if entry is None:
-        raise quarantine.QuarantineError("Ce message n'est pas accessible depuis votre espace")
+        # Un message réservé qui lui est adressé, sinon parti, déjà traité ou destiné à d'autres : ces trois cas ne se distinguent pas.
+        mine = any(m["id"] == qid and any(r.lower() in people.addresses(box) for r in quarantine.waiting(m)) for m in quarantine.listing(index=index, limit=None))
+        raise quarantine.QuarantineError("Ce message est examiné par l'administrateur : il ne peut pas être géré depuis votre espace" if mine
+                                         else "Ce message n'est plus en quarantaine, ou vous l'avez déjà traité")
     item = quarantine.lookup(qid, index=index)
     return {"message": {**entry, "from_addr": item["from_addr"], "auth": item["auth"], "single": item["single"], "recipients": len(item["recipients"]),
                         "content": quarantine.excerpt(qid, item["size"], chars=3000)}}

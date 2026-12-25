@@ -115,6 +115,15 @@ def test_logo_is_redrawn_small_and_without_metadata(console):
     assert "data:image/png;base64," in console.client.get("/digest-portail/presentation").get_data(as_text=True)
 
 
+def test_a_refused_logo_does_not_lose_the_rest_of_the_form(console):
+    r = post(console, "/digest-portail/presentation", {"color": "#7C2D12", "language": "en", "brand_name": "Atelier Nord", "intro_fr": "Mon texte", "language_rules": "exemple.com = en",
+                                                       "logo": (io.BytesIO(b"GIF89a"), "x.gif")}, content_type="multipart/form-data")
+    html = r.get_data(as_text=True)
+    assert r.status_code == 422 and all(x in html for x in ("Atelier Nord", "#7C2D12", "Mon texte", "exemple.com = en"))
+    html = post(console, "/digest-portail/destinataires", {"mode": "all", "exclude": "robot@exemple.fr", "unsubscribe": "on", "redirect": "abîmé"}).get_data(as_text=True)
+    assert "robot@exemple.fr" in html and "abîmé" in html and 'name="unsubscribe" checked' in html
+
+
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 50"><rect width="200" height="50" fill="#0F766E"/>%s</svg>'
 
 

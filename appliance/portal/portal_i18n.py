@@ -65,7 +65,8 @@ EN = {
     # réponses des programmes
     "Message libéré : il va vous être remis": "Message released: it is on its way to you", "Message supprimé": "Message deleted", "Message signalé à l'administrateur": "Message reported to the administrator",
     "Votre demande a été transmise à l'administrateur": "Your request has been sent to the administrator", "Votre demande est déjà en attente chez l'administrateur": "Your request is already waiting for the administrator",
-    "Ce message n'est plus en quarantaine": "This message is no longer in quarantine", "Ce message n'est pas accessible depuis votre espace": "This message is not available in your space",
+    "Ce message n'est plus en quarantaine": "This message is no longer in quarantine",
+    "Ce message n'est plus en quarantaine, ou vous l'avez déjà traité": "This message is no longer in quarantine, or you have already dealt with it", "Ce message n'est pas accessible depuis votre espace": "This message is not available in your space",
     "Ce message n'est pas destiné à cette adresse, ou vous l'avez déjà traité": "This message is not addressed to you, or you have already dealt with it",
     "Ce message est examiné par l'administrateur : il ne peut pas être géré depuis votre espace": "The administrator is reviewing this message: you cannot manage it here",
     "Ce message est trop suspect pour être géré depuis votre espace": "This message is too suspicious to be managed here", "Votre administrateur n'autorise pas cette action": "Your administrator does not allow this action",

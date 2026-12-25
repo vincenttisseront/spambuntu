@@ -195,6 +195,14 @@ def test_expired_forged_or_foreign_links_are_refused(portal):
 
 # ------------------------------------------------------------------ pages
 
+def test_dates_follow_the_digest_time_zone(portal):
+    client, _ = enter(portal)
+    (portal.dir / "portal.json").write_text(json.dumps(conf(timezone="Pacific/Noumea")))
+    assert "15/11/2023 09:13" in client.get("/messages", **HTTPS).get_data(as_text=True)                      # 14/11 22:13 UTC
+    (portal.dir / "portal.json").write_text(json.dumps(conf(timezone="Nulle/Part")))
+    assert client.get("/messages", **HTTPS).status_code == 200
+
+
 def test_message_text_is_never_active(portal):
     client, _ = enter(portal)
     for path in ("/messages", f"/messages/{QID}"):
@@ -406,8 +414,9 @@ def test_messages_shown_to_a_user(cli):
     assert "symbols" not in out["messages"][0] and "danger" not in out["messages"][0]
     cli.cfg.digest["content"]["reserved"] = "list"
     assert [(m["subject"], m["actions"]) for m in cli.cli("user", "messages", "--recipient", ME)["reserved"]] == [("Piège", ["request"])]
-    for qid in ("AAAAAAA002", "AAAAAAA003"):
-        assert "accessible" in cli.cli("user", "message", "--recipient", ME, "--id", qid)["error"]
+    assert "examiné par l'administrateur" in cli.cli("user", "message", "--recipient", ME, "--id", "AAAAAAA002")["error"]
+    other, absent = (cli.cli("user", "message", "--recipient", ME, "--id", qid)["error"] for qid in ("AAAAAAA003", "ZZZZZZZ999"))
+    assert other == absent and "n'est plus en quarantaine" in absent                                          # un identifiant deviné n'apprend rien
     assert cli.cli("user", "message", "--recipient", ME, "--id", "AAAAAAA001")["message"]["content"]["text"] == "Bonjour"
 
 

@@ -23,8 +23,10 @@ import secrets
 import subprocess
 import sys
 import time
+from datetime import datetime
 from functools import wraps
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_file, url_for
 
@@ -216,14 +218,21 @@ def create_app(conf_dir: str | None = None) -> Flask:
         n, units = int(value or 0), ("o", "Ko", "Mo") if kit.lang() == "fr" else ("B", "KB", "MB")
         return f"{n} {units[0]}" if n < 1024 else (f"{n / 1024:.0f} {units[1]}" if n < 1048576 else f"{n / 1048576:.1f} {units[2]}")
 
+    def local(value) -> datetime:
+        """Heure du fuseau réglé pour le résumé (celui de l'appliance à défaut) : les deux affichent la même heure."""
+        try:
+            zone = ZoneInfo(str(kit.conf("portal").get("timezone") or "")) if kit.conf("portal").get("timezone") else None
+        except (ZoneInfoNotFoundError, ValueError, OSError):
+            zone = None
+        return datetime.fromtimestamp(int(value or 0), zone)
+
     @app.template_filter("when")
     def when_filter(value):
-        here = time.localtime(int(value or 0))
-        return time.strftime("%d/%m/%Y %H:%M" if kit.lang() == "fr" else "%Y-%m-%d %H:%M", here)
+        return local(value).strftime("%d/%m/%Y %H:%M" if kit.lang() == "fr" else "%Y-%m-%d %H:%M")
 
     @app.template_filter("day")
     def day_filter(value):
-        return time.strftime("%d/%m/%Y" if kit.lang() == "fr" else "%Y-%m-%d", time.localtime(int(value or 0)))
+        return local(value).strftime("%d/%m/%Y" if kit.lang() == "fr" else "%Y-%m-%d")
 
     @app.template_filter("decimal")
     def decimal_filter(value):

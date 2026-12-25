@@ -94,25 +94,25 @@ def register(app, kit):
         cfg["link_hours"] = form.get("link_hours", "")
 
     def read_presentation(cfg, form):
-        logo = cfg["brand"]["logo"]
-        upload = request.files.get("logo")
-        if form_bool(form, "remove_logo"):
-            logo = ""
-        elif upload and upload.filename:
-            logo = base64.b64encode(logotype.to_png(upload.stream.read(logotype.MAX_UPLOAD + 1))).decode()
-        cfg["brand"] = {"name": form_text(form, "brand_name"), "color": form_text(form, "color"), "logo": logo}
+        # Ce qui peut échouer vient en dernier : si le logo ou une ligne est refusé, le reste de la saisie est réaffiché.
+        cfg["brand"] = {"name": form_text(form, "brand_name"), "color": form_text(form, "color"), "logo": "" if form_bool(form, "remove_logo") else cfg["brand"]["logo"]}
         cfg["sender"] = {"address": form_text(form, "sender_address"), "name": form_text(form, "sender_name"), "reply_to": form_text(form, "reply_to")}
         cfg["texts"] = {lang: {key: form_text(form, f"{key}_{lang}") for key in ("subject", "intro", "footer")} for lang, _ in LANGS}
-        cfg["language"] = {"default": form.get("language", ""), "rules": [{"target": a, "lang": b.lower()} for a, b in pairs("language_rules", "=", "Langue par domaine ou groupe")]}
+        cfg["language"] = {**cfg["language"], "default": form.get("language", "")}
+        cfg["language"]["rules"] = [{"target": a, "lang": b.lower()} for a, b in pairs("language_rules", "=", "Langue par domaine ou groupe")]
+        upload = request.files.get("logo")
+        if upload and upload.filename:
+            cfg["brand"]["logo"] = base64.b64encode(logotype.to_png(upload.stream.read(logotype.MAX_UPLOAD + 1))).decode()
 
     def read_recipients(cfg, form):
+        cfg["recipients"] = {**cfg["recipients"], "mode": form.get("mode", ""), "domains": form.getlist("domain"), "groups": form.getlist("group_id"), "exclude": form_lines(form, "exclude"),
+                             "unsubscribe": form_bool(form, "unsubscribe"), "frequency": form_bool(form, "frequency")}
         redirects = [{"from": a, "to": b} for a, b in pairs("redirect", "->", "Redirections")]
         known = set(domains())
         for item in redirects:
             if item["to"].lower().rsplit("@", 1)[-1] not in known:
                 raise config.ConfigError(f"Redirection vers {item['to']} : l'adresse doit appartenir à un domaine protégé, le résumé ne sort jamais de l'organisation")
-        cfg["recipients"] = {"mode": form.get("mode", ""), "domains": form.getlist("domain"), "groups": form.getlist("group_id"), "exclude": form_lines(form, "exclude"),
-                             "redirect": redirects, "unsubscribe": form_bool(form, "unsubscribe"), "frequency": form_bool(form, "frequency")}
+        cfg["recipients"]["redirect"] = redirects
 
     def read_limits(cfg, form):
         cfg["limits"] = {"max_score": form.get("max_score", ""), "blocked_folders": [f["id"] for f in folders() if f["user_access"] and f["id"] not in form.getlist("releasable")],
@@ -243,7 +243,8 @@ def register(app, kit):
             logo = f"data:image/png;base64,{cfg['brand']['logo']}"
             return plain(found["text"]) if as_text else found["html"].replace("cid:logo", logo)
         now = time.time()
-        shown = next(((f["id"], f["name"]) for f in folders() if f["user_access"] and f["id"] not in cfg["content"]["excluded_folders"]), ("spam", "Spam"))
+        open_folders = [(f["id"], f["name"]) for f in folders() if f["user_access"] and f["id"] not in cfg["content"]["excluded_folders"]]
+        shown = next((f for f in open_folders if f[0] == "spam"), open_folders[0] if open_folders else ("spam", "Spam"))
         letter = letters.sample_letter(f"marie@{(domains() or ['exemple.fr'])[0]}", lang, now, cfg, shown)
         links = letters.SampleLinks(now, cfg["link_hours"])
         if as_text:
