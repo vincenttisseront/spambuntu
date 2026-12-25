@@ -64,8 +64,10 @@ class Verdicts:
         if cfg["ai_summary"] and any(reports.CATALOG[b["id"]][0] >= 20 for b in report["behaviors"]):      # rien d'observé : rien à résumer
             answer = self.ai({"name": analysis["name"], "kind": analysis["kind"], "score": score, "report": report})
             if answer.get("used"):
-                opinion = answer
+                opinion, before = answer, reports.verdict_of(score, cfg["suspicious_at"], cfg["malicious_at"])
                 score = min(100, score + max(0, min(30, int(answer.get("points", 0)))))
+                if reports.verdict_of(score, cfg["suspicious_at"], cfg["malicious_at"]) != before:
+                    summary += " ; aggravé par l'avis de l'IA"
         verdict = reports.verdict_of(score, cfg["suspicious_at"], cfg["malicious_at"])
         self.store.finish(analysis["id"], verdict, score, summary, opinion)
         self.emit("sandbox", "detonation", verdict=verdict, score=score, threat=summary if verdict != "clean" else None, sha256=analysis["sha256"], ms=analysis["duration_ms"],
