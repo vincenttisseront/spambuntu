@@ -1,0 +1,8 @@
+[Unit]
+Description=Garde le résolveur DNS choisi pour Postfix quand Ubuntu y recopie celui du système
+
+[Path]
+PathChanged=/var/spool/postfix/etc/resolv.conf
+
+[Install]
+WantedBy=multi-user.target

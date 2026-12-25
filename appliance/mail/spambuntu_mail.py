@@ -484,7 +484,7 @@ class Applier:
                     restarted.append(unit)
                     res = self.run(["systemctl", "restart", unit])
                     if res.returncode != 0:
-                        raise MailError(f"Redémarrage de {unit} impossible : {res.stderr.strip()[:300]}")
+                        raise MailError(f"Redémarrage de {unit} impossible : {self._journal(unit) or res.stderr.strip()[:300]}")
             for unit in ("rspamd", "postfix"):
                 restarted.append(unit)
                 res = self.run(["systemctl", "reload-or-restart", unit])
@@ -497,6 +497,14 @@ class Applier:
             for unit in restarted:                              # l'ancienne configuration reprend tout de suite le service
                 self.run(["systemctl", "reload-or-restart" if unit in ("rspamd", "postfix") else "restart", unit])
             raise
+
+    def _journal(self, unit: str) -> str:
+        """Dernière ligne du journal d'une unité : la vraie cause, plutôt que « Job failed »."""
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            out = self.run(["journalctl", "-u", unit, "-n", "8", "-o", "cat", "--no-pager"]).stdout
+            lines = [x for x in out.splitlines() if x.strip() and not re.match(r"(Start|Stopp|Finished|Failed to start|\S+\.service: )", x)]
+            return lines[-1][:300] if lines else ""
+        return ""
 
     def _serving(self, timeout: float) -> bool:
         """Postfix et Rspamd répondent-ils ? Dialogue SMTP local : un réglage illisible coupe la session, un milter absent donne 451 à MAIL."""

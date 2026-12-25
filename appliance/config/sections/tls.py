@@ -150,9 +150,9 @@ def render(cfg: dict, ctx) -> Plan:
     # --- remise : politique du domaine, puis MTA-STS, puis niveau général
     dns = ctx.sections.get("reputation", {}).get("dns", {})
     dane = cfg["outgoing"] == "dane" or any(p["level"].startswith("dane") for p in cfg["policies"])
-    validating = dns.get("mode") == "local" and dns.get("system_wide") and not any(z["zone"] == "." for z in dns.get("private", []))
+    validating = dns.get("mode") == "local" and dns.get("postfix") and not any(z["zone"] == "." for z in dns.get("private", []))
     if dane and not validating:
-        raise ConfigError("DANE demande un résolveur qui valide DNSSEC : choisissez d'abord, page Réputation, le résolveur local pour toute l'appliance")
+        raise ConfigError("DANE demande un résolveur qui valide DNSSEC : choisissez d'abord, page Réputation, le résolveur local et son usage par Postfix")
     lines = {}
     for policy in cfg["policies"]:
         level = policy["level"]

@@ -62,7 +62,7 @@ DEFAULTS = {
     "lists": {name: {"enabled": True, "weight": 1} for name in LISTS},
     "custom": [],                                    # {"zone": "bl.exemple.net", "kind": "ip" | "domain", "points": 3, "codes": ["127.0.0.2"]}
     "dqs_enabled": False, "dqs_key": "",
-    "dns": {"mode": "system", "servers": [], "private": [], "system_wide": False},
+    "dns": {"mode": "system", "servers": [], "private": [], "postfix": False},
     "countries": [], "asns": [],                     # {"value": "RU", "mode": "score", "points": 2}
     "age": {"mode": "observe", "wait": 1.0, "links": True, "tiers": [{"days": 7, "points": 4}, {"days": 30, "points": 2}],
             "action": "", "action_days": 3, "exempt": [], "server": ""},
@@ -75,10 +75,10 @@ LOCAL_D, OVERRIDE_D = "/etc/rspamd/local.d", "/etc/rspamd/override.d"
 RSPAMD_JSON = f"{LOCAL_D}/spambuntu-reputation.json"
 AGE_JSON = "/etc/spambuntu-rep/age.json"
 UNBOUND_CONF = "/etc/unbound/unbound.conf.d/spambuntu.conf"
-RESOLVED_CONF = "/etc/systemd/resolved.conf.d/spambuntu.conf"
+POSTFIX_RESOLV = "/etc/spambuntu/postfix-resolv.conf"             # copié dans l'environnement confiné de Postfix (spambuntu-smtpctl postfix-dns)
 MANAGED = (f"{LOCAL_D}/rbl.conf", f"{LOCAL_D}/rbl_group.conf", f"{LOCAL_D}/surbl_group.conf", f"{OVERRIDE_D}/options.inc", f"{LOCAL_D}/classifier-bayes.conf",
            f"{LOCAL_D}/statistics_group.conf", f"{LOCAL_D}/fuzzy_check.conf", f"{LOCAL_D}/fuzzy_group.conf", f"{LOCAL_D}/worker-fuzzy.inc",
-           f"{LOCAL_D}/neural_group.conf", RESOLVED_CONF)
+           f"{LOCAL_D}/neural_group.conf", POSTFIX_RESOLV)
 HEAD = "# Géré par Spambuntu : ne pas modifier\n"
 
 
@@ -182,11 +182,11 @@ def validate(raw) -> dict:
     cfg["dns"] = {"mode": as_choice(dns["mode"], "Résolveur DNS", DNS_MODES),
                   "servers": as_list(dns["servers"], "Serveurs DNS", as_nameserver, max_items=5),
                   "private": as_list(dns["private"], "Domaines internes", _private, max_items=100),
-                  "system_wide": as_bool(dns["system_wide"], "Résolveur local pour toute l'appliance")}
+                  "postfix": as_bool(dns["postfix"], "Résolveur local pour Postfix")}
     if cfg["dns"]["mode"] == "servers" and not cfg["dns"]["servers"]:
         raise ConfigError("Indiquez au moins un serveur DNS")
     if cfg["dns"]["mode"] != "local":
-        cfg["dns"]["system_wide"] = False
+        cfg["dns"]["postfix"] = False
 
     cfg["countries"] = _unique(as_list(cfg["countries"], "Pays", _rule(r"[A-Z]{2}", "RU"), max_items=250), "Pays")
     cfg["asns"] = _unique(as_list(cfg["asns"], "Réseaux (AS)", _rule(r"[1-9][0-9]{0,9}", "64500"), max_items=1000), "Réseaux (AS)")
@@ -295,8 +295,8 @@ def _dns(cfg: dict) -> dict:
     if servers:
         names = ", ".join(ucl_string(s if ":" in s else f"{s}:53") for s in servers)
         files[f"{OVERRIDE_D}/options.inc"] = File(f"{HEAD}dns {{\n  nameserver = [{names}];\n  timeout = 1s;\n  sockets = 16;\n  retransmits = 5;\n}}\n")
-    if dns["system_wide"]:
-        files[RESOLVED_CONF] = File(f"{HEAD}[Resolve]\nDNS=\nDNS={LOCAL_DNS}\nDomains=~.\n")
+    if dns["postfix"]:                                   # trust-ad : Postfix a besoin du drapeau « réponse validée » pour DANE
+        files[POSTFIX_RESOLV] = File(f"{HEAD}nameserver {LOCAL_DNS}\noptions edns0 trust-ad\n")
     return files
 
 
@@ -337,4 +337,4 @@ def render(cfg: dict, ctx) -> Plan:
             '  "SHORT" {\n    train { max_trains = 100; max_usages = 2; max_iterations = 25; learning_rate = 0.01; }\n'
             '    symbol_spam = "NEURAL_SPAM_SHORT"; symbol_ham = "NEURAL_HAM_SHORT"; ann_expire = 1d;\n  }\n}\n')
         files[f"{LOCAL_D}/neural_group.conf"] = File(_scores({"NEURAL_SPAM_LONG": 3.0, "NEURAL_HAM_LONG": -3.0, "NEURAL_SPAM_SHORT": 2.0, "NEURAL_HAM_SHORT": -1.0}))
-    return Plan(files=files, restart={"unbound.service": [UNBOUND_CONF], "systemd-resolved.service": [RESOLVED_CONF]})
+    return Plan(files=files, restart={"unbound.service": [UNBOUND_CONF], "spambuntu-postfix-dns.service": [POSTFIX_RESOLV]})

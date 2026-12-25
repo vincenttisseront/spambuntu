@@ -9,6 +9,7 @@
   spambuntu-smtpctl activity --hours N     refus et observations à la connexion
   spambuntu-smtpctl lists --resolver active|system|local                        diagnostic des listes DNS
   spambuntu-smtpctl bayes | bayes-reset    état et remise à zéro du filtre bayésien
+  spambuntu-smtpctl postfix-dns            donne à Postfix le résolveur choisi (unité spambuntu-postfix-dns)
 
 Lancé en root par la console (sudoers), sous-commande par sous-commande : chaque argument est validé ici.
 """
@@ -331,6 +332,48 @@ def list_report(cfg: dict, which: str) -> dict:
     return {"ok": True, "resolver": mode, "servers": servers, "at": int(time.time()), "rows": rows}
 
 
+# --------------------------------------------------------------------------- résolveur de Postfix
+
+def _resolves(resolver, host: str) -> bool:
+    import dns.exception
+    for kind in ("A", "AAAA"):
+        with contextlib.suppress(dns.exception.DNSException):
+            if resolver.resolve(host + ".", kind):
+                return True
+    return False
+
+
+def lost_hosts(hosts: list, local, system) -> list:
+    """Serveurs de destination que le résolveur du système connaît, mais pas le résolveur local (domaine interne non déclaré)."""
+    names = [h for h in dict.fromkeys(hosts) if not re.fullmatch(r"[0-9.]+", h)]
+    return [h for h in names if not _resolves(local, h) and _resolves(system, h)]
+
+
+def postfix_dns(run=mailcfg._run) -> dict:
+    """Installe le resolv.conf choisi dans l'environnement confiné de Postfix. Relancé par spambuntu-postfix-dns.path : le démarrage de
+    Postfix et les scripts réseau d'Ubuntu y recopient celui du système."""
+    section = config.get("reputation")
+    chosen, system = Path(section.POSTFIX_RESOLV), Path("/etc/resolv.conf")
+    local = chosen.is_file()
+    if local:
+        import dns.resolver
+        resolver = dns.resolver.Resolver(configure=False)
+        resolver.nameservers, resolver.timeout, resolver.lifetime = [section.LOCAL_DNS], 2, 6
+        smtp, mail = config.load("smtp"), mailcfg.load_config()
+        hosts = [s.rsplit(":", 1)[0] for d in mail["domains"] for s in config.get("smtp").servers_of(d, smtp)] + ([smtp["relay"]["host"]] if smtp["relay"]["host"] else [])
+        lost = lost_hosts(hosts, resolver, dns.resolver.Resolver())
+        if lost:
+            raise ToolError(f"Le résolveur local ne trouve pas {', '.join(lost[:5])} : déclarez son domaine dans « Domaines internes », sinon le courrier resterait en attente")
+    root = Path(run(["postconf", "-hx", "queue_directory"]).stdout.strip() or "/var/spool/postfix")
+    target = root / "etc" / "resolv.conf"
+    text = (chosen if local else system).read_text(encoding="utf-8", errors="replace")
+    if target.is_file() and target.read_text(encoding="utf-8", errors="replace") == text:
+        return {"ok": True, "changed": False}
+    mailcfg.write_atomic(target, text)
+    run(["postfix", "reload"])
+    return {"ok": True, "changed": True}
+
+
 # --------------------------------------------------------------------------- filtre bayésien (Redis)
 
 def _redis(*args, run=subprocess.run) -> str:
@@ -382,6 +425,7 @@ def main(argv=None) -> int:
     li.add_argument("--resolver", choices=("active", "system", "local"), default="active")
     sub.add_parser("bayes")
     sub.add_parser("bayes-reset")
+    sub.add_parser("postfix-dns")
     args = ap.parse_args(argv)
     try:
         if os.geteuid() != 0:
@@ -407,6 +451,8 @@ def main(argv=None) -> int:
             result = activity(args.hours)
         elif args.cmd == "lists":
             result = list_report(config.load("reputation", secrets_dir=config.SECRETS_DIR), args.resolver)
+        elif args.cmd == "postfix-dns":
+            result = postfix_dns()
         elif args.cmd == "bayes":
             result = bayes_state()
         else:
@@ -416,6 +462,9 @@ def main(argv=None) -> int:
     except (ToolError, certs.CertError, config.ConfigError, mailcfg.MailError) as exc:
         result = {"ok": False, "error": str(exc)}
     print(json.dumps(result, ensure_ascii=False))
+    if args.cmd == "postfix-dns" and not result["ok"]:       # unité systemd : un échec annule la configuration en cours
+        print(result["error"], file=sys.stderr)
+        return 1
     return 0
 
 
