@@ -163,7 +163,7 @@ code, pre, .mono { font-family: var(--font-mono); }
   padding: 1.1rem 1.25rem; margin-bottom: 1rem; box-shadow: var(--shadow);
 }
 /* en-tête de carte : titre + filet, comme DDI-Buntu */
-.card > h2:first-child { margin: -1.1rem -1.25rem .95rem; padding: .85rem 1.25rem; border-bottom: 1px solid var(--line); }
+.card > h2:first-child, .card > input[type=hidden]:first-child + h2 { margin: -1.1rem -1.25rem .95rem; padding: .85rem 1.25rem; border-bottom: 1px solid var(--line); }
 .card.empty { text-align: center; color: var(--muted); padding: 2rem 1rem; }
 
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1.5rem; margin: 0 0 .75rem; }
@@ -402,6 +402,7 @@ h3 .icon { vertical-align: -.2em; margin-right: .3rem; }
 
 @media (max-width: 640px) {
   .user-list .col-from { display: none; }
+  .mn-queue .act { display: none; }                  /* l'objet ouvre déjà le message */
   .user-list .trunc.subj { max-width: 6.5rem; }
   .user-list .actions { flex-wrap: wrap; justify-content: flex-end; }
   .user-list .small-btn { padding: .28rem .45rem; }
@@ -725,7 +726,7 @@ table.list tr.muted-row td { color: var(--muted); }
   .mn-timeline li { grid-template-columns: 1fr; gap: .1rem; }
   .hide-narrow { display: none !important; }
 }
-.card.tablecard > h2:first-child { margin: 0; }
+.card.tablecard > h2:first-child, .card.tablecard > input[type=hidden]:first-child + h2 { margin: 0; }
 .tablecard > h2 ~ * table.list th:first-child:not(.chk), .tablecard > h2 ~ * table.list td:first-child:not(.chk) { padding-left: 1.25rem; }
 .card-note { margin: 0; padding: .6rem 1.25rem .8rem; }
 .card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; padding: .75rem 1.25rem; border-top: 1px solid var(--line); }
@@ -1126,7 +1127,7 @@ fieldset.sm-plain-set legend { font-weight: 500; padding: 0; }
 .cert .facts dt { font-size: .82rem; }
 .cert .facts dd { margin-bottom: .45rem; }
 .card.flush { padding-left: 0; padding-right: 0; padding-bottom: 0; overflow: hidden; }
-.card.flush > h2:first-child { margin-left: 0; margin-right: 0; margin-bottom: 0; }
+.card.flush > h2:first-child, .card.flush > input[type=hidden]:first-child + h2 { margin-left: 0; margin-right: 0; margin-bottom: 0; }
 .pad { padding: .9rem 1.25rem; margin: 0; }
 .list.activity td, .list.activity th { padding: .5rem 1.25rem; }
 .list.activity td { overflow-wrap: anywhere; }
@@ -1153,7 +1154,7 @@ input[type=file] { max-width: 100%; }
 .form .grid + .grid { margin-top: 1rem; }
 .form input.mono { font: 400 .88rem/1.6 var(--font-mono); }
 .form .hint-text + .grid { margin-top: 1rem; }
-.card.form > h2:first-child { margin-top: -1.1rem; }
+.card.form > h2:first-child, .card.form > input[type=hidden]:first-child + h2 { margin-top: -1.1rem; }
 .cert-grid { margin-bottom: 1rem; }
 .cert-grid .card { margin-bottom: 0; }
 
