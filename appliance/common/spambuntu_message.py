@@ -51,6 +51,61 @@ def decode(encoding: str, data: bytes) -> bytes:
     return binascii.a2b_qp(data) if encoding == "quoted-printable" else data
 
 
+SMIME = ("application/pkcs7-mime", "application/x-pkcs7-mime")
+_SIGNED = b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02"      # identifiant ASN.1 de « SignedData »
+
+
+def _element(data: bytes, pos: int) -> tuple:
+    """(étiquette, début du contenu, fin) d'un élément BER ; fin None : longueur indéfinie."""
+    tag, size, pos = data[pos], data[pos + 1], pos + 2
+    if size == 0x80:
+        return tag, pos, None
+    if size & 0x80:
+        count = size & 0x7F
+        size, pos = int.from_bytes(data[pos:pos + count], "big"), pos + count
+    return tag, pos, min(pos + size, len(data))
+
+
+def _after(data: bytes, pos: int, depth: int = 0) -> int:
+    """Position qui suit un élément, longueur indéfinie comprise."""
+    _, start, end = _element(data, pos)
+    if end is not None:
+        return end
+    if depth > 8:
+        raise ValueError("structure trop imbriquée")
+    while data[start:start + 2] != b"\0\0":
+        start = _after(data, start, depth + 1)
+    return start + 2
+
+
+def _octets(data: bytes, pos: int, depth: int = 0) -> bytes:
+    tag, start, end = _element(data, pos)
+    if tag == 0x04 and end is not None:
+        return data[start:end]
+    if tag != 0x24 or depth > 3:
+        raise ValueError("contenu inattendu")
+    out = []
+    while start < (len(data) if end is None else end) and not (end is None and data[start:start + 2] == b"\0\0"):
+        out.append(_octets(data, start, depth + 1))
+        start = _after(data, start)
+    return b"".join(out)
+
+
+def signed_content(data: bytes) -> bytes:
+    """Message contenu dans une enveloppe S/MIME « signée en bloc » (smime.p7m) ; b"" si elle est chiffrée ou illisible. Outlook ouvre
+    ce contenu sans aucune clé, quel que soit le certificat : non lu, il traverserait la passerelle sans analyse."""
+    try:
+        pos = _element(data, 0)[1]
+        if data[pos:pos + len(_SIGNED)] != _SIGNED:
+            return b""
+        pos = _element(data, _element(data, pos + len(_SIGNED))[1])[1]      # [0], puis SEQUENCE : version, algorithmes, contenu
+        pos = _element(data, _after(data, _after(data, pos)))[1]
+        pos = _after(data, pos)                                             # type du contenu
+        return _octets(data, _element(data, pos)[1]) if data[pos] == 0xA0 else b""
+    except (IndexError, ValueError):
+        return b""
+
+
 def parse(raw: bytes, policy=email.policy.compat32):
     """Message prêt à parcourir : encodages normalisés, messages joints encodés ouverts. `message.bounded` : imbrication coupée."""
     message, bounded = _read(raw, policy)
@@ -67,6 +122,16 @@ def parse(raw: bytes, policy=email.policy.compat32):
                 part.set_payload([inner])
                 _set(part, "7bit")
             todo.extend(p for p in part.get_payload() if hasattr(p, "get_payload"))
+        elif part.get_content_type() in SMIME and opened < MAX_ENCODED_MESSAGES and (
+                content := signed_content(decode(encoding, payload.encode("ascii", "surrogateescape")))):
+            opened += 1
+            inner, cut = _read(content, policy)
+            bounded = bounded or cut
+            del part["Content-Type"]
+            part["Content-Type"] = "message/rfc822"
+            part.set_payload([inner])
+            _set(part, "7bit")
+            todo.append(inner)
         elif encoding and [str(v) for v in part.get_all("Content-Transfer-Encoding")] != [encoding]:
             _set(part, encoding)
     message.bounded = bounded

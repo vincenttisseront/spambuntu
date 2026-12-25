@@ -135,3 +135,31 @@ def test_passwords_and_visible_text_are_still_found():
     text = up.read_mail(_mail("text/html", "<STYLE>p{}</STYLE><p>Mot de passe</p><script>var a='<p>x</p>'</script><b>Lune42</b>"))[1]
     assert "p{}" not in text and "var a" not in text and "Mot de passe" in text and "Lune42" in text
     assert ai_text.squeeze("a \n \n\n b\n c") == "a\n\nb\n c"
+
+
+@pytest.mark.parametrize("options", [[], ["-stream"]])
+def test_opaque_signed_message_is_read(tmp_path, options):
+    """Signé en bloc (S/MIME), un message s'ouvre sans clé sur le poste : pièces et liens doivent être vus."""
+    import shutil
+    import subprocess
+    if not shutil.which("openssl"):
+        pytest.skip("openssl absent")
+    run = lambda *a: subprocess.run(["openssl", *a], cwd=tmp_path, check=True, capture_output=True)      # noqa: E731
+    run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "k.pem", "-out", "c.pem", "-subj", "/CN=essai", "-days", "2")
+    inner = mixed("Content-Type: text/html\n\n<a href=\"https://piege.exemple/login\">ici</a>", piece("Content-Transfer-Encoding: base64"), head="", b="I")
+    (tmp_path / "in.txt").write_text(inner)
+    run("cms", "-sign", "-in", "in.txt", "-signer", "c.pem", "-inkey", "k.pem", "-nodetach", "-binary", "-outform", "SMIME", "-out", "out.eml", *options)
+    raw = "From: a@b.fr\nTo: c@d.fr\nSubject: x\n" + (tmp_path / "out.eml").read_text()
+    assert "pkcs7-mime" in raw and seen(raw) == ([CONTENT], [CONTENT])
+    assert "piege.exemple" in {k.url.host for k in lk.extract(mime.parse(raw.encode()))[0] if k.url}
+    run("cms", "-encrypt", "-in", "in.txt", "-out", "chiffre.eml", "c.pem")
+    parts = up.read_mail(("From: a@b.fr\n" + (tmp_path / "chiffre.eml").read_text()).encode())[0]
+    assert len(parts) == 1 and parts[0].content_type == "application/pkcs7-mime"
+
+
+def test_hostile_signed_envelope_is_harmless():
+    import random
+    rng = random.Random(1)
+    for size in (0, 1, 2, 30, 500):
+        for _ in range(300):
+            assert msgs.signed_content(b"\x30\x80" + msgs._SIGNED + bytes(rng.choice(b"\x30\x80\xa0\x04\x24\x00\x02\x31\xff\x84") for _ in range(size))) is not None
