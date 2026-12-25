@@ -68,7 +68,7 @@ def timeline(report: dict, limit: int = 150) -> list:
     """Chronologie : comportements, programmes, réseau et fichiers mêlés."""
     rows = [{"t": b["t"], "kind": "alert", "level": "risk-high" if b["points"] >= 80 else "warn" if b["points"] >= 40 else "off", "text": b["title"], "detail": defang(b["evidence"][0]) if b["evidence"] else ""}
             for b in report["behaviors"] if b["points"] >= 20]
-    rows += [{"t": p["t"], "kind": "play", "level": "", "text": "Commande préparée, non lancée" if p["simulated"] else "Programme lancé" if p["ok"] else "Lancement tenté", "detail": defang(p["cmd"])} for p in report["processes"]]
+    rows += [{"t": p["t"], "kind": "play", "level": "", "text": "Commande préparée, non lancée" if p.get("simulated") else "Programme lancé" if p["ok"] else "Lancement tenté", "detail": defang(p["cmd"])} for p in report["processes"]]
     rows += [{"t": n["t"], "kind": "globe", "level": "", "text": {"dns": "Demande DNS", "simulated": "Demande réseau simulée"}.get(n["proto"], "Connexion"), "detail": defang(n["host"] or n["ip"]) if n["proto"] == "dns" else defang(n["detail"])}
              for n in report["network"]]
     rows += [{"t": f["t"], "kind": "file-search", "level": "risk-high" if f["op"] == "encrypted" else "", "text": f"Fichier {FILE_OPS[f['op']].lower()}", "detail": f["path"]} for f in report["files"]]

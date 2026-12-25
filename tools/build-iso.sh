@@ -3,22 +3,28 @@
 #
 #   tools/build-iso.sh [--base ISO] [--output FICHIER.iso] [--work RÉPERTOIRE]
 #                      [--pubkey FICHIER.pem] [--online-install] [--ci-test]
+#                      [--sandbox-image FICHIER.tar | --no-sandbox-image]
 #
 # L'ISO produite est l'ISO Ubuntu inchangée, plus :
 #   /spambuntu/                 la release Spambuntu (bundle + dépôt apt embarqué des paquets manquants)
 #   /spambuntu-autoinstall/     la configuration d'installation de la passerelle (autoinstall, voir iso/user-data)
 #   /spambuntu-autoinstall-sandbox/   celle du nœud sandbox (voir iso/user-data-sandbox ; absente des ISO -CITEST)
+#   /spambuntu-sandbox/image.tar      l'image de détonation (Ubuntu minimal lancé en microVM par le nœud sandbox)
 #   et deux entrées de menu GRUB : « Installer Spambuntu » (par défaut, passerelle antispam) et
 #   « Installer Spambuntu Sandbox » (worker de détonation). Même ISO, deux installations.
 # Au démarrage, l'installateur Ubuntu demande confirmation avant d'effacer le disque et crée le compte
 # administrateur ; Spambuntu est ensuite installé (sans accès à internet si l'ISO embarque ses paquets).
 #
-# Prérequis (Ubuntu 24.04) : xorriso, gnupg, curl, python3, dpkg-dev, apt (accès aux dépôts Ubuntu).
+# Prérequis (Ubuntu 24.04) : xorriso, gnupg, curl, python3, dpkg-dev, apt (accès aux dépôts Ubuntu) ; pour l'image de
+# détonation : root, debootstrap, squashfs-tools, zstd, openssl (voir tools/build-sandbox-image.sh ; aucun montage).
 #
 # La clé publique de signature (appliance/etc/update-pubkey.pem) est OBLIGATOIRE : sans elle,
 # une appliance installée refuserait toute mise à jour. --pubkey permet d'utiliser une autre clé
 # (tests uniquement : le nom de l'ISO porte alors le suffixe « -TEST »).
 #   --online-install  n'embarque pas les paquets : l'installation exige alors un accès aux dépôts Ubuntu
+#   --sandbox-image   image de détonation déjà construite. Sans cette option, elle est construite (5 à 10 minutes) puis
+#                     gardée dans le cache tant que sa recette ne change pas (supprimez-la pour rafraîchir ses paquets)
+#   --no-sandbox-image  ISO sans image : le nœud sandbox devra en recevoir une (spambuntu-sandbox image install)
 #   --ci-test         ajoute « autoinstall » au noyau et un compte jetable : installation SANS question,
 #                     pour les tests automatisés. NE JAMAIS DISTRIBUER (suffixe « -CITEST »).
 set -euo pipefail
@@ -36,6 +42,7 @@ PUBKEY="$ROOT/appliance/etc/update-pubkey.pem"
 CUSTOM_PUBKEY=0
 EMBED_DEBS=1
 CI_TEST=0
+SANDBOX_IMAGE=auto
 
 die() { echo "Erreur : $*" >&2; exit 1; }
 
@@ -47,7 +54,9 @@ while [ $# -gt 0 ]; do
         --pubkey) PUBKEY="${2:?}"; CUSTOM_PUBKEY=1; shift 2 ;;
         --online-install) EMBED_DEBS=0; shift ;;
         --ci-test) CI_TEST=1; shift ;;
-        -h | --help) sed -n '2,24p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        --sandbox-image) SANDBOX_IMAGE="${2:?}"; shift 2 ;;
+        --no-sandbox-image) SANDBOX_IMAGE=""; shift ;;
+        -h | --help) sed -n '2,32p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) die "option inconnue : $1" ;;
     esac
 done
@@ -122,6 +131,22 @@ if [ "$EMBED_DEBS" -eq 1 ]; then
         --packages "$ROOT/appliance/packages.txt" "$ROOT/appliance/packages-sandbox.txt" --out "$PAYLOAD/debs"
 fi
 
+# --- 4 bis. Image de détonation du nœud sandbox --------------------------------------------------------------
+[ "$CI_TEST" -eq 0 ] || SANDBOX_IMAGE=""      # les ISO de test automatisé ne contiennent que la passerelle
+if [ "$SANDBOX_IMAGE" = auto ]; then
+    recipe="$(cat "$ROOT/tools/build-sandbox-image.sh" "$ROOT"/tools/sandbox-image/* | sha256sum | cut -c1-12)"
+    SANDBOX_IMAGE="$CACHE/sandbox-image-$recipe.tar"
+    if [ ! -f "$SANDBOX_IMAGE" ]; then
+        [ "$(id -u)" -eq 0 ] || die "l'image de détonation se construit en root : relancez avec sudo, ou avec --no-sandbox-image"
+        echo "Construction de l'image de détonation ..."
+        "$ROOT/tools/build-sandbox-image.sh" --output "$SANDBOX_IMAGE"
+    fi
+fi
+if [ -n "$SANDBOX_IMAGE" ]; then
+    [ -f "$SANDBOX_IMAGE" ] || die "image de détonation introuvable : $SANDBOX_IMAGE"
+    tar -tf "$SANDBOX_IMAGE" | grep -qx 'manifest.json' || die "$SANDBOX_IMAGE n'est pas une image de détonation"
+fi
+
 # --- 5. Configuration d'installation et GRUB ----------------------------------------------------------
 cp "$ROOT/iso/meta-data" "$SEED/meta-data"
 cp "$ROOT/iso/user-data" "$SEED/user-data"
@@ -182,6 +207,7 @@ if [ -f "$WORK/md5sum.orig" ]; then
         if [ "$WITH_SANDBOX" -eq 1 ]; then
             (cd "$SEED_SANDBOX" && find . -type f -print0 | sort -z | xargs -0 md5sum | sed 's| \./| ./spambuntu-autoinstall-sandbox/|')
         fi
+        [ -z "$SANDBOX_IMAGE" ] || md5sum < "$SANDBOX_IMAGE" | sed 's| -$| ./spambuntu-sandbox/image.tar|'
     } > "$WORK/md5sum.txt"
 fi
 
@@ -193,6 +219,7 @@ args=(-indev "$BASE" -outdev "$OUTPUT" -volid "${VOLID:0:32}" -boot_image any re
       -map "$PAYLOAD" /spambuntu
       -map "$SEED" /spambuntu-autoinstall)
 [ "$WITH_SANDBOX" -eq 0 ] || args+=(-map "$SEED_SANDBOX" /spambuntu-autoinstall-sandbox)
+[ -z "$SANDBOX_IMAGE" ] || args+=(-map "$SANDBOX_IMAGE" /spambuntu-sandbox/image.tar)
 [ ! -f "$WORK/md5sum.txt" ] || args+=(-map "$WORK/md5sum.txt" /md5sum.txt)
 xorriso "${args[@]}" -commit >"$WORK/xorriso.log" 2>&1 || { tail -20 "$WORK/xorriso.log" >&2; die "échec de xorriso"; }
 

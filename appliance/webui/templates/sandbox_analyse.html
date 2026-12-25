@@ -56,7 +56,7 @@
     {% if a.has_preview %}
     <section class="card">
       <h2>Aperçu de la première page</h2>
-      <img class="sandbox-preview" src="{{ url_for('sandbox_preview', ident=a.id) }}" alt="Première page du document, telle que le sandbox l'affiche" loading="lazy">
+      <img class="sandbox-preview" src="{{ url_for('sandbox_preview', ident=a.id) }}" alt="Première page du document, telle que le sandbox l'affiche">
     </section>
     {% endif %}
 
@@ -101,7 +101,7 @@
     <section class="card">
       <h2>Contenu du fichier</h2>
       <div class="scroll"><table class="rules"><thead><tr><th>Fichier</th><th>Type</th><th>Analyse</th><th class="r">Taille</th></tr></thead><tbody>
-      {% for m in r.members %}<tr><td class="mono small wrap">{{ m.path }}</td><td class="small">{{ KINDS.get(m.kind, m.kind) }}</td><td class="small">{{ m.scenario }}</td><td class="r num small">{{ m.size | size }}</td></tr>{% endfor %}
+      {% for m in r.members %}<tr><td class="mono small wrap">{{ m.path }}</td><td class="small nowrap">{{ KINDS.get(m.kind, m.kind) }}</td><td class="small nowrap">{{ m.scenario }}</td><td class="r num small nowrap">{{ m.size | size }}</td></tr>{% endfor %}
       </tbody></table></div>
     </section>
     {% endif %}

@@ -6,7 +6,8 @@
 # (adresse fixe recommandée) sont saisis pendant l'installation : aucun mot de passe par défaut dans l'ISO.
 #
 # Prérequis VMware : exposer la virtualisation assistée par le matériel au système invité (vhv.enable = TRUE).
-# Après installation : sudo spambuntu-sandbox check
+# (sans elle, les analyses marchent en émulation logicielle, plus lentement).
+# Après installation : sudo spambuntu-sandbox check, puis l'appairage (console de la passerelle > Sandbox > Workers).
 autoinstall:
   version: 1
   refresh-installer:
@@ -33,4 +34,11 @@ autoinstall:
     - >-
       curtin in-target --target=/target --
       bash /root/spambuntu-install/install.sh --no-start --role sandbox
+    # Image de détonation (absente des ISO construites avec --no-sandbox-image). « --unsigned » : l'ISO est la source de
+    # confiance de toute l'installation ; une image signée est vérifiée, une signature fausse est toujours refusée.
+    - >-
+      if [ -f /cdrom/spambuntu-sandbox/image.tar ]; then
+      cp /cdrom/spambuntu-sandbox/image.tar /target/root/spambuntu-install/image.tar &&
+      curtin in-target --target=/target --
+      /usr/local/sbin/spambuntu-sandbox image install /root/spambuntu-install/image.tar --unsigned; fi
     - rm -rf /target/root/spambuntu-install

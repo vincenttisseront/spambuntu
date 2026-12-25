@@ -538,6 +538,7 @@ table.list .folder-line { max-width: 7.5rem; overflow: hidden; text-overflow: el
 .dns-record { display: grid; gap: .3rem; padding: .7rem .85rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); font: 400 .84rem/1.5 var(--font-mono); overflow-wrap: anywhere; margin: .4rem 0; }
 
 /* ---------------------------------------------------------------- sandbox (chantier « sandbox ») */
+.detail > * { min-width: 0; }
 .sandbox-why { min-width: 16rem; max-width: 30rem; font-size: .88rem; overflow-wrap: anywhere; }
 table.list tr.suspect td:first-child { box-shadow: inset 3px 0 0 var(--amber); }
 .sandbox-summary { font-size: 1.02rem; line-height: 1.6; max-width: 72ch; }
@@ -586,6 +587,8 @@ table.rules td.wrap { overflow-wrap: anywhere; min-width: 10rem; }
 .pair-code { font: 600 1.35rem/1.5 var(--font-mono); letter-spacing: .04em; overflow-wrap: anywhere; }
 .revoke { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; align-items: center; margin-top: .5rem; }
 .revoke label.check { display: flex; gap: .5rem; align-items: center; }
+table.rules td.nowrap { white-space: nowrap; overflow-wrap: normal; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .score.mid { color: #fdba74; background: #3a1f0a; } }
 @media (max-width: 40rem) {
   .attack { display: flex; margin: .3rem 0 0; }
   .timeline li { grid-template-columns: 3.4rem 1rem minmax(0, 1fr); gap: .45rem; }
