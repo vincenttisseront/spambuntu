@@ -459,8 +459,12 @@ def _opener_for(url: str):
 
 def http_open(cfg: Config, url: str, accept: str = "application/vnd.github+json", missing: str = ""):
     headers = {"User-Agent": USER_AGENT, "Accept": accept, "X-GitHub-Api-Version": "2022-11-28"}
-    if cfg.token:
-        headers["Authorization"] = f"Bearer {cfg.token}"
+    api, target = urllib.parse.urlparse(cfg.api_base), urllib.parse.urlparse(url)
+    if (target.scheme, target.netloc) == (api.scheme, api.netloc):      # l'adresse d'une archive vient d'une réponse : jamais de jeton ailleurs
+        if cfg.token:
+            headers["Authorization"] = f"Bearer {cfg.token}"
+    elif target.scheme != "https":
+        raise UpdateError("GitHub a renvoyé une adresse non chiffrée : refusée")
     try:
         return _opener_for(url).open(urllib.request.Request(url, headers=headers), timeout=30)
     except urllib.error.HTTPError as exc:

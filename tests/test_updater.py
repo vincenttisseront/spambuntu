@@ -281,6 +281,22 @@ def test_token_is_sent_to_api_but_dropped_on_cross_host_redirect(env):
     assert by_path["assets"] is None
 
 
+def test_token_is_never_sent_to_an_address_chosen_by_an_answer(env, monkeypatch):
+    env.publish("0.2.0")
+    env.github.use_redirect = False
+    real, other = env.github.releases_json, f"http://localhost:{env.github.server_address[1]}"
+    monkeypatch.setattr(env.github, "releases_json", lambda: json.loads(json.dumps(real()).replace(f"{env.github.base}/assets", f"{other}/assets")))
+    assert upd.apply_update(env.cfg(token="s3cret")) == 1 and "non chiffrée" in env.status()["message"]
+    assert not any(host.startswith("localhost") for host, _, _ in env.github.requests)
+    monkeypatch.setattr(env.github, "releases_json", lambda: json.loads(json.dumps(real()).replace(f"{env.github.base}/assets", "file:///etc")))
+    assert upd.apply_update(env.cfg()) == 1 and "non chiffrée" in env.status()["message"]
+    sent = []
+    monkeypatch.setattr(upd, "_opener_for", lambda url: type("O", (), {"open": lambda self, req, timeout: sent.append(req)})())
+    for url in ("https://api.github.com/repos/o/r", "https://pirate.example/x", "https://api.github.com.pirate.example/x", "https://x@api.github.com/x"):
+        upd.http_open(upd.Config(token="s3cret"), url)
+    assert [bool(r.get_header("Authorization")) for r in sent] == [True, False, False, False]
+
+
 def test_token_from_file_and_env(env, monkeypatch):
     tokfile = env.tmp / "token"
     tokfile.write_text("from-file\n")
