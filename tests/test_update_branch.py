@@ -165,7 +165,12 @@ def accounts_store(monkeypatch):
 
         def permissions_of(self, data, user):
             return {"admin.users", "system.write"} if user == "admin" else {"system.write"}
+
+        def _log(self, event, actor, ip, **detail):
+            logged.append((event, actor, ip, detail))
+    logged = Store.logged = []
     monkeypatch.setattr(accounts, "Store", Store)
+    return Store
 
 
 def test_the_console_cannot_change_the_source_without_an_administrator(env, accounts_store):
@@ -182,10 +187,12 @@ def test_the_console_cannot_change_the_source_without_an_administrator(env, acco
     for bad in ({"source": "autre"}, {"source": None}, {"branch": "../../x"}, {"branch": "main\nrepo = pirate/x"}, {"channel": "x"}, {"source": ["branch"]}, {"branch": 3}):
         with pytest.raises(upd.UpdateError):
             ask(ticket="ticket-admin", **bad)
-    assert upd.Config.load(str(path)).source == "releases"
-    assert ask(ticket="ticket-admin", repo="pirate/x", api_base="https://pirate.example")["ok"]
+    assert upd.Config.load(str(path)).source == "releases" and accounts_store.logged == []
+    assert ask(ticket="ticket-admin", ip="192.0.2.7", repo="pirate/x", api_base="https://pirate.example")["ok"]
     cfg = upd.Config.load(str(path))
     assert cfg.source == "branch" and cfg.repo == "o/r" and cfg.api_base == env.github.base
+    # inscrit par root : une console compromise ne peut pas s'en dispenser
+    assert accounts_store.logged == [("system.update_source", "admin", "192.0.2.7", {"before": "releases", "source": "branch", "channel": "stable", "branch": "main"})]
 
 
 def test_a_forged_backup_cannot_switch_to_an_unsigned_source(tmp_path):
@@ -271,7 +278,7 @@ def test_source_page_hands_the_choice_to_root(auth):
     assert "pas signé" in page and 'value="releases" checked' in page
     r = auth.client.post("/system/update/source", data={"csrf_token": auth.token, "source": "branch", "branch": "feat/x"})
     assert r.status_code == 302 and calls[-1][:2] == ("spambuntu-update", ["source-request"])
-    assert calls[-1][2]["source"] == "branch" and calls[-1][2]["branch"] == "feat/x" and calls[-1][2]["ticket"]
+    assert calls[-1][2]["source"] == "branch" and calls[-1][2]["branch"] == "feat/x" and calls[-1][2]["ticket"] and calls[-1][2]["ip"] == "127.0.0.1"
     r = auth.client.post("/system/update/source", data={"csrf_token": auth.token, "source": "branch", "branch": "nope"})
     assert r.status_code == 422 and 'value="nope"' in r.get_data(as_text=True) and "introuvable" in r.get_data(as_text=True)
     assert auth.client.post("/system/update/source", data={"source": "branch"}).status_code in (400, 403)

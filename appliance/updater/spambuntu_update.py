@@ -1113,7 +1113,10 @@ def source_request(cfg: Config, path: Path, raw: str) -> dict:
             actor = store._verify(data, "ticket", payload.get("ticket"), time.time())["u"]
             if "admin.users" not in store.permissions_of(data, actor):
                 raise UpdateError("Changer la source des mises à jour est réservé aux rôles qui gèrent les administrateurs")
-        return choose_source(cfg, path, payload.get("source"), payload.get("channel"), payload.get("branch"))
+        result = choose_source(cfg, path, payload.get("source"), payload.get("channel"), payload.get("branch"))
+        # Inscrit ici et non par la console : compromise, elle pourrait se servir du ticket d'un administrateur sans laisser de trace.
+        store._log("system.update_source", actor, str(payload.get("ip") or ""), before=cfg.source, **{k: v for k, v in result.items() if k != "ok"})
+        return result
     except (ValueError, AttributeError, TypeError):
         raise UpdateError("Demande illisible") from None
     except accounts.AccountError as exc:
