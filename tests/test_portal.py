@@ -412,6 +412,8 @@ def test_messages_shown_to_a_user(cli):
     assert [m["subject"] for m in out["messages"]] == ["Promo"] and out["blocked"] == 1 and out["reserved"] == [] and "Piège" not in json.dumps(out, ensure_ascii=False)
     assert out["messages"][0]["actions"] == ["release", "approve", "block", "delete"] and out["user"]["rights"]["approval"] is False
     assert "symbols" not in out["messages"][0] and "danger" not in out["messages"][0]
+    cli.add("AAAAAAA004", subject="En cours d'analyse", folder="analyse", access="admin")
+    assert cli.cli("user", "messages", "--recipient", ME)["blocked"] == 1                                    # son sort n'est pas décidé : pas « bloqué »
     cli.cfg.digest["content"]["reserved"] = "list"
     assert [(m["subject"], m["actions"]) for m in cli.cli("user", "messages", "--recipient", ME)["reserved"]] == [("Piège", ["request"])]
     assert "examiné par l'administrateur" in cli.cli("user", "message", "--recipient", ME, "--id", "AAAAAAA002")["error"]

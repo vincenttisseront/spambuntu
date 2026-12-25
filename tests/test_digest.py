@@ -258,6 +258,15 @@ def test_reserved_messages_follow_the_setting(store, post):
     assert dg.prepare(settings(digest={"content": {"reserved": "list"}}), [risky()], store, people(), NOW)
 
 
+def test_a_message_under_analysis_is_not_announced(store):
+    waiting = {**risky(), "folder": "analyse"}
+    for reserved in ("count", "list"):
+        cfg = settings(digest={"content": {"reserved": reserved}})
+        assert not dg.prepare(cfg, [waiting], store, people(), NOW)
+        assert dg.prepare(cfg, [item(), waiting], store, people(), NOW)[0].reserved == []
+    assert dg.prepare(settings(digest={"content": {"reserved": "list"}}), [{**waiting, "folder": "sandbox"}], store, people(), NOW)      # gardé par le sandbox : annoncé
+
+
 def test_no_action_ever_links_to_a_dangerous_message(store):
     cfg = settings(digest={"content": {"reserved": "list"}, "actions": {"request": True}})
     letter = dg.prepare(cfg, [risky(), item("BBBBBBBBBB2", score=11.0)], store, people(), NOW)[0]              # le second dépasse le score libérable
