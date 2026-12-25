@@ -18,7 +18,7 @@ def register(app, kit):
 
     def tabs():
         return [("comptes", "Comptes", url_for("admins_page")), ("roles", "Rôles", url_for("roles_page")), ("sessions", "Sessions ouvertes", url_for("sessions_page")),
-                ("acces", "Règles d'accès", url_for("access_page")), ("annuaire", "Annuaire", url_for("directory_page")), ("jetons", "Jetons d'API", url_for("tokens_page"))]
+                ("acces", "Règles d'accès", url_for("access_page")), ("annuaire", "Annuaire", url_for("login_directory_page")), ("jetons", "Jetons d'API", url_for("tokens_page"))]
 
     def render(template, tab, status=200, **ctx):
         view = kit.view.get()
@@ -198,12 +198,12 @@ def register(app, kit):
 
     @app.get("/administrateurs/annuaire")
     @kit.require(RIGHT)
-    def directory_page():
+    def login_directory_page():
         return directory_view()
 
     @app.post("/administrateurs/annuaire")
     @kit.require(RIGHT)
-    def directory_save():
+    def login_directory_save():
         pairs = zip(request.form.getlist("group"), request.form.getlist("role"))
         raw = {"enabled": form_bool(request.form, "enabled"), "attribute": form_text(request.form, "attribute"),
                "mapping": [{"group": g.strip(), "role": r} for g, r in pairs if g.strip()][:30]}
@@ -211,11 +211,11 @@ def register(app, kit):
         if not result.get("ok"):
             return directory_view(result.get("error"), 422, raw)
         kit.flash("success", "Connexion par annuaire enregistrée." if raw["enabled"] else "Connexion par annuaire désactivée.")
-        return redirect(url_for("directory_page"))
+        return redirect(url_for("login_directory_page"))
 
     @app.post("/administrateurs/annuaire/essai")
     @kit.require(RIGHT)
-    def directory_try():
+    def login_directory_try():
         user = form_text(request.form, "user").lower()
         return directory_view(tried={"user": user, **manage("directory_lookup", user=user)})
 

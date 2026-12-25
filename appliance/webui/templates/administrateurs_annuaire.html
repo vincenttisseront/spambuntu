@@ -11,7 +11,7 @@
   <h2>Groupes admis</h2>
   <p>Les membres de ces groupes ouvrent la console avec leur mot de passe habituel. Leur compte est créé à la première connexion. Un compte local de même nom passe toujours avant : gardez-en au moins un pour les jours où l'annuaire ne répond pas.</p>
   {% if not live.available %}<div class="banner warning">{{ live.reason or live.error }}</div>{% endif %}
-  <form method="post" action="{{ url_for('directory_save') }}" class="form">{{ f.csrf() }}
+  <form method="post" action="{{ url_for('login_directory_save') }}" class="form">{{ f.csrf() }}
     {{ f.toggle('enabled', 'Autoriser la connexion par annuaire', d.enabled, ('Serveur : ' ~ live.servers|join(', ') ~ '. Enregistrer vaut confirmation de ce serveur.') if live.available else '') }}
     {{ f.text('attribute', 'Attribut de l\'identifiant', d.attribute, 'sAMAccountName pour Active Directory, uid pour OpenLDAP.') }}
     <fieldset class="field"><legend>Correspondance entre groupes et rôles</legend>
@@ -25,7 +25,7 @@
 <section class="card">
   <h2>Essayer un compte</h2>
   <p class="muted small">Montre le rôle qu'il obtiendrait. Aucun mot de passe n'est demandé.</p>
-  <form method="post" action="{{ url_for('directory_try') }}" class="form">{{ f.csrf() }}
+  <form method="post" action="{{ url_for('login_directory_try') }}" class="form">{{ f.csrf() }}
     {{ f.text('user', 'Identifiant', tried.user if tried else '', required=True) }}
     <div class="actions"><button type="submit" {% if not live.available %}disabled{% endif %}>Chercher</button></div>
   </form>
