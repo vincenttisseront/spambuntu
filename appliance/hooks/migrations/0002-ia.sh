@@ -8,7 +8,7 @@ id spambuntu-ai >/dev/null 2>&1 ||
 install -d -m 0750 -o spambuntu-ai -g spambuntu-ai /var/lib/spambuntu/ai /var/log/spambuntu/ai
 install -d -m 0755 -o spambuntu -g spambuntu /var/lib/spambuntu/aiconf
 install -d -m 0755 -o root -g root /etc/spambuntu-ai
-install -D -m 0644 /opt/spambuntu/current/ai/rspamd/spambuntu_ai.lua /etc/rspamd/local.d/rspamd.lua
+# Le module Rspamd est posé par install.sh --refresh (manifest.d), exécuté juste avant les migrations.
 [ -s /etc/spambuntu-ai/ai.json ] || echo '{"mode": "off"}' > /etc/spambuntu-ai/ai.json
 chmod 0644 /etc/spambuntu-ai/ai.json
 if [ -d /run/systemd/system ]; then

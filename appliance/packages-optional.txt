@@ -1,0 +1,3 @@
+# Paquets facultatifs de la passerelle (un par ligne) : leur absence n'empêche ni l'installation ni une mise à jour.
+# 7zip-rar (dépôt multiverse) ouvre les archives rar ; sans lui, une archive rar est traitée comme illisible.
+7zip-rar

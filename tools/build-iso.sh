@@ -128,7 +128,7 @@ if [ "$EMBED_DEBS" -eq 1 ]; then
         -extract /casper/ubuntu-server-minimal.ubuntu-server.manifest "$WORK/server.manifest" >/dev/null 2>&1 \
         || die "manifestes introuvables dans l'ISO de base"
     python3 -B "$ROOT/tools/iso_debs.py" "$WORK/minimal.manifest" "$WORK/server.manifest" \
-        --packages "$ROOT/appliance/packages.txt" "$ROOT/appliance/packages-sandbox.txt" --out "$PAYLOAD/debs"
+        --packages "$ROOT/appliance/packages.txt" "$ROOT/appliance/packages-optional.txt" "$ROOT/appliance/packages-sandbox.txt" --out "$PAYLOAD/debs"
 fi
 
 # --- 4 bis. Image de détonation du nœud sandbox --------------------------------------------------------------

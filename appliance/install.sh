@@ -81,11 +81,21 @@ install_packages() {
         local opts=(-o "Dir::Etc::sourcelist=$list" -o "Dir::Etc::sourceparts=-" -o "APT::Get::List-Cleanup=0" -o "APT::Sandbox::User=root")
         apt-get "${opts[@]}" update -q
         apt-get "${opts[@]}" install -y -q --no-install-recommends "${packages[@]}"
+        install_optional "${opts[@]}"
         rm -f "$list"
     else
         apt-get update -q
         apt-get install -y -q --no-install-recommends "${packages[@]}"
+        install_optional
     fi
+}
+
+install_optional() {   # OPTIONS_APT... : paquets facultatifs, chacun son tour
+    [ "$ROLE" = gateway ] || return 0
+    local pkg
+    while read -r pkg; do
+        apt-get "$@" install -y -q --no-install-recommends "$pkg" || echo "AVERTISSEMENT : paquet facultatif non installé : $pkg" >&2
+    done < <(grep -vE '^\s*(#|$)' "$SRC/packages-optional.txt")
 }
 
 # --- manifestes (manifest.d/*.conf) : comptes, répertoires, commandes, modules Rspamd, services ---
@@ -116,6 +126,15 @@ setup_dirs() {
     while read -r mode owner path source; do
         [ -s "$D$path" ] || { install -D -m "$mode" "$SRC/$source" "$D$path"; own "$owner" "$D$path"; }
     done < <(manifest seed)
+}
+
+# Une installation neuve est déjà dans l'état que les migrations construisent : les rejouer plus tard serait inutile.
+mark_migrations() {
+    local done_file="$D/var/lib/spambuntu/migrations.done" dir="$SRC/hooks/migrations" script
+    [ ! -e "$OPT/current" ] && [ ! -e "$done_file" ] || return 0
+    [ "$ROLE" != sandbox ] || dir="$SRC/hooks/migrations-sandbox"
+    mkdir -p "$(dirname "$done_file")"
+    for script in "$dir"/*.sh; do [ ! -f "$script" ] || basename "$script"; done > "$done_file"
 }
 
 install_release() {
@@ -324,6 +343,7 @@ elif [ "$MODE" = services ]; then
 elif [ "$ROLE" = sandbox ]; then
     install_packages
     provision
+    mark_migrations
     install_release
     install_sandbox_config
     enable_services
@@ -331,6 +351,7 @@ elif [ "$ROLE" = sandbox ]; then
 else
     install_packages
     provision
+    mark_migrations
     install_release
     install_tls
     install_config

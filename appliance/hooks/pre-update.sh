@@ -19,7 +19,7 @@ bash -n "$NEW/install.sh"
 
 # Dépendances système déclarées par la nouvelle version (ignorées avec DESTDIR, comme install.sh)
 pkgfile="packages.txt"
-if [ "$(tr -d '[:space:]' < "${DESTDIR:-}/etc/spambuntu/role" 2>/dev/null || true)" = sandbox ]; then
+if [ "$(cat "${DESTDIR:-}/etc/spambuntu/role" 2>/dev/null | tr -d '[:space:]' || true)" = sandbox ]; then
     pkgfile="packages-sandbox.txt"                                # nœud sandbox : jeu de paquets réduit
 fi
 if [ -z "${DESTDIR:-}" ] && [ -f "$NEW/$pkgfile" ]; then
@@ -33,6 +33,17 @@ if [ -z "${DESTDIR:-}" ] && [ -f "$NEW/$pkgfile" ]; then
         DEBIAN_FRONTEND=noninteractive apt-get update -q
         DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${missing[@]}"
     fi
+    if [ "$pkgfile" = packages.txt ] && [ -f "$NEW/packages-optional.txt" ]; then
+        while read -r pkg; do
+            dpkg -s "$pkg" >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "$pkg" ||
+                echo "AVERTISSEMENT : paquet facultatif non installé : $pkg"
+        done < <(grep -vE '^\s*(#|$)' "$NEW/packages-optional.txt")
+    fi
+fi
+
+# Fichiers système de la version en place, pour pouvoir y revenir vraiment (voir updater/spambuntu_snapshot.py)
+if [ -n "${SPAMBUNTU_FROM:-}" ]; then
+    python3 -I "$NEW/updater/spambuntu_snapshot.py" save "$SPAMBUNTU_FROM" --root "${DESTDIR:-/}"
 fi
 
 echo "Contrôles préalables réussis"

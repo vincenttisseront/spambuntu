@@ -42,7 +42,7 @@ base() {
     chroot "$ROOTFS" debconf-set-selections < "$REPO/appliance/debconf.preseed"
     # shellcheck disable=SC2086,SC2046
     chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive sh -c 'apt-get update -q && apt-get install -y -q --no-install-recommends "$@" && apt-get clean' sh \
-        $(grep -vhE '^\s*(#|$)' "$REPO/appliance/packages.txt") $EXTRA
+        $(grep -vhE '^\s*(#|$)' "$REPO"/appliance/packages{,-optional}.txt) $EXTRA
 }
 
 copy_code() {
