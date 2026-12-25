@@ -1,0 +1,34 @@
+# Rôle « Boîtes » : plan et contrat entre les lots
+
+Pile : Dovecot (IMAP, LMTP, Sieve, quotas), Postfix (réception depuis la passerelle, soumission 465/587), SOGo
+(webmail, CalDAV, CardDAV). Paquets Ubuntu 24.04 uniquement. Aucune limite d'utilisateurs, aucune licence tierce.
+ActiveSync (sogo-activesync) n'est pas installé. Le nœud Boîtes est une VM distincte de la passerelle, avec sa propre
+console (pilotage depuis la passerelle : plus tard).
+
+Flux : Internet -> passerelle -> Boîtes (port 25, réservé à la passerelle). Sortant : client -> Boîtes (465/587,
+authentifié) -> relayhost = passerelle (qui signe DKIM). L'IP du nœud Boîtes est un réseau de confiance de la passerelle.
+
+## Lots
+1. Socle : rôle `boxes` (ISO, install.sh, paquets, pare-feu, TLS, unités systemd, Dovecot/Postfix).
+2. Comptes : module `appliance/boxes/spambuntu_boxes.py` (comptes, alias, quotas) et sa ligne de commande.
+3. SOGo : webmail, agendas, contacts.
+4. Console du nœud Boîtes : comptes, alias, liaison avec la passerelle.
+5. Mobiles : profil de configuration iPhone et QR code.
+6. Sauvegarde et restauration.
+
+## Contrat
+- Rôle mémorisé dans `/etc/spambuntu/role` : `boxes`. Migrations propres : `hooks/migrations-boxes/`.
+- Configuration : `/etc/spambuntu/boxes.json` (root:spambuntu 0640)
+  `{"hostname": "", "gateway": "", "domains": ["exemple.fr"], "accounts": [{"address": "a@exemple.fr", "name": "",
+  "password_hash": "{ARGON2ID}...", "quota_mb": 2048, "enabled": true}], "aliases": [{"address": "x@exemple.fr",
+  "targets": ["a@exemple.fr"]}]}`
+- Commande `/usr/local/sbin/spambuntu-boxes` : `init [--no-reload]`, `apply [--from-request]`, `show` (sans les
+  empreintes). Demande de la console : `/var/lib/spambuntu/boxes/user/boxes-request.json`, unité
+  `spambuntu-boxes-apply.service`, état `boxes-status.json` (même principe que spambuntu_mail).
+- Fichiers générés par `apply` :
+  `/etc/dovecot/spambuntu/users` (passwd-file : `adresse:{HASH}::::::userdb_quota_rule=*:storage=NM`),
+  `/etc/postfix/spambuntu/{vmailbox_domains,vmailbox,virtual}` (format texthash),
+  postconf `virtual_mailbox_domains`, `virtual_mailbox_maps`, `virtual_alias_maps`, `relayhost=[gateway]:25`, `myhostname`.
+- Le lot 1 pose la configuration statique : `virtual_transport=lmtp:unix:private/dovecot-lmtp`, SASL par Dovecot,
+  utilisateur `vmail`, messages dans `/var/vmail/<domaine>/<utilisateur>/`, passwd-file ci-dessus comme passdb/userdb,
+  TLS dans `/etc/spambuntu/tls/`.
