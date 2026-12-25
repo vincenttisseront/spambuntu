@@ -72,6 +72,10 @@ de contrôle, destinataire inventé.
 **Relais sortant** : serveur, port, compte et mot de passe. Le mot de passe est illisible par la console et n'est envoyé que sur une
 connexion chiffrée ; il est redemandé si le serveur change.
 
+**Passer à l'envoi direct** : videz le champ « Serveur ». La passerelle contrôle alors le port 25, son nom et son nom inverse, les listes
+noires, le SPF et la signature DKIM de chaque domaine. Au moindre échec, le relais est conservé et la page liste ce qu'il faut corriger ; une
+case permet de passer outre.
+
 ## TLS
 
 | Réglage | Effet |

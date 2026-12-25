@@ -403,6 +403,7 @@ def render(cfg: dict, ctx) -> Plan:
         files[f"{POSTFIX}/transport_groups"] = File("".join(groups))
     post["transport_maps"] = ", ".join([*extra, ctx.postconf.get("transport_maps", f"texthash:{POSTFIX}/transport")])
     relay = cfg["relay"]
+    declared = (ctx.sections.get("auth") or {}).get("gateway_addresses", [])
     login = bool(relay["host"] and relay["user"] and cfg["relay_password"])
     if login:
         files[SASL] = File(f"[{relay['host']}]:{relay['port']} {relay['user']}:{cfg['relay_password']}\n", 0o600)
@@ -411,6 +412,8 @@ def render(cfg: dict, ctx) -> Plan:
         "smtp_sasl_auth_enable": "yes" if login else "no",
         "smtp_sasl_password_maps": f"texthash:{SASL}" if login else "",
         "smtp_sasl_security_options": "noanonymous",
+        # Adresses publiques déclarées (Authentification, Contrôle DNS) toutes en IPv4 : une sortie en IPv6 n'aurait ni SPF ni nom inverse vérifiés.
+        "smtp_address_preference": "ipv4" if declared and all(":" not in a for a in declared) else "any",
     })
 
     # --- file d'attente, bannière, taille

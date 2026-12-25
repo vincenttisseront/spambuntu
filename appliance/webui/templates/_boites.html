@@ -1,0 +1,13 @@
+{# Bannière commune : état de l'application de la configuration sur le nœud Boîtes. #}
+{% macro apply_banner(apply, csrf_token) -%}
+{% if apply.stuck %}
+<form method="post" action="{{ url_for('boites.retry') }}" class="banner warning banner-action">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <span>La dernière modification n'est pas encore appliquée.</span>
+  <button type="submit" class="small-btn">Relancer l'application</button>
+</form>
+{% elif apply.pending %}<div class="banner warning" role="status">Modification en cours d'application. Rechargez la page dans quelques secondes.</div>
+{% elif apply.expired %}<div class="banner error" role="alert">La dernière modification n'a pas été appliquée (demande expirée) : refaites-la.</div>
+{% elif apply.status and not apply.status.ok %}<div class="banner error" role="alert">Dernière modification non appliquée ({{ apply.status.at }}) : {{ apply.status.message }}</div>
+{% endif %}
+{%- endmacro %}

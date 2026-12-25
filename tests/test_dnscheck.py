@@ -201,3 +201,61 @@ def test_reverse_names_must_be_confirmed():
             "11.113.0.203.in-addr.arpa": {"PTR": ["<script>.fr."]}}
     r = resolver(zone)
     assert r.reverse("203.0.113.9") == ("mail.google.com", False) and r.reverse("203.0.113.10") == ("mx.vrai.fr", True) and r.reverse("203.0.113.11") == ("", False)
+
+
+# ------------------------------------------------------------------ envoi direct
+
+IP = "93.184.216.34"
+REVERSE = "34.216.184.93"
+GOOD_HOST = {"gmail.com": {"MX": ["20 alt.gmail.test.", "5 mx.gmail.test."]}, "mx.gmail.test": {"A": ["192.0.2.25"]},
+             "mail.exemple.fr": {"A": [IP]}, f"{REVERSE}.in-addr.arpa": {"PTR": ["mail.exemple.fr."]}}
+
+
+def sending(over=None, probe=lambda address: "220 ok", **ctx):
+    ctx = {"hostname": "mail.exemple.fr", "gateway_addresses": [IP], "emits": True, "probe": probe, **ctx}
+    return dns.run([], ctx, resolver({**GOOD_HOST, **(over or {})}))["sending"]
+
+
+def levels(result):
+    return {c["key"]: c["level"] for c in result["checks"]}
+
+
+def test_direct_sending_is_checked_only_when_the_gateway_delivers_itself():
+    seen = []
+    assert levels(sending(probe=lambda a: seen.append(a) or "220 ok")) == {"port25": "ok", "ptr": "ok", "blocklists": "ok"} and seen == ["192.0.2.25"]
+    assert sending(relay="smtp.operateur.fr") is None and sending(emits=False) is None
+
+
+@pytest.mark.parametrize("over, ctx, key, level, text", [
+    ({f"{REVERSE}.in-addr.arpa": {}}, {}, "ptr", "error", "n'a pas de nom inverse"),
+    ({f"{REVERSE}.in-addr.arpa": {"PTR": ["faux.test."]}}, {}, "ptr", "error", "ne mène pas à cette adresse"),
+    ({f"{REVERSE}.in-addr.arpa": {"PTR": ["autre.fr."]}, "autre.fr": {"A": [IP]}}, {}, "ptr", "warn", "autre.fr, pas mail.exemple.fr"),
+    ({"mail.exemple.fr": {"A": ["192.0.2.1"]}}, {}, "ptr", "error", "ne mène pas à"),
+    ({}, {"gateway_addresses": ["10.0.0.4"]}, "ptr", "error", "Adresse publique"),
+    ({}, {"hostname": "passerelle"}, "ptr", "error", "n'est pas complet"),
+    ({f"{REVERSE}.zen.spamhaus.org": {"A": ["127.0.0.11"]}}, {}, "blocklists", "error", "demandez son retrait"),
+    ({f"{REVERSE}.zen.spamhaus.org": {"A": ["127.255.255.254"]}}, {}, "blocklists", "warn", "refuse de répondre"),
+    ({f"{REVERSE}.in-addr.arpa": {"PTR": "panne"}}, {}, "ptr", "warn", "Non vérifié"),
+])
+def test_direct_sending_problems(over, ctx, key, level, text):
+    result = sending(over, **ctx)
+    assert levels(result)[key] == level and text in said(next(c for c in result["checks"] if c["key"] == key))
+
+
+def test_a_closed_port_25_is_an_error():
+    def refused(address):
+        raise ConnectionRefusedError("connexion refusée")
+    result = sending(probe=refused)
+    assert levels(result)["port25"] == "error" and "connexion refusée" in said(result["checks"][0])
+    assert levels(sending(probe=lambda a: "554 non"))["port25"] == "error"
+
+
+def test_blockers_need_spf_and_dkim_but_not_dmarc():
+    key = {"domain": D, "selector": "gw", "type": "rsa", "public": "ABC", "state": "active"}
+    zone = {**GOOD_HOST, D: {**txt(f"v=spf1 ip4:{IP} -all"), "MX": ["10 mail.exemple.fr."]}, f"gw._domainkey.{D}": txt("v=DKIM1; k=rsa; p=ABC")}
+    ctx = {"hostname": "mail.exemple.fr", "gateway_addresses": [IP], "emits": True, "probe": lambda a: "220 ok", "keys": [key]}
+    ready = dns.run([D], ctx, resolver(zone))
+    assert dns.blockers(ready) == [] and next(c for c in ready["domains"][D]["checks"] if c["key"] == "dmarc")["level"] == "error"
+    assert [b.split(" : ")[0] for b in dns.blockers(dns.run([D], {**ctx, "keys": []}, resolver(zone)))] == [f"DKIM de {D}"]
+    assert dns.blockers(dns.run([D], ctx, resolver({**zone, D: txt("v=spf1 -all")})))[0].startswith(f"SPF de {D}")
+    assert dns.blockers(dns.run([D], ctx, resolver({**zone, D: {"TXT": "panne"}})))[0].startswith(f"SPF de {D} : Non vérifié")

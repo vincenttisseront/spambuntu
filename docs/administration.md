@@ -133,7 +133,7 @@ Ce qu'elle a reçu puis perdu avant de l'écrire est hors de portée de syslog. 
   qu'avec la session d'un administrateur connecté depuis moins de 24 heures, et ce changement laisse une trace.
 * **Suivre une branche** : root demande lui-même à GitHub le dernier commit de la branche enregistrée, et refuse si ce n'est plus celui que la page affichait (« relancez la
   recherche »). Une branche dont l'historique a été réécrit, ou revenue en arrière, est proposée comme telle.
-* **Numéro de version** : une version de branche s'affiche « 0.4.0-rc.1, modification f95d066 ». Une version publiée plus récente reste proposée si vous revenez aux versions publiées.
+* **Numéro de version** : une version de branche s'affiche « 0.4.0, modification f95d066 ». Une version publiée plus récente reste proposée si vous revenez aux versions publiées.
 * **Échec** : si la console ne répond pas dans la nouvelle version, la précédente est rétablie toute seule et la page garde le motif.
 * **Coupure** : une installation arrêtée proprement (extinction, délai dépassé) revient en arrière. Après une coupure de courant pendant les dernières étapes, la
   version précédente est rétablie au démarrage suivant (`spambuntu-update-recover.service`).

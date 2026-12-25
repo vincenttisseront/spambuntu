@@ -9,11 +9,15 @@ NEW="${SPAMBUNTU_NEW_DIR:?SPAMBUNTU_NEW_DIR manquant}"
 
 role="$(cat "${DESTDIR:-}/etc/spambuntu/role" 2>/dev/null | tr -d '[:space:]' || true)"
 
-# Régénère les fichiers de Rspamd et de Postfix avec le code de cette version, puis relance ses services.
+# Régénère les fichiers de Rspamd et de Postfix (nœud Boîtes : de Dovecot et de Postfix) avec le code de cette version, puis relance ses services.
 # Une configuration refusée fait échouer la mise à jour (retour arrière) ; un service lent ou absent, non.
 start_version() {
     [ -z "${DESTDIR:-}" ] || return 0
-    [ "$role" = sandbox ] || /usr/local/sbin/spambuntu-config apply --no-reload
+    case "$role" in
+        sandbox) ;;
+        boxes) /usr/local/sbin/spambuntu-boxes init --no-reload ;;
+        *) /usr/local/sbin/spambuntu-config apply --no-reload ;;
+    esac
     bash "$NEW/install.sh" --services
 }
 
@@ -47,7 +51,7 @@ mkdir -p "$(dirname "$done_file")"
 touch "$done_file"
 shopt -s nullglob
 migrations_dir="$NEW/hooks/migrations"                       # passerelle (rôle par défaut)
-[ "$role" != sandbox ] || migrations_dir="$NEW/hooks/migrations-sandbox"
+case "$role" in sandbox | boxes) migrations_dir="$NEW/hooks/migrations-$role" ;; esac
 for migration in "$migrations_dir"/*.sh; do   # ordre alphabétique : 0001-xxx.sh, 0002-xxx.sh…
     name="$(basename "$migration")"
     if grep -qxF "$name" "$done_file"; then

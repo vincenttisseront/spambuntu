@@ -10,6 +10,8 @@ if [ "$(cat /etc/spambuntu/role 2>/dev/null)" = sandbox ]; then
     echo
     exit 0
 fi
+title="Spambuntu $version"
+[ "$(cat /etc/spambuntu/role 2>/dev/null)" != boxes ] || title="$title : nœud BOÎTES (messagerie)"
 bind="127.0.0.1:8080"; scheme="http"
 if [ -r /etc/spambuntu/webui.env ]; then
     b="$(sed -n 's/^SPAMBUNTU_BIND=//p' /etc/spambuntu/webui.env | tail -n1)"
@@ -19,7 +21,7 @@ fi
 port="${bind##*:}"
 ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo
-echo "  Spambuntu $version"
+echo "  $title"
 echo "  Console : $scheme://${ip:-<adresse-ip>}:$port"
 if [ -f /root/spambuntu-console-password.txt ]; then
     echo "  Mot de passe initial : sudo cat /root/spambuntu-console-password.txt"

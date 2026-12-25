@@ -124,9 +124,15 @@ def branch_version(base: str, when: datetime, sha: str) -> str:
 
 
 def version_label(version: str) -> str:
-    """Version telle qu'on la lit : « 0.4.0-rc.1.dev.20261225191533.gf620152 » -> « 0.4.0-rc.1, modification f620152 »."""
-    m = re.fullmatch(r"(.+?)[.-]dev\.\d{14}\.g([0-9a-f]{7})", version)
-    return f"{m.group(1)}, modification {m.group(2)}" if m else version
+    """Version telle qu'on la lit, avec celle du fichier VERSION de la branche : « 0.4.0-rc.1.dev.20261225191533.gf620152 » -> « 0.4.0-rc.1,
+    modification f620152 » ; « 0.4.1-dev.20261225191533.gf620152 » -> « 0.4.0, modification f620152 »."""
+    m = re.fullmatch(r"(.+?)([.-])dev\.\d{14}\.g([0-9a-f]{7})", version)
+    if not m:
+        return version
+    base, after, commit = m.groups()
+    if after == "-" and (final := re.fullmatch(r"(\d+\.\d+)\.([1-9]\d*)", base)):          # l'inverse de branch_version
+        base = f"{final.group(1)}.{int(final.group(2)) - 1}"
+    return f"{base}, modification {commit}"
 
 
 def now_iso() -> str:

@@ -4,6 +4,16 @@
 {% from "_auth.html" import dns_record %}
 {% block title %}Contrôle DNS · Spambuntu{% endblock %}
 {% macro spf_tree(items) %}<ul class="auth-tree">{% for t in items %}<li><code>{{ t.term }}</code> <span class="muted small">{{ t.cost }} requête{{ 's' if t.cost > 1 }}</span>{% if t.children %}{{ spf_tree(t.children) }}{% endif %}</li>{% endfor %}</ul>{% endmacro %}
+{% macro report(c, prefix) %}
+<section class="card auth-check">
+  <h2 class="auth-title">{{ c.title }} <span class="pill {{ c.level }}">{{ 'Non vérifié' if c.unknown else ('Sans objet' if c.key == 'dkim' and c.level == 'off' else levels[c.level]) }}</span></h2>
+  <ul class="auth-points-list">{% for p in c.points %}<li class="{{ p.level }}">{{ icon({'ok': 'check', 'off': 'help'}.get(p.level, 'alert')) }}<span>{{ p.text }}</span></li>{% endfor %}</ul>
+  {% if c.found %}<p class="muted small auth-label">Publié actuellement</p>{% for r in c.found %}<div class="dns-record">{{ r }}</div>{% endfor %}{% endif %}
+  {% if c.tree %}<details><summary class="small">Détail des {{ c.lookups }} requête{{ 's' if c.lookups > 1 }} DNS</summary>{{ spf_tree(c.tree) }}</details>{% endif %}
+  {% if c.recommended %}<p class="small auth-label"><strong>{{ 'À publier' if c.level != 'off' else 'Pour aller plus loin' }}</strong></p>
+  {% for r in c.recommended %}{{ dns_record('%s-%d' % (prefix, loop.index), r.name, r.value, r.type, r.note, zone_line(r.name, r.value) if r.type == 'TXT' and r.value|length > 250 else '') }}{% endfor %}{% endif %}
+</section>
+{% endmacro %}
 {% block content %}
 <h1>Contrôle DNS</h1>
 {{ f.tabs(tabs, tab) }}
@@ -23,17 +33,11 @@
   <tbody>{% for name, d in results.items() %}<tr{% if name == chosen %} class="current"{% endif %}><td><a class="mono" href="{{ url_for('auth_dns', domaine=name) }}"{% if name == chosen %} aria-current="true"{% endif %}>{{ name }}</a></td>{% for c in d.checks %}<td><span class="auth-dot {{ c.level }}" title="{{ c.title }} : {{ levels[c.level]|lower }}"><span class="sr-only">{{ levels[c.level] }}</span></span></td>{% endfor %}</tr>{% endfor %}</tbody>
 </table></div></section>
 {% endif %}
+{% if cache.sending %}<h2 class="auth-domain">Envoi direct</h2>
+<p class="muted small">La passerelle remet elle-même le courrier sortant : voici ce que les destinataires vérifient d'elle.</p>
+{% for c in cache.sending.checks %}{{ report(c, 'e%d' % loop.index) }}{% endfor %}{% endif %}
 <h2 class="auth-domain mono">{{ chosen }}</h2>
-{% for c in check.checks %}{% set n = loop.index %}
-<section class="card auth-check">
-  <h2 class="auth-title">{{ c.title }} <span class="pill {{ c.level }}">{{ 'Non vérifié' if c.unknown else ('Sans objet' if c.key == 'dkim' and c.level == 'off' else levels[c.level]) }}</span></h2>
-  <ul class="auth-points-list">{% for p in c.points %}<li class="{{ p.level }}">{{ icon({'ok': 'check', 'off': 'help'}.get(p.level, 'alert')) }}<span>{{ p.text }}</span></li>{% endfor %}</ul>
-  {% if c.found %}<p class="muted small auth-label">Publié actuellement</p>{% for r in c.found %}<div class="dns-record">{{ r }}</div>{% endfor %}{% endif %}
-  {% if c.tree %}<details><summary class="small">Détail des {{ c.lookups }} requête{{ 's' if c.lookups > 1 }} DNS</summary>{{ spf_tree(c.tree) }}</details>{% endif %}
-  {% if c.recommended %}<p class="small auth-label"><strong>{{ 'À publier' if c.level != 'off' else 'Pour aller plus loin' }}</strong></p>
-  {% for r in c.recommended %}{{ dns_record('c%d-%d' % (n, loop.index), r.name, r.value, r.type, r.note, zone_line(r.name, r.value) if r.type == 'TXT' and r.value|length > 250 else '') }}{% endfor %}{% endif %}
-</section>
-{% endfor %}
+{% for c in check.checks %}{{ report(c, 'c%d' % loop.index) }}{% endfor %}
 {% endif %}
 
 <form method="post" action="{{ url_for('auth_dns_save') }}" class="card form">{{ f.csrf() }}

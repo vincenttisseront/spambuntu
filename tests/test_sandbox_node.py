@@ -321,6 +321,8 @@ def test_firewall_syntax_is_accepted_by_nft(tmp_path):
     f = tmp_path / "r.nft"
     f.write_text(node.render_firewall("10.0.0.5", 8444, ["10.0.1.0/24"], ["10.0.0.1:udp:123"]))
     r = subprocess.run(["nft", "-c", "-f", str(f)], capture_output=True, text=True)
+    if r.returncode and "Operation not permitted" in r.stderr:
+        pytest.skip("nft ne peut pas lire le noyau sans les droits root")
     assert r.returncode == 0, r.stderr
 
 

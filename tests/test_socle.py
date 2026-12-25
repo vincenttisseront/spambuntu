@@ -165,9 +165,9 @@ def manifests():
 
 def test_manifests_are_consistent():
     known = {"role", "user", "dir", "wrapper", "lua", "seed", "enable", "port", "confine"}
-    wrappers, users = {}, {"gateway": {"root"}, "sandbox": {"root"}}
+    wrappers, users = {}, {"gateway": {"root"}, "sandbox": {"root"}, "boxes": {"root"}}
     for path, lines in manifests():
-        assert lines[0][0] == "role" and lines[0][1] in ("gateway", "sandbox"), path
+        assert lines[0][0] == "role" and lines[0][1] in ("gateway", "sandbox", "boxes"), path
         role = lines[0][1]
         for directive, *args in lines[1:]:
             assert directive in known, (path, directive)

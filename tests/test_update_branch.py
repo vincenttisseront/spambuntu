@@ -28,7 +28,7 @@ def test_branch_versions_sort_between_published_ones():
     order = ["0.4.0-rc.1", v("0.4.0-rc.1", "2026-12-25T19:14:52"), v("0.4.0-rc.1", "2026-12-26T08:00:00", "0" * 40), "0.4.0-rc.2", "0.4.0", v("0.4.0", "2026-12-27T08:00:00"), "0.4.1"]
     assert order[1] == "0.4.0-rc.1.dev.20261225191452.gf620152" and order[5].startswith("0.4.1-dev.20261227080000.g")
     assert sorted(order, key=upd.version_key) == order
-    assert upd.version_label(order[1]) == "0.4.0-rc.1, modification f620152" and upd.version_label(order[5]) == "0.4.1, modification f620152" and upd.version_label("0.4.0") == "0.4.0"
+    assert upd.version_label(order[1]) == "0.4.0-rc.1, modification f620152" and upd.version_label(order[5]) == "0.4.0, modification f620152" and upd.version_label("0.4.0") == "0.4.0"
     with pytest.raises(upd.UpdateError):
         v("n'importe quoi", "2026-12-25T19:14:52")
 

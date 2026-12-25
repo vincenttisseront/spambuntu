@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "_boites.html" import apply_banner %}
+{% block title %}Réglages · Spambuntu{% endblock %}
+{% block content %}
+<h1>Réglages</h1>
+{{ apply_banner(apply, csrf_token) }}
+<form method="post" action="{{ url_for('boites.settings_save') }}" class="card form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <h2>Nœud Boîtes</h2>
+  <div class="grid">
+    <label>Nom d'hôte de messagerie<input name="hostname" value="{{ cfg.hostname }}" placeholder="boites.exemple.fr" maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    <label>Passerelle antispam (nom ou IPv4)<input name="gateway" value="{{ cfg.gateway }}" placeholder="10.0.0.2" maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+  </div>
+  <p class="muted small">Le nom d'hôte est celui que les ordinateurs et les mobiles utilisent pour se connecter.
+    Tout le courrier entre et sort par la passerelle : tant qu'elle n'est pas renseignée, le port 25 reste fermé et le
+    courrier sortant attend.</p>
+  <div class="actions"><button type="submit" class="primary">Appliquer</button></div>
+</form>
+
+{% set ip = node or 'IP-DU-NŒUD' %}
+<section class="card">
+  <h2>À configurer sur la passerelle</h2>
+  <p>Dans la console de la passerelle, complétez deux champs de la page « Messagerie », sans retirer ce qui s'y trouve déjà, puis créez une clé de signature par domaine.</p>
+  <h3>1. Domaines protégés (courrier entrant)</h3>
+  {% if cfg.domains %}<pre class="preview">{% for d in cfg.domains %}{{ d }} {{ ip }}:25
+{% endfor %}</pre>
+  {% else %}<p class="muted">Ajoutez d'abord un domaine dans la page <a href="{{ url_for('boites.domains_page') }}">Domaines</a>.</p>{% endif %}
+  <h3>2. Réseaux de confiance (courrier sortant)</h3>
+  <pre class="preview">{{ ip }}</pre>
+  <p class="muted small">{% if node %}{{ node }} est l'adresse de cette machine vue de son réseau ; si une traduction d'adresses la sépare
+    de la passerelle, indiquez l'adresse que la passerelle voit.{% else %}L'adresse de cette machine n'a pas pu être déterminée : remplacez IP-DU-NŒUD.{% endif %}
+    N'autorisez que cette adresse, pas tout le réseau : un serveur de confiance peut envoyer vers n'importe quelle destination.</p>
+  <h3>3. Signature DKIM (courrier sortant)</h3>
+  <p>Page « Authentification », onglet « Signature DKIM » : créez une clé pour chaque domaine et publiez son enregistrement DNS. La passerelle
+    signe alors ce que ce nœud lui remet, parce que son adresse est dans les réseaux de confiance. L'onglet « Contrôle DNS » vérifie ensuite le
+    SPF, le nom inverse, le port 25 et les listes noires.</p>
+</section>
+{% endblock %}

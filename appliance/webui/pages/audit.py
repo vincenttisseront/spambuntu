@@ -34,7 +34,7 @@ def describe(entry: dict, roles: dict | None = None) -> str:
             continue
         if key == "section":
             module = config.sections().get(value)
-            value = {"mail": "Messagerie", "ai": "Analyse IA"}.get(value) or (module.TITLE if module else value)
+            value = {"mail": "Messagerie", "ai": "Analyse IA", "boxes": "Nœud Boîtes"}.get(value) or (module.TITLE if module else value)
         if key in ("permission", "permissions"):
             value = [PERMISSIONS.get(v, v) for v in (value if isinstance(value, list) else [value])]
         elif key == "role":

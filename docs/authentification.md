@@ -89,8 +89,13 @@ En ligne de commande : `spambuntu-dkim list`, `generate`, `import`, `check`, `ac
 MX, SPF (avec le décompte réel des requêtes, « include » compris), DKIM, DMARC, MTA-STS, TLS-RPT, BIMI. Le contrôle ne modifie rien ; il
 dure au plus une vingtaine de secondes et son résultat est conservé jusqu'au suivant.
 
+Si la passerelle remet elle-même le courrier sortant (réseaux de confiance déclarés, aucun relais), la partie **Envoi direct** vérifie aussi
+ce que les destinataires regardent d'elle : port 25 ouvert vers l'extérieur (connexion à Gmail puis Outlook, sans rien envoyer), nom
+annoncé, nom inverse (PTR), listes noires Spamhaus et SpamCop.
+
 * **Adresses publiques de la passerelle** : à renseigner derrière une traduction d'adresse, sinon le contrôle ne peut pas dire si le MX
-  désigne la passerelle ni si SPF l'autorise.
+  désigne la passerelle ni si SPF l'autorise. Si elles sont toutes en IPv4,
+  Postfix envoie de préférence en IPv4.
 * **Serveur DNS** : si votre DNS interne ne répond pas comme internet, indiquez un résolveur public.
 * **Progression DMARC** : `none` avec rapports, puis `quarantine` à 25 %, puis 100 %, puis `reject`. L'étape suivante est proposée quand les
   rapports couvrent au moins 14 jours et 100 messages, avec 98 % de conformité hors usurpations déclarées.

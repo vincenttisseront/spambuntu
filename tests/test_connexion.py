@@ -435,3 +435,11 @@ def test_config_program_uses_a_single_copy_of_its_classes():
     """Lancé comme programme, le module ne doit pas exister en double : les fichiers rendus par les sections ne seraient plus reconnus."""
     r = subprocess.run([sys.executable, "-I", str(ROOT / "appliance/config/spambuntu_config.py"), "validate", "smtp"], input='{"banner": "$x"}', capture_output=True, text=True)
     assert r.returncode == 1 and r.stderr.startswith("Erreur : Bannière")
+
+
+def test_ipv4_is_preferred_when_only_ipv4_addresses_are_declared():
+    def preference(*addresses):
+        cfg = smtp.validate({})
+        ctx = config.Context(mail=MAIL, sections={"smtp": cfg, "auth": {"gateway_addresses": list(addresses)}}, postconf={})
+        return smtp.render(cfg, ctx).postconf["smtp_address_preference"]
+    assert (preference(), preference("203.0.113.9"), preference("203.0.113.9", "2001:db8::1")) == ("any", "ipv4", "any")

@@ -70,7 +70,7 @@ Un worker n'a pas internet : c'est la passerelle qui lui donne sa version. Mette
 
 Le worker n'installe que ce que la passerelle a signé. Elle signe avec une clé que seul root peut lire ; le worker en reçoit la partie publique à
 l'appairage, contrôlée par le code recopié (le service exposé aux workers ne peut pas en donner une autre), et vérifie la signature, puis la taille et la somme de l'archive avant d'en ouvrir quoi que ce soit. Une déclaration plus ancienne que la
-dernière reçue est refusée, même bien signée. Pour appairer, le worker et la passerelle doivent connaître le même format de code (0.4.0-rc.2 ou plus récente).
+dernière reçue est refusée, même bien signée. Pour appairer, le worker et la passerelle doivent toutes deux avoir cette fonction.
 
 Une mise à jour est gardée si les services du worker tournent, si son moteur d'analyse est toujours là et si la passerelle le voit au travail dans la nouvelle version.
 Le programme de l'ancienne version, encore en marche, interroge la passerelle de son côté et sert de témoin :

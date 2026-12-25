@@ -10,7 +10,7 @@ Redis, le contrôleur de Rspamd et les moteurs écoutent sur 127.0.0.1 sans mot 
 la machine les commande, y compris celui du portail exposé à internet. Les droits viennent des manifestes (manifest.d) :
   port 11342 _rspamd,spambuntu    seuls ces comptes, et root, ouvrent une connexion vers ce port (« 11335/udp » pour UDP) ;
   confine spambuntu-portal        ce compte n'ouvre rien d'autre en local que les ports où il est cité, et le DNS.
-Aucun compte de service ne parle au SMTP local (la machine y est de confiance), sauf Postfix et Rspamd.
+Aucun compte de service ne parle au SMTP local (la machine y est de confiance), sauf Postfix, Rspamd et Dovecot (nœud Boîtes).
 
 Seules les connexions qui commencent et restent dans la machine sont examinées (interface lo, adresse publique comprise). Table
 nftables dédiée : ni ufw ni les règles de l'administrateur ne sont touchés. Un compte absent est ignoré. Sans nft, rien n'est
@@ -33,7 +33,9 @@ TABLE = "spambuntu_local"
 UNIT = "spambuntu-local.service"
 PORT_RE = re.compile(r"(\d{1,5})(?:/(tcp|udp))?")
 SMTP = (25, 465, 587)
-SMTP_CLIENTS = ("postfix", "_rspamd")                       # remise, et rapports DMARC envoyés par l'outil de Rspamd
+# Remise, rapports DMARC envoyés par l'outil de Rspamd ; nœud Boîtes : réponses d'absence et redirections Sieve (Dovecot, « vmail »).
+SMTP_CLIENTS = ("postfix", "_rspamd", "vmail")
+ROLE_FILE = Path("/etc/spambuntu/role")
 
 
 class LocalError(Exception):
@@ -60,6 +62,13 @@ def declared(release: Path = RELEASE, role: str = "gateway") -> dict:
             elif directive == "user":
                 accounts.append(args[0])
     return {"ports": ports, "confined": list(dict.fromkeys(confined)), "accounts": list(dict.fromkeys([*accounts, *confined]))}
+
+
+def machine_role() -> str:
+    try:
+        return ROLE_FILE.read_text(encoding="utf-8").strip() or "gateway"
+    except OSError:
+        return "gateway"
 
 
 def uid_of(name: str) -> int | None:
@@ -114,7 +123,7 @@ def nft(args: list, text: str | None = None) -> subprocess.CompletedProcess:
 
 
 def apply(release: Path = RELEASE, run=nft) -> str:
-    wanted = declared(release)
+    wanted = declared(release, machine_role())
     done = run(["-f", "-"], render(wanted))
     if done.returncode:
         raise LocalError(f"nft a refusé les règles : {' '.join(done.stderr.split())[:300]}")
@@ -130,7 +139,7 @@ def status(release: Path = RELEASE, run=nft) -> dict:
     """État pour la page Supervision. Ne lève jamais."""
     open_ports = "les services locaux sont joignables par tous les comptes de la machine"
     try:
-        wanted = declared(release)
+        wanted = declared(release, machine_role())
         loaded = run(["list", "table", "inet", TABLE])
         if loaded.returncode:
             return {"state": "error", "detail": f"Règles absentes : {open_ports}. Redémarrez ce service."}
@@ -147,7 +156,7 @@ def main(argv=None) -> int:
     action = ap.parse_args(argv).action
     try:
         if action == "show":
-            print(render(declared()), end="")
+            print(render(declared(role=machine_role())), end="")
             return 0
         if action == "status":
             found = status()

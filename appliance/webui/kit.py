@@ -62,8 +62,9 @@ def run_json_via_sudo(program: str, args: list, timeout: int = 60, error: str = 
 
 
 class Kit:
-    def __init__(self, app, secret: str):
+    def __init__(self, app, secret: str, role: str = "gateway"):
         self.app = app
+        self.role = role                            # « gateway », ou « boxes » (nœud Boîtes)
         self.secret = secret
         self.version = "dev"
         self._nav: list = []

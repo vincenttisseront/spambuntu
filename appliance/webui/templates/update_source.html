@@ -22,7 +22,7 @@
       <datalist id="branches"></datalist>
       <p class="hint-text" id="h-branch">Par exemple <code>main</code>.</p></div>
     <div class="banner warning" role="note"><strong>Ce code n'est pas signé.</strong> Toute personne qui peut pousser sur cette branche décide de ce que l'appliance
-      exécute, workers du sandbox compris. Protégez votre compte GitHub par une double authentification.</div>
+      exécute{{ ', workers du sandbox compris' if gateway }}. Protégez votre compte GitHub par une double authentification.</div>
   </div>
   {{ f.save('Enregistrer la source') }}
 </form>

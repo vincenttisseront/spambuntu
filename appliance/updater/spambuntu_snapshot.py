@@ -26,8 +26,11 @@ SYSTEM = (   # remis à l'identique : un fichier de ces motifs absent de l'archi
     "etc/systemd/system/spambuntu*", "etc/systemd/system/*.wants/spambuntu*", "etc/systemd/system/*.d/spambuntu*.conf",
     "etc/sudoers.d/spambuntu*", "usr/local/sbin/spambuntu*", "etc/logrotate.d/spambuntu", "etc/update-motd.d/90-spambuntu",
     "etc/clamav/clamd.conf", "etc/clamav/freshclam.conf", "etc/unbound/unbound.conf.d/spambuntu.conf",
+    # Nœud Boîtes. Ni « etc/dovecot/spambuntu/local.d » (réglages de l'administrateur) ni sogo.conf (régénéré par SOGo à son démarrage).
+    "etc/dovecot/dovecot.conf", "etc/dovecot/spambuntu/users", "etc/dovecot/spambuntu/sieve", "etc/nginx/sites-available/spambuntu*",
+    "etc/nginx/sites-enabled/spambuntu*", "etc/sysctl.d/60-spambuntu*",
 )
-CONFIG = ("etc/spambuntu/mail.json", "etc/spambuntu/conf.d")   # remis seulement si l'ancienne version refuse l'actuelle
+CONFIG = ("etc/spambuntu/mail.json", "etc/spambuntu/conf.d", "etc/spambuntu/boxes.json")   # remis seulement si l'ancienne version refuse l'actuelle
 BACKUPS = "var/lib/spambuntu/backups"
 KEEP = 3
 # Jamais arrêtées ni relancées ici : la mise à jour tourne dans l'une d'elles, et le moteur relance lui-même la console.
@@ -103,7 +106,7 @@ def extract(root: Path, tar: tarfile.TarFile, patterns) -> None:
 def apply(root: Path) -> bool:
     if root != Path("/"):
         return True
-    for program in ("spambuntu-config", "spambuntu-mail"):   # la 0.3.0 n'a que le second
+    for program in ("spambuntu-config", "spambuntu-mail", "spambuntu-boxes"):   # la 0.3.0 n'a que le deuxième ; nœud Boîtes : le dernier
         if Path("/usr/local/sbin", program).exists():
             return run(root, f"/usr/local/sbin/{program}", "apply")
     return True                                              # nœud sandbox : pas de configuration de messagerie

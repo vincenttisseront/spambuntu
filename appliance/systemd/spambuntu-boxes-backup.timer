@@ -1,0 +1,10 @@
+[Unit]
+Description=Spambuntu - sauvegarde quotidienne du nœud Boîtes
+
+[Timer]
+OnCalendar=*-*-* 02:30
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

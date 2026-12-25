@@ -31,7 +31,7 @@ def register(app, kit):
     # ------------------------------------------------------------------ source des mises à jour
 
     def source_view(values: dict, error=None, status=200):
-        return kit.no_store(render_template("update_source.html", active="update", tabs=tabs(), tab="source", v=values, repo=cfg().repo, error=error), status)
+        return kit.no_store(render_template("update_source.html", active="update", tabs=tabs(), tab="source", v=values, repo=cfg().repo, error=error, gateway=kit.role == "gateway"), status)
 
     @app.get("/system/update/source")
     @kit.require("system.read")
@@ -117,6 +117,8 @@ def register(app, kit):
     def api_nodes():
         """Workers du sandbox. Ce qu'ils annoncent vient d'une autre machine : texte seulement, borné."""
         current, out = upd.current_version(cfg()), []
+        if kit.role != "gateway":
+            return jsonify(nodes=out)
         for w in kit.tool("spambuntu-sandboxctl", ["workers"], timeout=20).get("workers") or []:
             if w.get("revoked"):
                 continue

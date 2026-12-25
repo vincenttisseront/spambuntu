@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import pagination %}
+{% from "_boites.html" import apply_banner %}
+{% block title %}Comptes · Spambuntu{% endblock %}
+{% block content %}
+<h1>Comptes</h1>
+{{ apply_banner(apply, csrf_token) }}
+{% if not total %}
+<section class="card empty">
+  {% if has_domains %}<p>Aucun compte pour le moment.</p><a class="btn primary" href="{{ url_for('boites.account_new') }}">{{ icon('plus') }}Nouveau compte</a>
+  {% else %}<p>Déclarez un domaine avant de créer des comptes.</p><a class="btn primary" href="{{ url_for('boites.domains_page') }}">{{ icon('globe') }}Domaines</a>{% endif %}
+</section>
+{% else %}
+<div class="toolbar-row">
+  <form method="get" class="filters toolbar-search" role="search">
+    <label class="search">{{ icon('search') }}<input type="search" name="q" value="{{ q }}" placeholder="Adresse ou nom" aria-label="Rechercher un compte"></label>
+  </form>
+  <span class="spacer"></span>
+  <a class="btn primary" href="{{ url_for('boites.account_new') }}">{{ icon('plus') }}Nouveau compte</a>
+</div>
+{% if accounts %}
+<div class="card tablecard scroll">
+  <table class="list">
+    <thead><tr><th>Adresse</th><th class="col-to">Nom affiché</th><th>Quota</th><th>État</th><th class="act"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+    {% for a in accounts %}
+      <tr>
+        <td class="addr"><a href="{{ url_for('boites.account_edit', address=a.address) }}">{{ a.address }}</a></td>
+        <td class="col-to">{{ a.name or '—' }}</td>
+        <td class="nowrap num">{{ a.quota_mb|quota }}</td>
+        <td><span class="pill {{ 'cat-delivered' if a.enabled else 'cat-tagged' }}">{{ 'Actif' if a.enabled else 'Désactivé' }}</span></td>
+        <td class="act nowrap"><a class="btn icon-btn" href="{{ url_for('boites.mobile_page', address=a.address) }}" title="Configurer un mobile" aria-label="Configurer un mobile pour {{ a.address }}">{{ icon('phone') }}</a> <a class="btn icon-btn" href="{{ url_for('boites.account_edit', address=a.address) }}" title="Modifier" aria-label="Modifier {{ a.address }}">{{ icon('pencil') }}</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{{ pagination(pager, url_for('boites.accounts_page', q=q or None, page=pager.page - 1), url_for('boites.accounts_page', q=q or None, page=pager.page + 1)) }}
+{% else %}<div class="card empty">Aucun compte ne correspond à « {{ q }} ». <a href="{{ url_for('boites.accounts_page') }}">Tout afficher</a></div>{% endif %}
+{% endif %}
+{% endblock %}

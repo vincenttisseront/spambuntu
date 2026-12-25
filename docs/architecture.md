@@ -2,12 +2,13 @@
 
 ## Aujourd'hui (0.4.0)
 
-Trois rôles peuvent être sur des machines différentes.
+Quatre rôles peuvent être sur des machines différentes.
 
 | Rôle | Ce qui y tourne | Liaison avec la passerelle |
 | --- | --- | --- |
 | Passerelle et gestion | Postfix, Rspamd, Redis, ClamAV, moteurs Spambuntu, console, portail, quarantaine, journaux | |
 | Sandbox | worker de détonation, une microVM jetable par fichier | le worker appelle la passerelle, port 8444, TLS avec certificats des deux côtés, appairage par code depuis la console |
+| Boîtes | Dovecot, SOGo, Postfix : comptes, webmail, agendas, contacts, avec sa propre console (Ubuntu 26.04, ISO distincte) | la passerelle lui livre le courrier (port 25) ; il envoie par elle, et elle signe (voir `docs/boites.md`) |
 | IA | un serveur Ollama installé par vous | la passerelle appelle le serveur en HTTPS, avec jeton et autorité de certification privée au besoin |
 
 Un worker peut être ajouté ou retiré sans interruption : plusieurs se partagent la file d'analyse.
@@ -33,8 +34,7 @@ analyse), avec une seule ISO et le choix du rôle à l'installation. Rien de cel
 | Mises à jour | la passerelle signe une copie de sa version et les workers la suivent (`spambuntu-update relay` et `node`) | la même copie, envoyée par la gestion aux passerelles, avec contrôle de compatibilité |
 | Nœud IA | client Ollama complet | rôle « IA » de l'ISO : Ollama, modèles, certificat |
 
-Le rôle « Boîtes » (Dovecot, SOGo, Postfix), développé sur sa propre branche, se place derrière la passerelle : il est alors le serveur de
-destination déclaré dans **Messagerie**. Pour s'intégrer sans conflit, un nouveau rôle ajoute ses manifestes (`manifest.d/`, directive
+Pour s'intégrer sans conflit, un nouveau rôle ajoute ses manifestes (`manifest.d/`, directive
 `role`), ses unités, sa liste de paquets et ses pages, sans modifier `install.sh` au-delà de la liste des rôles.
 
 À décider avant de commencer : volume de messages attendu, GPU sous VMware (attribution directe ou vGPU), maintien d'une
