@@ -3,18 +3,19 @@
 
   tools/bench/github.py NOM --branche feat/x [--branche …]   branches proposées par « Suivre le dépôt »
   tools/bench/github.py NOM --release ARCHIVE.tar.gz         release signée (ARCHIVE.tar.gz.sig à côté)
+  tools/bench/github.py - --racine DIR --branche …           dans un système arrêté (disque d'une machine virtuelle)
 Chaque appel complète ce qui est déjà servi."""
 import argparse, json, os, shutil, subprocess
 from pathlib import Path
 
 ap = argparse.ArgumentParser()
 ap.add_argument("nom")
+ap.add_argument("--racine", type=Path)
 ap.add_argument("--depot", type=Path, default=Path(__file__).resolve().parents[2])
 ap.add_argument("--branche", action="append", default=[])
 ap.add_argument("--release", action="append", default=[], type=Path)
 a = ap.parse_args()
-pid = (Path(os.environ.get("BENCH_BASE", "/srv/bench")) / "run" / a.nom / "pid").read_text().strip()
-root = Path(f"/proc/{pid}/root")
+root = a.racine or Path(f"/proc/{(Path(os.environ.get('BENCH_BASE', '/srv/bench')) / 'run' / a.nom / 'pid').read_text().strip()}/root")
 out = root / "bench/github"
 out.mkdir(exist_ok=True)
 index = json.loads((out / "depot.json").read_text()) if (out / "depot.json").exists() else {"branches": {}, "releases": []}
@@ -46,4 +47,4 @@ conf = root / "etc/spambuntu/update.conf"
 if "127.0.0.1:8099" not in conf.read_text():
     conf.write_text(conf.read_text().rstrip("\n") + "\napi_base = http://127.0.0.1:8099\n")
     shutil.copy(Path(__file__).with_name("fakegithub.py"), root / "bench/")
-    subprocess.run([str(Path(__file__).with_name("bench.sh")), "exec", a.nom, "sh", "-c", "setsid python3 /bench/fakegithub.py > /bench/fakegithub.out 2>&1 < /dev/null &"], check=True)
+    a.racine or subprocess.run([str(Path(__file__).with_name("bench.sh")), "exec", a.nom, "sh", "-c", "setsid python3 /bench/fakegithub.py > /bench/fakegithub.out 2>&1 < /dev/null &"], check=True)

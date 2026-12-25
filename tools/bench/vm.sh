@@ -5,9 +5,11 @@
 #
 #   tools/bench/vm.sh gateway [--boots 2]     passerelle ; --boots : nombre de démarrages successifs
 #   tools/bench/vm.sh sandbox                 worker (sans image de détonation)
+#   tools/bench/vm.sh gateway --maj           mise à jour par une branche, puis coupure de courant en pleine installation (vm_maj.sh)
 set -euo pipefail
 BASE="${BENCH_BASE:-/srv/bench}"; REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-ROLE="${1:?gateway ou sandbox}"; BOOTS=1; [ "${2:-}" != --boots ] || BOOTS="$3"
+ROLE="${1:?gateway ou sandbox}"; BOOTS=1; ESSAI=vm_essai.sh; [ "${2:-}" != --boots ] || BOOTS="$3"
+[ "${2:-}" != --maj ] || { BOOTS=2; ESSAI=vm_maj.sh; }
 W="$BASE/vm/$ROLE"; R="$W/racine"
 [ "$(id -u)" -eq 0 ] || { echo "à lancer en root" >&2; exit 1; }
 [ -d "$BASE/base" ] || { echo "système de base absent : lancez « bench.sh base »" >&2; exit 1; }
@@ -43,7 +45,7 @@ printf 'datasource_list: [None]\nnetwork: {config: disabled}\npackage_update: fa
 : > "$R/etc/machine-id"
 mkdir -p "$R/root/spambuntu-install" "$R/bench/inbox"; cp -a "$REPO/appliance/." "$R/root/spambuntu-install/"; cp "$REPO/VERSION" "$R/root/spambuntu-install/VERSION"
 find "$R/root/spambuntu-install" -name __pycache__ -prune -exec rm -rf {} +
-cp "$REPO"/tools/bench/*.py "$REPO"/tools/bench/*.json "$REPO/tools/bench/vm_essai.sh" "$R/bench/"; chmod -R a+rX "$R/bench"; chmod 1777 "$R/bench/inbox"
+cp "$REPO"/tools/bench/*.py "$REPO"/tools/bench/*.json "$REPO"/tools/bench/vm_*.sh "$R/bench/"; chmod -R a+rX "$R/bench"; chmod 1777 "$R/bench/inbox"
 echo "== Installation (comme l'ISO)"
 if [ "$ROLE" = sandbox ]; then in_root SKIP_PACKAGES=1 bash /root/spambuntu-install/install.sh --no-start --role sandbox
     # Pare-feu posé comme après un appairage : on vérifie qu'il est chargé avant le réseau.
@@ -57,7 +59,7 @@ Description=Essai de la machine virtuelle
 After=multi-user.target
 [Service]
 Type=oneshot
-ExecStart=/bin/bash /bench/vm_essai.sh $ROLE
+ExecStart=/bin/bash /bench/$ESSAI $ROLE
 StandardOutput=tty
 StandardError=tty
 TTYPath=/dev/ttyS0
@@ -65,6 +67,15 @@ TimeoutStartSec=4200
 [Install]
 WantedBy=graphical.target
 UNIT
+if [ "$ESSAI" = vm_maj.sh ]; then       # deux versions servies par un faux GitHub : une bonne, puis une dont l'installation ne finit pas
+    T="$(mktemp -d)"; git clone -q --shared "$REPO" "$T/depot"; G=(git -C "$T/depot" -c user.name=banc -c user.email=banc@exemple.test)
+    for nom in bonne coupee; do
+        "${G[@]}" checkout -q -B "$nom"
+        [ "$nom" = bonne ] || sed -i '2i touch /bench/hook; [ -n "${SPAMBUNTU_ROLLBACK:-}" ] || sleep 3600' "$T/depot/appliance/hooks/post-update.sh"
+        "${G[@]}" commit -q --allow-empty -am "Version $nom"
+    done
+    "$REPO/tools/bench/github.py" - --racine "$R" --depot "$T/depot" --branche bonne --branche coupee; rm -rf "${T:?}"
+fi
 in_root systemctl enable vm-essai.service 2>/dev/null; in_root systemctl set-default graphical.target 2>/dev/null
 truncate -s 8G "$W/disque.img"; mkfs.ext4 -q -F -d "$R" "$W/disque.img"; rm -rf "${R:?}"
 accel=tcg,thread=multi; cpu=max; [ ! -w /dev/kvm ] || { accel=kvm; cpu=host; }
