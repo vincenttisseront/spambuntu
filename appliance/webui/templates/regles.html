@@ -1,45 +1,51 @@
 {% extends "base.html" %}
+{% import "_forms.html" as f with context %}
 {% from "_icons.html" import icon %}
 {% block title %}Règles de filtrage · Spambuntu{% endblock %}
+{% macro post(row, action, ico, label, cls='', disabled=False, confirm='') %}
+<form method="post" action="{{ url_for('rule_action', rule_id=row.rule.id, action=action) }}" class="inline"{% if confirm %} data-confirm="{{ confirm }}"{% endif %}>{{ f.csrf() }}
+  <button type="submit" class="icon-btn {{ cls }}" title="{{ label }}" aria-label="{{ label }} la règle {{ row.rule.id }}"{% if disabled %} disabled{% endif %}>{{ icon(ico) }}</button></form>
+{% endmacro %}
 {% block content %}
 <h1>Règles de filtrage</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.config_state(state) }}
 
-{% if pending %}<div class="banner warning" role="status">Une configuration est en cours d'application…</div>
-{% elif status %}
-<div class="banner {{ 'success' if status.ok else 'error' }}" role="status">
-  Dernière application ({{ status.at }}) : {{ status.message }}
-</div>
+{% if out %}
+<p class="muted hint">Ces règles s'appliquent aux messages envoyés depuis vos réseaux de confiance ou par un utilisateur authentifié. Sans règle, le courrier sortant n'est pas
+  filtré par Spambuntu. Les messages de la passerelle elle-même (résumé de quarantaine, alertes) ne sont jamais évalués.</p>
+{% if not networks %}<div class="banner warning" role="status">Aucun réseau de confiance n'est déclaré (page Messagerie) : seuls les utilisateurs authentifiés et les adresses privées sont considérés comme internes.</div>{% endif %}
+{% else %}
+<p class="muted hint">Chaque message reçu est comparé aux règles <strong>dans l'ordre</strong> ; la première règle qui s'applique décide de son sort.
+  Une règle « Poursuivre » ajoute ses effets et laisse la suite décider ; une règle en observation est seulement comptée.</p>
 {% endif %}
 
-<p class="muted hint">Chaque message reçu est comparé aux règles <strong>dans l'ordre</strong> ; la première règle qui s'applique décide de son sort.
-  Une règle « Poursuivre » n'ajoute que des en-têtes. Les règles fournies (cadenas) se modifient mais ne se suppriment pas, et « inbound_notspam »
-  reste toujours en dernier : elle livre ce qu'aucune autre règle n'a retenu.</p>
-
 <div class="toolbar-row">
-  <a class="btn primary" href="{{ url_for('rule_new') }}">{{ icon('plus') }}Ajouter une règle</a>
-  <a class="btn" href="{{ url_for('rules_lists') }}">{{ icon('ban') }}Listes de blocage et sûre<span class="count">{{ counts.block + counts.safe }}</span></a>
+  {% if can('config.write') %}<a class="btn primary" href="{{ url_for('rule_new', sens='sortant') if out else url_for('rule_new') }}">{{ icon('plus') }}Ajouter une règle</a>{% endif %}
+  {% if not out %}<a class="btn" href="{{ url_for('rules_lists') }}">{{ icon('ban') }}Listes de blocage et sûre<span class="count">{{ counts.block + counts.safe }}</span></a>{% endif %}
+  {% if rows|length > 8 %}<label class="rule-filter" hidden>{{ icon('search') }}<input type="search" data-rule-filter placeholder="Filtrer les règles" aria-label="Filtrer les règles affichées"></label>{% endif %}
   <span class="spacer"></span>
-  <span class="muted small">{{ rows|length }} règles · déclenchements sur 24 h{% if not hits_known %} indisponibles{% endif %}</span>
+  <span class="muted small">{{ rows|length }} règle{{ 's' if rows|length > 1 }} sur {{ limit }}{% if rows %} · déclenchements sur 24 h{% if not hits_known %} indisponibles{% endif %}{% endif %}</span>
 </div>
 
 {% if not quarantine_enabled %}
-<div class="banner warning" role="status">La quarantaine est désactivée (page Messagerie) : les règles « Mettre en quarantaine » marquent le message à la place.</div>
+<div class="banner warning" role="status">La quarantaine est désactivée (page Messagerie) : les règles « Quarantaine » marquent le message à la place.</div>
 {% endif %}
 
+{% if rows %}
 <section class="card tablecard">
   <div class="scroll">
   <table class="list rules-table">
     <thead><tr>
-      <th class="sw">Active</th><th>Classification</th><th>Condition</th><th>Action</th><th class="ord">Ordre</th><th class="r">24 h</th><th class="act"></th>
+      <th class="sw">Active</th><th>Classification</th><th>Condition</th><th>Action</th><th class="ord">Ordre</th><th class="r">24 h</th><th class="act"><span class="sr-only">Opérations</span></th>
     </tr></thead>
     <tbody>
     {% for row in rows %}{% set r = row.rule %}
-      <tr class="{{ 'is-off' if not r.enabled }}">
+      <tr class="{{ 'is-off' if not r.enabled }}" data-rule-row>
         <td class="sw">
           {% if row.last %}<span class="switch on fixed" title="Toujours active">{{ icon('lock') }}</span>
           {% else %}
-          <form method="post" action="{{ url_for('rule_action', rule_id=r.id, action='activer') }}" class="inline">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <form method="post" action="{{ url_for('rule_action', rule_id=r.id, action='activer') }}" class="inline">{{ f.csrf() }}
             <button type="submit" class="switch {{ 'on' if r.enabled }}" role="switch" aria-checked="{{ 'true' if r.enabled else 'false' }}"
                     aria-label="{{ 'Désactiver' if r.enabled else 'Activer' }} la règle {{ r.id }}" title="{{ 'Désactiver' if r.enabled else 'Activer' }}"><span class="knob"></span></button>
           </form>
@@ -48,52 +54,75 @@
         <td class="what">
           <a class="rule-id" href="{{ url_for('rule_edit', rule_id=r.id) }}">{{ r.id }}</a>{% if row.protected %}<span class="lock" title="Règle fournie : modifiable, non supprimable">{{ icon('lock') }}</span>{% endif %}
           <div class="muted small">{{ r.description }}</div>
+          {% if r.observe %}<span class="pill warn" title="Compte les messages, sans rien changer à leur sort">Observation</span>{% endif %}
+          {% if row.modified %}<span class="pill off" title="Règle fournie avec l'appliance, modifiée depuis">Modifiée</span>{% endif %}
+          {% if row.missing %}<span class="pill error" title="Liste ou groupe introuvable : {{ row.missing|join(', ') }}. Cette condition ne s'applique jamais.">Référence manquante</span>{% endif %}
         </td>
         <td class="cond">
-          {% for line in row.cond_lines %}{% if not loop.first %}<div class="joiner">{{ row.joiner }}</div>{% endif %}<div>{{ line }}</div>{% endfor %}
+          {% for block in row.blocks %}{% if not loop.first %}<div class="joiner">{{ row.joiner }}</div>{% endif %}
+          {% if block.lines|length > 1 %}<div class="cond-block">{% for line in block.lines %}{% if not loop.first %}<div class="joiner">{{ block.joiner }}</div>{% endif %}<div>{{ line }}</div>{% endfor %}</div>
+          {% else %}<div>{{ block.lines[0] }}</div>{% endif %}{% endfor %}
         </td>
         <td class="actionlist">
-          <span class="pill {{ {'deliver': 'cat-delivered', 'tag': 'cat-tagged', 'quarantine': 'cat-quarantined', 'reject': 'cat-rejected', 'continue': 'fam'}[r.disposition] }}">
-            {{ {'deliver': 'Livrer', 'tag': 'Marquer', 'quarantine': 'Quarantaine', 'reject': 'Rejeter', 'continue': 'Poursuivre'}[r.disposition] }}</span>
+          <span class="pill {{ {'deliver': 'cat-delivered', 'redirect': 'cat-delivered', 'tag': 'cat-tagged', 'quarantine': 'cat-quarantined', 'defer': 'cat-deferred', 'reject': 'cat-rejected', 'discard': 'cat-rejected', 'continue': 'fam'}[r.disposition] }}">{{ labels[r.disposition] }}</span>
+          {% if row.outside %}<span class="pill warn" title="{{ row.outside|join(', ') }}">Envoi externe</span>{% endif %}
           <ul class="bullets">{% for line in row.actions %}<li>{{ line }}</li>{% endfor %}</ul>
         </td>
         <td class="ord">
-          {% if not row.last %}
-          <form method="post" action="{{ url_for('rule_action', rule_id=r.id, action='monter') }}" class="inline">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button type="submit" class="icon-btn" aria-label="Monter la règle {{ r.id }}" title="Monter" {% if row.first %}disabled{% endif %}>{{ icon('arrow-up') }}</button>
-          </form>
-          <form method="post" action="{{ url_for('rule_action', rule_id=r.id, action='descendre') }}" class="inline">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button type="submit" class="icon-btn" aria-label="Descendre la règle {{ r.id }}" title="Descendre" {% if row.bottom %}disabled{% endif %}>{{ icon('arrow-down') }}</button>
-          </form>
+          <span class="rank num" aria-hidden="true">{{ row.rank }}</span>
+          {% if not row.last %}{{ post(row, 'monter', 'arrow-up', 'Monter', disabled=row.first) }}{{ post(row, 'descendre', 'arrow-down', 'Descendre', disabled=row.bottom) }}
           {% else %}<span class="muted small">dernière</span>{% endif %}
         </td>
-        <td class="r nowrap">{% if row.hits is none %}<span class="muted">–</span>{% elif row.hits %}<strong>{{ row.hits }}</strong>{% else %}<span class="muted">0</span>{% endif %}</td>
+        <td class="r nowrap">{% if row.hits is none %}<span class="muted">–</span>{% elif row.hits %}<a class="hits" href="{{ url_for('journal_page', filtre=r.id) if not r.observe else url_for('journal_page') }}" title="{{ 'Messages qui auraient été traités par cette règle' if r.observe else 'Voir ces messages dans le journal' }}"><strong>{{ row.hits }}</strong></a>{% else %}<span class="muted">0</span>{% endif %}</td>
         <td class="act nowrap">
+          {% if r.observe and r.enabled and can('config.write') %}{{ post(row, 'appliquer', 'play', "Terminer l'observation et appliquer") }}{% endif %}
           <a class="btn icon-btn" href="{{ url_for('rule_edit', rule_id=r.id) }}" title="Modifier" aria-label="Modifier la règle {{ r.id }}">{{ icon('pencil') }}</a>
-          {% if not row.last %}
-          <form method="post" action="{{ url_for('rule_action', rule_id=r.id, action='cloner') }}" class="inline">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button type="submit" class="icon-btn" title="Cloner" aria-label="Cloner la règle {{ r.id }}">{{ icon('copy') }}</button>
-          </form>
-          {% endif %}
-          {% if not row.protected %}
-          <form method="post" action="{{ url_for('rule_action', rule_id=r.id, action='supprimer') }}" class="inline" data-confirm="Supprimer la règle {{ r.id }} ?">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button type="submit" class="icon-btn danger" title="Supprimer" aria-label="Supprimer la règle {{ r.id }}">{{ icon('trash') }}</button>
-          </form>
-          {% endif %}
+          {% if not row.last %}{{ post(row, 'cloner', 'copy', 'Cloner') }}{% endif %}
+          {% if row.modified %}{{ post(row, 'reinitialiser', 'history', "Remettre dans l'état d'origine", confirm="Remettre la règle " ~ r.id ~ " dans son état d'origine ?") }}{% endif %}
+          {% if not row.protected %}{{ post(row, 'supprimer', 'trash', 'Supprimer', 'danger', confirm="Supprimer la règle " ~ r.id ~ " ?") }}{% endif %}
         </td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
   </div>
+  <p class="muted small rule-none" data-rule-none hidden>Aucune règle ne contient ce texte.</p>
 </section>
+{% elif out %}
+<section class="card empty"><p>{{ icon('send') }}</p><p>Aucune règle sortante : rien ne change pour les messages que vous envoyez.</p>
+  <p class="small">Partez d'un modèle ci-dessous, ou ajoutez votre propre règle.</p></section>
+{% endif %}
 
+{% if out and templates %}
+<section class="card">
+  <h2>Modèles prêts à l'emploi</h2>
+  <p class="muted small">Un modèle s'ajoute en observation : il compte les messages concernés sans rien bloquer. Une fois le résultat vérifié, appliquez-le depuis la liste ({{ icon('play', 'icon inline-icon') }}).</p>
+  <div class="template-list">
+  {% for name, title, text, rule in templates %}
+    <div class="template"><div><strong>{{ title }}</strong><p class="muted small">{{ text }}</p></div>
+      <form method="post" action="{{ url_for('rule_template', name=name) }}">{{ f.csrf() }}<button type="submit" class="small-btn">{{ icon('plus') }}Ajouter en observation</button></form></div>
+  {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if absent %}
+<details class="card absent"><summary>{{ absent|length }} règle{{ 's' if absent|length > 1 }} fournie{{ 's' if absent|length > 1 }} supprimée{{ 's' if absent|length > 1 }}</summary>
+  <p class="muted small">Vous les avez supprimées : elles ne reviennent pas toutes seules. Sans une règle « policy_… », les décisions correspondantes des pages Authentification, Pièces jointes, Liens
+    et Réputation n'ont plus d'effet.</p>
+  <div class="template-list">
+  {% for rule in absent %}
+    <div class="template"><div><strong class="mono">{{ rule.id }}</strong><p class="muted small">{{ rule.description }}</p></div>
+      <form method="post" action="{{ url_for('rule_action', rule_id=rule.id, action='reinitialiser') }}">{{ f.csrf() }}<button type="submit" class="small-btn">Rétablir</button></form></div>
+  {% endfor %}
+  </div>
+</details>
+{% endif %}
+
+{% if not out %}
 <p class="muted small">Les scores de classe vont de 0 à 100 : « spam » se déduit des seuils de la page Messagerie (marquage = 25, quarantaine = 50, rejet = 100) ;
-  les autres classes additionnent des signaux (pièces jointes à risque, hameçonnage, usurpation, courrier en masse). Chaque règle
-  retenue ajoute l'en-tête <code>X-Spambuntu-Rule</code> au message, pour le retrouver dans la quarantaine et le journal.</p>
+  les autres classes additionnent des signaux (pièces jointes à risque, hameçonnage, usurpation, courrier en masse). La règle retenue s'inscrit dans l'en-tête
+  <code>X-Spambuntu-Rule</code> du message, dans la quarantaine et dans le journal.</p>
+{% endif %}
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='rules.js') }}"></script>{% endblock %}

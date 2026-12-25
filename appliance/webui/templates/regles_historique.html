@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Historique des règles · Spambuntu{% endblock %}
+{% block content %}
+<h1>Historique des règles</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.config_state(state) }}
+{% if rows %}
+<section class="card tablecard"><div class="scroll"><table class="list history-table">
+  <thead><tr><th>Version</th><th>Modification</th><th>Par</th><th class="r">Règles</th><th class="act"><span class="sr-only">Opérations</span></th></tr></thead><tbody>
+  {% for v in rows %}
+    <tr><td class="nowrap num">{{ v.at|timestamp }}</td><td>{{ v.summary }}{% if v.changes %} <span class="muted small">({{ v.changes }} règle{{ 's' if v.changes > 1 }} touchée{{ 's' if v.changes > 1 }})</span>{% endif %}</td>
+      <td class="small">{{ v.actor }}</td><td class="r num">{{ v.count }}{% if v.count_out %} + {{ v.count_out }}{% endif %}</td>
+      <td class="act nowrap">{% if v.current %}<span class="pill ok">En service</span>{% else %}<a class="btn small-btn" href="{{ url_for('rules_version', version=v.id) }}">Comparer</a>{% endif %}</td></tr>
+  {% endfor %}
+  </tbody></table></div></section>
+<p class="muted small">Les {{ limit }} dernières versions appliquées sont gardées, avec les règles entrantes et sortantes. Le contenu des listes et des groupes n'en fait pas partie.</p>
+{% else %}
+<section class="card empty"><p>{{ icon('history') }}</p><p>Aucune version enregistrée pour l'instant.</p><p class="small">La prochaine modification appliquée apparaîtra ici, avec la version précédente.</p></section>
+{% endif %}
+<div class="lists-grid">
+  <section class="card"><h2>Exporter</h2><p class="muted small">Toutes les règles entrantes et sortantes, avec les listes nommées qu'elles utilisent. Les groupes et les listes de blocage et sûre restent à part.</p>
+    <a class="btn" href="{{ url_for('rules_export') }}">{{ icon('download') }}Télécharger les règles (JSON)</a></section>
+  {% if can('config.write') %}<form method="post" action="{{ url_for('rules_import') }}" enctype="multipart/form-data" class="card form">{{ f.csrf() }}<h2>Importer</h2>
+    <div class="field"><label for="f-file">Export JSON</label><input id="f-file" type="file" name="file" accept=".json,application/json" required></div>
+    {{ f.select('mode', 'Règles actuelles', [('replace', 'Les remplacer toutes'), ('merge', 'Les garder ; une règle de même nom est remplacée')], 'replace') }}
+    <div class="actions"><button type="submit">{{ icon('upload') }}Comparer avant d'importer</button></div></form>{% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='rules.js') }}"></script>{% endblock %}

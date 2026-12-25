@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ group.name }} · Spambuntu{% endblock %}
+{% block content %}
+<p class="back"><a class="btn" href="{{ url_for('groups_page') }}">{{ icon('arrow-left') }}Groupes</a></p>
+<h1>{{ group.name }}</h1>
+<section class="detail-head"><div><p class="detail-title">{{ group.name }}</p>
+  <p class="muted small">Groupe de l'annuaire <code>{{ ident }}</code> · {{ group.members|length }} membre{{ 's' if group.members|length > 1 }} · synchronisé le {{ synced|timestamp }} ·
+  {% if used %}utilisé par {% for id in used %}<a class="rule-link" href="{{ url_for('rule_edit', rule_id=id) }}">{{ id }}</a>{{ ', ' if not loop.last }}{% endfor %}{% else %}aucune règle ne l'utilise{% endif %}</p>
+  <p class="muted small">Lecture seule : ses membres se modifient dans votre annuaire et se mettent à jour à chaque synchronisation.</p></div></section>
+<form method="get" class="card filters"><input type="hidden" name="id" value="{{ ident }}"><div class="filter-main"><label class="search">{{ icon('search') }}<input type="search" name="q" value="{{ q }}" placeholder="Rechercher un membre" aria-label="Rechercher un membre"></label>
+  <button type="submit">Rechercher</button><span class="muted small">{{ found }} résultat{{ 's' if found > 1 }}</span></div></form>
+{% if members %}<section class="card tablecard"><div class="scroll"><table class="list"><thead><tr><th>Adresse</th><th>Nom</th></tr></thead><tbody>{% for m in members %}<tr><td class="mono small">{{ m.address }}</td><td>{{ m.name }}</td></tr>{% endfor %}</tbody></table></div></section>
+{% if found > members|length %}<p class="muted small">{{ members|length }} premiers membres affichés : précisez la recherche.</p>{% endif %}
+{% else %}<section class="card empty"><p>Aucun membre ne correspond.</p></section>{% endif %}
+{% endblock %}

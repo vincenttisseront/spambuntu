@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import spambuntu_mail as mail
+import spambuntu_rulefields as rf
 import spambuntu_rules as rules
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,8 +39,9 @@ def custom(rule_id="inbound_test", **over):
 
 def test_default_rules_mirror_the_reference_layout():
     items = default()
-    assert ids(items) == ["inbound_blocked", "inbound_malware", "inbound_impostor", "inbound_phish", "inbound_safe", "inbound_dmarc",
-                          "inbound_spam_definite", "inbound_spam", "inbound_junk", "inbound_bulk", "inbound_lowpriority", "inbound_notspam"]
+    assert ids(items) == ["inbound_blocked", "policy_reject", "inbound_malware", "inbound_impostor", "inbound_phish", "policy_att", "policy_url", "user_block",
+                          "inbound_safe", "inbound_dmarc", "policy_auth", "policy_rep", "user_safe", "inbound_spam_definite", "inbound_spam", "policy_tag",
+                          "inbound_junk", "inbound_bulk", "inbound_lowpriority", "inbound_notspam"]
     assert items[-1]["id"] == rules.LAST_RULE and items[-1]["enabled"]
     assert rules.validate_rules(items) == items                      # les valeurs par défaut sont déjà normalisées
 
@@ -66,8 +68,8 @@ def test_legacy_dmarc_values_initialize_the_dmarc_rule():
 @pytest.mark.parametrize("over", [
     {"id": "Mauvais Id"}, {"id": "ab"}, {"id": "1abc"}, {"id": "x" * 41}, {"id": "a-b-c"},
     {"description": ""}, {"description": "x" * 81}, {"description": "<b>gras</b>"}, {"description": "ligne\nbrisée"},
-    {"match": "none"}, {"disposition": "discard"}, {"disposition": "drop"}, {"enabled": "oui"}, {"explain": 1},
-    {"conditions": []}, {"conditions": [cond("spam", ">=", 1)] * 7}, {"conditions": "spam"},
+    {"match": "none"}, {"disposition": "supprimer"}, {"disposition": "drop"}, {"enabled": "oui"}, {"explain": 1},
+    {"conditions": []}, {"conditions": [cond("spam", ">=", 1)] * 21}, {"conditions": "spam"},
     {"conditions": [cond("inconnu", ">=", 1)]}, {"conditions": [cond("spam", "contains", 1)]},
     {"conditions": [cond("spam", ">=", 101)]}, {"conditions": [cond("spam", ">=", -1)]}, {"conditions": [cond("spam", ">=", "beaucoup")]},
     {"conditions": [cond("spam", ">=", True)]},
@@ -133,7 +135,7 @@ def test_locked_rules_keep_a_sensible_action():
     with pytest.raises(rules.RulesError):
         rules.validate_rules(items)
     items = default()
-    items[4]["disposition"] = "reject"                                # liste sûre qui rejette : refusé
+    next(r for r in items if r["id"] == "inbound_safe")["disposition"] = "reject"      # liste sûre qui rejette : refusé
     with pytest.raises(rules.RulesError):
         rules.validate_rules(items)
     items = default()
@@ -150,7 +152,7 @@ def test_missing_provided_rules_are_restored():
 def test_rule_list_bounds():
     items = default()
     with pytest.raises(rules.RulesError):
-        rules.validate_rules(items + [dict(items[1], id=f"extra_{i:03d}") for i in range(60)])
+        rules.validate_rules(items + [dict(items[1], id=f"extra_{i:03d}") for i in range(rules.MAX_RULES)])
     with pytest.raises(rules.RulesError):
         rules.validate_rules(items + [dict(items[1])])                 # doublon
     with pytest.raises(rules.RulesError):
@@ -280,18 +282,31 @@ def test_lists_bounds_and_shape():
 GOLDEN_DATA = json.loads(GOLDEN.read_text(encoding="utf-8"))
 
 
+def context(facts, lists):
+    facts = copy.deepcopy(facts)
+    return rules.build_context(symbols=facts.pop("symbols"), raw=facts.pop("raw"), th=GOLDEN_DATA["thresholds"], groups=GOLDEN_DATA["groups"],
+                               lists=rules.validate_lists(GOLDEN_DATA["lists"][lists]["raw"]), **facts)
+
+
 @pytest.mark.parametrize("case", GOLDEN_DATA["cases"], ids=[c["name"] for c in GOLDEN_DATA["cases"]])
 def test_python_engine_matches_the_shared_fixtures(case):
-    i = case["input"]
-    ctx = rules.build_context(symbols=i["symbols"], raw=i["raw"], th=GOLDEN_DATA["thresholds"], lists=case["lists"], mime_from=i["mime_from"],
-                              env_from=i["env_from"], rcpts=i["rcpts"], ip=i["ip"])
-    result = rules.evaluate(case["rules"], ctx)
+    i = case["facts"]
+    items = GOLDEN_DATA["sets"][case["set"]]["rules"]
+    ctx = context(i, case["lists"])
+    result = rules.evaluate(items, ctx)
     expected = case["expected"]
     assert ctx["scores"] == expected["scores"]
     assert (ctx["blocklist"], ctx["safelist"]) == (expected["blocklist"], expected["safelist"])
-    assert (result["final"] or {}).get("id") == expected["final"]
-    assert ids(result["matched"]) == expected["matched"]
-    rules.validate_rules(case["rules"])                                                # les cas de référence sont des configurations valides
+    assert (result["final"] or {}).get("id", "") == expected["final"]
+    assert ids(result["matched"]) == expected["matched"] and ids(result["watched"]) == expected["watched"]
+    assert rules.validate_rules(items) == items                                        # les cas de référence sont des configurations valides
+
+
+@pytest.mark.parametrize("case", GOLDEN_DATA["conditions"], ids=[f"{i:03d} {c['name']}" for i, c in enumerate(GOLDEN_DATA["conditions"])])
+def test_python_conditions_match_the_shared_fixtures(case):
+    clean = rules.validate_condition(case["raw"])
+    assert clean == case["raw"] and rf.compile_condition(clean) == case["compiled"]
+    assert rules.condition_matches(clean, context({**GOLDEN_DATA["message"], **case["change"]}, "full")) is case["expected"]
 
 
 def decide(symbols=(), raw=0.4, lists=None, **kwargs):
@@ -343,12 +358,47 @@ def test_any_and_all_combination():
 
 # ------------------------------------------------------------------ moteur Lua (même fixtures)
 
+def lua_literal(value) -> str:
+    """Valeur JSON écrite en Lua : les tests du moteur tournent sans Rspamd (lua5.1 n'a pas de lecteur JSON)."""
+    if value is None or isinstance(value, bool):
+        return {None: "nil", True: "true", False: "false"}[value]
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, str):
+        return '"' + "".join(chr(b) if 32 <= b < 127 and b not in (34, 92) else f"\\{b:03d}" for b in value.encode()) + '"'
+    if isinstance(value, list):
+        return "{" + ",".join(map(lua_literal, value)) + "}"
+    return "{" + ",".join(f"[{lua_literal(str(k))}]={lua_literal(v)}" for k, v in value.items()) + "}"
+
+
+@pytest.mark.parametrize("lua", ["lua5.1", "luajit"])
+def test_lua_engine_matches_the_python_engine(lua, tmp_path):
+    """Mêmes cas de référence, sans Rspamd (tout sauf les expressions régulières)."""
+    if shutil.which(lua) is None:
+        pytest.skip(f"{lua} absent")
+    table = tmp_path / "golden.lua"
+    table.write_text("return " + lua_literal(GOLDEN_DATA) + "\n", encoding="ascii")
+    res = subprocess.run([lua, str(ROOT / "tests" / "lua" / "rules_lib_test.lua")], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
+                         env={**os.environ, "RULES_LIB": str(LIB), "RULES_TABLE": str(table)})
+    assert res.returncode == 0 and "OK" in res.stdout and "obtenu" not in res.stdout, res.stdout + res.stderr
+
+
 @pytest.mark.skipif(shutil.which("rspamadm") is None, reason="rspamadm absent")
-def test_lua_engine_matches_the_python_engine():
+def test_lua_engine_matches_the_python_engine_in_rspamd():
+    """Mêmes cas dans Rspamd, expressions régulières comprises."""
     res = subprocess.run(["rspamadm", "lua", "-s", str(ROOT / "tests" / "lua" / "rules_lib_test.lua")], stdin=subprocess.DEVNULL,
                          capture_output=True, text=True, timeout=120,
                          env={**os.environ, "RULES_LIB": str(LIB), "RULES_GOLDEN": str(GOLDEN)})
     assert "OK" in res.stdout and "obtenu" not in res.stdout, res.stdout + res.stderr
+
+
+def test_golden_file_is_up_to_date():
+    """Les tables partagées (signaux, repli de casse) du fichier de référence sont celles du code."""
+    rendered = rules.render(rules.default_rules(), {"block": [], "safe": []}, GOLDEN_DATA["thresholds"], True)
+    declared = {n for spec in rules.engines.declared().values() for n in spec["signals"]}
+    if not declared:                                                                   # les moteurs des autres chantiers ajoutent leurs signaux
+        assert GOLDEN_DATA["signals"] == json.loads(json.dumps(rendered["signals"]))
+    assert GOLDEN_DATA["fold"] == rf.FOLD and GOLDEN_DATA["clean"] == rf.CLEAN
 
 
 # ------------------------------------------------------------------ rendu pour Rspamd
@@ -378,7 +428,7 @@ def test_apply_writes_the_rules_file(tmp_path):
 
 def test_mail_config_rejects_bad_rules_and_lists():
     with pytest.raises(mail.MailError):
-        mail.validate({**BASE, "rules": [custom(disposition="discard")]})
+        mail.validate({**BASE, "rules": [custom(disposition="supprimer")]})
     with pytest.raises(mail.MailError):
         mail.validate({**BASE, "lists": {"block": ["0.0.0.0/0"]}})
     cfg = mail.validate({**BASE, "rules": [custom()]})                                    # une liste partielle est complétée
@@ -417,10 +467,12 @@ def rule_of(cfg, rule_id):
 
 
 def test_rule_pages_require_login(web):
-    for path in ("/regles", "/regles/nouvelle", "/regles/listes", "/regles/inbound_spam/modifier"):
+    for path in ("/regles", "/regles/nouvelle", "/regles/listes", "/regles/inbound_spam/modifier", "/regles/sortant", "/regles/tester", "/regles/historique",
+                 "/regles/export.json", "/regles/listes/block", "/regles/listes/block/export.csv", "/groupes", "/groupes/nouveau", "/groupes/annuaire"):
         assert web.client.get(path).status_code == 302
-    for path in ("/regles/nouvelle", "/regles/listes", "/regles/inbound_spam/activer", "/regles/inbound_spam/supprimer"):
-        assert web.client.post(path, data={}).status_code in (302, 403)
+    for path in ("/regles/nouvelle", "/regles/listes", "/regles/inbound_spam/activer", "/regles/inbound_spam/supprimer", "/api/regles/verifier", "/regles/tester", "/regles/importer",
+                 "/regles/modele/outbound_virus", "/regles/listes/block/importer", "/groupes/nouveau"):
+        assert web.client.post(path, data={}).status_code in (302, 401, 403)
 
 
 def test_rules_page_lists_every_rule_like_the_reference_table(rweb):
@@ -494,7 +546,7 @@ def test_unknown_actions_and_rules(rweb):
 
 
 def test_actions_need_the_csrf_token(rweb):
-    assert rweb.client.post("/regles/inbound_spam/activer", data={}).status_code in (302, 403)
+    assert rweb.client.post("/regles/inbound_spam/activer", data={}).status_code in (302, 401, 403)
     assert not (rweb.mail_dir / "mail-request.json").exists()
 
 
@@ -539,7 +591,12 @@ def test_create_rule_with_headers_and_boolean_condition(rweb):
     ({"cond_op_1": "contains"}, "incompatible"),
     ({"cond_value_1": "200"}, "comprise entre"),
     ({"cond_value_1": "beaucoup"}, "numérique"),
-    ({"disposition": "discard"}, "Action invalide"),
+    ({"disposition": "supprimer"}, "Action invalide"),
+    ({"disposition": "redirect"}, "au moins une adresse"),
+    ({"disposition": "redirect", "redirect": "pas une adresse"}, "adresse invalide"),
+    ({"disposition": "deliver", "bcc": "soc@ailleurs.test"}, "pas à vos domaines"),
+    ({"cond_field_1": "subject", "cond_op_1": "regex", "cond_value_1": "(a+)+"}, "imbriquée"),
+    ({"remove_headers": "Received"}, "ne peut pas être retiré"),
     ({"folder": ""}, "dossier"),
     ({"folder": "<script>alert(1)</script>"}, "dossier"),
     ({"hdr_name_0": "Subject", "hdr_value_0": "x"}, "commencer par X-"),

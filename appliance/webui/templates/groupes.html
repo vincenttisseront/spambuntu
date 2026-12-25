@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Groupes · Spambuntu{% endblock %}
+{% block content %}
+<h1>Groupes</h1>
+{{ f.config_state(state) }}
+<p class="muted hint">Un groupe réunit des adresses et des domaines sous un nom. Il sert dans les règles (« Groupe d'un destinataire », « Groupe de l'expéditeur ») et dans les autres pages qui visent une partie des utilisateurs.</p>
+<div class="toolbar-row">{% if can('config.write') %}<a class="btn primary" href="{{ url_for('group_new') }}">{{ icon('plus') }}Ajouter un groupe</a>{% endif %}
+  <span class="spacer"></span><span class="muted small">{% if synced %}Annuaire synchronisé le {{ synced|timestamp }} : {{ users }} utilisateur{{ 's' if users > 1 }}{% else %}Aucun annuaire synchronisé{% endif %}</span></div>
+{% if missing %}<div class="banner warning" role="status">{% for id, rules in missing.items() %}Le groupe « {{ id }} » n'existe plus, mais {{ rules|join(', ') }} l'utilise{{ 'nt' if rules|length > 1 }} : ces conditions ne s'appliquent jamais. {% endfor %}</div>{% endif %}
+{% if rows %}
+<section class="card tablecard"><div class="scroll"><table class="list groups-table"><thead><tr><th>Groupe</th><th>Origine</th><th class="r">Membres</th><th>Utilisé par</th><th class="act"><span class="sr-only">Opérations</span></th></tr></thead><tbody>
+{% for g in rows %}
+  {% set href = url_for('group_edit', ident=g.id) if g.source == 'local' else url_for('group_ldap', id=g.id) %}
+  <tr><td><a class="list-name" href="{{ href }}">{{ g.name }}</a>{% if g.description %}<div class="muted small">{{ g.description }}</div>{% endif %}</td>
+    <td><span class="pill {{ 'fam' if g.source == 'local' else 'off' }}">{{ 'Saisi ici' if g.source == 'local' else 'Annuaire' }}</span></td><td class="r num">{{ g.members|length }}</td>
+    <td class="small">{% for id in g.used %}<a class="rule-link" href="{{ url_for('rule_edit', rule_id=id) }}">{{ id }}</a>{{ ', ' if not loop.last }}{% else %}<span class="muted">aucune règle</span>{% endfor %}</td>
+    <td class="act nowrap"><a class="btn icon-btn" href="{{ href }}" title="{{ 'Modifier' if g.source == 'local' else 'Voir les membres' }}" aria-label="{{ 'Modifier' if g.source == 'local' else 'Voir' }} le groupe {{ g.name }}">{{ icon('pencil' if g.source == 'local' else 'eye') }}</a></td></tr>
+{% endfor %}
+</tbody></table></div></section>
+{% else %}<section class="card empty"><p>{{ icon('users') }}</p><p>Aucun groupe. Créez-en un, ou synchronisez un annuaire LDAP pour retrouver les vôtres ici.</p></section>{% endif %}
+{% endblock %}
