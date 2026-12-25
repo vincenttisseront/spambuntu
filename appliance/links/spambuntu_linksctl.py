@@ -23,7 +23,8 @@ import sys
 import time
 import urllib.parse
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # exécuté avec python3 -I
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "common")]     # exécuté avec python3 -I
 import spambuntu_links as lk  # noqa: E402
 import spambuntu_linkstore as ls  # noqa: E402
 
