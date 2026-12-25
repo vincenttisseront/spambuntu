@@ -136,6 +136,9 @@ class Index:
                 self.db.execute("BEGIN IMMEDIATE")
                 self.db.executemany("INSERT OR REPLACE INTO messages VALUES (?, ?, ?, ?, ?)",
                                     [(qid, wanted[qid], int(d["arrived"]), int(d["size"]), json.dumps(d, ensure_ascii=False)) for qid, d in found.items() if qid in wanted])
+                # Postfix réutilise ses identifiants : les décisions prises sur un message parti ne valent pas pour celui qui porte son numéro.
+                for table in ("state", "notes", "served"):
+                    self.db.executemany(f"DELETE FROM {table} WHERE qid = ? AND at < ?", [(qid, int(d["arrived"])) for qid, d in found.items()])
                 self.db.execute("COMMIT")
         return {"added": len(added), "removed": len(removed), "total": len(wanted)}
 
