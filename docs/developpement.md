@@ -62,8 +62,11 @@ au moindre refus, tout est restauré.
   français, points par classe (`malware`, `phish`, `impostor`, `bulk`), motif de danger. Préfixe `SPAMBUNTU_`. Le symbole
   est inséré avec un score 0 si seule la classe compte, ou avec des points s'il doit peser dans le score de spam.
 * **Un moteur ne décide pas** : il ajoute des symboles ; le moteur de règles décide. Pas de `set_pre_result` ailleurs que
-  dans `spambuntu_rules.lua` (exception : le module de rétention du sandbox, après les règles).
-* **Échec ouvert** : un moteur absent, lent ou en erreur n'empêche jamais la livraison ; il ajoute au plus un symbole `*_ERROR`.
+  dans `spambuntu_rules.lua` (exceptions : le module de rétention du sandbox, après les règles, et le refus temporaire, qu'aucune règle
+  n'exprime : `spambuntu_auth.lua`, `spambuntu_files.lua`). Un refus temporaire est toujours borné pour un même message.
+* **Échec ouvert** : un moteur absent, lent ou en erreur n'empêche pas la livraison ; il ajoute au plus un symbole `*_ERROR`. Exception, les
+  pièces jointes : distinguez ce que le message provoque (il peut le faire exprès : `incomplete_action`), le service débordé (`defer`) et
+  le service arrêté (`service_down_action`).
 * **Entrées hostiles** : tailles, profondeurs, durées et nombre d'éléments bornés ; rien n'est exécuté sur la passerelle.
 * **Lire un message** : `common/spambuntu_message.py` (`parse`), jamais `email.message_from_bytes` seul. Il décode ce que les messageries
   décodent (encodage mal écrit, message joint encodé, S/MIME signé en bloc) et supporte une imbrication sans fin.

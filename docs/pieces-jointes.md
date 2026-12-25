@@ -21,8 +21,9 @@ Ces moteurs ne décident pas : ils ajoutent des symboles, et les **règles de fi
 règle placée plus haut (liste de blocage, par exemple) garde donc la priorité. Le courrier émis par vos serveurs internes
 ou par un utilisateur authentifié n'est pas examiné, comme pour les règles.
 
-**Si un moteur est absent, lent ou en erreur, le message est livré**, avec le symbole `SPAMBUNTU_FILE_ERROR` ou
-`SPAMBUNTU_CLAMAV_ERROR` dans son analyse. La page Pièces jointes affiche un bandeau rouge quand le service ne répond pas.
+**Si une analyse n'aboutit pas**, tout dépend de la cause (voir « Quand l'analyse n'aboutit pas ») : le message lui-même, un service
+débordé ou un service arrêté. Le symbole `SPAMBUNTU_FILE_INCOMPLETE` ou `SPAMBUNTU_FILE_ERROR` figure dans son analyse. ClamAV absent
+ou en erreur n'arrête jamais un message (`SPAMBUNTU_CLAMAV_ERROR`).
 
 ## Page « Pièces jointes »
 
@@ -79,8 +80,23 @@ réservez-la aux fausses alertes que vous avez vérifiées. Un résultat de Clam
 Archives chiffrées : si le mot de passe figure dans le message (« Le mot de passe est… », `mdp:`, `password:`…), la
 passerelle ouvre l'archive et contrôle son contenu. Sinon l'archive appartient à la famille « Archives et documents
 chiffrés ». Les limites (niveaux, nombre de fichiers, volume, durée) protègent la passerelle des bombes de décompression ;
-ce qui les dépasse est « impossible à contrôler ». « Quand une analyse reste incomplète ou échoue » permet de marquer ou de
-retenir un message dont un fichier a épuisé ou fait échouer l'analyse ; par défaut il est livré.
+ce qui les dépasse n'est pas contrôlé, et l'analyse est dite incomplète.
+
+### Quand l'analyse n'aboutit pas
+
+| Cause | Ce qui se passe | Réglage |
+| --- | --- | --- |
+| **Le message** : plus de 200 pièces, trop de fichiers ou trop de volume dans les archives, trop d'imbrications, fichier plus gros que la taille analysée, temps épuisé, analyse qui échoue | Quarantaine, dossier « Pièces jointes » réservé à l'administrateur, avec le motif « analyse incomplète : … » ou « analyse impossible : … » | Quarantaine (défaut), marquer, livrer |
+| **Le service est débordé** : tous les processus d'analyse sont pris et le temps a manqué | Refus temporaire (451) : le serveur de l'expéditeur réessaie. Après quatre refus du même message (Message-ID, expéditeur, destinataires ; mémoire de six heures), il est traité comme le cas précédent | aucun |
+| **Le service est arrêté ou ne répond pas** | Livré sans analyse, avec `SPAMBUNTU_FILE_ERROR` ; bandeau rouge sur la page, alerte dans Supervision si le service est arrêté | Livrer (défaut), quarantaine, différer |
+
+Une image, un son ou une vidéo plus gros que la taille analysée n'ont rien à ouvrir : ils ne rendent pas l'analyse incomplète, si leur
+contenu et leur extension concordent. Un autre gros fichier légitime (plan en PDF, archive de projet) part en quarantaine : augmentez
+« Taille analysée par fichier » ou « Fichiers par message », ou autorisez son empreinte.
+
+Choisir **différer** pour un service arrêté ne perd rien si la panne est courte ; si elle dure, l'expéditeur reçoit un avis d'échec au
+bout de quelques jours, selon son serveur. Une archive abîmée ou d'un format inconnu n'est pas une analyse incomplète : elle suit la
+politique de la famille « Archives impossibles à contrôler ».
 
 ### Tester un fichier
 
@@ -145,7 +161,7 @@ rule Leurre_Fournisseur {
 | `SPAMBUNTU_HASH_BLOCKED`, `SPAMBUNTU_HASH_ALLOWED` | empreinte sur une liste |
 | `SPAMBUNTU_CLAMAV_MALWARE`, `SPAMBUNTU_CLAMAV_DOUBTFUL` | détection de ClamAV |
 | `SPAMBUNTU_POLICY_REJECT_ATT`, `SPAMBUNTU_POLICY_QUARANTINE_ATT`, `SPAMBUNTU_POLICY_TAG_ATT` | décision demandée par la politique |
-| `SPAMBUNTU_FILE_INCOMPLETE`, `SPAMBUNTU_FILE_ERROR`, `SPAMBUNTU_CLAMAV_ERROR` | contrôle partiel ou absent |
+| `SPAMBUNTU_FILE_INCOMPLETE`, `SPAMBUNTU_FILE_ERROR`, `SPAMBUNTU_CLAMAV_ERROR` | contrôle partiel ou absent ; l'option dit pourquoi |
 
 ## Limites
 

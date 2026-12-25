@@ -11,6 +11,8 @@ utilisateurs et une console où tout se règle.
 ### À lire avant la mise à jour
 - Les **programmes, scripts, raccourcis, images disque et documents à macros** reçus partent désormais en quarantaine. Réglez la
   page « Pièces jointes » si vos correspondants en envoient.
+- Un message dont les pièces jointes **ne peuvent pas être analysées en entier** (plus de 200 pièces, archive de plus de 500 fichiers,
+  fichier de plus de 30 Mo hors image, son et vidéo) part aussi en quarantaine. Seuils et action : « Pièces jointes », Analyse.
 - La quarantaine est **purgée après 30 jours** (page Quarantaine, Conservation). Les messages déjà retenus ont 7 jours de grâce.
 - ClamAV démarre si la machine a au moins 2,8 Go de mémoire ; il en occupe environ 1,3 Go et télécharge ses signatures.
 - Le portail des utilisateurs écoute sur le port 8445. Tous les administrateurs doivent se reconnecter à la console.
