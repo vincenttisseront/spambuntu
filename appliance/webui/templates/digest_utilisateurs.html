@@ -1,0 +1,57 @@
+{% extends "digest_base.html" %}
+{% set freqs = {'': 'Chaque envoi', 'all': 'Chaque envoi', 'daily': 'Une fois par jour', 'weekly': 'Une fois par semaine', 'never': 'Désinscrit'} %}
+{% set acts = {'release': 'Libération', 'approve': 'Approbation', 'block': 'Blocage', 'delete': 'Suppression', 'report': 'Signalement', 'request': 'Demande', 'add:safe': 'Ajout à la liste sûre', 'add:block': 'Ajout à la liste de blocage', 'remove:safe': 'Retrait de la liste sûre', 'remove:block': 'Retrait de la liste de blocage'} %}
+{% block tab %}
+{% if person %}
+<p><a class="btn" href="{{ url_for('digest_tab', tab='utilisateurs') }}">{{ icon('arrow-left') }}Tous les utilisateurs</a></p>
+<section class="card">
+  <h2>{{ person.address }}</h2>
+  <dl class="facts">
+    {% if person.aliases %}<dt>Alias</dt><dd>{{ person.aliases | join(', ') }}</dd>{% endif %}
+    <dt>Reçoit le résumé</dt><dd>{% if not cfg.enabled %}non, le résumé est désactivé{% elif not person.concerned %}non, exclu par les réglages{% elif person.prefs.freq == 'never' and cfg.recipients.unsubscribe %}non, désinscrit{% else %}oui{% endif %}</dd>
+    <dt>Dernier résumé</dt><dd>{{ person.last.at | timestamp if person.last else 'jamais' }}</dd>
+  </dl>
+  {% if can('config.write') %}
+  <form method="post" action="{{ url_for('digest_person_save') }}" class="form">{{ f.csrf() }}<input type="hidden" name="adresse" value="{{ person.address }}">
+    <div class="grid">
+      {{ f.select('lang', 'Langue', [('', 'Automatique'), ('fr', 'Français'), ('en', 'Anglais')], person.prefs.lang) }}
+      {{ f.select('freq', 'Fréquence', [('all', 'Chaque envoi'), ('daily', 'Une fois par jour'), ('weekly', 'Une fois par semaine'), ('never', 'Aucun résumé')], person.prefs.freq or 'all') }}
+    </div>
+    <div class="actions"><button type="submit" name="operation" value="preferences" class="primary">Enregistrer</button></div>
+  </form>{% endif %}
+</section>
+<div class="lists-grid">
+{% for key, title in [('safe', 'Expéditeurs approuvés'), ('block', 'Expéditeurs bloqués')] %}
+<section class="card">
+  <h2>{{ title }}</h2>
+  {% if person.lists[key] %}<ul class="entry-list">{% for e in person.lists[key] %}<li><span class="mono">{{ e }}</span>{% if can('config.write') %}
+    <form method="post" action="{{ url_for('digest_person_save') }}">{{ f.csrf() }}<input type="hidden" name="adresse" value="{{ person.address }}"><input type="hidden" name="liste" value="{{ key }}"><input type="hidden" name="entree" value="{{ e }}">
+      <button type="submit" name="operation" value="retirer" class="small-btn" aria-label="Retirer {{ e }}">Retirer</button></form>{% endif %}</li>{% endfor %}</ul>
+  {% else %}<p class="muted">Aucune entrée.</p>{% endif %}
+  {% if can('config.write') %}
+  <form method="post" action="{{ url_for('digest_person_save') }}" class="add-line">{{ f.csrf() }}<input type="hidden" name="adresse" value="{{ person.address }}"><input type="hidden" name="liste" value="{{ key }}">
+    <label for="e-{{ key }}">Adresse ou domaine</label><div class="add-row"><input id="e-{{ key }}" name="entree" maxlength="320" required spellcheck="false" autocomplete="off"><button type="submit" name="operation" value="ajouter">Ajouter</button></div></form>{% endif %}
+</section>
+{% endfor %}
+</div>
+<section class="card"><h2>Dernières actions</h2>
+  {% if person.history %}<div class="scroll"><table class="rules"><thead><tr><th>Date</th><th>Action</th><th>Expéditeur</th><th>Origine</th></tr></thead><tbody>
+  {% for h in person.history %}<tr><td class="num nowrap">{{ h.at | timestamp }}</td><td>{{ acts.get(h.action, h.action) }}</td><td class="mono small">{{ h.sender }}</td><td>{{ {'resume': 'Résumé', 'portail': 'Portail', 'digest': 'Ancien lien', 'utilisateur': 'Ancien lien'}.get(h.via, h.via) }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="muted">Aucune action ces 90 derniers jours.</p>{% endif %}
+</section>
+{% else %}
+<form method="get" action="{{ url_for('digest_tab', tab='utilisateurs') }}" class="filters card" role="search">
+  <div class="filter-main"><label class="search">{{ icon('search') }}<input type="search" name="q" value="{{ search }}" maxlength="100" placeholder="Utilisateur, ou expéditeur présent dans une liste" aria-label="Rechercher"></label>
+    <button type="submit" class="primary">Rechercher</button>{% if search %}<a class="btn" href="{{ url_for('digest_tab', tab='utilisateurs') }}">{{ icon('x') }}Réinitialiser</a>{% endif %}</div>
+</form>
+{% if people_error %}<div class="banner error" role="alert">{{ people_error }}</div>
+{% elif not people %}<section class="card empty">{% if search %}Aucun utilisateur ne correspond.{% else %}Aucun utilisateur n'a encore reçu de résumé, réglé ses préférences ou rempli ses listes.{% endif %}</section>
+{% else %}
+<section class="card tablecard"><div class="scroll"><table class="list">
+  <thead><tr><th>Utilisateur</th><th>Approuvés</th><th>Bloqués</th><th>Fréquence</th><th class="col-to">Dernier résumé</th></tr></thead><tbody>
+  {% for p in people %}<tr><td class="trunc subj"><a href="{{ url_for('digest_tab', tab='utilisateurs', adresse=p.address) }}">{{ p.address }}</a></td><td class="num">{{ p.safe }}</td><td class="num">{{ p.block }}</td><td>{% if p.freq == 'never' %}<span class="pill off">Désinscrit</span>{% else %}{{ freqs.get(p.freq, p.freq) }}{% endif %}</td><td class="num nowrap col-to">{{ p.last | timestamp if p.last else 'jamais' }}</td></tr>{% endfor %}
+  </tbody></table></div></section>
+<p class="muted small">{{ total }} utilisateur(s){% if total > people | length %}, les {{ people | length }} premiers sont affichés : précisez la recherche{% endif %}.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

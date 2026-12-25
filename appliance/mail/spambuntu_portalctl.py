@@ -147,7 +147,7 @@ def user_command(args) -> dict:
 
 # ----------------------------------------------------------------------------- console
 
-def decide(number: int, verdict: str, actor: str, comment: str, confirm: bool, settings, store, people, index, now: float, inject=quarantine.injector.deliver, sender=digest.send) -> str:
+def decide(number: int, verdict: str, actor: str, comment: str, confirm: bool, settings, store, people, index, now: float) -> str:
     rows = store.rows("SELECT * FROM requests WHERE id = ? AND status = 'pending'", number)
     if not rows:
         raise users.UserError("Cette demande a déjà été traitée")
@@ -155,7 +155,7 @@ def decide(number: int, verdict: str, actor: str, comment: str, confirm: bool, s
     if verdict == "refuse":
         store.close_request(number, "refused", actor, comment, now)
         quarantine.audit(actor, f"refuse:{request['rcpt']}", request["qid"], True)
-        told = settings.digest["limits"]["notify_refusal"] and digest.send_refusal(settings, request, comment, store, people, now, sender)
+        told = settings.digest["limits"]["notify_refusal"] and digest.send_refusal(settings, request, comment, store, people, now)
         return f"Demande de {request['rcpt']} refusée" + (", il en est informé" if told else "")
     try:
         item = quarantine.lookup(request["qid"], index=index)
@@ -167,7 +167,7 @@ def decide(number: int, verdict: str, actor: str, comment: str, confirm: bool, s
         store.close_request(number, "done", actor, comment, now)
         raise users.UserError("Ce destinataire a déjà reçu ou supprimé ce message")
     message = quarantine.act("release", request["qid"], actor, index=index, to=targets if len(targets) != len(item["recipients"]) or item["served"] else (),
-                             confirm_danger=confirm, inject=inject)
+                             confirm_danger=confirm)
     store.close_request(number, "accepted", actor, comment, now)
     if request["approve"] and item["class"] == "user" and item["from_addr"]:
         try:

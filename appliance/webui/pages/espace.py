@@ -1,4 +1,8 @@
-"""Liens personnels du résumé de quarantaine : libération et espace « Mes messages retenus » (sans session)."""
+"""Anciens liens personnels du résumé (0.3.0), servis par la console : libération et « Mes messages retenus » (sans session).
+
+Ils restent valables jusqu'à leur expiration, et servent encore tant que l'adresse publique du portail n'est pas renseignée.
+Le programme de quarantaine applique à ces actions les mêmes limites qu'au portail (score, dossiers, nombre par jour, validation).
+"""
 from __future__ import annotations
 
 import time
@@ -37,21 +41,19 @@ def register(app, kit):
             queue_id, rcpt = digest.verify_token(secret, token)
         except digest.DigestError as exc:
             return digest_page(400, error=str(exc))
-        try:
-            limit = mailcfg.load_config(Path(app.config["MAIL_CONF"]))["digest_release_max_score"]
-        except mailcfg.MailError:
-            limit = 0
-        result = kit.quarantine(["release", queue_id, "--actor", "digest", "--recipient", rcpt,
-                                                    "--max-score", str(limit)])
+        result = kit.quarantine(["release", queue_id, "--actor", "digest", "--recipient", rcpt, "--max-score", str(user_limit())])
         if result.get("ok"):
-            return digest_page(200, done=True)
+            return digest_page(200, done=True, requested=result.get("requested"))
         return digest_page(400, error=result.get("error") or "Échec")
 
     # ------------------------------------------------------------------ espace utilisateur (lien signé du résumé)
 
     def user_limit() -> float:
+        """Score maximal libérable : section « digest », ou ancien réglage tant qu'elle n'a pas été enregistrée."""
+        if (Path(app.config["CONF_DIR"]) / "digest.json").is_file():
+            return float(kit.load("digest")["limits"]["max_score"])
         try:
-            return mailcfg.load_config(Path(app.config["MAIL_CONF"]))["digest_release_max_score"]
+            return float(mailcfg.load_config(Path(app.config["MAIL_CONF"]))["digest_release_max_score"])
         except mailcfg.MailError:
             return 0.0
 

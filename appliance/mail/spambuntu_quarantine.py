@@ -53,7 +53,6 @@ import spambuntu_engines as engines  # noqa: E402
 import spambuntu_events as events  # noqa: E402
 import spambuntu_inject as injector  # noqa: E402
 import spambuntu_qindex as qindex  # noqa: E402
-import spambuntu_symbols as symdoc  # noqa: E402
 
 LOG_FILE = Path("/var/log/spambuntu/quarantine.log")
 FEEDBACK_FILE = Path("/var/lib/spambuntu/mail/feedback.jsonl")
@@ -246,20 +245,34 @@ def record_of(env: dict, raw_head: bytes) -> dict:
     flags, score, rule = ai_flags_of(every), score_of(spamd), rule_of(spamd)
     sender_header = decode_header(h.get("from", ""))
     from_addr = address_of(sender_header)
-    why = []
-    for sym in spamd_symbols(spamd):
-        if sym["score"] > 0 and not sym["name"].startswith("SPAMBUNTU_AI"):
-            text = symdoc.describe(sym["name"])[1]
-            if text and text not in why:
-                why.append(text)
     return {
         "arrived": env["arrived"], "size": env["size"], "sender": str(env["sender"])[:320],
         "recipients": [str(r)[:320] for r in env["recipients"]][:MAX_RECIPIENTS],
         "subject": decode_header(h.get("subject", "")), "from": sender_header, "from_addr": from_addr, "mid": decode_header(h.get("message-id", ""), 200),
         "score": score, "danger": classify(every, flags, score)[1], "rule": rule.get("id", ""), "folder": rule.get("folder", ""), "access": rule.get("access", ""),
         "symbols": [x for x in every[:14] if not x.startswith(("SPAMBUNTU_AI", "SPAMBUNTU_RULE"))][:12],
-        "ai": ai_explanation(spamd), "ai_flags": flags, "auth": is_authenticated(every, from_addr, str(env["sender"])), "why": why[:3],
+        "ai": ai_explanation(spamd), "ai_flags": flags, "auth": is_authenticated(every, from_addr, str(env["sender"])), "why": user_reasons(spamd),
     }
+
+
+USER_REASONS = tuple((re.compile(pattern), code) for pattern, code in (     # traduits par spambuntu_digest_mail.REASONS
+    (r"^SPAMBUNTU_USER_BLOCK$", "blocked"), (r"^(BULK_HEADER|MAILLIST|PRECEDENCE_BULK|HAS_LIST_UNSUB)$", "bulk"), (r"^(URIBL_|SURBL_|DBL_|SEM_URIBL|HTML_SHORT_LINK)", "links"),
+    (r"^(RBL_|FUZZY_|IP_SCORE|SPAMBUNTU_POLICY_\w+_REP)", "reputation"), (r"^BAYES_SPAM$", "bayes"), (r"^(SPAMBUNTU_IMAGE_ONLY|R_SUSPICIOUS_IMAGES|ZERO_FONT|R_MIXED_CHARSET)$", "hidden"),
+    (r"^(R_SPF_(SOFT)?FAIL|R_DKIM_REJECT|DMARC_POLICY_|VIOLATED_DIRECT_SPF|AUTH_NA)", "identity"), (r"^(FORGED_|SPOOF|REPLYTO_|FREEMAIL_REPLYTO|FROM_NEQ)", "sender"),
+    (r"^(HFILTER_|RDNS_|RCVD_|MISSING_|DATE_IN|INVALID_)", "server"), (r"^(SUBJ|BODY_|MIME_HTML_ONLY|HTML_|MANY_|PHONE)", "content"),
+))
+
+
+def user_reasons(spamd_result: str) -> list:
+    """Raisons compréhensibles par un destinataire, la plus importante d'abord. Le blocage qu'il a demandé passe en premier."""
+    out = []
+    for sym in spamd_symbols(spamd_result):
+        if sym["score"] > 0 or sym["name"] == "SPAMBUNTU_USER_BLOCK":
+            code = next((c for pattern, c in USER_REASONS if pattern.search(sym["name"])), "")
+            if code and code not in out:
+                out.append(code)
+    out.sort(key=lambda c: c != "blocked")
+    return out[:3]
 
 
 def view(rec: dict, names: dict, rebuilt_at: float = 0) -> dict:
@@ -293,7 +306,7 @@ def waiting(item: dict) -> list:
 def _version() -> str:
     """Change dès que la description d'un message changerait : le code de ce module ou les symboles déclarés par les moteurs."""
     digest = hashlib.sha256(json.dumps(engines.declared(), sort_keys=True).encode())
-    for path in (Path(__file__), HERE / "spambuntu_symbols.py", HERE / "spambuntu_qindex.py"):
+    for path in (Path(__file__), HERE / "spambuntu_qindex.py"):
         digest.update(path.read_bytes())
     return digest.hexdigest()[:16]
 
@@ -316,8 +329,8 @@ def read_batch(ids: list, run=_run) -> dict:
     return out
 
 
-def open_index(path: Path | None = None, hold_dir: Path | None = None) -> qindex.Index:
-    return qindex.Index(read_batch, _version(), path, hold_dir)
+def open_index(path: Path | None = None, hold_dir: Path | None = None, run=_run) -> qindex.Index:
+    return qindex.Index(lambda ids: read_batch(ids, run), _version(), path, hold_dir)
 
 
 def listing(run=_run, limit: int | None = MAX_LIST, index: qindex.Index | None = None) -> list:
@@ -897,14 +910,10 @@ def user_actions(item: dict, settings, reports: bool = False) -> list:
     enabled, limits, lists = settings.digest["actions"], settings.digest["limits"], settings.portal["lists"]
     if not releasable(item, limits["max_score"], limits["blocked_folders"]):
         return ["request"] if enabled["request"] else []
-    out = [a for a in ("release", "delete") if enabled[a]]
-    if enabled["release"] and enabled["approve"] and lists["safe"] and item.get("from_addr"):
-        out.insert(1, "approve")
-    if enabled["block"] and lists["block"] and item.get("from_addr"):
-        out.append("block")
-    if enabled["report"] and reports:
-        out.append("report")
-    return out
+    known = bool(item.get("from_addr"))                  # sans adresse lisible, rien à mettre dans une liste
+    allowed = {"release": enabled["release"], "approve": enabled["release"] and enabled["approve"] and lists["safe"] and known,
+               "block": enabled["block"] and lists["block"] and known, "delete": enabled["delete"], "report": enabled["report"] and reports}
+    return [action for action, ok in allowed.items() if ok]
 
 
 def user_act(action: str, queue_id: str, recipient: str, *, index: qindex.Index, store, settings, people, via: str = "portail", token: str = "",

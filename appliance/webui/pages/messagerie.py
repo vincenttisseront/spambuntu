@@ -36,10 +36,6 @@ def parse_mail_form(form) -> dict:
         "verify_recipients": form.get("verify_recipients") == "on",
         "max_message_mb": form.get("max_message_mb", ""),
         "trusted_networks": networks,
-        "digest_enabled": form.get("digest_enabled") == "on",
-        "digest_from": (form.get("digest_from") or "").strip(),
-        "digest_base_url": (form.get("digest_base_url") or "").strip().rstrip("/"),
-        "digest_release_max_score": form.get("digest_release_max_score") or "10",
         "identity_enabled": form.get("identity_enabled") == "on",
         "vip": vip,
         "brand_domains": brands,
@@ -68,6 +64,7 @@ def register(app, kit):
             raw = parse_mail_form(request.form)
             base = kit.working_config()
             raw["rules"], raw["lists"] = base["rules"], base["lists"]          # le formulaire ne les contient pas : on les conserve
+            raw.update({k: v for k, v in base.items() if k.startswith("digest_")})      # repris par la section « digest » à sa première utilisation
             new = mailcfg.validate(raw)
         except mailcfg.MailError as exc:
             kit.flash("error", f"Configuration refusée : {exc}")

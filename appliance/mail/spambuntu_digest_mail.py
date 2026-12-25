@@ -30,7 +30,9 @@ T = {
         "release": "Libérer", "approve": "Libérer et approuver l'expéditeur", "block": "Bloquer l'expéditeur", "delete": "Supprimer", "report": "Signaler",
         "request": "Demander à l'administrateur", "portal": "Voir tous mes messages", "prefs": "Régler ce résumé", "unsubscribe": "Ne plus recevoir ce résumé",
         "new": "Nouveaux messages", "reminder": "Déjà signalés, toujours retenus", "other": "Autres messages", "spam": "Courrier indésirable",
-        "more": "{n} autre(s) message(s) ne sont pas affichés ici.", "reserved_n": "{n} autre(s) message(s) ont été bloqués par mesure de sécurité. L'administrateur les examine.",
+        "more_1": "1 autre message n'est pas affiché ici.", "more_n": "{n} autres messages ne sont pas affichés ici.",
+        "reserved_1": "1 autre message a été bloqué par mesure de sécurité. L'administrateur l'examine.",
+        "reserved_n": "{n} autres messages ont été bloqués par mesure de sécurité. L'administrateur les examine.",
         "reserved": "Bloqués par mesure de sécurité", "reserved_help": "L'administrateur examine ces messages. Ne cherchez pas à les ouvrir par un autre moyen.",
         "reason_ai": "analyse du contenu : {text}", "reason_default": "ressemble à du courrier indésirable", "today": "aujourd'hui", "yesterday": "hier", "older": "avant hier",
         "hello": "Bonjour,", "size": "taille", "units": ("o", "Ko", "Mo"),
@@ -46,11 +48,23 @@ T = {
         "release": "Release", "approve": "Release and approve sender", "block": "Block sender", "delete": "Delete", "report": "Report",
         "request": "Ask the administrator", "portal": "See all my messages", "prefs": "Change this digest", "unsubscribe": "Stop receiving this digest",
         "new": "New messages", "reminder": "Already listed, still held", "other": "Other messages", "spam": "Unwanted mail",
-        "more": "{n} more message(s) are not shown here.", "reserved_n": "{n} more message(s) were blocked for security reasons. The administrator is reviewing them.",
+        "more_1": "1 more message is not shown here.", "more_n": "{n} more messages are not shown here.",
+        "reserved_1": "1 more message was blocked for security reasons. The administrator is reviewing it.",
+        "reserved_n": "{n} more messages were blocked for security reasons. The administrator is reviewing them.",
         "reserved": "Blocked for security reasons", "reserved_help": "The administrator is reviewing these messages. Do not try to open them another way.",
         "reason_ai": "content analysis: {text}", "reason_default": "looks like unwanted mail", "today": "today", "yesterday": "yesterday", "older": "earlier",
         "hello": "Hello,", "size": "size", "units": ("B", "KB", "MB"),
     },
+}
+
+
+# Raisons calculées par spambuntu_quarantine.user_reasons, dans les mots d'un destinataire.
+REASONS = {
+    "blocked": ("vous avez bloqué cet expéditeur", "you blocked this sender"), "bulk": ("envoi en masse", "bulk mailing"),
+    "links": ("contient un lien vers un site signalé ou douteux", "contains a link to a reported or doubtful site"), "reputation": ("le serveur d'envoi a mauvaise réputation", "the sending server has a bad reputation"),
+    "bayes": ("ressemble à des messages déjà classés indésirables", "similar to messages already marked as unwanted"), "hidden": ("texte caché ou remplacé par des images", "text hidden or replaced with images"),
+    "identity": ("l'identité de l'expéditeur n'est pas vérifiée", "the sender's identity is not verified"), "sender": ("les adresses de l'expéditeur ne concordent pas", "the sender's addresses do not match"),
+    "server": ("le serveur d'envoi est mal configuré", "the sending server is badly configured"), "content": ("présentation habituelle du courrier indésirable", "typical layout of unwanted mail"),
 }
 
 
@@ -110,6 +124,10 @@ def fold_variables(template: str, values: dict) -> str:
     return re.sub(r"\{(\w+)\}", lambda m: str(values.get(m.group(1), m.group(0))), template)
 
 
+def _count(t: dict, key: str, n: int) -> str:
+    return t[f"{key}_{'1' if n == 1 else 'n'}"].format(n=n)
+
+
 def day_text(ts: float, lang: str, tz: str, year: bool = False) -> str:
     here = schedule.local(ts, tz)
     return here.strftime(("%d/%m/%Y" if year else "%d/%m") if lang == "fr" else ("%Y-%m-%d" if year else "%b %d"))
@@ -132,10 +150,8 @@ def reason_of(item: dict, lang: str = "fr") -> str:
     t = T[lang]
     if item.get("ai"):
         return t["reason_ai"].format(text=clean(item["ai"], 160))
-    # Les explications des règles sont en français : la version anglaise s'en tient au motif général.
-    if lang == "fr" and item.get("why"):
-        return clean(item["why"][0], 160)
-    return t["reason_default"]
+    found = [REASONS[code][0 if lang == "fr" else 1] for code in item.get("why") or () if code in REASONS]
+    return ", ".join(found[:2]) or t["reason_default"]
 
 
 def score_text(score, lang: str) -> str:
@@ -289,11 +305,11 @@ def render_html(letter: Letter, cfg: dict, links: Links, logo_src: str = "") -> 
         rows += [_row(m, letter, cfg, links) for m in items]
     hidden = letter.total - len(letter.fresh) - len(letter.old)
     if hidden > 0:
-        rows.append(_note(t["more"].format(n=hidden)))
+        rows.append(_note(_count(t, "more", hidden)))
     if letter.reserved and cfg["content"]["reserved"] == "list":
         rows += [_heading(t["reserved"], len(letter.reserved)), _note(t["reserved_help"]), *(_row(m, letter, cfg, links, actions=False) for m in letter.reserved[:20])]
     elif letter.reserved and cfg["content"]["reserved"] == "count":
-        rows.append(_note(t["reserved_n"].format(n=len(letter.reserved))))
+        rows.append(_note(_count(t, "reserved", len(letter.reserved))))
     portal = links.portal(letter.recipient) if cfg["actions"]["portal"] else None
     if portal:
         rows.append(f'<tr><td class="cell" style="padding:20px 28px;border-top:1px solid {LINE};"><a href="{html.escape(portal)}" style="{FONT}font-size:15px;line-height:21px;font-weight:600;color:{link_color(color)};">{html.escape(t["portal"])}</a></td></tr>')
@@ -371,13 +387,13 @@ def render_text(letter: Letter, cfg: dict, links: Links) -> str:
             lines += _text_row(m, letter, cfg, links)
     hidden = letter.total - len(letter.fresh) - len(letter.old)
     if hidden > 0:
-        lines += [t["more"].format(n=hidden), ""]
+        lines += [_count(t, "more", hidden), ""]
     if letter.reserved and cfg["content"]["reserved"] == "list":
         lines += [f"== {t['reserved']} ({len(letter.reserved)}) ==", t["reserved_help"], ""]
         for m in letter.reserved[:20]:
             lines += _text_row(m, letter, cfg, links, actions=False)
     elif letter.reserved and cfg["content"]["reserved"] == "count":
-        lines += [t["reserved_n"].format(n=len(letter.reserved)), ""]
+        lines += [_count(t, "reserved", len(letter.reserved)), ""]
     portal = links.portal(letter.recipient) if cfg["actions"]["portal"] else None
     if portal:
         lines += [f"{t['portal']}{colon} {portal}", ""]
@@ -456,8 +472,8 @@ def sample_letter(recipient: str, lang: str, now: float, cfg: dict, folder: tupl
     base = {"sender": "", "size": 24_000, "ai": "", "why": [], "folder": folder[0], "folder_name": folder[1], "class": "user", "danger": [], "actions": ["release"]}
     fr = lang == "fr"
     rows = [
-        ("Maison Lavande <promo@lavande.example>", "-40 % sur toute la collection, dernier jour" if fr else "40% off the whole collection, last day", 9.2, 2, ["En-têtes d'envoi en masse"], ""),
-        ("Salon Industrie 2027 <contact@salon.example>", "Votre badge visiteur est prêt" if fr else "Your visitor badge is ready", 8.4, 5, ["Aucun en-tête « Received »"], ""),
+        ("Maison Lavande <promo@lavande.example>", "-40 % sur toute la collection, dernier jour" if fr else "40% off the whole collection, last day", 9.2, 2, ["bulk", "links"], ""),
+        ("Salon Industrie 2027 <contact@salon.example>", "Votre badge visiteur est prêt" if fr else "Your visitor badge is ready", 8.4, 5, ["server"], ""),
         ("Bureau Conseil <offre@conseil.example>", "Suite à notre échange, une proposition pour votre équipe" if fr else "Following up: a proposal for your team", 8.9, 26, [], "démarchage commercial non sollicité" if fr else "unsolicited sales outreach"),
     ]
     limits = cfg["limits"]
