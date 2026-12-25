@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_forms.html" as f with context %}
+{% from "_charts.html" import FATES %}
+{% block title %}Campagnes · Menaces · Spambuntu{% endblock %}
+{% block content %}
+<h1>Campagnes</h1>
+{{ f.tabs(tabs, tab) }}
+<div class="page-bar">
+  <nav class="segmented" aria-label="Période">{% for h, name in ((24, '24 heures'), (168, '7 jours'), (720, '30 jours')) %}<a href="{{ url_for('threat_campaigns', periode=periods[h], type=kind or none) }}" {% if h == hours %}class="active" aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+  <form method="get" class="inline-fields compact"><input type="hidden" name="periode" value="{{ periods[hours] }}"><label class="sr-only" for="c-type">Type de menace</label>
+    <select id="c-type" name="type"><option value="">Tous les types</option>{% for key, name in labels.items() %}<option value="{{ key }}" {% if key == kind %}selected{% endif %}>{{ name }}</option>{% endfor %}</select><button type="submit">Filtrer</button></form>
+</div>
+{% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+{% if not campaigns and not error %}<section class="card empty"><p>Aucune campagne sur cette période.</p><p class="small">Une campagne réunit au moins {{ minimum }} messages semblables dont l'un est une menace.</p></section>{% endif %}
+{% if campaigns %}
+<section class="card tablecard"><div class="scroll"><table class="list">
+  <thead><tr><th>Campagne</th><th>Type</th><th class="r">Messages</th><th class="r hide-narrow">Destinataires</th><th class="hide-narrow">Sort des messages</th><th class="hide-narrow">Dernier message</th></tr></thead>
+  <tbody>{% for c in campaigns %}<tr class="{{ 'risk-high' if c.severe else 'risk-ord' }}">
+    <td class="trunc subj"><a href="{{ url_for('threat_campaign', cid=c.id) }}">{{ c.subject or 'Campagne n° ' ~ c.id }}</a></td>
+    <td><span class="pill {{ 'risk-high' if c.severe else 'off' }}">{{ c.threat_name }}</span></td>
+    <td class="r">{{ c.n|num }}</td><td class="r hide-narrow">{{ c.recipients|num }}</td>
+    <td class="hide-narrow"><div class="fates">{% for k, n in c.fates.items() if n %}<span class="pill {{ 'cat-' ~ k if k in ('delivered', 'tagged', 'quarantined', 'rejected', 'deferred') else 'off' }}">{{ n|num }} {{ FATES[k] }}</span>{% endfor %}</div></td>
+    <td class="nowrap num hide-narrow">{{ c.last|shortdate }}</td></tr>{% endfor %}</tbody>
+</table></div></section>
+<p class="muted small">Regroupement par ressemblance du texte, de l'objet, de la mise en page, des domaines de liens et des pièces jointes. Seules des empreintes sont comparées : le contenu des messages n'est pas conservé.</p>
+{% endif %}
+{% endblock %}

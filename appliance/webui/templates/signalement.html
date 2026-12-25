@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_forms.html" as f with context %}
+{% block title %}{{ r.subject or 'Signalement' }} · Signalements · Spambuntu{% endblock %}
+{% block content %}
+<h1>Signalement</h1>
+<a class="btn back" href="{{ url_for('reports_page', etat='traites' if r.state == 'done' else none) }}">{{ icon('arrow-left') }}Retour à la liste</a>
+<header class="detail-head {{ 'risk-high' if r.verdict == 'malicious' else 'risk-ord' }}">
+  <div><h2 class="detail-title">{{ r.subject or '(objet inconnu)' }}</h2><p class="muted">{{ r.from_name or r.sender or 'expéditeur inconnu' }}{% if r.from_name and r.sender %} &lt;{{ r.sender }}&gt;{% endif %}</p></div>
+  {% if r.decision %}<span class="pill big {{ {'phishing': 'risk-high', 'spam': 'warn', 'legitimate': 'ok'}[r.decision] }}">{{ r.decision_name }}</span>
+  {% elif r.verdict %}<span class="pill big {{ {'malicious': 'risk-high', 'suspicious': 'warn', 'clean': 'ok', 'unknown': 'off'}[r.verdict] }}">{{ r.verdict_name }}</span>{% endif %}
+</header>
+<div class="detail">
+  <div class="detail-main">
+    <section class="card">
+      <h2>Analyse automatique</h2>
+      {% if not r.analyzed %}<p class="muted">Pas encore analysé : la minuterie passe toutes les deux minutes.</p>
+      {% else %}
+        {% if r.ai.verdict %}<p><span class="pill {{ 'risk-high' if r.ai.verdict.risky else 'ok' }}">{{ r.ai.verdict.category_name }}</span> <span class="muted">selon l'IA, certitude {{ (r.ai.verdict.confidence * 100)|round|int }} % ({{ r.ai.model }})</span></p><p>{{ r.ai.verdict.summary }}</p>
+          {% if r.ai.verdict.evidence %}{% for e in r.ai.verdict.evidence %}<p class="quote {{ '' if r.ai.verdict.cited and r.ai.verdict.cited[loop.index0] else 'unverified' }}">{{ e }}</p>{% endfor %}{% endif %}
+        {% elif r.ai.error %}<p class="muted small">Sans lecture par l'IA : {{ r.ai.error }}</p>{% endif %}
+        {% set hits = r.symbols|selectattr('detects')|list %}
+        {% if hits %}<h3>Signaux relevés par les moteurs</h3><ul class="explain">{% for s in hits[:12] %}<li>{{ s.text or s.name }}{% if s.score %} <span class="muted num">{{ '%+.1f'|format(s.score) }}</span>{% endif %}</li>{% endfor %}</ul>
+        {% elif r.has_content %}<p>Aucun moteur ne relève de signal important dans le contenu.</p>
+        {% else %}<p class="muted">Le contenu n'est pas disponible : le message avait déjà été livré quand il a été signalé. Demandez à la personne de le transférer en pièce jointe.</p>{% endif %}
+        <p class="muted small">Relecture sans l'adresse IP d'origine : SPF et réputation du serveur d'envoi n'y figurent pas.</p>
+      {% endif %}
+      {% if r.has_content %}<form method="post" action="{{ url_for('report_analyze', rid=r.id) }}">{{ f.csrf() }}<button type="submit">{{ icon('refresh') }}Relancer l'analyse</button></form>{% endif %}
+    </section>
+    {% if r.gateway %}
+    <section class="card"><h2>À la réception</h2>
+      <p>Passé par la passerelle le {{ r.gateway.ts|timestamp }} : <span class="pill cat-{{ r.gateway.category }}">{{ r.gateway.category|action_label }}</span>{% if r.gateway.threat %} <span class="pill risk-high">{{ r.gateway.threat }}</span>{% endif %}{% if r.gateway.rule %} par la règle <code>{{ r.gateway.rule }}</code>{% endif %}</p>
+      <p class="small"><a href="{{ url_for('threat_message', ident=r.gateway.ident) }}">Ouvrir la fiche du message</a>{% if r.gateway.campaign and can('dashboard.read') %} · <a href="{{ url_for('threat_campaign', cid=r.gateway.campaign) }}">Messages semblables</a>{% endif %}</p></section>
+    {% endif %}
+    {% if r.preview %}
+    <section class="card"><h2>Contenu</h2>
+      {% if r.partial %}<p class="banner warning">Message transféré dans le corps du signalement : ses en-têtes d'origine sont perdus, l'analyse est partielle et n'entraîne pas le filtre.</p>{% endif %}
+      {% if r.preview.text %}<pre class="preview">{{ r.preview.text }}</pre>{% else %}<p class="muted">Aucun texte lisible.</p>{% endif %}
+      {% if r.preview.attachments %}<h3>{{ icon('paperclip') }}Pièces jointes</h3><ul class="links">{% for a in r.preview.attachments %}<li class="mono small">{{ a.name }} ({{ a.type }}, {{ a.size|size }})</li>{% endfor %}</ul>{% endif %}
+      {% if r.preview.links %}<h3>{{ icon('link') }}Liens <span class="muted small">(neutralisés)</span></h3><ul class="links">{% for l in r.preview.links %}<li class="mono small">{{ l }}</li>{% endfor %}</ul>{% endif %}
+      {% if r.headers %}<details><summary>En-têtes</summary><dl class="facts"><dt>De</dt><dd>{{ r.headers['from'] }}</dd>{% if r.headers.reply_to %}<dt>Répondre à</dt><dd>{{ r.headers.reply_to }}</dd>{% endif %}<dt>À</dt><dd>{{ r.headers.to }}</dd><dt>Date</dt><dd>{{ r.headers.date }}</dd><dt>Message-ID</dt><dd>{{ r.headers.mid }}</dd>{% for x in r.headers.received %}<dt>Received</dt><dd>{{ x }}</dd>{% endfor %}</dl></details>{% endif %}
+    </section>
+    {% endif %}
+  </div>
+  <aside class="detail-aside">
+    <section class="card">
+      <h2>{{ 'Décision' if r.state == 'new' else 'Traité' }}</h2>
+      {% if r.state == 'done' %}<p>{{ r.decision_name }}, par {{ r.decided_by }}, {{ r.decided_at|ago }}.</p>{% if r.comment %}<p class="quote">{{ r.comment }}</p>{% endif %}<p class="muted small">{{ r.replied }} réponse(s) envoyée(s).</p>
+      {% elif can('quarantine.act') %}
+      <form method="post" action="{{ url_for('report_decide', rid=r.id) }}" class="stack decide">{{ f.csrf() }}
+        <fieldset><legend>Ce message est</legend>
+          {% for k, name in decisions.items() %}<label class="choice"><input type="radio" name="decision" value="{{ k }}" required> {{ name }}</label>{% endfor %}</fieldset>
+        {% if can('config.write') and r.sender and r.sender != r.reporter %}<div class="field"><label for="f-block">Bloquer aussi</label><select id="f-block" name="block"><option value="">Ne rien bloquer</option><option value="sender">{{ r.sender }}</option><option value="domain">Tout le domaine {{ r.sender.rpartition('@')[2] }}</option></select><p class="hint-text">Sans effet si le message est légitime.</p></div>{% endif %}
+        <div class="field"><label for="f-comment">Note interne (facultatif)</label><input id="f-comment" name="comment" maxlength="300" autocomplete="off"></div>
+        {% if reply.enabled and reply.possible %}<label class="check"><input type="checkbox" name="reply" checked> Répondre {{ 'aux ' ~ r.count ~ ' personnes' if r.count > 1 else 'à ' ~ r.reporter }}</label>
+        {% else %}<p class="muted small">{{ "Pas de réponse : les réponses sont désactivées." if not reply.enabled else "Pas de réponse : l'auteur du signalement n'est pas vérifié." }}</p>{% endif %}
+        <button type="submit" class="primary wide">Classer le signalement</button>
+      </form>
+      <p class="muted small">Hameçonnage et spam entraînent le filtre à reconnaître ce message ; légitime, à l'accepter.</p>
+      {% else %}<p class="muted">Vous n'avez pas le droit de décider.</p>{% endif %}
+    </section>
+    <section class="card"><h2>Signalé par</h2><ul class="plain-list">{% for v in r.voices %}<li class="row"><span>{{ v.reporter }}{% if v.origin == 'external' %} <span class="pill warn">Non vérifié</span>{% endif %}</span><span class="muted small nowrap">{{ v.t|shortdate }}</span></li>{% endfor %}</ul></section>
+  </aside>
+</div>
+{% endblock %}

@@ -3,7 +3,7 @@
 {% block title %}Parcours d'un message · Spambuntu{% endblock %}
 {% block content %}
 <h1>Parcours d'un message</h1>
-<a class="btn back" href="{{ url_for('journal_page') }}">{{ icon('arrow-left') }}Retour au journal</a>
+<div class="export-row back"><a class="btn" href="{{ url_for('journal_page') }}">{{ icon('arrow-left') }}Retour au journal</a><a class="btn" href="{{ url_for('threat_message', ident=ident) }}">{{ icon('shield-alert') }}Fiche du message et analyse IA</a></div>
 <p class="muted small">Identifiant : <code>{{ ident }}</code></p>
 {% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
 {% if not verdicts and not error %}<section class="card empty">Aucune trace de ce message dans les journaux conservés.</section>{% endif %}

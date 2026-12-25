@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_forms.html" as f with context %}
+{% block title %}Confidentialité et exemples · Analyse IA · Spambuntu{% endblock %}
+{% block content %}
+<h1>Confidentialité et exemples</h1>
+{{ f.tabs(tabs, tab) }}
+{% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+{% if sample %}
+<section class="card"><h2>Ce que reçoit le serveur d'IA</h2>
+  <p>Un message fictif, avant et après anonymisation. C'est le programme réel qui le prépare.</p>
+  <div class="pair"><div><h3>Message reçu</h3><pre class="preview">{{ sample.before }}</pre></div><div><h3>Ce qui part vers le serveur</h3><pre class="preview">{{ sample.user }}</pre></div></div>
+  <details><summary>Consignes jointes à chaque demande</summary><pre class="preview">{{ sample.system }}</pre></details>
+  <h3>Limites</h3>
+  <ul class="advice"><li>Sont masqués : les noms des en-têtes, des destinataires, des dirigeants déclarés, des formules d'appel et des signatures, partout où ils réapparaissent.</li>
+    <li>Un nom cité au milieu d'une phrase, sans figurer à l'un de ces endroits, peut rester lisible. Pour un service sensible, utilisez les exclusions de l'onglet Réglages.</li>
+    <li>Le sens du texte reste lisible : c'est l'objet de l'analyse. Hébergez le serveur vous-même, ou chez un tiers sous contrat.</li>
+    <li>Les pièces jointes ne sont jamais envoyées, seulement leur nom et leur type.</li></ul>
+</section>{% endif %}
+<section class="card"><h2>Exemples corrigés</h2>
+  <p>Quand vous corrigez un verdict dans la fiche d'un message, vous pouvez en faire un exemple pour l'IA. Les plus proches du message à lire lui sont joints, quatre au plus.{% if not cfg.use_corrections %} <strong>Cet envoi est désactivé dans les réglages.</strong>{% endif %}</p>
+  {% for c in corrections %}<article class="sample"><header><span class="pill">{{ info.CATEGORY_INFO[c.category][2] }}</span><span class="muted small">{{ c.t|ago }}</span>
+    {% if can('config.write') %}<form method="post" action="{{ url_for('ai_forget') }}">{{ f.csrf() }}<input type="hidden" name="ident" value="{{ c.id }}"><button type="submit" class="small-btn">{{ icon('trash') }}Supprimer</button></form>{% endif %}</header>
+    {% if c.note %}<p class="small">{{ c.note }}</p>{% endif %}<pre class="preview short">{{ c.text }}</pre></article>{% else %}<p class="muted">Aucun exemple pour le moment.</p>{% endfor %}
+</section>
+{% endblock %}

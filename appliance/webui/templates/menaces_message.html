@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_forms.html" as f with context %}
+{% block title %}Fiche d'un message · Menaces · Spambuntu{% endblock %}
+{% block content %}
+<h1>Fiche du message</h1>
+{% if error %}
+<a class="btn back" href="{{ url_for('threats_page') }}">{{ icon('arrow-left') }}Menaces</a>
+<div class="banner error" role="alert">{{ error }}</div><p class="muted small">Identifiant : <code>{{ ident }}</code></p>
+{% else %}
+{% set severe = m.threat in ('malware', 'phish', 'impostor') %}
+<header class="detail-head {{ 'risk-high' if severe else 'risk-ord' }}">
+  <div><h2 class="detail-title">{{ m.sender or '(expéditeur vide)' }}</h2><p class="muted">à {{ m.rcpts|join(', ') or '?' }}, le {{ m.ts|timestamp }}</p></div>
+  <div class="chips"><span class="pill big cat-{{ m.category }}">{{ m.category|action_label }}</span>{% if d.threat_name %}<span class="pill big {{ 'risk-high' if severe else 'off' }}">{{ d.threat_name }}</span>{% endif %}{% if m.outcome %}<span class="pill big off">{{ 'Libéré' if m.outcome == 'released' else 'Supprimé' }} ensuite{% if m.outcome_by %} par {{ m.outcome_by }}{% endif %}</span>{% endif %}</div>
+</header>
+{% for a in d.alerts if a.state == 'open' %}<div class="banner error" role="alert"><strong>{{ a.text }}.</strong> <a href="{{ url_for('threat_alerts') }}">Voir la marche à suivre</a></div>{% endfor %}
+<div class="detail">
+  <div class="detail-main">
+    <section class="card">
+      <h2>Pourquoi cette décision</h2>
+      <ul class="explain">{% for text in d.explanation %}<li>{{ text }}</li>{% endfor %}</ul>
+    </section>
+
+    <section class="card" id="ia">
+      <h2>Analyse IA</h2>
+      {% if ai %}
+      <p><span class="pill {{ 'risk-high' if ai.category in info.RISKY else 'ok' }}">{{ info.CATEGORY_INFO[ai.category][2] if ai.category in info.CATEGORY_INFO else ai.category }}</span> <span class="muted">certitude {{ (ai.confidence * 100)|round|int }} %{% if ai.points is not none %} · {{ '%+.1f'|format(ai.points) }} points{% if ai.mode == 'shadow' %} (mode fantôme : sans effet){% endif %}{% endif %}</span></p>
+      <p>{{ ai.summary }}</p>
+      {% if ai.injection %}<p class="banner warning">{{ icon('alert') }} Le message contient des consignes destinées à tromper l'IA.</p>{% endif %}
+      <dl class="facts prose">
+        {% if ai.intent != 'none' %}<dt>But recherché</dt><dd>{{ info.INTENT_INFO.get(ai.intent, ai.intent) }}</dd>{% endif %}
+        {% if ai.technique != 'none' %}<dt>Technique</dt><dd>{{ info.TECHNIQUE_INFO.get(ai.technique, ai.technique) }}</dd>{% endif %}
+        {% if ai.brand %}<dt>Marque imitée</dt><dd>{{ ai.brand }}</dd>{% endif %}
+        {% if ai.language %}<dt>Langue</dt><dd>{{ ai.language }}</dd>{% endif %}
+        <dt>Modèle</dt><dd>{{ ai.model }}{% if ai.cached %} <span class="muted">(verdict repris d'un message quasi identique)</span>{% endif %}{% if ai.demanded %} <span class="muted">(demandée par {{ ai.by }}, {{ ai.at|ago }})</span>{% endif %}</dd>
+        {% if ai.readings|length > 1 %}<dt>Lectures</dt><dd>{% for name, cat, conf, ms in ai.readings %}{{ name }} : {{ info.CATEGORY_INFO[cat][2] if cat in info.CATEGORY_INFO else cat }} ({{ (conf * 100)|round|int }} %, {{ ms|num }} ms){% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}
+      </dl>
+      {% if ai.evidence %}<h3>Éléments cités</h3>{% for e in ai.evidence %}<p class="quote {{ '' if e.cited else 'unverified' }}">{{ e.text }}{% if not e.cited %} <span class="muted small">(absent du message lu : à prendre avec prudence)</span>{% endif %}</p>{% endfor %}{% endif %}
+      {% else %}<p class="muted">Ce message n'a pas été lu par l'IA{% if d.held %}. Vous pouvez demander une lecture{% endif %}.</p>{% endif %}
+
+      {% for n in d.notes if n.kind == 'note' %}{% if loop.first %}
+      <h3>Note de synthèse</h3><p>{{ n.summary }}</p>{% if n.actions %}<ul class="advice">{% for a in n.actions %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}
+      <p class="muted small">Rédigée par {{ n.model }} à partir des seuls faits de cette fiche, {{ n.t|ago }}, à la demande de {{ n.actor }}. Relisez-la avant de la diffuser.</p>{% endif %}{% endfor %}
+      {% for n in d.notes if n.kind == 'label' %}{% if loop.first %}<p class="small"><span class="pill ok">Jugé « {{ info.CATEGORY_INFO[n.category][2] if n.category in info.CATEGORY_INFO else n.category }} »</span> <span class="muted">par {{ n.actor }}, {{ n.t|ago }}{% if n.example %} · sert d'exemple à l'IA{% endif %}</span></p>{% endif %}{% endfor %}
+
+      {% if can('quarantine.read') %}<div class="actions">
+        {% if d.held %}<form method="post" action="{{ url_for('threat_analyze') }}">{{ f.csrf() }}<input type="hidden" name="ident" value="{{ ident }}"><button type="submit" class="primary">{{ icon('ai') }}Analyser avec l'IA</button></form>{% endif %}
+        <form method="post" action="{{ url_for('threat_note') }}">{{ f.csrf() }}<input type="hidden" name="ident" value="{{ ident }}"><button type="submit">{{ icon('clipboard') }}Rédiger une note de synthèse</button></form>
+      </div>
+      {% if not d.held %}<p class="muted small">Le contenu de ce message n'est plus sur la passerelle : l'IA ne peut plus le relire. La note de synthèse n'utilise que les faits de cette fiche.</p>{% endif %}{% endif %}
+      {% if can('quarantine.act') %}<details><summary>Corriger le verdict</summary>
+        <form method="post" action="{{ url_for('threat_correct') }}" class="form">{{ f.csrf() }}<input type="hidden" name="ident" value="{{ ident }}">
+          {{ f.select('category', 'Ce message est', categories, ai.category if ai else 'legitimate') }}
+          {{ f.text('note', 'Pourquoi (facultatif)', '', 'Une phrase. Elle est jointe à l\'exemple si vous cochez la case ci-dessous.') }}
+          {% if d.held %}{{ f.check('example', "Servir d'exemple à l'IA : un extrait anonymisé de 480 caractères au plus sera joint aux analyses de messages proches", false) }}{% endif %}
+          <div class="actions"><button type="submit">Enregistrer la correction</button></div></form></details>{% endif %}
+    </section>
+
+    <section class="card">
+      <h2>Ce que chaque moteur a vu</h2>
+      {% for e in d.engines %}<div class="engine-block"><header><span class="status-dot {{ 'error' if e.alert else 'ok' }}" aria-hidden="true"></span><strong>{{ e.name }}</strong>{% if e.alert %}<span class="pill risk-high">Signal</span>{% endif %}<span class="num">{% if e.points|abs >= 0.05 %}{{ '%+.1f'|format(e.points) }} point{{ 's' if e.points|abs >= 2 }}{% endif %}</span></header>
+        {% set shown, rest = [], [] %}{% for s in e.symbols %}{% set _ = (shown if s.detects or s.score|abs >= 0.05 or not s.generic else rest).append(s) %}{% endfor %}
+        {% if shown %}<ul>{% for s in shown[:10] %}<li class="{{ 'hit' if s.detects }}"><span>{{ s.text or 'Contrôle de Rspamd' }}{% if s.options and s.detects %} <span class="muted small">({{ s.options|replace(';', ' ')|trim }})</span>{% endif %} <code>{{ s.name }}</code></span><span class="num">{% if s.score %}{{ '%+.1f'|format(s.score) }}{% endif %}</span></li>{% endfor %}</ul>{% endif %}
+        {% set rest = rest + shown[10:] %}{% if rest %}<details><summary>{{ rest|length }} contrôle{{ 's' if rest|length > 1 }} sans effet</summary><p class="small mono wrap-any">{% for s in rest %}{{ s.name }}{% if not loop.last %}, {% endif %}{% endfor %}</p></details>{% endif %}</div>
+      {% else %}<p class="muted">Aucun contrôle enregistré.</p>{% endfor %}
+    </section>
+
+    <section class="card">
+      <h2>Parcours</h2>
+      <ul class="timeline">
+        {% for x in timeline %}<li class="{{ 'late' if x.late }}"><span class="muted num">{{ x.ts|timestamp }}</span><span><strong>{{ x.title }}</strong>{% if x.text %} {{ x.text }}{% endif %}{% if x.code %} <span class="mono small">{{ x.code }}</span>{% endif %}{% if x.late %} <span class="pill risk-high">Après la livraison</span>{% endif %}</span></li>{% endfor %}
+      </ul>
+    </section>
+  </div>
+  <aside class="detail-aside">
+    <section class="card">
+      <h2>Message</h2>
+      <dl class="facts stacked">
+        <dt>Score</dt><dd>{{ '%.1f'|format(m.score) }}</dd>
+        {% if m.rule %}<dt>Règle appliquée</dt><dd>{% if can('config.read') %}<a class="rule-link" href="{{ url_for('rule_edit', rule_id=m.rule) }}">{{ m.rule }}</a>{% else %}{{ m.rule }}{% endif %}</dd>{% endif %}
+        <dt>Serveur d'envoi</dt><dd>{{ m.ip or '?' }}{% if m.country %} ({{ m.country|country }}){% endif %}</dd>
+        <dt>Taille</dt><dd>{{ m.size|size }}</dd>
+        {% if m.qid %}<dt>File Postfix</dt><dd>{{ m.qid }}</dd>{% endif %}
+        <dt>Message-ID</dt><dd class="small">{{ m.mid or '(absent)' }}</dd>
+      </dl>
+      {% if m.class_scores %}<div class="classbars">{% for name, label in classes %}{% set v = m.class_scores.get(name, 0) %}{% if v %}<div class="classbar narrow"><span class="cb-label">{{ label }}</span><progress class="{{ 'hot' if v >= 80 else ('warm' if v >= 50 else '') }}" max="100" value="{{ v }}">{{ v }}</progress><span class="cb-value">{{ v }}</span></div>{% endif %}{% endfor %}</div>{% endif %}
+      <div class="stack">
+        {% if d.held and can('quarantine.read') %}<a class="btn wide" href="{{ url_for('quarantine_detail', queue_id=m.qid) }}">{{ icon('inbox') }}Décider dans la quarantaine</a>{% endif %}
+        {% if can('journal.read') and (m.qid or m.mid) %}<a class="btn wide" href="{{ url_for('journal_trace', id=m.qid or m.mid) }}">{{ icon('journal') }}Détail technique</a>{% endif %}
+      </div>
+    </section>
+    {% if d.campaign_info %}{% set c = d.campaign_info %}
+    <section class="card"><h2>Campagne</h2>
+      <p class="small">Ce message fait partie d'un groupe de <strong>{{ c.n|num }}</strong> messages semblables, reçus par {{ c.recipients|num }} personne{{ 's' if c.recipients > 1 }}.</p>
+      <a class="btn wide" href="{{ url_for('threat_campaign', cid=c.id) }}">{{ icon('layers') }}Ouvrir la campagne</a></section>{% endif %}
+  </aside>
+</div>
+{% endif %}
+{% endblock %}

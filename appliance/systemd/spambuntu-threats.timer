@@ -1,0 +1,10 @@
+[Unit]
+Description=Mise à jour de la base des menaces Spambuntu
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=2min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

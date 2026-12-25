@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}Conservation · Menaces · Spambuntu{% endblock %}
+{% block content %}
+<h1>Conservation</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<form method="post" action="{{ url_for('threat_settings_save') }}" class="card form">{{ f.csrf() }}
+  <h2>Durée de conservation</h2>
+  {{ f.number('messages_days', 'Métadonnées des messages', cfg.messages_days, 7, 366, unit='jours', hint='Expéditeur, destinataires, score, règles : ce que montrent le journal, les fiches et les campagnes. Ni objet ni contenu. Comptez environ 0,4 Go par million de messages.') }}
+  {{ f.number('aggregates_days', 'Totaux par heure', cfg.aggregates_days, 30, 1830, unit='jours', hint='Volumes et tendances des graphiques, sans aucune adresse.') }}
+  <h2>Campagnes</h2>
+  <div class="grid">
+    {{ f.number('campaign_min', 'Taille minimale', cfg.campaign_min, 2, 100, unit='messages') }}
+    {{ f.number('campaign_similarity', 'Ressemblance minimale', cfg.campaign_similarity, 40, 95, unit='%') }}
+    {{ f.number('campaign_window_days', 'Fin d\'une campagne après', cfg.campaign_window_days, 1, 60, unit='jours sans message') }}
+  </div>
+  <p class="hint-text">Une ressemblance plus basse réunit des variantes plus éloignées, au risque de mêler deux campagnes. 60 % convient à la plupart des cas.</p>
+  {{ f.toggle('keep_subjects', "Garder l'objet des campagnes", cfg.keep_subjects, "Objet du premier message d'une campagne, où les noms, adresses et numéros sont masqués. Sans lui, une campagne n'a qu'un numéro.") }}
+  {% if can('config.write') %}{{ f.save() }}{% endif %}
+</form>
+{% endblock %}

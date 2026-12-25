@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_forms.html" as f with context %}
+{% block title %}Évaluation des modèles · Analyse IA · Spambuntu{% endblock %}
+{% block content %}
+<h1>Évaluation des modèles</h1>
+{{ f.tabs(tabs, tab) }}
+{% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+{% if running or waiting %}<div class="banner warning" role="status" data-refresh="4">{% if running %}Évaluation en cours : {{ running.model }}, {{ running.done }} message{{ 's' if running.done > 1 }} sur {{ running.total }}. Cette page se met à jour toute seule.{% else %}L'évaluation va commencer…{% endif %}</div>{% endif %}
+<section class="card">
+  <h2>Évaluer un modèle</h2>
+  <p>{{ count }} messages fictifs, en français et en anglais, déjà étiquetés, sont envoyés au serveur comme de vrais messages. Vous voyez combien d'attaques le modèle reconnaît et combien de messages légitimes il accuse à tort. Choisissez deux modèles pour les comparer.</p>
+  {% if models_error %}<p class="muted">Liste des modèles indisponible : {{ models_error }}</p>{% endif %}
+  <form method="post" action="{{ url_for('ai_evaluate') }}" class="form">{{ f.csrf() }}
+    <div class="grid">
+      {% if models %}{% set choices = [] %}{% for m in models %}{% set _ = choices.append((m.name, m.name ~ (' · ' ~ m.parameters if m.parameters else ''))) %}{% endfor %}
+      {{ f.select('model_a', 'Modèle', choices, cfg.model_fast) }}{{ f.select('model_b', 'Comparer avec', [('', 'Aucun')] + choices, cfg.model_deep) }}
+      {% else %}{{ f.text('model_a', 'Modèle', cfg.model_fast, mono=True) }}{{ f.text('model_b', 'Comparer avec (facultatif)', cfg.model_deep, mono=True) }}{% endif %}
+    </div>
+    {% if can('config.write') %}<div class="actions"><button type="submit" class="primary" {% if running or waiting or not cfg.endpoint %}disabled{% endif %}>{{ icon('play') }}Évaluer</button></div>{% endif %}
+    <p class="hint-text">Comptez {{ count }} appels par modèle, l'un après l'autre. Ils ne sont pas décomptés du budget horaire.</p>
+  </form>
+</section>
+{% for run in runs[:1] %}
+<section class="card tablecard"><h2>Dernière évaluation <span class="muted small">{{ run.at|timestamp }}, en {{ run.seconds|duration }}</span></h2>
+  <div class="scroll"><table class="list"><thead><tr><th>Mesure</th>{% for r in run.results %}<th class="r">{{ r.model }}</th>{% endfor %}</tr></thead><tbody>
+    <tr><td>Attaques reconnues</td>{% for r in run.results %}<td class="r"><strong>{{ r.detected }}</strong> sur {{ r.dangers }}</td>{% endfor %}</tr>
+    <tr><td>Messages légitimes accusés à tort</td>{% for r in run.results %}<td class="r"><strong>{{ r.false_alarms }}</strong> sur {{ r.safe }}</td>{% endfor %}</tr>
+    <tr><td>Catégorie exacte</td>{% for r in run.results %}<td class="r">{{ r.exact }} sur {{ r.total }}</td>{% endfor %}</tr>
+    <tr><td>Bonne famille de menace</td>{% for r in run.results %}<td class="r">{{ r.family }} sur {{ r.total }}</td>{% endfor %}</tr>
+    <tr><td>Réponses inexploitables</td>{% for r in run.results %}<td class="r">{{ r.invalid }}{% if r.aborted %} <span class="pill error">Interrompu</span>{% endif %}</td>{% endfor %}</tr>
+    <tr><td>Durée médiane d'une réponse</td>{% for r in run.results %}<td class="r">{{ r.latency_ms|delay }}</td>{% endfor %}</tr>
+  </tbody></table></div></section>
+{% for r in run.results %}
+<section class="card tablecard"><h2>Détail : {{ r.model }}</h2><details class="card-foot-details" {% if loop.first and run.results|length == 1 %}open{% endif %}><summary>Voir les {{ r.rows|length }} messages</summary><div class="scroll"><table class="list"><thead><tr><th>Message</th><th class="hide-narrow">Langue</th><th>Attendu</th><th>Réponse</th><th class="r hide-narrow">Certitude</th></tr></thead><tbody>
+  {% for x in r.rows %}{% set good = x.got and info.FAMILY[x.got] == info.FAMILY[x.expected] %}<tr><td class="trunc subj">{{ x.subject }}</td><td class="hide-narrow">{{ x.lang }}</td><td>{{ info.CATEGORY_INFO[x.expected][2] }}</td>
+    <td>{% if x.got %}<span class="pill {{ 'ok' if good else 'error' }}">{{ info.CATEGORY_INFO[x.got][2] }}</span>{% else %}<span class="pill off">{{ x.error or 'Aucune' }}</span>{% endif %}</td><td class="r hide-narrow">{% if x.got %}{{ (x.confidence * 100)|round|int }} %{% endif %}</td></tr>{% endfor %}</tbody></table></div></details></section>
+{% endfor %}
+{% endfor %}
+{% if runs|length > 1 %}<section class="card tablecard"><h2>Évaluations précédentes</h2><div class="scroll"><table class="list"><thead><tr><th>Date</th><th>Modèle</th><th class="r">Attaques reconnues</th><th class="r">Fausses alertes</th></tr></thead><tbody>{% for run in runs[1:] %}{% for r in run.results %}<tr><td class="nowrap num">{{ run.at|shortdate }}</td><td class="mono small">{{ r.model }}</td><td class="r">{{ r.detected }} / {{ r.dangers }}</td><td class="r">{{ r.false_alarms }} / {{ r.safe }}</td></tr>{% endfor %}{% endfor %}</tbody></table></div></section>{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='charts.js') }}" defer></script>{% endblock %}

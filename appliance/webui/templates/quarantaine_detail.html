@@ -109,6 +109,7 @@
         <dt>Identifiant de file</dt><dd>{{ m.id }}</dd>
       </dl>
       <p class="small"><a href="{{ url_for('journal_trace', id=m.id) }}">Voir le parcours dans le journal →</a></p>
+      <p class="small"><a href="{{ url_for('threat_message', ident=m.id) }}#ia">Analyser avec l'IA et voir la fiche complète →</a></p>
     </section>
   </div>
 
