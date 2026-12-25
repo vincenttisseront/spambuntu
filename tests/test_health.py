@@ -434,3 +434,13 @@ def test_clamav_follows_its_own_settings(tmp_path, monkeypatch):
         (tmp_path / "clamav.json").write_text(conf)
         assert "clamav-daemon.service" in health.manifest_units()
         assert (health.service_state("clamav-daemon.service")["state"], health.service_state("clamav-freshclam.service")["state"]) == (daemon, fresh)
+
+
+def test_silent_and_revoked_sandbox_workers():
+    now = time.time()
+    rows = [{"id": 1, "name": "labo", "last_seen": now - 5, "revoked": 0}, {"id": 2, "name": "muet", "last_seen": now - 900, "revoked": 0},
+            {"id": 3, "name": "neuf", "last_seen": 0, "revoked": 0}, {"id": 4, "name": "ancien", "last_seen": 0, "revoked": 1}]
+    answer = lambda cmd: subprocess.CompletedProcess(cmd, 0, json.dumps({"ok": True, "workers": rows}), "")  # noqa: E731
+    found = health.sandbox_worker(answer)
+    assert [(w["target"], w["state"], w["detail"]) for w in found] == [("labo", "ok", "Actif"), ("muet", "error", "Muet depuis 15 minutes"), ("neuf", "error", "Jamais vu")]
+    assert health.sandbox_worker(lambda cmd: subprocess.CompletedProcess(cmd, 127, "", "absent")) == []

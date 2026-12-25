@@ -401,19 +401,19 @@ def siem_check() -> tuple:
     return ("error", str(state.get("error") or "Pas encore connecté")[:200], 0) if state else ("warn", "Pas encore démarré", 0)
 
 
-def sandbox_worker() -> list:
-    """Dernier signe de vie des workers de détonation, d'après l'état tenu par le service du sandbox."""
+def sandbox_worker(runner=run) -> list:
+    """Dernier signe de vie des workers de détonation (spambuntu-sandboxctl lit la file sous le compte du sandbox)."""
+    try:
+        data = json.loads(runner(["/usr/local/sbin/spambuntu-sandboxctl", "workers"]).stdout)
+        workers = [w for w in data["workers"] if not w["revoked"]][:20]
+    except (ValueError, KeyError, TypeError):
+        return []
     out = []
-    data = read_json(Path("/var/lib/spambuntu/sandbox/workers.json"), {}) or {}
-    workers = data.get("workers", data) if isinstance(data, dict) else {}
-    for name, w in list(workers.items() if isinstance(workers, dict) else [])[:20]:
-        seen = w.get("last_seen") or w.get("seen") or 0 if isinstance(w, dict) else 0
-        if not isinstance(seen, (int, float)) or isinstance(w, dict) and w.get("revoked"):
-            continue
-        silent = time.time() - seen
-        label = str(w.get("name") or name)[:60]
-        out.append({"key": f"worker:{name}", "name": "Worker du sandbox", "target": label, "ms": 0, "at": int(time.time()),
-                    "state": "ok" if silent < 300 else "error", "detail": "Actif" if silent < 300 else (f"Muet depuis {int(silent // 60)} minutes" if seen else "Jamais vu")})
+    for w in workers:
+        silent = time.time() - w["last_seen"]
+        out.append({"key": f"worker:{w['id']}", "name": "Worker du sandbox", "target": str(w["name"])[:60], "ms": 0, "at": int(time.time()),
+                    "state": "ok" if silent < 300 else "error",
+                    "detail": "Actif" if silent < 300 else (f"Muet depuis {int(silent // 60)} minutes" if w["last_seen"] else "Jamais vu")})
     return out
 
 
