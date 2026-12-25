@@ -16,6 +16,7 @@ utilisateurs et une console où tout se règle.
 - La quarantaine est **purgée après 30 jours** (page Quarantaine, Conservation). Les messages déjà retenus ont 7 jours de grâce.
 - ClamAV démarre si la machine a au moins 2,8 Go de mémoire ; il en occupe environ 1,3 Go et télécharge ses signatures.
 - Le portail des utilisateurs écoute sur le port 8445. Tous les administrateurs doivent se reconnecter à la console.
+- Les **sous-domaines** de vos domaines ne sont plus acceptés d'office : déclarez ceux qui reçoivent du courrier (page Messagerie).
 - Vos règles gardent leur contenu et leur ordre ; huit règles fournies s'y ajoutent, sans effet tant qu'aucun moteur ne les demande.
 - La mise à jour installe de nouveaux paquets Ubuntu : l'appliance doit joindre les dépôts.
 
@@ -56,11 +57,24 @@ utilisateurs et une console où tout se règle.
 - **Exploitation** : supervision, alertes par courriel et webhook, export SIEM (JSON, CEF), sauvegarde chiffrée et planifiée.
 - **ISO** : deux installations avec un seul fichier, passerelle ou sandbox.
 
+### Sécurité
+Deux relectures de sécurité, par des agents IA qui n'avaient pas écrit le code, ont précédé cette version. Chaque défaut a été reproduit, corrigé et couvert par un
+test. Principaux renforcements :
+- Messages piégés (encodages mal écrits, messages emboîtés, S/MIME signé en bloc, en-têtes démesurés) : analysés comme les lit le
+  poste du destinataire.
+- Moteurs lents : un budget de temps commun garantit que les règles s'appliquent toujours ; à défaut, l'expéditeur doit réessayer.
+- Une pièce jointe dont l'analyse n'aboutit pas part en quarantaine au lieu d'être livrée.
+- Chaque service local n'est joignable que par les comptes qui en ont besoin (nftables). Le portail n'atteint ni Redis ni Rspamd.
+- Un secret enregistré (jeton, mot de passe de relais ou d'annuaire) est oublié quand son serveur change.
+- Une sauvegarde modifiée ne peut plus choisir ce que l'appliance exécute, et les journaux ne contiennent plus de jeton de lien.
+- Seuls les domaines déclarés sont relayés : leurs sous-domaines ne le sont plus implicitement.
+
 ### Corrigé
 - Une analyse IA de plus de 8 secondes faisait livrer le message **sans appliquer les règles**.
 - Une règle fondée sur le score de spam pouvait être ignorée quand deux scores étaient égaux.
 - Le verdict de l'analyse statique des pièces jointes n'arrivait jamais aux règles.
 - Les modules Rspamd n'étaient pas mis à jour avec l'appliance.
+- Postfix restait arrêté après un échec au démarrage de la machine : il est maintenant relancé.
 - Le retour à la version précédente laissait en place les fichiers système de la version quittée.
 - Un réglage refusé par Postfix ou Rspamd restait dans la configuration et bloquait les suivants.
 - La console ne démarrait pas sur une installation neuve (module `spambuntu_ai` introuvable).

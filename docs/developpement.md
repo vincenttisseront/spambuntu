@@ -63,7 +63,8 @@ au moindre refus, tout est restauré.
   est inséré avec un score 0 si seule la classe compte, ou avec des points s'il doit peser dans le score de spam.
 * **Un moteur ne décide pas** : il ajoute des symboles ; le moteur de règles décide. Pas de `set_pre_result` ailleurs que
   dans `spambuntu_rules.lua` (exceptions : le module de rétention du sandbox, après les règles, et le refus temporaire, qu'aucune règle
-  n'exprime : `spambuntu_auth.lua`, `spambuntu_files.lua`). Un refus temporaire est toujours borné pour un même message.
+  n'exprime : `spambuntu_auth.lua`, `spambuntu_files.lua`). Un refus temporaire est borné pour un même message, sauf si
+  l'administrateur a choisi de différer le courrier tant que le service est arrêté.
 * **Échec ouvert** : un moteur absent, lent ou en erreur n'empêche pas la livraison ; il ajoute au plus un symbole `*_ERROR`. Exception, les
   pièces jointes : distinguez ce que le message provoque (il peut le faire exprès : `incomplete_action`), le service débordé (`defer`) et
   le service arrêté (`service_down_action`).
@@ -90,8 +91,8 @@ au moindre refus, tout est restauré.
 * **Ordre des post-filtres** : analyses lentes (8, 9), règles (20), rétention du sandbox (25), réécriture (30), signature DKIM et
   ARC (40, toujours la dernière à toucher au message). Un post-filtre placé après les règles demande
   `flags = "nostat,ignore_passthrough"`, sinon Rspamd le saute dès qu'une règle a décidé.
-* **Délai** : Rspamd abandonne un message au bout de 8 s par défaut, **sans appliquer les règles**. La section `threats` le porte à
-  120 s : un moteur doit répondre bien avant.
+* **Délai** : Rspamd abandonne un message au bout de 8 s par défaut, **sans appliquer les règles**. La section `threats` porte ce délai à 200 s,
+  et le budget commun des moteurs (`budget_lib.lua`) s'arrête avant.
 
 ## Installation
 

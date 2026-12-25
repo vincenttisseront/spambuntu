@@ -39,7 +39,7 @@ echo "vm-$ROLE" > "$R/etc/hostname"; printf '127.0.0.1 localhost\n127.0.1.1 vm-%
 echo '/dev/vda / ext4 defaults 0 1' > "$R/etc/fstab"
 mkdir -p "$R/etc/netplan" "$R/etc/cloud/cloud.cfg.d"
 printf 'network:\n  version: 2\n  ethernets:\n    tout:\n      match: {name: "e*"}\n      dhcp4: true\n' > "$R/etc/netplan/50-vm.yaml"; chmod 600 "$R/etc/netplan/50-vm.yaml"
-printf 'datasource_list: [None]\nnetwork: {config: disabled}\n' > "$R/etc/cloud/cloud.cfg.d/99-vm.cfg"
+printf 'datasource_list: [None]\nnetwork: {config: disabled}\npackage_update: false\npackage_upgrade: false\ncloud_init_modules: []\ncloud_config_modules: []\ncloud_final_modules: []\n' > "$R/etc/cloud/cloud.cfg.d/99-vm.cfg"
 : > "$R/etc/machine-id"
 mkdir -p "$R/root/spambuntu-install" "$R/bench/inbox"; cp -a "$REPO/appliance/." "$R/root/spambuntu-install/"; cp "$REPO/VERSION" "$R/root/spambuntu-install/VERSION"
 find "$R/root/spambuntu-install" -name __pycache__ -prune -exec rm -rf {} +
@@ -68,7 +68,7 @@ accel=tcg,thread=multi; cpu=max; [ ! -w /dev/kvm ] || { accel=kvm; cpu=host; }
 code=0
 for i in $(seq "$BOOTS"); do
     echo "== Démarrage $i ($accel)"
-    timeout 2700 qemu-system-x86_64 -accel "$accel" -cpu "$cpu" -smp 2 -m "${VM_MEM:-2560}" -kernel "$BASE/vm/modele/vmlinuz" -append "root=/dev/vda rw console=ttyS0 systemd.show_status=0 quiet net.ifnames=1" \
+    timeout 2700 qemu-system-x86_64 -accel "$accel" -cpu "$cpu" -smp 2 -m "${VM_MEM:-2560}" -kernel "$BASE/vm/modele/vmlinuz" -append "root=/dev/vda rw console=ttyS0 systemd.default_timeout_start_sec=900 systemd.show_status=0 quiet net.ifnames=1" \
         -drive "file=$W/disque.img,format=raw,if=virtio" -nic user,model=virtio-net-pci -nographic -no-reboot < /dev/null > "$W/serie-$i.log" 2>&1 || true
     sed -n '/^=== DEBUT/,/^=== FIN/p' "$W/serie-$i.log" | tr -d '\r'
     grep -q '^=== FIN 0' "$W/serie-$i.log" || code=1

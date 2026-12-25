@@ -202,7 +202,12 @@ install_units() {
             spambuntu-sandbox-*) [ "$ROLE" = sandbox ] || continue ;;   # unités du worker
             *) [ "$ROLE" = gateway ] || continue ;;                      # unités de la passerelle
         esac
-        install -m 0644 "$f" "$UNITS/$(basename "$f")"
+        if [ -d "$f" ]; then                                         # compléments d'une unité d'Ubuntu (NOM.service.d)
+            install -d -m 0755 "$UNITS/$(basename "$f")"
+            install -m 0644 "$f"/*.conf "$UNITS/$(basename "$f")/"
+        else
+            install -m 0644 "$f" "$UNITS/$(basename "$f")"
+        fi
     done
     if have_systemd; then systemctl daemon-reload; fi
 }
