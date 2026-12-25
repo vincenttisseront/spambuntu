@@ -9,7 +9,7 @@ import pytest
 
 from conftest import ROOT
 
-sys.path.append(str(ROOT / "appliance" / "files"))
+sys.path += [str(ROOT / "appliance" / "files"), str(ROOT / "tools" / "bench")]
 import filesamples as s  # noqa: E402
 import spambuntu_engines as engines  # noqa: E402
 import spambuntu_files as files  # noqa: E402

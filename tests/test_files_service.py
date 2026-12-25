@@ -21,7 +21,7 @@ from conftest import ROOT
 from test_mail import GOOD, FakeRun
 from test_webui import auth, web  # noqa: F401
 
-sys.path.append(str(ROOT / "appliance" / "files"))
+sys.path += [str(ROOT / "appliance" / "files"), str(ROOT / "tools" / "bench")]
 import filesamples as s  # noqa: E402
 import spambuntu_clamav as clam  # noqa: E402
 import spambuntu_filed as filed  # noqa: E402

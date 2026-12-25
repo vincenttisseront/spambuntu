@@ -1,7 +1,7 @@
 """Échantillons INOFFENSIFS pour les essais des pièces jointes : construits par ce module, aucun ne contient de code nuisible.
 
 Les macros, raccourcis et scripts ne font que mentionner les fonctions surveillées, vers des adresses réservées (.invalid,
-.test). Sert aux tests unitaires et aux essais sur le banc (tools/bench).
+.test). Sert aux tests unitaires (tests/test_files*.py) et à la vérification sur le banc (verif_pj.py).
 """
 from __future__ import annotations
 
