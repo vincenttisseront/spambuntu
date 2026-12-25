@@ -93,8 +93,9 @@ Le destinataire n'est pas informé d'un message en cours d'analyse. Il ne le voi
 * **Pièce retirée** par la politique : elle n'est ni ouverte, ni attendue ; le reste du message suit son cours.
 * **Type accepté** (politique ou exception) : le type seul ne rend plus le fichier suspect. Son contenu et son comportement restent jugés.
 * « Tester un fichier » rappelle le verdict du sandbox quand il a déjà ouvert ce fichier.
-* Page **Menaces** : un message libéré compte comme livré, une pièce jugée dangereuse compte comme logiciel malveillant, et un verdict
-  tombé après la livraison ouvre une alerte.
+* Page **Menaces** : un message libéré compte comme livré, une pièce jugée dangereuse compte comme hameçonnage si c'est un faux
+  formulaire de connexion, comme logiciel malveillant sinon, et un verdict tombé après la livraison ouvre une alerte. Les règles font la même
+  différence : symbole `SPAMBUNTU_SANDBOX_PHISHING`, ou `SPAMBUNTU_SANDBOX_MALICIOUS` et `SPAMBUNTU_SANDBOX_SUSPICIOUS`.
 * Le courrier **sortant** (vos serveurs, utilisateurs authentifiés) n'est pas analysé, comme dans Pièces jointes. Le réglage
   « Analyser aussi le courrier sortant » l'ajoute : ses messages peuvent alors être retenus, puis libérés ou gardés comme les autres.
   Les messages de la passerelle elle-même (résumés, alertes) ne sont jamais analysés.

@@ -166,7 +166,7 @@ rspamd_config:register_symbol({
   end,
 })
 
-for _, sym in ipairs({ "MALICIOUS", "SUSPICIOUS", "CLEAN", "ERROR", "MONITOR", "URL_MALICIOUS", "URL_SUSPICIOUS" }) do
+for _, sym in ipairs({ "MALICIOUS", "SUSPICIOUS", "PHISHING", "CLEAN", "ERROR", "MONITOR", "URL_MALICIOUS", "URL_SUSPICIOUS" }) do
   rspamd_config:register_symbol({ name = "SPAMBUNTU_SANDBOX_" .. sym, type = "virtual", parent = id, score = 0.0,
                                   description = "Sandbox : " .. sym:lower() })
 end

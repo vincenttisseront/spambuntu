@@ -83,6 +83,7 @@ SYMBOLS = {
     "clean": "SPAMBUNTU_SANDBOX_CLEAN",
     "error": "SPAMBUNTU_SANDBOX_ERROR",
 }
+PHISHING = "SPAMBUNTU_SANDBOX_PHISHING"           # remplace « malicious » et « suspicious » quand la pièce est un faux formulaire de connexion
 URL_SYMBOLS = {"malicious": "SPAMBUNTU_SANDBOX_URL_MALICIOUS", "suspicious": "SPAMBUNTU_SANDBOX_URL_SUSPICIOUS"}
 
 
@@ -544,8 +545,16 @@ def fuse(part_scores: list[int]) -> int:
     return min(100, risky[0] + 10 * (len(risky) - 1))
 
 
-def symbols_for(verdict: str) -> list[str]:
+def symbols_for(verdict: str, threat: str = "malware") -> list[str]:
+    if threat == "phish" and verdict in ("malicious", "suspicious"):
+        return [PHISHING]
     return [SYMBOLS[verdict]] if verdict in SYMBOLS else []
+
+
+def threat_of(findings: list[dict]) -> str:
+    """Nature de la menace selon l'analyse statique : le constat le plus lourd décide."""
+    worst = max(findings, key=lambda f: f["points"], default={"code": ""})
+    return "phish" if worst["code"] == "html_credentials" else "malware"
 
 
 def explain(findings: list[dict], verdict: str) -> str:
@@ -607,6 +616,6 @@ def analyze_message(raw: bytes, cfg: dict | None = None, cache: VerdictCache | N
     verdict = verdict_for(score, cfg) if ex["parts"] else "none"
     if verdict == "clean" and not any(e["analyzed"] for e in parts_out):
         verdict = "none"
-    return {"mode": cfg["mode"], "verdict": verdict, "score": score, "symbols": symbols_for(verdict),
+    return {"mode": cfg["mode"], "verdict": verdict, "score": score, "symbols": symbols_for(verdict, threat_of(findings)), "threat": threat_of(findings),
             "explanation": explain(findings, verdict), "findings": findings, "parts": parts_out, "urls": ex["urls"], "cached": cached,
             "truncated": ex["truncated"]}

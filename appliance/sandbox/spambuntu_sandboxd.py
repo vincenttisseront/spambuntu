@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # exécuté a
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "common"))
 import spambuntu_events as events  # noqa: E402
 import spambuntu_sandbox as sb  # noqa: E402
+import spambuntu_sandbox_report as reports  # noqa: E402
 import spambuntu_sandbox_store as storage  # noqa: E402
 
 BIND = ("127.0.0.1", 11341)
@@ -71,19 +72,20 @@ def second_level(raw: bytes, parts: list, qid: str, meta: dict, cfg: dict, store
     if not wanted:
         return {"score": 0, "text": "", "pending": False, "linked": False}
     passwords = passwords_of(raw) if cfg["archive_passwords"] and any(p["kind"] in ("archive", "iso") for p, _ in wanted) else []
-    score, text, pending, links = 0, "", False, []
+    score, text, threat, pending, links = 0, "", "malware", False, []
     for part, data in wanted:
         a = store.submit(data, part["filename"], part["kind"], passwords=passwords, report_days=cfg["report_days"])
         links.append((a["id"], part["filename"]))
         if a["state"] == "fini":
             if (a["score"] or 0) > score:
                 score, text = a["score"], f"{a['summary']} ({part['filename']})"
+                threat = reports.threat_of(store.get_report(a["id"])[0])
         elif a["state"] in storage.ACTIVE:
             pending = True
     linked = bool(QID_RE.fullmatch(qid))
     if linked:
         store.link(qid, meta.get("sender", ""), meta.get("rcpts", []), meta.get("mid", ""), links)
-    return {"score": score, "text": text, "pending": pending, "linked": linked}
+    return {"score": score, "text": text, "threat": threat, "pending": pending, "linked": linked}
 
 
 def handle(raw: bytes, queue_id: str = "", cache: sb.VerdictCache | None = None, cfg: dict | None = None, log: str = LOG_PATH, meta: dict | None = None,
@@ -109,8 +111,8 @@ def handle(raw: bytes, queue_id: str = "", cache: sb.VerdictCache | None = None,
     if second["score"] > r["score"]:
         r["score"], r["explanation"] = second["score"], ("Détonation : " + second["text"])[:300]
         verdict = sb.verdict_for(r["score"], cfg)
-        if VERDICT_RANK[verdict] > VERDICT_RANK.get(r["verdict"], 0):
-            r["verdict"], r["symbols"] = verdict, sb.symbols_for(verdict)
+        if VERDICT_RANK[verdict] >= VERDICT_RANK.get(r["verdict"], 0):
+            r["verdict"], r["threat"], r["symbols"] = verdict, second["threat"], sb.symbols_for(verdict, second["threat"])
     if second["pending"] and r["verdict"] == "clean":
         r["symbols"] = []                               # « rien d'anormal » serait prématuré : la détonation n'est pas finie
     if r["mode"] != "off" and r["verdict"] != "none":
@@ -122,7 +124,7 @@ def handle(raw: bytes, queue_id: str = "", cache: sb.VerdictCache | None = None,
         if r["verdict"] in ("suspicious", "malicious"):
             worst = max(r["parts"], key=lambda p: p.get("score", 0), default={})
             emit("sandbox", "static", qid=queue_id[:40], mid=(meta or {}).get("mid"), sender=(meta or {}).get("sender"), rcpts=(meta or {}).get("rcpts"), verdict=r["verdict"],
-                 score=r["score"], threat=r["explanation"], sha256=worst.get("sha256"), ms=took, detail={"mode": r["mode"], "file": worst.get("filename", "")})
+                 score=r["score"], threat=r["explanation"], sha256=worst.get("sha256"), ms=took, detail={"mode": r["mode"], "file": worst.get("filename", ""), "class": r["threat"]})
     return {"ok": True, "mode": r["mode"], "verdict": r["verdict"], "symbols": r["symbols"], "score": r["score"],
             "explanation": r["explanation"], "urls": r["urls"][:20], "pending": second["pending"], "linked": second["linked"]}
 
