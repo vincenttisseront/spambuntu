@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% block title %}{{ brand.name or 'Spambuntu' }}{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='theme.js') }}"></script>
+  <script src="{{ url_for('static', filename='form.js') }}" defer></script>
+</head>
+<body class="portal">
+<a class="skip" href="#contenu">Aller au contenu</a>
+<div class="panel">
+  <div class="navbar"><div class="brand"><span class="name">{{ brand.name or 'Spambuntu' }}</span></div><span class="page-title who">{{ rcpt or '' }}</span></div>
+  <main id="contenu" class="page">{% block content %}{% endblock %}</main>
+</div>
+</body>
+</html>

@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import re
 
-CATEGORIES = ("Identité", "Authentification", "Réputation", "Contenu", "Pièces jointes", "Liens", "Apprentissage", "IA", "Autre")
+import spambuntu_engines as engines
+
+CATEGORIES = engines.CATEGORIES
 
 _EXACT = {
     # identité
@@ -77,14 +79,6 @@ _EXACT = {
     "BAYES_HAM": ("Apprentissage", "Le filtre bayésien reconnaît ce message comme légitime"),
     # IA
     "SPAMBUNTU_AI": ("IA", "Points ajoutés par l'analyse d'intention (IA)"),
-    # Sandbox des pièces jointes
-    "SPAMBUNTU_SANDBOX_MALICIOUS": ("Sandbox", "Pièce jointe jugée malveillante par l'analyse du sandbox"),
-    "SPAMBUNTU_SANDBOX_SUSPICIOUS": ("Sandbox", "Pièce jointe suspecte selon l'analyse du sandbox"),
-    "SPAMBUNTU_SANDBOX_CLEAN": ("Sandbox", "Pièces jointes analysées par le sandbox : rien d'anormal"),
-    "SPAMBUNTU_SANDBOX_ERROR": ("Sandbox", "Le sandbox n'a pas pu analyser ce message"),
-    "SPAMBUNTU_SANDBOX_MONITOR": ("Sandbox", "Verdict du sandbox en mode observation (sans effet sur la livraison)"),
-    "SPAMBUNTU_SANDBOX_URL_MALICIOUS": ("Sandbox", "Lien jugé malveillant par le sandbox"),
-    "SPAMBUNTU_SANDBOX_URL_SUSPICIOUS": ("Sandbox", "Lien suspect selon le sandbox"),
 }
 
 _PATTERNS = (
@@ -106,6 +100,9 @@ def describe(name: str) -> tuple:
     """(catégorie, explication) d'une règle ; ("Autre", "") si elle n'est pas connue."""
     if name in _EXACT:
         return _EXACT[name]
+    if name in engines.declared():
+        spec = engines.declared()[name]
+        return spec["category"], spec["text"]
     for pattern, info in _PATTERNS:
         if pattern.search(name):
             return info
@@ -114,4 +111,4 @@ def describe(name: str) -> tuple:
 
 def known_names() -> list:
     """Noms de règles décrits, pour la saisie assistée des conditions « Règle Rspamd déclenchée »."""
-    return sorted(_EXACT)
+    return sorted({*_EXACT, *engines.declared()})

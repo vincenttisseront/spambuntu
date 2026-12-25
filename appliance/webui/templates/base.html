@@ -1,5 +1,4 @@
 {% from "_icons.html" import icon %}
-{% set titles = {'index': 'Tableau de bord', 'quarantine': 'Quarantaine', 'journal': 'Journal', 'ai': 'Analyse IA', 'mail': 'Messagerie', 'rules': 'Règles de filtrage', 'update': 'Mises à jour'} %}
 <!doctype html>
 <html lang="fr">
 <head>
@@ -10,8 +9,10 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <script src="{{ url_for('static', filename='theme.js') }}"></script>
+  <script src="{{ url_for('static', filename='form.js') }}" defer></script>
 </head>
 <body{% if portal and not user %} class="portal"{% endif %}>
+<a class="skip" href="#contenu">Aller au contenu</a>
 {% if user %}
 <div class="shell">
   <aside class="sidebar">
@@ -19,17 +20,14 @@
       {{ icon('logo') }}
       <div><span class="name">Spambuntu</span><span class="ver">v{{ version }}</span></div>
     </div>
-    <nav class="nav" aria-label="Navigation principale">
-      <a href="{{ url_for('index') }}" {% if active == 'index' %}class="active" aria-current="page"{% endif %}>{{ icon('dashboard') }}Tableau de bord</a>
-      <div class="nav-label">Courrier</div>
-      <a href="{{ url_for('quarantine_page') }}" {% if active == 'quarantine' %}class="active" aria-current="page"{% endif %}>{{ icon('inbox') }}Quarantaine</a>
-      <a href="{{ url_for('journal_page') }}" {% if active == 'journal' %}class="active" aria-current="page"{% endif %}>{{ icon('journal') }}Journal</a>
-      <a href="{{ url_for('rules_page') }}" {% if active == 'rules' %}class="active" aria-current="page"{% endif %}>{{ icon('rules') }}Règles</a>
-      <div class="nav-label">Sécurité</div>
-      <a href="{{ url_for('ai_page') }}" {% if active == 'ai' %}class="active" aria-current="page"{% endif %}>{{ icon('ai') }}Analyse IA</a>
-      <div class="nav-label">Opérations</div>
-      <a href="{{ url_for('mail_page') }}" {% if active == 'mail' %}class="active" aria-current="page"{% endif %}>{{ icon('mail') }}Messagerie</a>
-      <a href="{{ url_for('update_page') }}" {% if active == 'update' %}class="active" aria-current="page"{% endif %}>{{ icon('update') }}Mises à jour</a>
+    <button type="button" class="iconbtn nav-toggle" data-nav-toggle aria-expanded="false" aria-controls="navigation" aria-label="Menu">{{ icon('list') }}</button>
+    <nav class="nav" id="navigation" aria-label="Navigation principale">
+      {% for group, items in nav_groups() %}
+      {% if group %}<div class="nav-label">{{ group }}</div>{% endif %}
+      {% for item in items %}
+      <a href="{{ url_for(item.endpoint) }}" {% if active == item.key %}class="active" aria-current="page"{% endif %}>{{ icon(item.icon) }}{{ item.label }}</a>
+      {% endfor %}
+      {% endfor %}
     </nav>
     <div class="sidebar-foot">
       <span class="who" title="{{ user }}">{{ user }}</span>
@@ -41,7 +39,7 @@
   </aside>
   <div class="panel">
     <div class="navbar">
-      <span class="page-title">{{ titles.get(active, '') }}</span>
+      <span class="page-title">{{ nav_title(active) }}</span>
       <button type="button" class="iconbtn" data-theme-toggle aria-label="Changer de thème" title="Clair / sombre">{{ icon('sun') }}</button>
     </div>
 {% elif portal %}
@@ -54,8 +52,8 @@
 {% else %}
 <div class="plain">
 {% endif %}
-    <main class="{{ 'page' if (user or portal) else 'plain-main' }}">
-      {% if flash %}<div class="banner {{ flash.kind }}" role="status">{{ flash.text }}</div>{% endif %}
+    <main id="contenu" class="{{ 'page' if (user or portal) else 'plain-main' }}">
+      {% if flash %}<div class="banner {{ flash.kind }}" role="{{ 'alert' if flash.kind == 'error' else 'status' }}">{{ flash.text }}</div>{% endif %}
       {% block content %}{% endblock %}
     </main>
 {% if user %}

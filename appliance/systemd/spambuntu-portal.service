@@ -1,0 +1,26 @@
+[Unit]
+Description=Spambuntu - portail utilisateur
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=spambuntu-portal
+Group=spambuntu-portal
+WorkingDirectory=/opt/spambuntu/current/portal
+Environment=PORTAL_BIND=0.0.0.0:8445
+Environment="PORTAL_TLS_ARGS=--certfile=/etc/spambuntu-portal/portal.crt --keyfile=/etc/spambuntu-portal/portal.pem"
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=-/etc/spambuntu-portal/portal.env
+ExecStart=/usr/bin/gunicorn --workers 2 --threads 4 --bind ${PORTAL_BIND} $PORTAL_TLS_ARGS --access-logfile - "portal_app:create_app()"
+Restart=on-failure
+RestartSec=3
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=full
+MemoryMax=512M
+# NoNewPrivileges est volontairement absent : le portail appelle les programmes autorisés dans sudoers/spambuntu-portal.
+
+[Install]
+WantedBy=multi-user.target

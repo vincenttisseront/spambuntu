@@ -1,4 +1,5 @@
 """Sandbox passerelle : extraction, analyse statique, verdict, cache."""
+import json
 import email.message
 import io
 import zipfile
@@ -221,10 +222,10 @@ def test_rules_and_symbols_know_the_sandbox():
 def test_gateway_wiring_files():
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent / "appliance"
-    install = (root / "install.sh").read_text()
-    assert "spambuntu_sandbox.lua" in install and "spambuntu-sandboxd" in install and "install_sandboxd" in install
+    manifest = (root / "manifest.d/00-socle.conf").read_text()
+    assert "lua 40 sandbox/rspamd/spambuntu_sandbox.lua" in manifest and "user spambuntu-sandboxd " in manifest
+    assert "seed 0644 root:root /etc/spambuntu-sandbox/sandbox.json etc/mode-off.json" in manifest
     unit = (root / "systemd/spambuntu-sandboxd.service").read_text()
     assert "User=spambuntu-sandboxd" in unit and "RestrictAddressFamilies=AF_INET AF_UNIX" in unit
-    mig = (root / "hooks/migrations/0006-sandbox.sh").read_text()
-    assert "spambuntu_sandbox.lua" in mig and '"mode": "off"' in mig
+    assert json.loads((root / "etc/mode-off.json").read_text()) == {"mode": "off"}
     assert "127.0.0.1:11341" in (root / "sandbox/rspamd/spambuntu_sandbox.lua").read_text()

@@ -27,4 +27,10 @@ if [ -z "${SPAMBUNTU_ROLLBACK:-}" ]; then
         bash "$migration"
         echo "$name" >> "$done_file"
     done
+    # Régénère les fichiers de Rspamd et de Postfix avec le code de cette version, puis relance ses services.
+    # Une configuration refusée fait échouer la mise à jour (retour arrière) ; un service lent ou absent, non.
+    if [ -z "${DESTDIR:-}" ]; then
+        [ "$role" = sandbox ] || /usr/local/sbin/spambuntu-config apply --no-reload
+        bash "$NEW/install.sh" --services
+    fi
 fi

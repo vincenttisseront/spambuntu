@@ -1,7 +1,7 @@
-# Installé par install.sh dans /etc/sudoers.d/spambuntu-webui
+# Installé par install.sh dans /etc/sudoers.d/spambuntu-webui (un fichier de ce répertoire par composant)
 # La console web (utilisateur « spambuntu ») ne peut lancer QUE :
-#   - trois unités systemd, sans aucun argument libre (mise à jour, retour arrière, application de la
-#     configuration de messagerie) : le travail privilégié est fait par l'unité, pas par la console ;
+#   - des unités systemd précises, sans aucun argument libre (mise à jour, retour arrière, application de la
+#     configuration) : le travail privilégié est fait par l'unité, pas par la console ;
 #   - les sous-commandes du programme de quarantaine et des statistiques de messagerie, qui valident
 #     eux-mêmes leurs arguments (lecture seule pour les statistiques).
 Cmnd_Alias SPAMBUNTU_UPDATE = \
@@ -10,6 +10,7 @@ Cmnd_Alias SPAMBUNTU_UPDATE = \
 Cmnd_Alias SPAMBUNTU_MAIL = \
     /usr/bin/systemctl start --no-block spambuntu-mail-apply.service, \
     /usr/bin/systemctl start --no-block spambuntu-ai-apply.service, \
+    /usr/bin/systemctl start --no-block spambuntu-config-apply.service, \
     /usr/local/sbin/spambuntu-quarantine list, \
     /usr/local/sbin/spambuntu-quarantine list --recipient *, \
     /usr/local/sbin/spambuntu-quarantine show *, \

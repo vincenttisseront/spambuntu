@@ -3,7 +3,8 @@
 #
 #   sudo ./install.sh              installation complète (Ubuntu : paquets, utilisateur, services)
 #   sudo ./install.sh --refresh    réinstalle seulement unités, sudoers et wrappers (utilisé par
-#                                  les mises à jour, rien n'est créé ni redémarré)
+#                                  les mises à jour : comptes et répertoires manquants compris, rien n'est redémarré)
+#   sudo ./install.sh --services   active et redémarre les services de cette version (sauf la console)
 #   --no-start                     n'active pas / ne démarre pas les services (construction d'ISO)
 #   --role gateway|sandbox         rôle de cette machine : « gateway » (passerelle antispam, par défaut) ou
 #                                  « sandbox » (worker de détonation). Mémorisé dans /etc/spambuntu/role : une
@@ -21,11 +22,12 @@ ROLE="${SPAMBUNTU_ROLE:-}"
 while [ $# -gt 0 ]; do
     case "$1" in
         --refresh) MODE=refresh ;;
+        --services) MODE=services ;;
         --no-start) START=0 ;;
         --role) [ $# -ge 2 ] || { echo "--role demande une valeur (gateway ou sandbox)" >&2; exit 2; }
                 ROLE="$2"; shift ;;
         --role=*) ROLE="${1#--role=}" ;;
-        -h | --help) sed -n '2,17p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h | --help) sed -n '2,18p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "Option inconnue : $1" >&2; exit 2 ;;
     esac
     shift
@@ -44,8 +46,6 @@ fi
 
 OPT="$D/opt/spambuntu"
 ETC="$D/etc/spambuntu"
-VAR="$D/var/lib/spambuntu"
-LOG="$D/var/log/spambuntu"
 SBIN="$D/usr/local/sbin"
 UNITS="$D/etc/systemd/system"
 SUDOERS="$D/etc/sudoers.d"
@@ -88,56 +88,34 @@ install_packages() {
     fi
 }
 
-create_user() {
-    [ -z "$D" ] || return 0
-    if [ "$ROLE" = sandbox ]; then
-        # Worker : un seul compte de service, sans shell ; le groupe kvm donne accès à /dev/kvm.
-        id spambuntu-sandbox >/dev/null 2>&1 ||
-            useradd --system --home-dir /var/lib/spambuntu/sandbox --no-create-home --shell /usr/sbin/nologin spambuntu-sandbox
-        if getent group kvm >/dev/null 2>&1; then usermod -aG kvm spambuntu-sandbox; fi
-        return 0
-    fi
-    id spambuntu >/dev/null 2>&1 ||
-        useradd --system --home-dir /var/lib/spambuntu --no-create-home --shell /usr/sbin/nologin spambuntu
-    # Service d'analyse IA : compte distinct, seul à pouvoir lire le jeton du serveur LLM.
-    id spambuntu-ai >/dev/null 2>&1 ||
-        useradd --system --home-dir /var/lib/spambuntu/ai --no-create-home --shell /usr/sbin/nologin spambuntu-ai
-    # Service du sandbox des pièces jointes : compte distinct, aucun accès au reste.
-    id spambuntu-sandboxd >/dev/null 2>&1 ||
-        useradd --system --home-dir /var/lib/spambuntu/sandbox --no-create-home --shell /usr/sbin/nologin spambuntu-sandboxd
+# --- manifestes (manifest.d/*.conf) : comptes, répertoires, commandes, modules Rspamd, services ---
+# Affiche les lignes « directive … » des manifestes du rôle courant, sans la directive.
+manifest() {
+    local f
+    for f in "$SRC"/manifest.d/*.conf; do
+        [ "$(awk '$1 == "role" { print $2; exit }' "$f")" = "$ROLE" ] || continue
+        awk -v d="$1" '$1 == d { $1 = ""; sub(/^ +/, ""); print }' "$f"
+    done
 }
 
-setup_dirs_sandbox() {
-    mkd 0755 root:root "$OPT"
-    mkd 0755 root:root "$OPT/releases"
-    mkd 0755 root:root "$ETC"
-    mkd 0700 root:root "$ETC/sandbox"                       # certificat et clé d'appairage du worker
-    mkd 0755 root:root "$VAR"
-    mkd 0755 root:root "$VAR/update"
-    mkd 0700 root:root "$VAR/backups"
-    mkd 0750 root:spambuntu-sandbox "$VAR/sandbox"
-    mkd 0750 root:spambuntu-sandbox "$VAR/sandbox/images"     # noyau et système des microVM (vérifiés par SHA-256)
-    mkd 0750 spambuntu-sandbox:spambuntu-sandbox "$VAR/sandbox/work"
-    mkd 0755 root:root "$LOG"
+create_users() {
+    [ -z "$D" ] || return 0
+    local name home groups group
+    while read -r name home groups; do
+        id "$name" >/dev/null 2>&1 ||
+            useradd --system --home-dir "$home" --no-create-home --shell /usr/sbin/nologin "$name"
+        for group in ${groups//,/ }; do
+            if getent group "$group" >/dev/null 2>&1; then usermod -aG "$group" "$name"; fi
+        done
+    done < <(manifest user)
 }
 
 setup_dirs() {
-    if [ "$ROLE" = sandbox ]; then setup_dirs_sandbox; return 0; fi
-    mkd 0755 root:root "$OPT"
-    mkd 0755 root:root "$OPT/releases"
-    mkd 0750 root:spambuntu "$ETC"
-    mkd 0755 root:root "$VAR"
-    mkd 0755 root:root "$VAR/update"
-    mkd 0755 spambuntu:spambuntu "$VAR/update/user"   # seul répertoire inscriptible par la console
-    mkd 0700 root:root "$VAR/backups"
-    mkd 0755 root:root "$VAR/mail"
-    mkd 0755 spambuntu:spambuntu "$VAR/mail/user"       # demandes de la console (messagerie)
-    mkd 0755 root:root "$LOG"
-    mkd 0750 spambuntu-ai:spambuntu-ai "$VAR/ai"
-    mkd 0755 spambuntu:spambuntu "$VAR/aiconf"              # demandes de la console (IA)
-    mkd 0750 spambuntu-ai:spambuntu-ai "$LOG/ai"             # journal d'audit des envois au LLM
-    mkd 0750 spambuntu-sandboxd:spambuntu-sandboxd "$VAR/sandbox"   # cache des verdicts
-    mkd 0750 spambuntu-sandboxd:spambuntu-sandboxd "$LOG/sandbox"   # journal d'audit du sandbox
+    local mode owner path source
+    while read -r mode owner path; do mkd "$mode" "$owner" "$D$path"; done < <(manifest dir)
+    while read -r mode owner path source; do
+        [ -s "$D$path" ] || { install -D -m "$mode" "$SRC/$source" "$D$path"; own "$owner" "$D$path"; }
+    done < <(manifest seed)
 }
 
 install_release() {
@@ -153,49 +131,37 @@ install_release() {
 
 install_wrappers() {
     mkdir -p "$SBIN"
-    cat > "$SBIN/spambuntu-update" <<'EOF'
-#!/bin/sh
-exec /usr/bin/python3 -I /opt/spambuntu/current/updater/spambuntu_update.py "$@"
-EOF
-    chmod 0755 "$SBIN/spambuntu-update"
-    if [ "$ROLE" = sandbox ]; then
-        cat > "$SBIN/spambuntu-sandbox" <<'EOF'
-#!/bin/sh
-exec /usr/bin/python3 -I /opt/spambuntu/current/sandbox/spambuntu_sandbox_node.py "$@"
-EOF
-        chmod 0755 "$SBIN/spambuntu-sandbox"
-        return 0
+    local name program
+    while read -r name program; do
+        [ -f "$SRC/$program" ] || die "manifeste : programme introuvable ($program)"
+        printf '#!/bin/sh\nexec /usr/bin/python3 -I /opt/spambuntu/current/%s "$@"\n' "$program" > "$SBIN/$name"
+        chmod 0755 "$SBIN/$name"
+    done < <(manifest wrapper)
+}
+
+install_lua() {
+    # Modules Rspamd. Le chargeur ignore un module en erreur : le filtrage standard de Rspamd continue.
+    [ "$ROLE" = gateway ] || return 0
+    local dir="$D/etc/rspamd/spambuntu" file
+    install -d -m 0755 "$dir" "$D/etc/rspamd/local.d"
+    while read -r _ file; do
+        [ -f "$SRC/$file" ] || die "manifeste : module Rspamd introuvable ($file)"
+        install -m 0644 "$SRC/$file" "$dir/$(basename "$file")"
+    done < <(manifest lua)
+    {
+        echo '-- Géré par Spambuntu : ne pas modifier (install.sh, manifest.d)'
+        echo 'local logger = require "rspamd_logger"'
+        echo 'local function load(name)'
+        echo '  local ok, err = pcall(dofile, "/etc/rspamd/spambuntu/" .. name)'
+        echo '  if not ok then logger.errx(rspamd_config, "spambuntu : module %s ignoré (%s)", name, err) end'
+        echo 'end'
+        manifest lua | awk '$1 != "-"' | sort -s -n -k1,1 | while read -r _ file; do echo "load(\"$(basename "$file")\")"; done
+    } > "$D/etc/rspamd/rspamd.local.lua"
+    chmod 0644 "$D/etc/rspamd/rspamd.local.lua"
+    # Ancien emplacement du module IA (0.3.0) : désormais chargé avec les autres.
+    if [ -f "$D/etc/rspamd/local.d/rspamd.lua" ] && grep -q SPAMBUNTU_AI "$D/etc/rspamd/local.d/rspamd.lua"; then
+        echo '-- Spambuntu : module déplacé dans /etc/rspamd/spambuntu' > "$D/etc/rspamd/local.d/rspamd.lua"
     fi
-    cat > "$SBIN/spambuntu-passwd" <<'EOF'
-#!/bin/sh
-exec /usr/bin/python3 -I /opt/spambuntu/current/bin/spambuntu-passwd "$@"
-EOF
-    cat > "$SBIN/spambuntu-mail" <<'EOF'
-#!/bin/sh
-exec /usr/bin/python3 -I /opt/spambuntu/current/mail/spambuntu_mail.py "$@"
-EOF
-    cat > "$SBIN/spambuntu-quarantine" <<'EOF'
-#!/bin/sh
-exec /usr/bin/python3 -I /opt/spambuntu/current/mail/spambuntu_quarantine.py "$@"
-EOF
-    cat > "$SBIN/spambuntu-mailstats" <<'EOF'
-#!/bin/sh
-exec /usr/bin/python3 -I /opt/spambuntu/current/mail/spambuntu_logs.py "$@"
-EOF
-    cat > "$SBIN/spambuntu-digest" <<'EOF'
-#!/bin/sh
-exec /usr/bin/python3 -I /opt/spambuntu/current/mail/spambuntu_digest.py "$@"
-EOF
-    cat > "$SBIN/spambuntu-ai" <<'EOF'
-#!/bin/sh
-exec /usr/bin/python3 -I /opt/spambuntu/current/ai/spambuntu_ai.py "$@"
-EOF
-    cat > "$SBIN/spambuntu-sandboxctl" <<'EOF'
-#!/bin/sh
-exec /usr/bin/python3 -I /opt/spambuntu/current/sandbox/spambuntu_sandbox.py "$@"
-EOF
-    chmod 0755 "$SBIN/spambuntu-sandboxctl"
-    chmod 0755 "$SBIN/spambuntu-update" "$SBIN/spambuntu-passwd" "$SBIN/spambuntu-mail" "$SBIN/spambuntu-quarantine" "$SBIN/spambuntu-mailstats" "$SBIN/spambuntu-ai" "$SBIN/spambuntu-digest"
 }
 
 install_units() {
@@ -214,14 +180,16 @@ install_units() {
 install_sudoers() {
     [ "$ROLE" = gateway ] || return 0      # le worker n'a pas de console : aucun droit délégué
     mkdir -p "$SUDOERS"
-    local tmp
-    tmp="$(mktemp)"
-    cp "$SRC/sudoers/spambuntu-webui" "$tmp"
-    if [ -z "$D" ] && command -v visudo >/dev/null 2>&1; then
-        visudo -cf "$tmp" >/dev/null || { rm -f "$tmp"; die "fichier sudoers invalide"; }
-    fi
-    install -m 0440 "$tmp" "$SUDOERS/spambuntu-webui"
-    rm -f "$tmp"
+    local f tmp
+    for f in "$SRC"/sudoers/*; do
+        tmp="$(mktemp)"
+        cp "$f" "$tmp"
+        if [ -z "$D" ] && command -v visudo >/dev/null 2>&1; then
+            visudo -cf "$tmp" >/dev/null || { rm -f "$tmp"; die "fichier sudoers invalide : $(basename "$f")"; }
+        fi
+        install -m 0440 "$tmp" "$SUDOERS/$(basename "$f")"
+        rm -f "$tmp"
+    done
 }
 
 install_pubkey() {
@@ -249,6 +217,26 @@ install_tls() {
     own root:spambuntu "$dir/console.key"
 }
 
+install_portal() {
+    # Portail utilisateur : clé des liens signés et certificat auto-signé. Jamais écrasés.
+    [ "$ROLE" = gateway ] || return 0
+    local dir="$D/etc/spambuntu-portal" host
+    if [ ! -s "$dir/portal.key" ]; then
+        (umask 077; openssl rand -hex 32 > "$dir/portal.key")
+        chmod 0640 "$dir/portal.key"
+        own root:spambuntu-portal "$dir/portal.key"
+    fi
+    if [ ! -s "$dir/portal.crt" ]; then
+        host="$(tr -d '[:space:]' < /etc/hostname 2>/dev/null || true)"
+        host="${host:-spambuntu}"
+        openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -days 3650 \
+            -subj "/CN=$host" -addext "subjectAltName=DNS:$host" -keyout "$dir/portal.pem" -out "$dir/portal.crt" 2>/dev/null
+        chmod 0640 "$dir/portal.pem"
+        chmod 0644 "$dir/portal.crt"
+        own root:spambuntu-portal "$dir/portal.pem"
+    fi
+}
+
 install_role() {
     mkdir -p "$ETC"
     printf '%s\n' "$ROLE" > "$ETC/role"
@@ -266,6 +254,11 @@ install_sandbox_config() {
 install_motd() {
     mkdir -p "$D/etc/update-motd.d"
     install -m 0755 "$SRC/motd/90-spambuntu" "$D/etc/update-motd.d/90-spambuntu"
+}
+
+install_logrotate() {
+    [ "$ROLE" = gateway ] || return 0
+    install -D -m 0644 "$SRC/logrotate/spambuntu" "$D/etc/logrotate.d/spambuntu"
 }
 
 install_config() {
@@ -287,101 +280,60 @@ install_config() {
 
 install_mail() {
     # Configuration initiale de la passerelle : aucun domaine, donc rien n'est relayé tant que
-    # l'administrateur n'en a pas déclaré (jamais de relais ouvert). Sans accès à systemd (ISO, DESTDIR).
+    # l'administrateur n'en a pas déclaré (jamais de relais ouvert). Rend aussi toutes les sections (spambuntu-config).
     [ -z "$D" ] || return 0
     [ -x "$SBIN/spambuntu-mail" ] || return 0
     "$SBIN/spambuntu-mail" init --no-reload
 }
 
-install_identity() {
-    # Règles Rspamd de protection d'identité et moteur de règles de filtrage (fichiers gérés par Spambuntu ;
-    # la configuration est rendue par spambuntu-mail). Le moteur de règles passe en dernier : il lit les résultats des autres.
-    [ -z "$D" ] || return 0
-    install -d -m 0755 /etc/rspamd/spambuntu
-    for lua in identity_lib spambuntu_identity rules_lib spambuntu_rules; do
-        install -m 0644 "$SRC/mail/rspamd/$lua.lua" "/etc/rspamd/spambuntu/$lua.lua"
-    done
-    install -m 0644 "$SRC/sandbox/rspamd/spambuntu_sandbox.lua" /etc/rspamd/spambuntu/spambuntu_sandbox.lua
-    printf '%s\n' '-- Géré par Spambuntu : ne pas modifier' \
-        'dofile("/etc/rspamd/spambuntu/spambuntu_identity.lua")' \
-        'dofile("/etc/rspamd/spambuntu/spambuntu_sandbox.lua")' \
-        'dofile("/etc/rspamd/spambuntu/spambuntu_rules.lua")' > /etc/rspamd/rspamd.local.lua
-    chmod 0644 /etc/rspamd/rspamd.local.lua
-}
-
-install_ai() {
-    # Règle Rspamd (fichier géré par Spambuntu) et configuration par défaut : IA désactivée.
-    [ -z "$D" ] || return 0
-    install -D -m 0644 "$SRC/ai/rspamd/spambuntu_ai.lua" /etc/rspamd/local.d/rspamd.lua
-    install -d -m 0755 -o root -g root /etc/spambuntu-ai
-    [ -s /etc/spambuntu-ai/ai.json ] || echo '{"mode": "off"}' > /etc/spambuntu-ai/ai.json
-    chmod 0644 /etc/spambuntu-ai/ai.json
-}
-
-install_sandboxd() {
-    # Configuration par défaut du sandbox des pièces jointes : désactivé.
-    [ -z "$D" ] || return 0
-    install -d -m 0755 -o root -g root /etc/spambuntu-sandbox
-    [ -s /etc/spambuntu-sandbox/sandbox.json ] || echo '{"mode": "off"}' > /etc/spambuntu-sandbox/sandbox.json
-    chmod 0644 /etc/spambuntu-sandbox/sandbox.json
-}
-
-enable_services_sandbox() {
-    have_systemd || [ -z "$D" ] || return 0
-    systemctl enable spambuntu-sandbox-firewall.service || true
-}
-
 enable_services() {
-    if [ "$ROLE" = sandbox ]; then enable_services_sandbox; return 0; fi
-    have_systemd || [ -z "$D" ] || return 0
-    systemctl enable spambuntu-webui.service spambuntu-update-check.timer spambuntu-digest.timer || true
-    systemctl enable redis-server.service rspamd.service postfix.service spambuntu-ai.service spambuntu-sandboxd.service || true
-    if [ "$START" -eq 1 ] && have_systemd; then
-        systemctl restart spambuntu-webui.service
-        systemctl start spambuntu-update-check.timer spambuntu-digest.timer
-        systemctl restart spambuntu-ai.service spambuntu-sandboxd.service redis-server.service rspamd.service postfix.service || true
-    fi
+    # Active les unités déclarées ; --services et l'installation les (re)démarrent aussi. La console est redémarrée
+    # par le moteur de mise à jour (contrôle de santé), jamais ici pendant une mise à jour.
+    [ -z "$D" ] || return 0
+    local unit
+    while read -r unit; do systemctl enable "$unit" || echo "AVERTISSEMENT : $unit n'a pas pu être activé" >&2; done < <(manifest enable)
+    [ "$START" -eq 1 ] && have_systemd || return 0
+    while read -r unit; do
+        [ "$MODE" != services ] || [ "$unit" != spambuntu-webui.service ] || continue
+        case "$unit" in *.timer) systemctl start "$unit" ;; *) systemctl restart "$unit" ;; esac ||
+            echo "AVERTISSEMENT : $unit n'a pas démarré (journalctl -u $unit)" >&2
+    done < <(manifest enable)
 }
 
-if [ "$MODE" = refresh ]; then
+# Ce qui dépend seulement de la version : rejoué à l'identique à chaque installation et à chaque mise à jour.
+provision() {
+    create_users
     setup_dirs
     install_wrappers
     install_units
     install_sudoers
+    install_lua
+    install_portal
     install_pubkey
     install_role
     install_motd
+    install_logrotate
+}
+
+if [ "$MODE" = refresh ]; then
+    provision
     echo "Rafraîchissement de la version $VERSION terminé (rôle : $ROLE)"
+elif [ "$MODE" = services ]; then
+    enable_services
 elif [ "$ROLE" = sandbox ]; then
     install_packages
-    create_user
-    setup_dirs
+    provision
     install_release
-    install_wrappers
-    install_units
     install_sandbox_config
-    install_pubkey
-    install_role
-    install_motd
     enable_services
     echo "Spambuntu $VERSION installé (rôle : sandbox). Prochaine étape : spambuntu-sandbox check, puis appairage avec la passerelle."
 else
     install_packages
-    create_user
-    setup_dirs
+    provision
     install_release
-    install_wrappers
-    install_units
-    install_sudoers
     install_tls
     install_config
-    install_pubkey
-    install_role
-    install_motd
-    install_identity
     install_mail
-    install_ai
-    install_sandboxd
     enable_services
     echo "Spambuntu $VERSION installé. Console : https://<adresse-ip>:8443 (certificat auto-signé)"
 fi

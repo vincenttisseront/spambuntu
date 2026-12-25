@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Accès refusé · Spambuntu{% endblock %}
+{% block content %}
+<section class="card empty">
+  {{ icon('lock') }}
+  <h2 class="plain-title">Votre compte n'a pas accès à cette page</h2>
+  <p class="muted">Droit nécessaire : {{ permission|lower }}. Demandez-le à un administrateur de Spambuntu.</p>
+  <p><a class="btn" href="{{ url_for('index') }}">Retour au tableau de bord</a></p>
+</section>
+{% endblock %}

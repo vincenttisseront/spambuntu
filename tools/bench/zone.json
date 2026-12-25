@@ -1,0 +1,17 @@
+{
+  "exemple.fr": {"MX": ["10 passerelle.exemple.test."], "TXT": ["v=spf1 ip4:10.20.0.0/24 -all"], "A": ["192.0.2.80"]},
+  "_dmarc.exemple.fr": {"TXT": ["v=DMARC1; p=none"]},
+  "passerelle.exemple.test": {"A": ["127.0.0.1"]},
+  "ollama.banc.test": {"A": ["127.0.0.1"]},
+  "expediteur.test": {"MX": ["10 mail.expediteur.test."], "TXT": ["v=spf1 ip4:203.0.113.0/24 -all"], "A": ["203.0.113.10"]},
+  "_dmarc.expediteur.test": {"TXT": ["v=DMARC1; p=reject"]},
+  "mail.expediteur.test": {"A": ["203.0.113.10"]},
+  "10.113.0.203.in-addr.arpa": {"PTR": ["mail.expediteur.test."]},
+  "souple.test": {"MX": ["10 mail.souple.test."], "TXT": ["v=spf1 ip4:203.0.113.0/24 ~all"], "A": ["203.0.113.10"]},
+  "_dmarc.souple.test": {"TXT": ["v=DMARC1; p=quarantine"]},
+  "mail.souple.test": {"A": ["198.51.100.20"]},
+  "20.100.51.198.in-addr.arpa": {"PTR": ["mail.souple.test."]},
+  "sanspolitique.test": {"MX": ["10 mail.sanspolitique.test."], "A": ["192.0.2.30"]},
+  "mail.sanspolitique.test": {"A": ["192.0.2.30"]},
+  "30.2.0.192.in-addr.arpa": {"PTR": ["mail.sanspolitique.test."]}
+}

@@ -9,6 +9,7 @@ import pytest
 from werkzeug.security import generate_password_hash
 
 import app as webapp
+from pages import misesajour
 import spambuntu_update as upd
 
 PASSWORD = "correct horse battery"
@@ -170,7 +171,7 @@ def test_stale_request_is_reported_and_removed(auth):
     request_file = auth.env.state / "user" / "apply-request.json"
     request_file.parent.mkdir(parents=True)
     request_file.write_text(json.dumps({"version": "0.2.0"}))
-    old = time.time() - webapp.REQUEST_TTL - 30
+    old = time.time() - misesajour.REQUEST_TTL - 30
     os.utime(request_file, (old, old))
     apply = auth.client.get("/api/update/status").get_json()["apply"]
     assert apply["state"] == "failed" and "expirée" in apply["message"]

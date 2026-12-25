@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import ipaddress
 import json
 import os
@@ -346,7 +347,7 @@ def write_atomic(path: Path, text: str, mode: int = 0o644) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape", newline="") as fh:
             fh.write(text)
         os.chmod(tmp, mode)
         os.replace(tmp, path)
@@ -391,10 +392,11 @@ class Applier:
     """Applique une configuration validée. `root` permet de tester dans un arbre factice ;
     `run` est injectable (tests)."""
 
-    def __init__(self, root: Path | None = None, run=_run, reload: bool = True):
+    def __init__(self, root: Path | None = None, run=_run, reload: bool = True, overlay=None):
         self.root = Path(root) if root else None
         self.run = run
         self.reload = reload
+        self.overlay = overlay          # sections (spambuntu_config.build_overlay) : fichiers et réglages ajoutés à la base
 
     def p(self, path: Path) -> Path:
         return self.root / str(path).lstrip("/") if self.root else Path(path)
@@ -420,15 +422,42 @@ class Applier:
             "rspamd-dmarc.conf": self.p(RSPAMD_DIR / "local.d" / "dmarc.conf"),
             "rspamd-rules.json": self.p(RSPAMD_DIR / "local.d" / "spambuntu-rules.json"),
         }
-        before = {name: (path.read_text(encoding="utf-8") if path.is_file() else None) for name, path in targets.items()}
+        extra = self.overlay(cfg, plan, system_hostname, tls) if self.overlay else None
+        owners: dict = {}
+        master: dict = {}
+        units: dict = {}
+        if extra is not None:
+            plan["postconf"].update(extra.postconf)
+            plan["files"]["transport"] += "".join(f"{addr} {hop}\n" for addr, hop in extra.transport.items())
+            for path, item in extra.files.items():
+                if path in targets:
+                    raise MailError(f"Fichier déjà géré : {path}")
+                targets[path] = self.p(Path(path))
+                plan["files"][path] = None if item is None else item.text
+                if item is not None:
+                    owners[path] = (item.mode, item.owner)
+            master, units = extra.master, extra.restart
+        before = {name: (path.read_bytes(), path.stat()) if path.is_file() else None for name, path in targets.items()}
         old_conf = {key: self._postconf_get(key) for key in plan["postconf"]}
+        native = [self.p(Path("/etc/postfix/main.cf")), self.p(Path("/etc/postfix/master.cf"))]
+        saved = {path: path.read_bytes() for path in native if path.is_file()}
         try:
             for name, path in targets.items():
-                write_atomic(path, plan["files"][name])
+                if plan["files"][name] is None:
+                    with contextlib.suppress(FileNotFoundError):
+                        path.unlink()
+                    continue
+                mode, owner = owners.get(name, (0o644, ""))
+                write_atomic(path, plan["files"][name], mode)
+                self._own(path, owner)
             settings = [f"{k}={v}" for k, v in plan["postconf"].items()]
             res = self.run(["postconf", "-e", *settings])
             if res.returncode != 0:
                 raise MailError(f"postconf a échoué : {res.stderr.strip()[:300]}")
+            for service, line in master.items():
+                res = self.run(["postconf", "-M", f"{service}={line}"] if line else ["postconf", "-MX", service])
+                if res.returncode != 0:
+                    raise MailError(f"postconf a échoué ({service}) : {res.stderr.strip()[:300]}")
             res = self.run(["postfix", "check"])
             if res.returncode != 0:
                 raise MailError(f"Configuration Postfix refusée : {res.stderr.strip()[:300]}")
@@ -436,7 +465,7 @@ class Applier:
             if res.returncode != 0:
                 raise MailError(f"Configuration Rspamd refusée : {(res.stdout + res.stderr).strip()[:300]}")
         except Exception:
-            self._restore(targets, before, old_conf)
+            self._restore(targets, before, old_conf, saved)
             raise
         if not self.reload:
             return
@@ -444,17 +473,46 @@ class Applier:
             res = self.run(["systemctl", "reload-or-restart", unit])
             if res.returncode != 0:
                 raise MailError(f"Rechargement de {unit} impossible : {res.stderr.strip()[:300]}")
+        for unit, paths in units.items():
+            if any(self._changed(before.get(path), targets.get(path)) for path in paths):
+                res = self.run(["systemctl", "restart", unit])
+                if res.returncode != 0:
+                    raise MailError(f"Redémarrage de {unit} impossible : {res.stderr.strip()[:300]}")
 
-    def _restore(self, targets, before, old_conf) -> None:
+    def _own(self, path: Path, owner: str) -> None:
+        if not owner or self.root or os.geteuid() != 0:
+            return
+        import grp
+        import pwd
+        user, _, group = owner.partition(":")
+        try:
+            os.chown(path, pwd.getpwnam(user).pw_uid, grp.getgrnam(group or user).gr_gid)
+        except KeyError:
+            raise MailError(f"Compte inconnu pour {path} : {owner}") from None
+
+    @staticmethod
+    def _changed(old, path: Path | None) -> bool:
+        if path is None:
+            return False
+        new = path.read_bytes() if path.is_file() else None
+        return (old[0] if old else None) != new
+
+    def _restore(self, targets, before, old_conf, saved=None) -> None:
         for name, path in targets.items():
             if before[name] is None:
                 with contextlib.suppress(OSError):
                     path.unlink()
             else:
+                data, st = before[name]
                 with contextlib.suppress(OSError):
-                    write_atomic(path, before[name])
+                    write_atomic(path, data.decode("utf-8", "surrogateescape"), st.st_mode & 0o777)
+                    if not self.root and os.geteuid() == 0:
+                        os.chown(path, st.st_uid, st.st_gid)
         if old_conf:
             self.run(["postconf", "-e", *[f"{k}={v}" for k, v in old_conf.items()]])
+        for path, data in (saved or {}).items():                # copie exacte : retire aussi les réglages ajoutés
+            with contextlib.suppress(OSError):
+                path.write_bytes(data)
 
 
 def ensure_tls_certificate(tls_dir: Path = TLS_DIR, hostname: str = "", run=_run) -> bool:
@@ -482,8 +540,34 @@ def write_status(state_dir: Path, ok: bool, message: str) -> None:
                              "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, ensure_ascii=False))
 
 
+def sections_overlay():
+    """Rendu des sections (authentification, pièces jointes, digest...), ou None si le module n'est pas installé."""
+    sys.path.insert(0, str(Path(os.path.abspath(__file__)).parent.parent / "config"))
+    try:
+        import spambuntu_config
+    except ImportError:
+        return None
+    def overlay(*args):
+        try:
+            return spambuntu_config.build_overlay()(*args)
+        except (spambuntu_config.ConfigError, spambuntu_config.mailcfg.MailError) as exc:
+            raise MailError(str(exc)) from None         # ce module peut être chargé deux fois (programme et import)
+    return overlay
+
+
+@contextlib.contextmanager
+def lock(path: str = "/run/lock/spambuntu-config.lock"):
+    """Une seule application de configuration à la fois (messagerie et sections)."""
+    with open(path, "w", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
+
+
 def cmd_apply(args, applier: Applier | None = None, conf: Path = CONF_PATH, state_dir: Path = STATE_DIR) -> int:
-    applier = applier or Applier()
+    if applier is None:
+        applier = Applier()
+    if applier.overlay is None and not applier.root:
+        applier.overlay = sections_overlay()
     try:
         if args.from_request:
             if os.geteuid() != 0 and not applier.root:
@@ -519,6 +603,14 @@ def main(argv=None) -> int:
     if args.cmd == "show":
         print(json.dumps(load_config(), indent=2, ensure_ascii=False))
         return 0
+    if os.geteuid() != 0:
+        print("Erreur : cette commande doit être exécutée en root", file=sys.stderr)
+        return 1
+    with lock():
+        return _main_root(args)
+
+
+def _main_root(args) -> int:
     if args.cmd == "init":
         if not CONF_PATH.exists():
             write_atomic(CONF_PATH, json.dumps(validate({}), indent=2) + "\n", 0o640)

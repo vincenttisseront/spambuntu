@@ -1,0 +1,153 @@
+# Développer Spambuntu : architecture et contrats
+
+Ce document décrit ce que les composants partagent. Un nouveau moteur ou une nouvelle page s'ajoute **par des fichiers
+à lui**, sans modifier le socle.
+
+## Vue d'ensemble
+
+```
+Internet ─► Postfix :25 ─► Rspamd (milter :11332) ─► serveur de messagerie
+                              │  modules Lua Spambuntu (manifest.d, « lua ORDRE … »)
+                              │  ├─ identité, authentification, pièces jointes, liens…  (filtres : ajoutent des symboles)
+                              │  ├─ sandbox (post-filtre 8), IA (post-filtre 9)         (services locaux 127.0.0.1)
+                              │  └─ règles (post-filtre 20)                             (décide : livrer, marquer, quarantaine, rejeter)
+Console :8443 (utilisateur spambuntu) ── demandes JSON ─► spambuntu-config-apply.service (root) ─► /etc
+Portail :8445 (utilisateur spambuntu-portal) ── jetons signés ─► programmes root autorisés par sudoers
+```
+
+## Réglages : une section par domaine
+
+`appliance/config/sections/<nom>.py`, découverte automatiquement. Elle définit :
+
+| Élément | Rôle |
+| --- | --- |
+| `NAME`, `TITLE` | nom (= nom du fichier) et titre affiché dans les erreurs |
+| `DEFAULTS` | valeurs par défaut ; `validate({})` doit réussir |
+| `validate(raw) -> dict` | normalise et contrôle **tout** (rejoué en root). Lève `ConfigError` avec un message utile. Idempotent |
+| `render(cfg, ctx) -> Plan` | fichiers absolus, réglages Postfix (`postconf`), services `master.cf`, transports, redémarrages |
+| `ORDER` | facultatif (50) : ordre de rendu ; une section voit dans `ctx.postconf` ce que les précédentes ont décidé |
+| `SECRETS` | champs jamais lisibles par la console (rangés à part en 0600). `validate` doit les accepter vides |
+| `MANAGED` | fichiers que la section peut produire : supprimés quand elle ne les produit plus |
+| `after_apply(cfg)` | facultatif : message complémentaire (test de connexion…) |
+
+```python
+from spambuntu_config import ConfigError, File, Plan, as_bool, as_int, merge_defaults, ucl_string
+
+NAME, TITLE = "exemple", "Exemple"
+DEFAULTS = {"enabled": False, "limit": 10}
+MANAGED = ("/etc/rspamd/local.d/exemple.conf",)
+
+def validate(raw):
+    cfg = merge_defaults(raw, DEFAULTS, TITLE)          # refuse les clés inconnues
+    as_bool(cfg["enabled"], "Activation")
+    cfg["limit"] = as_int(cfg["limit"], "Limite", 1, 100)
+    return cfg
+
+def render(cfg, ctx):                                    # ctx.mail, ctx.domains, ctx.sections["autre"], ctx.postconf, ctx.hostname
+    if not cfg["enabled"]:
+        return Plan()
+    return Plan(files={"/etc/rspamd/local.d/exemple.conf": File(f"limit = {cfg['limit']};\n")})
+```
+
+Toute valeur écrite dans un fichier passe d'abord par un validateur : pas de saut de ligne, pas de `$` interprété
+(`ucl_string` pour Rspamd). La transaction écrit tout, lance `postfix check` et `rspamadm configtest`, puis recharge ;
+au moindre refus, tout est restauré.
+
+`mail.json` (domaines, seuils, règles, listes) garde son propre chemin (`spambuntu_mail`), appliqué par la même transaction.
+
+## Moteurs d'analyse
+
+* **Symboles** : déclarés dans `appliance/mail/symbols.d/<moteur>.json` (voir `spambuntu_engines.py`) : catégorie, texte
+  français, points par classe (`malware`, `phish`, `impostor`, `bulk`), motif de danger. Préfixe `SPAMBUNTU_`. Le symbole
+  est inséré avec un score 0 si seule la classe compte, ou avec des points s'il doit peser dans le score de spam.
+* **Un moteur ne décide pas** : il ajoute des symboles ; le moteur de règles décide. Pas de `set_pre_result` ailleurs que
+  dans `spambuntu_rules.lua` (exception : le module de rétention du sandbox, après les règles).
+* **Échec ouvert** : un moteur absent, lent ou en erreur n'empêche jamais la livraison ; il ajoute au plus un symbole `*_ERROR`.
+* **Entrées hostiles** : tailles, profondeurs, durées et nombre d'éléments bornés ; rien n'est exécuté sur la passerelle.
+* **Service local** : `127.0.0.1` uniquement, compte dédié, unité systemd durcie (modèle : `spambuntu-sandboxd.service`).
+  Ports pris : 11332 à 11334 (Rspamd), 11340 (IA), 11341 (sandbox), 11342 (fichiers : YARA, politique), 11343 (liens et
+  réécriture), 8443 (console), 8444 (worker sandbox → passerelle), 8445 (portail).
+* **Événements** : `common/spambuntu_events.py`, `emit("moteur", "genre", qid=…, verdict=…, threat=…)`, dans
+  `/var/log/spambuntu/<moteur>/events.jsonl` (répertoire déclaré dans le manifeste). Jamais de contenu ni de secret.
+* **Lua** : LuaJIT dans Rspamd 3.8.1. Les options d'un symbole identiques entre elles sont **dédoublonnées** par Rspamd :
+  ne pas compter sur leur position si deux valeurs peuvent être égales.
+
+## Installation
+
+`appliance/manifest.d/<composant>.conf` déclare comptes, répertoires, commandes, modules Lua, unités (voir
+`manifest.d/README.md`) ; `appliance/systemd/`, `appliance/sudoers/<composant>` et `appliance/packages.txt` complètent.
+Rien à ajouter dans `install.sh`. Une migration (`hooks/migrations/`) n'est utile que pour transformer des données.
+Paquets : dépôts Ubuntu 24.04 uniquement (l'ISO les embarque pour une installation sans internet).
+
+## Console
+
+Une page = `appliance/webui/pages/<nom>.py` avec `register(app, kit)`, un modèle dans `templates/`, une entrée de menu :
+
+```python
+from flask import redirect, render_template, request, url_for
+from kit import config, form_bool
+
+def register(app, kit):
+    kit.nav("Protection", "exemple", "Exemple", "gauge", "exemple_page", order=40)   # rubriques : kit.NAV_GROUPS
+
+    def page(cfg, error=None, status=200):
+        return render_template("exemple.html", active="exemple", cfg=cfg, state=kit.state("exemple"), error=error), status
+
+    @app.get("/exemple")
+    @kit.require("config.read")                                                       # droits : kit.PERMISSIONS
+    def exemple_page():
+        return page(kit.load("exemple"))
+
+    @app.post("/exemple")
+    @kit.require("config.write")
+    def exemple_save():
+        raw = {"enabled": form_bool(request.form, "enabled"), "limit": request.form.get("limit", "")}
+        try:
+            kit.submit("exemple", raw)
+        except config.ConfigError as exc:
+            return page({**kit.load("exemple"), **raw}, str(exc), 422)                 # la saisie n'est jamais perdue
+        return redirect(url_for("exemple_page"))
+```
+
+```jinja
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}Exemple · Spambuntu{% endblock %}
+{% block content %}
+<h1>Exemple</h1>
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+<form method="post" action="{{ url_for('exemple_save') }}" class="card form">{{ f.csrf() }}
+  <h2>Limite</h2>
+  {{ f.toggle('enabled', 'Limiter les envois', cfg.enabled, 'Ce que cela change pour les messages.') }}
+  {{ f.number('limit', 'Messages par minute', cfg.limit, 1, 100) }}
+  {{ f.save() }}
+</form>
+{% endblock %}
+```
+
+* CSP stricte : aucun script ni style en ligne (`style=`, `onclick=` interdits). Graphiques : SVG générés côté serveur.
+  Affichage conditionnel : `data-show-if="champ=valeur"`.
+* Couleurs : jetons de `style.css` seulement, thème clair et sombre. Icônes : `_icons.html`.
+* Textes : français, voix active, ce que l'utilisateur obtient ; une action garde le même nom de bout en bout ; une erreur
+  dit ce qui s'est passé et quoi faire. Champ = libellé visible + aide reliée. Pas de `alert()` ni de `confirm()`.
+* Lecture ou action privilégiée : `kit.tool("spambuntu-xxx", [...])`, programme root qui valide ses arguments et répond en JSON,
+  autorisé sous-commande par sous-commande dans `sudoers/<composant>`.
+* Chaque page est vérifiée par une capture à 1440 px et 390 px, claire et sombre (`tools/bench/shot.py`).
+
+## Portail utilisateur
+
+`appliance/portal/` : application distincte (port 8445, compte `spambuntu-portal`), pages dans `portal_pages/`. Aucune
+session : chaque adresse porte un jeton signé (`common/spambuntu_tokens.py`, un « scope » par usage). Le portail ne lit que
+`/etc/spambuntu-portal/` : `portal.key`, et les JSON que les sections y écrivent (0640 root:spambuntu-portal).
+
+## Tests
+
+```bash
+python3 -m pytest -q tests/test_<sujet>.py              # rapide, sans services
+tools/bench/bench.sh up monbanc                         # vraie passerelle isolée (Postfix, Rspamd, console…)
+tools/bench/bench.sh exec monbanc python3 /bench/send.py --ip 198.51.100.20 < message.eml
+tools/bench/bench.sh sync monbanc                       # après une modification du code
+tools/bench/bench.sh down monbanc
+```
+
+Un moteur a : des tests unitaires (cas nominal, limites, entrées hostiles, service absent) et une vérification sur le banc.

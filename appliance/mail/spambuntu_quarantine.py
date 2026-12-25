@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # exécuté avec python3 -I
+import spambuntu_engines as engines  # noqa: E402
 
 LOG_FILE = Path("/var/log/spambuntu/quarantine.log")
 FEEDBACK_FILE = Path("/var/lib/spambuntu/mail/feedback.jsonl")
@@ -156,6 +157,8 @@ def classify(symbols: list, ai_flags: list, score, rule: dict | None = None, nam
     for pattern, label in DANGER_SYMBOLS:
         if any(pattern.search(sym) for sym in symbols):
             reasons.append(label)
+    declared = engines.declared()
+    reasons += [declared[sym]["danger"] for sym in symbols if declared.get(sym, {}).get("danger")]
     if score is None:
         reasons.append("Analyse impossible")
     elif score >= DANGER_SCORE:

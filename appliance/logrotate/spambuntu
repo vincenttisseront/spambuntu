@@ -1,0 +1,12 @@
+# Installé par install.sh dans /etc/logrotate.d/spambuntu : journaux des moteurs et de la console.
+/var/log/spambuntu/*.log /var/log/spambuntu/*.jsonl /var/log/spambuntu/*/*.log /var/log/spambuntu/*/*.jsonl {
+    su root root
+    weekly
+    maxsize 50M
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}

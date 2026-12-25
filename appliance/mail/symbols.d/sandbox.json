@@ -1,0 +1,33 @@
+{
+  "SPAMBUNTU_SANDBOX_MALICIOUS": {
+    "category": "Sandbox",
+    "text": "Pièce jointe jugée malveillante par l'analyse du sandbox",
+    "danger": "Pièce jointe malveillante (sandbox)"
+  },
+  "SPAMBUNTU_SANDBOX_SUSPICIOUS": {
+    "category": "Sandbox",
+    "text": "Pièce jointe suspecte selon l'analyse du sandbox",
+    "danger": "Pièce jointe suspecte (sandbox)"
+  },
+  "SPAMBUNTU_SANDBOX_CLEAN": {
+    "category": "Sandbox",
+    "text": "Pièces jointes analysées par le sandbox : rien d'anormal"
+  },
+  "SPAMBUNTU_SANDBOX_ERROR": {
+    "category": "Sandbox",
+    "text": "Le sandbox n'a pas pu analyser ce message"
+  },
+  "SPAMBUNTU_SANDBOX_MONITOR": {
+    "category": "Sandbox",
+    "text": "Verdict du sandbox en mode observation (sans effet sur la livraison)"
+  },
+  "SPAMBUNTU_SANDBOX_URL_MALICIOUS": {
+    "category": "Sandbox",
+    "text": "Lien jugé malveillant par le sandbox",
+    "danger": "Lien malveillant (sandbox)"
+  },
+  "SPAMBUNTU_SANDBOX_URL_SUSPICIOUS": {
+    "category": "Sandbox",
+    "text": "Lien suspect selon le sandbox"
+  }
+}

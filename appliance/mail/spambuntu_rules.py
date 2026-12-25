@@ -22,6 +22,8 @@ import ipaddress
 import re
 import unicodedata
 
+import spambuntu_engines as engines
+
 MAX_RULES = 60
 MAX_CONDITIONS = 6
 MAX_HEADERS = 3
@@ -63,6 +65,17 @@ SIGNALS = {
         ("exact", "MAILLIST", 60), ("exact", "PRECEDENCE_BULK", 60), ("exact", "BULK_HEADER", 60), ("exact", "HAS_LIST_UNSUB", 40),
     ),
 }
+
+
+
+def all_signals() -> dict:
+    """Signaux de base et signaux déclarés par les moteurs d'analyse (symbols.d)."""
+    out = {cls: list(items) for cls, items in SIGNALS.items()}
+    for name, spec in engines.declared().items():
+        for cls, points in spec["signals"].items():
+            out[cls].append(("exact", name, points))
+    return out
+
 
 FIELDS = {
     "spam": {"label": "Score de spam", "type": "number", "min": 0, "max": 100},
@@ -487,7 +500,7 @@ def spam_score(raw: float, th: dict) -> int:
 def class_scores(symbols, raw: float, th: dict) -> dict:
     names = set(symbols)
     out = {"spam": spam_score(raw, th)}
-    for cls, signals in SIGNALS.items():
+    for cls, signals in all_signals().items():
         total = 0
         for kind, name, points in signals:
             if (kind == "exact" and name in names) or (kind == "contains" and any(name in s for s in names)):
@@ -582,6 +595,6 @@ def render(rules: list, lists: dict, thresholds: dict, quarantine_enabled: bool)
             "folder": folder_id(rule["folder"]) if rule["disposition"] == "quarantine" else "",
             "access": "user" if rule["user_access"] else "admin", "headers": rule["headers"], "explain": rule["explain"],
         })
-    signals = {cls: [{"kind": k, "name": n, "points": p} for k, n, p in items] for cls, items in SIGNALS.items()}
+    signals = {cls: [{"kind": k, "name": n, "points": p} for k, n, p in items] for cls, items in all_signals().items()}
     return {"enabled": True, "quarantine_enabled": quarantine_enabled, "thresholds": thresholds, "signals": signals,
             "lists": lists, "rules": active}

@@ -1,0 +1,75 @@
+{# Formulaires de réglages : mêmes champs, mêmes aides et mêmes messages sur toutes les pages.
+   Usage : {% import "_forms.html" as f with context %} ; exemple complet dans docs/developpement.md. #}
+{% from "_icons.html" import icon %}
+
+{# État d'une section : demande en cours, dernier résultat. `state` vient de kit.state("section") ou kit.mail_state(). #}
+{% macro config_state(state) -%}
+{% if state.pending %}<div class="banner warning" role="status">Réglages en cours d'application…</div>
+{% elif state.status and not state.status.ok %}<div class="banner error" role="alert"><strong>Les derniers réglages n'ont pas été appliqués.</strong> {{ state.status.message }} La configuration précédente reste active.</div>
+{% elif state.status %}<p class="muted small config-state">{{ icon('check') }}Réglages appliqués le {{ state.status.at|isodate }}{% if state.status.message and state.status.message != 'Configuration appliquée' %} : {{ state.status.message }}{% endif %}</p>
+{% endif %}
+{%- endmacro %}
+
+{# Résumé d'erreur en tête de formulaire (prend le focus). #}
+{% macro form_error(error) -%}
+{% if error %}<div class="banner error" role="alert" tabindex="-1" data-autofocus>{{ error }}</div>{% endif %}
+{%- endmacro %}
+
+{% macro csrf() -%}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{%- endmacro %}
+
+{# Onglets d'une page : items = [(clé, libellé, adresse)]. Ce sont de vrais liens : une adresse par onglet. #}
+{% macro tabs(items, current) -%}
+<nav class="tabs" aria-label="Sections de la page">{% for key, label, href in items %}<a href="{{ href }}" {% if key == current %}class="active" aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+{%- endmacro %}
+
+{% macro text(name, label, value='', hint='', type='text', placeholder='', required=False, mono=False) -%}
+<div class="field"><label for="f-{{ name }}">{{ label }}</label>
+<input id="f-{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ value }}" autocomplete="off" spellcheck="false"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if required %} required{% endif %}{% if mono %} class="mono"{% endif %}{% if hint %} aria-describedby="h-{{ name }}"{% endif %}>
+{% if hint %}<p class="hint-text" id="h-{{ name }}">{{ hint }}</p>{% endif %}</div>
+{%- endmacro %}
+
+{% macro number(name, label, value, min=0, max=100, step=1, unit='', hint='') -%}
+<div class="field"><label for="f-{{ name }}">{{ label }}</label>
+<div class="with-unit"><input id="f-{{ name }}" name="{{ name }}" type="number" min="{{ min }}" max="{{ max }}" step="{{ step }}" value="{{ value }}"{% if hint %} aria-describedby="h-{{ name }}"{% endif %}>{% if unit %}<span class="unit">{{ unit }}</span>{% endif %}</div>
+{% if hint %}<p class="hint-text" id="h-{{ name }}">{{ hint }}</p>{% endif %}</div>
+{%- endmacro %}
+
+{# choices : [(valeur, libellé)] #}
+{% macro select(name, label, choices, value, hint='') -%}
+<div class="field"><label for="f-{{ name }}">{{ label }}</label>
+<select id="f-{{ name }}" name="{{ name }}"{% if hint %} aria-describedby="h-{{ name }}"{% endif %}>{% for key, text in choices %}<option value="{{ key }}"{% if key == value %} selected{% endif %}>{{ text }}</option>{% endfor %}</select>
+{% if hint %}<p class="hint-text" id="h-{{ name }}">{{ hint }}</p>{% endif %}</div>
+{%- endmacro %}
+
+{# Case à cocher affichée comme un interrupteur, avec son explication. #}
+{% macro toggle(name, label, checked, hint='') -%}
+<div class="toggle"><input type="checkbox" role="switch" id="f-{{ name }}" name="{{ name }}"{% if checked %} checked{% endif %}{% if hint %} aria-describedby="h-{{ name }}"{% endif %}>
+<div><label for="f-{{ name }}">{{ label }}</label>{% if hint %}<p class="hint-text" id="h-{{ name }}">{{ hint }}</p>{% endif %}</div></div>
+{%- endmacro %}
+
+{% macro check(name, label, checked, value='on') -%}
+<label class="check"><input type="checkbox" name="{{ name }}" value="{{ value }}"{% if checked %} checked{% endif %}> {{ label }}</label>
+{%- endmacro %}
+
+{% macro lines(name, label, value, hint='', rows=4, placeholder='') -%}
+<div class="field"><label for="f-{{ name }}">{{ label }}</label>
+<textarea id="f-{{ name }}" name="{{ name }}" rows="{{ rows }}" spellcheck="false" autocomplete="off"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if hint %} aria-describedby="h-{{ name }}"{% endif %}>{{ value if value is string else value|join('\n') }}</textarea>
+{% if hint %}<p class="hint-text" id="h-{{ name }}">{{ hint }}</p>{% endif %}</div>
+{%- endmacro %}
+
+{# Champ secret : jamais réaffiché. `stored` : nom présent dans state.secrets. #}
+{% macro secret(name, label, stored, hint='') -%}
+<div class="field"><label for="f-{{ name }}">{{ label }}</label>
+<input id="f-{{ name }}" name="{{ name }}" type="password" autocomplete="new-password"{% if stored %} placeholder="Valeur enregistrée : laisser vide pour la garder"{% endif %}>
+{% if stored %}<label class="check"><input type="checkbox" name="clear_{{ name }}"> Effacer la valeur enregistrée</label>{% endif %}
+{% if hint %}<p class="hint-text">{{ hint }}</p>{% endif %}</div>
+{%- endmacro %}
+
+{% macro save(label='Appliquer') -%}
+<div class="actions form-actions"><button type="submit" class="primary">{{ label }}</button></div>
+{%- endmacro %}
+
+{# Ligne « état » : pastille + texte. level : ok, warn, error, off #}
+{% macro status_row(level, title, detail='') -%}
+<div class="status-row {{ level }}"><span class="dot" aria-hidden="true"></span><div><strong>{{ title }}</strong><span class="sr-only"> ({{ {'ok': 'en ordre', 'warn': 'à surveiller', 'error': 'en erreur', 'off': 'désactivé'}[level] }})</span>{% if detail %}<p class="muted small">{{ detail }}</p>{% endif %}</div></div>
+{%- endmacro %}
