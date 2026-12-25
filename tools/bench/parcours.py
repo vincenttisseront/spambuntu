@@ -11,6 +11,7 @@ from pathlib import Path
 
 PORTAL = "https://passerelle.exemple.test:8445"
 FAILS = []
+BEFORE = set(glob.glob("/bench/inbox/*.eml"))        # messages d'un passage précédent : ignorés
 
 
 def check(name, ok, detail=""):
@@ -51,7 +52,7 @@ def send(subject, body, sender="Alice Martin <alice@expediteur.test>", to="marie
 
 
 def inbox():
-    return {f: email.message_from_bytes(Path(f).read_bytes(), policy=email.policy.default) for f in glob.glob("/bench/inbox/*.eml")}
+    return {f: email.message_from_bytes(Path(f).read_bytes(), policy=email.policy.default) for f in glob.glob("/bench/inbox/*.eml") if f not in BEFORE}
 
 
 def wait(test, seconds=90):
