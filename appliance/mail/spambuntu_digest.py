@@ -221,7 +221,7 @@ def prepare(settings, items: list, store, people, now: float, *, since: float = 
     return out[:MAX_RECIPIENTS]
 
 
-REPORTS = Path("/usr/local/sbin/spambuntu-reports")     # signalement par les utilisateurs (chantier « menaces »)
+REPORTS = Path("/usr/local/sbin/spambuntu-reports")     # signalement par les utilisateurs
 
 
 def users():

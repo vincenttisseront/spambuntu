@@ -385,6 +385,7 @@ def root(tmp_path, monkeypatch):
     spool = Spool(tmp_path)
     spool.cfg, spool.who = settings(digest={"limits": {"approval": "none"}, "actions": {"request": True}}), people()
     monkeypatch.setattr(users, "STATE_DIR", tmp_path / "portal")
+    monkeypatch.setattr(ctl.digest, "REPORTS", tmp_path / "absent")
     monkeypatch.setattr(users, "LISTS_OUT", tmp_path / "lists.tsv")
     monkeypatch.setattr(users, "load_settings", lambda *a: spool.cfg)
     monkeypatch.setattr(users, "People", lambda *a: spool.who)

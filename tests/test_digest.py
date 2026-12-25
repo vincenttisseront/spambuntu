@@ -34,6 +34,12 @@ def risky(i="CCCCCCCCCC3", **kw):
     return item(i, **{"class": "admin", "danger": ["Hameçonnage"], "subject": "Virement urgent", "folder": "hameconnage", **kw})
 
 
+@pytest.fixture(autouse=True)
+def no_reports_program(monkeypatch, tmp_path):
+    """Le bouton « Signaler » dépend d'un programme installé sur l'appliance : absent ici, quelle que soit la machine de test."""
+    monkeypatch.setattr(digest, "REPORTS", tmp_path / "absent")
+
+
 @pytest.fixture
 def store(tmp_path):
     with users.Store(tmp_path / "state.db") as s:
