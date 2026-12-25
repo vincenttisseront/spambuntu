@@ -14,6 +14,9 @@
   };
   var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
 
+  var tab = document.querySelector(".tabs .active");               // petits écrans : l'onglet ouvert reste visible
+  if (tab && tab.parentNode.scrollWidth > tab.parentNode.clientWidth) tab.parentNode.scrollLeft = tab.offsetLeft - 16;
+
   // ---------------------------------------------------------------- confirmation d'une action
   var dialog = null;
   function confirmThen(text, label, action) {
@@ -206,20 +209,12 @@
 
   // --- une ligne : opérateurs du champ choisi, nom d'en-tête, valeur
   function refreshRow(row) {
-    var field = catalog.fields[part(row, "field").value], op = part(row, "op"), kind = field ? field.type : "", first = null, chosen = op.options[op.selectedIndex];
-    each(op.querySelectorAll("optgroup"), function (group) {
-      var mine = group.dataset.kind === kind;
-      group.hidden = !mine; group.disabled = !mine;
-      each(group.children, function (option) {
-        var ok = mine && field.ops.indexOf(option.value) >= 0;
-        option.hidden = !ok; option.disabled = !ok;
-        if (ok && !first) first = option;
-      });
+    var field = catalog.fields[part(row, "field").value], op = part(row, "op"), kind = field ? field.type : "", chosen = op.value;
+    op.textContent = "";                                          // seulement les opérateurs du champ choisi
+    (field ? catalog.ops[kind] : []).forEach(function (o) {
+      if (field.ops.indexOf(o[0]) >= 0) op.appendChild(el("option", { value: o[0], text: o[1] }));
     });
-    if (field && (!chosen || chosen.disabled || !chosen.value || chosen.dataset.kind !== kind)) {
-      var same = chosen && chosen.value ? op.querySelector('optgroup[data-kind="' + kind + '"] option[value="' + chosen.value + '"]:not([disabled])') : null;
-      (same || first).selected = true;
-    }
+    if (Array.prototype.some.call(op.options, function (o) { return o.value === chosen; })) op.value = chosen;
     op.hidden = !field;
     part(row, "name").hidden = kind !== "header";
     buildWidget(row);
@@ -262,6 +257,9 @@
     part(row, "field").addEventListener("change", function () { refreshRow(row); renumber(); });
     part(row, "op").addEventListener("change", function () { refreshRow(row); });
     part(row, "join").addEventListener("change", renumber);
+    row.addEventListener("focusout", function (event) {
+      if (part(row, "field").value && !row.contains(event.relatedTarget) && event.relatedTarget) { row.dataset.left = "1"; later(); }
+    });
     row.dataset.uid = ++uid;
     refreshRow(row);
   }
@@ -309,7 +307,7 @@
     sentence.textContent = answer.sentence || "";
     var list = rowsBox ? rows() : [];
     list.forEach(function (row, i) {
-      var error = answer.rows[i] || "", node = part(row, "row-error"), complete = part(row, "field").value !== "";
+      var error = answer.rows[i] || "", node = part(row, "row-error"), complete = part(row, "value").value !== "" || row.dataset.left;     // pas d'erreur sur une ligne en cours de saisie
       node.textContent = complete && touched ? error : "";
       node.hidden = !node.textContent;
       row.classList.toggle("has-error", !node.hidden);

@@ -64,9 +64,9 @@
           {% else %}<div>{{ block.lines[0] }}</div>{% endif %}{% endfor %}
         </td>
         <td class="actionlist">
-          <span class="pill {{ {'deliver': 'cat-delivered', 'redirect': 'cat-delivered', 'tag': 'cat-tagged', 'quarantine': 'cat-quarantined', 'defer': 'cat-deferred', 'reject': 'cat-rejected', 'discard': 'cat-rejected', 'continue': 'fam'}[r.disposition] }}">{{ labels[r.disposition] }}</span>
+          <span class="pill {{ {'deliver': 'cat-delivered', 'redirect': 'cat-delivered', 'tag': 'cat-tagged', 'quarantine': 'cat-quarantined', 'defer': 'cat-deferred', 'reject': 'cat-rejected', 'discard': 'cat-rejected', 'continue': 'fam'}[r.disposition] }}" title="{{ row.decision }}">{{ labels[r.disposition] }}</span>
           {% if row.outside %}<span class="pill warn" title="{{ row.outside|join(', ') }}">Envoi externe</span>{% endif %}
-          <ul class="bullets">{% for line in row.actions %}<li>{{ line }}</li>{% endfor %}</ul>
+          {% if row.actions or not row.plain %}<ul class="bullets">{% for line in row.actions %}<li>{{ line }}</li>{% endfor %}{% if not row.plain %}<li>{{ row.decision }}</li>{% endif %}</ul>{% endif %}
         </td>
         <td class="ord">
           <span class="rank num" aria-hidden="true">{{ row.rank }}</span>

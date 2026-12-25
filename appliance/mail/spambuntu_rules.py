@@ -1064,7 +1064,7 @@ def evaluate(rules: list, ctx: dict) -> dict:
 
 def ascii_text(text: str) -> str:
     """Réponse SMTP : ASCII seulement, accents retirés."""
-    text = text.replace("«", '"').replace("»", '"').replace("’", "'").replace("œ", "oe").replace("Œ", "OE")
+    text = re.sub(r"«\s*|\s*»", '"', text).replace("’", "'").replace("œ", "oe").replace("Œ", "OE")
     return " ".join(unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().split())
 
 

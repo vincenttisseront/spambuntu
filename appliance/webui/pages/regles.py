@@ -9,6 +9,7 @@ import spambuntu_rules as rulescfg
 import spambuntu_rules_history as history
 import spambuntu_symbols as symdoc
 import spambuntu_update as upd
+from kit import config
 
 ACTION_NAMES = ("activer", "monter", "descendre", "cloner", "supprimer", "appliquer", "reinitialiser")
 
@@ -23,7 +24,8 @@ def register(app, kit):
 
     def submit(new: dict, success: str, summary: str) -> bool:
         """Dépose la configuration avec une note pour l'historique (qui, quoi)."""
-        upd.write_json_atomic(kit.mail_state_dir() / history.NOTE_NAME, history.note(new, kit.actor(), summary))
+        path = kit.mail_state_dir() / history.NOTE_NAME
+        upd.write_json_atomic(path, history.note(upd.read_json(path, []), new, kit.actor(), summary))
         return kit.submit_mail_config(new, success)
 
     kit.submit_rules = submit                                   # partagé avec les autres pages de règles (historique, import)
@@ -52,13 +54,14 @@ def register(app, kit):
         rules, out = base[key], key == "rules_out"
         rows = []
         for i, r in enumerate(rules):
-            blocks = [{"lines": [rulescfg.describe_condition(c, names) for c in (b["conditions"] if rulescfg.is_group(b) else [b])],
+            blocks = [{"lines": [ruleforms.unbroken(rulescfg.describe_condition(c, names)) for c in (b["conditions"] if rulescfg.is_group(b) else [b])],
                        "joiner": "OU" if rulescfg.is_group(b) and b["match"] == "any" else "ET"} for b in r["conditions"]]
-            actions = [a for a in rulescfg.describe_actions(r) if not a.startswith("Ajouter les en-têtes X-Spambuntu")]
+            actions = [ruleforms.unbroken(a) for a in rulescfg.describe_actions(r) if not a.startswith("Ajouter les en-têtes X-Spambuntu")]
             count = watched.get(r["id"], 0) if r.get("observe") else (hits or {}).get(r["id"], 0)
             missing = [c["value"] for c in rulescfg.flat_conditions(r) if (c["op"] == "in_list" and c["value"] not in names["lists"])
                        or (c["field"] in ("sender_group", "recipient_group") and c["value"] not in names["groups"])]
-            rows.append({"rule": r, "blocks": blocks, "joiner": "ET" if r["match"] == "all" else "OU", "actions": actions, "hits": None if hits is None else count, "rank": i + 1,
+            rows.append({"rule": r, "blocks": blocks, "joiner": "ET" if r["match"] == "all" else "OU", "actions": actions[:-1], "decision": actions[-1],
+                         "plain": r["disposition"] in ("deliver", "tag", "reject", "defer", "discard", "continue") and not r.get("message"), "hits": None if hits is None else count, "rank": i + 1,
                          "protected": r["id"] in rulescfg.PROTECTED, "provided": r["id"] in rulescfg.PROVIDED, "modified": rulescfg.is_modified(r),
                          "last": r["id"] == rulescfg.LAST_RULE, "first": i == 0, "bottom": i == len(rules) - (1 if out else 2), "missing": missing,
                          "outside": rulescfg.external_addresses(r, [d["name"] for d in base["domains"]])})
@@ -84,13 +87,10 @@ def register(app, kit):
     def available_banners() -> list | None:
         """[(identifiant, nom)] des bannières définies, ou None si la page Bannières n'est pas installée."""
         try:
-            cfg = kit.load("banners")
-        except ruleforms.rulescfg.RulesError:
+            items = kit.load("banners").get("banners", [])
+        except config.ConfigError:                                   # section absente
             return None
-        except Exception:                                            # noqa: BLE001 - section absente
-            return None
-        items = cfg.get("banners", []) if isinstance(cfg, dict) else []
-        return [(b["id"], str(b.get("name") or b.get("title") or b["id"])) for b in items if isinstance(b, dict) and isinstance(b.get("id"), str)]
+        return [(b["id"], str(b.get("name") or b.get("title_fr") or b["id"])) for b in items if isinstance(b, dict) and isinstance(b.get("id"), str)]
 
     def rule_form_page(rule: dict, original_id: str | None, out: bool, errors: list | None = None, status: int = 200, position: int | None = None):
         base, known = working_config(), ruleforms.mail_directory(kit)
@@ -188,7 +188,7 @@ def register(app, kit):
                 if not raw["conditions"]:
                     raise rulescfg.RulesError("Ajoutez au moins une condition")
                 rule = rulescfg.validate_rule(draft)
-                answer["sentence"] = rulescfg.describe_rule(rule, names)
+                answer["sentence"] = ruleforms.unbroken(rulescfg.describe_rule(rule, names))
                 answer["warnings"] = rulescfg.rule_warnings(rule, [d["name"] for d in base["domains"]])
                 check(raw, line_errors, original_id if direction_of(base, original_id or "") else None, key, request.form)
         except (rulescfg.RulesError, mailcfg.MailError) as exc:

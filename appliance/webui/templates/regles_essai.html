@@ -60,6 +60,7 @@
     </div></section>{% endif %}
     <section class="card"><h2>Enveloppe de l'essai</h2><dl class="facts one">
       <dt>Adresse IP</dt><dd>{{ r.env.ip }}{% if 'ip' in r.guessed %} <span class="muted small">{{ '(inconnue)' if r.env.ip == unknown_ip else '(déduite)' }}</span>{% endif %}</dd>
+      <dt>Nom du serveur</dt><dd>{{ r.env.hostname or '(aucun)' }}</dd>
       <dt>Expéditeur</dt><dd>{{ r.env.sender or '(vide)' }}{% if 'sender' in r.guessed %} <span class="muted small">(déduit)</span>{% endif %}</dd>
       <dt>Destinataires</dt><dd>{{ r.env.rcpts|join(', ') }}{% if 'rcpts' in r.guessed %} <span class="muted small">(déduits)</span>{% endif %}</dd></dl>
       <p class="muted small">SPF, réputation et pays dépendent de l'adresse IP : indiquez celle du serveur d'envoi réel pour un résultat fidèle.</p></section>

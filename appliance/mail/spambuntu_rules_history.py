@@ -37,20 +37,21 @@ def load(path: Path) -> list:
     return [v for v in data if good(v)][:MAX_VERSIONS] if isinstance(data, list) else []
 
 
-def note(cfg: dict, actor: str, summary: str) -> dict:
-    return {"digest": digest(cfg), "actor": actor, "summary": summary}
+def note(notes, cfg: dict, actor: str, summary: str) -> list:
+    """Notes de la console, la plus récente d'abord. Les dernières sont gardées : deux modifications rapides ne s'effacent pas."""
+    return [{"digest": digest(cfg), "actor": actor, "summary": summary}, *(notes if isinstance(notes, list) else [])][:10]
 
 
 def _text(value, limit: int) -> str:
     return re.sub(r"[\x00-\x1f\x7f<>]+", " ", value).strip()[:limit] if isinstance(value, str) else ""
 
 
-def record(versions: list, cfg: dict, said=None, now: float | None = None, default: str = "Configuration appliquée") -> list | None:
-    """Nouvelle liste de versions, ou None si les règles n'ont pas changé. `said` : note de la console, vérifiée par empreinte."""
+def record(versions: list, cfg: dict, notes=None, now: float | None = None, default: str = "Configuration appliquée") -> list | None:
+    """Nouvelle liste de versions, ou None si les règles n'ont pas changé. `notes` : notes de la console, retrouvées par empreinte."""
     ident = digest(cfg)
     if versions and digest(versions[0]) == ident:
         return None
-    said = said if isinstance(said, dict) and said.get("digest") == ident else {}
+    said = next((n for n in (notes if isinstance(notes, list) else []) if isinstance(n, dict) and n.get("digest") == ident), {})
     version = {"id": f"{int(now or time.time())}-{ident[:6]}", "at": int(now or time.time()), "actor": _text(said.get("actor"), 64) or "système",
                "summary": _text(said.get("summary"), 200) or default, "rules": cfg["rules"], "rules_out": cfg["rules_out"]}
     return [version, *versions][:MAX_VERSIONS]

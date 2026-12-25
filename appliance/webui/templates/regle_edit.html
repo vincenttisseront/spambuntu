@@ -25,7 +25,7 @@
 {% block content %}
 <p class="back"><a class="btn" href="{{ url_for('rules_out_page') if out else url_for('rules_page') }}">{{ icon('arrow-left') }}{{ 'Courrier sortant' if out else 'Courrier entrant' }}</a></p>
 <h1>{% if creating %}Nouvelle règle{% else %}Règle <code>{{ original_id }}</code>{% endif %}</h1>
-<p class="detail-title rule-title">{% if creating %}Nouvelle règle{{ ' sortante' if out }}{% else %}Règle <code>{{ original_id }}</code>{% endif %}</p>
+<p class="detail-title rule-title" aria-hidden="true">{% if creating %}Nouvelle règle{{ ' sortante' if out }}{% else %}Règle <code>{{ original_id }}</code>{% endif %}</p>
 
 {% if errors %}<div class="banner error" role="alert" tabindex="-1" data-autofocus>{% if errors|length == 1 %}{{ errors[0] }}{% else %}<ul class="bullets">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}</div>{% endif %}
 
@@ -81,7 +81,7 @@
 
   <section class="card">
   <h2>Action</h2>
-  <label>Quand la règle s'applique
+  <label class="disposition">Quand la règle s'applique
     <select name="disposition">
       {% for key, label in dispositions %}<option value="{{ key }}" {% if rule.disposition == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
     </select></label>

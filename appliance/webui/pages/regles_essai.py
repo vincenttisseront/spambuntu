@@ -23,6 +23,7 @@ Cordialement
 
 def register(app, kit):
     app.config.setdefault("RSPAMD_SCAN", ruletest.scan)
+    app.config.setdefault("RSPAMD_PTR", ruletest.reverse_name)
 
     def page(form: dict, result=None, error: str = "", status: int = 200):
         cfg = kit.mail_config()
@@ -49,7 +50,7 @@ def register(app, kit):
         try:
             if not data.strip():
                 raise ruletest.TestError("Collez un message ou choisissez un fichier .eml")
-            env, guessed = ruletest.envelope(data, form)
+            env, guessed = ruletest.envelope(data, form, app.config["RSPAMD_PTR"])
             answer = app.config["RSPAMD_SCAN"](data, env)
         except ruletest.TestError as exc:
             return page(form, error=str(exc), status=422)

@@ -46,7 +46,7 @@ def register(app, kit):
     def rules_version(version):
         found = next((v for v in versions() if v["id"] == version), None) or abort(404)
         cfg = kit.working_config()
-        return render_template("regles_comparer.html", active="rules", tab="history", tabs=ruleforms.tabs(url_for), version=found, groups=differences(cfg, found["rules"], found["rules_out"]), payload="")
+        return render_template("regles_comparer.html", active="rules", tab="history", tabs=ruleforms.tabs(url_for), revision=found, groups=differences(cfg, found["rules"], found["rules_out"]), payload="")
 
     @app.post("/regles/historique/<version>/restaurer")
     @kit.require("config.write")
@@ -124,6 +124,6 @@ def register(app, kit):
             return redirect(url_for("rules_page"))
         cfg = kit.working_config()
         fresh = [n["name"] for n in new["lists"].get("named", []) if n["id"] not in {x["id"] for x in cfg["lists"].get("named", [])}]
-        page = render_template("regles_comparer.html", active="rules", tab="history", tabs=ruleforms.tabs(url_for), version=None, groups=differences(cfg, new["rules"], new["rules_out"]),
+        page = render_template("regles_comparer.html", active="rules", tab="history", tabs=ruleforms.tabs(url_for), revision=None, groups=differences(cfg, new["rules"], new["rules_out"]),
                                payload=text, mode=mode, new_lists=fresh)
         return kit.no_store(page)

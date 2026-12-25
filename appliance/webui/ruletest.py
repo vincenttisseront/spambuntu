@@ -13,6 +13,8 @@ import http.client
 import ipaddress
 import json
 import re
+import socket
+import threading
 
 import spambuntu_lists as listcfg
 import spambuntu_rules as rulescfg
@@ -38,7 +40,24 @@ def _address(text: str, what: str, empty: bool = False) -> str:
     return text
 
 
-def envelope(message: bytes, given: dict) -> tuple:
+def reverse_name(ip: str, wait: float = 3.0) -> str:
+    """Nom du serveur, confirmé dans les deux sens comme le fait Postfix ; vide s'il n'existe pas ou si le DNS tarde."""
+    found: list = []
+
+    def look():
+        try:
+            name = socket.gethostbyaddr(ip)[0]
+            if ip in {info[4][0] for info in socket.getaddrinfo(name, None)}:
+                found.append(name)
+        except (OSError, UnicodeError):
+            pass
+    thread = threading.Thread(target=look, daemon=True)
+    thread.start()
+    thread.join(wait)
+    return found[0].rstrip(".").lower() if found and HOST_RE.fullmatch(found[0]) else ""
+
+
+def envelope(message: bytes, given: dict, reverse=reverse_name) -> tuple:
     """(enveloppe, [champs déduits du message]) : ce qui n'est pas saisi est repris des en-têtes."""
     try:
         head = email.message_from_bytes(message[:262144], policy=email.policy.compat32)
@@ -81,6 +100,9 @@ def envelope(message: bytes, given: dict) -> tuple:
     for key, pattern, label in (("helo", HOST_RE, "Nom HELO"), ("hostname", HOST_RE, "Nom du serveur"), ("user", USER_RE, "Compte authentifié")):
         if out[key] and not pattern.fullmatch(out[key]):
             raise TestError(f"{label} invalide « {out[key][:60]} »")
+    if not out["hostname"] and ip != UNKNOWN_IP:
+        out["hostname"] = reverse(ip)
+    out["helo"] = out["helo"] or out["hostname"]
     return out, guessed
 
 

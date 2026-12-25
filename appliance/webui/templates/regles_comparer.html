@@ -8,7 +8,7 @@
 {{ f.tabs(tabs, tab) }}
 <p class="back"><a class="btn" href="{{ url_for('rules_history') }}">{{ icon('arrow-left') }}Historique</a></p>
 <section class="detail-head"><div>
-  {% if version %}<p class="detail-title">Version du {{ version.at|timestamp }}</p><p class="muted small">{{ version.summary }}, par {{ version.actor }}</p>
+  {% if revision %}<p class="detail-title">Version du {{ revision.at|timestamp }}</p><p class="muted small">{{ revision.summary }}, par {{ revision.actor }}</p>
   {% else %}<p class="detail-title">Import de règles</p><p class="muted small">{{ 'Les règles actuelles sont remplacées par celles du fichier.' if mode == 'replace' else 'Les règles du fichier s\'ajoutent aux règles actuelles.' }}{% if new_lists %} Listes ajoutées : {{ new_lists|join(', ') }}.{% endif %}</p>{% endif %}
 </div></section>
 {% if groups %}
@@ -23,7 +23,7 @@
 </section>
 {% endfor %}
 {% if can('config.write') %}
-{% if version %}<form method="post" action="{{ url_for('rules_restore', version=version.id) }}" data-confirm="Revenir aux règles du {{ version.at|timestamp }} ?" data-confirm-label="Rétablir">{{ f.csrf() }}<button type="submit" class="primary">{{ icon('history') }}Rétablir cette version</button></form>
+{% if revision %}<form method="post" action="{{ url_for('rules_restore', version=revision.id) }}" data-confirm="Revenir aux règles du {{ revision.at|timestamp }} ?" data-confirm-label="Rétablir">{{ f.csrf() }}<button type="submit" class="primary">{{ icon('history') }}Rétablir cette version</button></form>
 {% else %}<form method="post" action="{{ url_for('rules_import') }}">{{ f.csrf() }}<input type="hidden" name="confirm" value="1"><input type="hidden" name="mode" value="{{ mode }}"><textarea name="payload" hidden>{{ payload }}</textarea>
   <div class="actions"><button type="submit" class="primary">Importer ces règles</button><a class="btn" href="{{ url_for('rules_history') }}">Annuler</a></div></form>{% endif %}
 {% endif %}

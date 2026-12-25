@@ -188,6 +188,10 @@ OP_LABELS = {   # opérateur -> (forme affirmative, forme négative)
     "in_list": ("est dans la liste", "n'est pas dans la liste"), "in": ("est parmi", "n'est pas parmi"), "exists": ("est présent", "est absent"),
     "found": ("est présent", "est absent"),
 }
+SYMBOL_TEXT = {   # symboles des listes personnelles : (affirmation, négation)
+    "SPAMBUNTU_USER_BLOCK": ("Le destinataire a bloqué cet expéditeur", "Le destinataire n'a pas bloqué cet expéditeur"),
+    "SPAMBUNTU_USER_SAFE": ("L'expéditeur est sûr pour le destinataire (authentifié)", "L'expéditeur n'est pas sûr pour le destinataire"),
+}
 _NEGATABLE = ("ip", "choice", "symbols", "text", "tokens", "group", "schedule", "header", "sensitive")
 
 
@@ -201,7 +205,8 @@ def choices_for(field: str) -> list:
     """[(clé, libellé, rubrique)] proposés pour un champ à choix."""
     if field == "verdict":
         return verdict_choices()
-    return [(c[0], c[1], "") for c in FIELDS[field].get("choices") or ()]
+    out = [(c[0], c[1], "") for c in FIELDS[field].get("choices") or ()]
+    return sorted(out, key=lambda c: fold(c[1])) if field == "country" else out
 
 
 # --------------------------------------------------------------------------- repli de casse et d'accents (partagé avec Lua par la configuration)
@@ -301,10 +306,10 @@ def _walk_regex(tree, repeated: bool, label: str) -> None:
             low, high, sub = arg
             if name == "POSSESSIVE_REPEAT":
                 raise RulesError(f"{label} : répétition possessive non acceptée")
-            large = int(high) > 1000
-            if (repeated and high != low and int(high) > 1) or (not large and int(high) * max(1, len(sub)) > 1000):
+            endless = int(high) >= int(re._constants.MAXREPEAT)             # noqa: SLF001 - « * », « + » ou « {2,} »
+            if (repeated and high != low and int(high) > 1) or (not endless and int(high) * max(1, len(sub)) > 1000) or int(low) > 1000:
                 raise RulesError(f"{label} : répétition imbriquée ou trop grande, elle ralentirait l'analyse")
-            unbounded += large
+            unbounded += endless
             _walk_regex(sub, repeated or int(high) > 1, label)
         elif name == "SUBPATTERN":
             _walk_regex(arg[-1], repeated, label)
@@ -493,6 +498,12 @@ def describe_condition(cond: dict, names: dict | None = None) -> str:
     kind, label = spec["type"], spec["label"]
     if kind == "bool":
         return label if value else spec["label_no"]
+    if kind == "symbol":
+        text = SYMBOL_TEXT.get(value)
+        return text[op == "absent"] if text else f"Règle Rspamd {value} {OP_LABELS[op][0]}"
+    if field == "policy" and not cond.get("not") and len({v.partition("_")[0] for v in value}) == 1:
+        engines_ = [label for v in value for key, label in POLICY_ENGINES if v.endswith("_" + key)]
+        return f"Une politique demande de {dict(POLICY_ACTIONS)[value[0].partition('_')[0]]} : {', '.join(engines_)}"
     if kind == "number":
         return f"{label} {OP_LABELS[op][0]} {value}" + (f" {spec['unit']}" if spec.get("unit") else "")
     verb = OP_LABELS[op][1 if cond.get("not") else 0]
@@ -511,7 +522,7 @@ def describe_condition(cond: dict, names: dict | None = None) -> str:
     if kind == "sensitive":
         labels = {k: v.split(" (")[0] for k, v in SENSITIVE}
         what = " ou ".join(labels[t] + (f" « {value['pattern']} »" if t == "custom" else "") for t in value["types"])
-        return f"{label} {verb} : {what}" + (f" (au moins {value['min']})" if value["min"] > 1 else "")
+        return f"{'Aucun contenu sensible' if negated else label} : {what}" + (f" (au moins {value['min']})" if value["min"] > 1 else "")
     if kind in ("choice", "symbols"):
         labels = {c[0]: (f"{c[2]} : {c[1]}" if c[2] else c[1]) for c in choices_for(field)}
         return f"{label} {'≠' if negated else ':'} {' ou '.join(labels.get(v, v) for v in value)}"

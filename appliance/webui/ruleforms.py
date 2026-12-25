@@ -144,6 +144,11 @@ def parse_conditions(form, match: str) -> tuple:
     return [b[0] if len(b) == 1 else {"match": inner, "conditions": b} for b in blocks], errors
 
 
+def unbroken(text: str) -> str:
+    """Espaces insécables autour des guillemets et des signes doubles : une ligne ne commence jamais par « »  »."""
+    return text.replace("« ", "«\u00a0").replace(" »", "\u00a0»").replace(" :", "\u00a0:")
+
+
 def _split(text: str) -> list:
     return [x for x in (text or "").replace(",", " ").replace(";", " ").split() if x]
 

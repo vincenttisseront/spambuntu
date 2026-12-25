@@ -224,7 +224,7 @@ def to_csv(entries: list) -> str:
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter=";", lineterminator="\r\n")
     writer.writerow(["valeur", "commentaire", "expiration"])
-    safe = lambda text: "'" + text if text[:1] in "=+-@" else text      # noqa: E731
+    safe = lambda text: "'" + text if text[:1] in ("=", "+", "-", "@") else text      # noqa: E731
     for e in entries:
         writer.writerow([safe(e["value"]), safe(e.get("comment", "")), e.get("expires", "")])
     return "﻿" + buf.getvalue()
