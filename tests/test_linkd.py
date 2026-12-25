@@ -328,7 +328,7 @@ def test_click_without_the_analysis_service(portal, fallback, status, location):
 
 def test_clicks_are_rate_limited(portal):
     portal.answer.update(ok=True, url=URL, action="open")
-    codes = [portal.client.get(portal.link(URL)).status_code for _ in range(125)]
+    codes = [portal.client.get(portal.link(URL)).status_code for _ in range(245)]
     assert codes[0] == 302 and codes[-1] == 429
 
 

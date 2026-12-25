@@ -45,6 +45,7 @@ KEY_PATH = Path("/etc/spambuntu-links/links.key")
 MAX_BODY = 160 * 1024 * 1024
 MAX_FEED = 48 * 1024 * 1024
 FILED, AID = ("127.0.0.1", 11342), ("127.0.0.1", 11340)
+BIG = threading.BoundedSemaphore(3)                    # gros messages traités à la fois : la mémoire du service reste bornée
 QID_RE = re.compile(r"[A-Za-z0-9]{5,20}")
 
 
@@ -439,7 +440,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._reply(400, {"ok": False, "error": "longueur manquante"})
         if not 0 <= length <= (MAX_BODY if self.path in ("/analyze", "/rewrite") else 128 * 1024):
             return self._reply(413, {"ok": False, "error": "message trop gros"})
-        raw = self.rfile.read(length)
+        if length > 4 * 1024 * 1024:
+            with BIG:
+                return self._answer(self.rfile.read(length))
+        return self._answer(self.rfile.read(length))
+
+    def _answer(self, raw: bytes) -> None:
         try:
             if self.path == "/analyze":
                 return self._reply(200, self.service.analyze(raw, read_meta(self.headers.get("X-Meta", ""))))

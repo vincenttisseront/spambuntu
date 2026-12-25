@@ -80,8 +80,9 @@ def register(app, kit):
     app.config.setdefault("LINKD", ask_linkd)
 
     def words() -> dict:
-        lang = request.accept_languages.best_match(["fr", "en"], default="fr")
-        return {"t": TEXTS[lang], "lang": lang}
+        lang = kit.lang() if hasattr(kit, "lang") else request.accept_languages.best_match(["fr", "en"], default="fr")
+        lang = lang if lang in TEXTS else "fr"
+        return {"words": TEXTS[lang], "words_lang": lang}
 
     def key() -> bytes:
         return tokens.load_key(kit.conf_dir / "links.key")
@@ -113,7 +114,7 @@ def register(app, kit):
             raise tokens.TokenError("Ce lien n'est pas valide")
         if request.method == "HEAD":                                         # aperçu d'une messagerie : rien à décider, rien à journaliser
             return "", 204
-        if not kit.allow("clic", 120):
+        if not kit.allow("clic", 240):
             return kit.page("clic.html", 429, state="slow", **ctx)
         stage = "continue" if request.method == "POST" else "open"
         answer = app.config["LINKD"]("/click", {"url": value, "qid": qid, "rcpt": rcpt, "stage": stage, "ip": request.remote_addr or ""}, float(conf.get("timeout", 6)) + 4)
@@ -152,8 +153,8 @@ def register(app, kit):
         if not address:
             address = (request.form.get("address") or "").strip().lower()
             if not EMAIL_RE.fullmatch(address) or not app.config["LINKD"]("/report", {"qid": qid, "address": address}, 5).get("match"):
-                return kit.page("signaler.html", 422, state="ask", ask_address=True, address=address[:200], error=ctx["t"]["report_unknown"], **ctx)
+                return kit.page("signaler.html", 422, state="ask", ask_address=True, address=address[:200], error=ctx["words"]["report_unknown"], **ctx)
         result = kit.tool("spambuntu-reports", ["submit", "--recipient", address, "--qid", qid, "--source", "portail"])
         if not result.get("ok"):
-            return kit.page("signaler.html", 502, state="ask", ask_address=not rcpt, address=address, rcpt=rcpt, error=ctx["t"]["report_failed"], **ctx)
+            return kit.page("signaler.html", 502, state="ask", ask_address=not rcpt, address=address, rcpt=rcpt, error=ctx["words"]["report_failed"], **ctx)
         return kit.page("signaler.html", state="done", rcpt=address, **ctx)

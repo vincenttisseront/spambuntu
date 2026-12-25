@@ -20,6 +20,7 @@ import spambuntu_links as lk
 DB_PATH = Path("/var/lib/spambuntu/links/links.db")
 MAX_ENTRIES = 2_000_000
 MAX_CLICKS = 200_000
+MAX_ROWS = 400_000                                    # adresses et messages mémorisés au plus : la base reste sous quelques centaines de mégaoctets
 KEEP_URLS = 90 * 86400
 SHARED = lk.SHORTENERS | lk.FREE_HOSTS | lk.FORM_HOSTS | {d for _, domains in lk.BUILTIN_BRANDS.values() for d in domains} | {"docs.google.com", "drive.google.com", "www.google.com", "github.com", "raw.githubusercontent.com"}
 KEEP_CONTACTS = 400 * 86400
@@ -224,6 +225,8 @@ class Store:
         self.run("DELETE FROM longurls WHERE at < ?", now - KEEP_CONTACTS)
         self.run("DELETE FROM contacts WHERE last < ?", now - KEEP_CONTACTS)
         self.run("DELETE FROM domains WHERE last < ?", now - KEEP_CONTACTS)
+        for table, column in (("urls", "last"), ("messages", "at")):
+            self.run(f"DELETE FROM {table} WHERE {column} < coalesce((SELECT {column} FROM {table} ORDER BY {column} DESC LIMIT 1 OFFSET ?), 0)", MAX_ROWS)
         self.run("DELETE FROM clicks WHERE at < ? OR id <= (SELECT max(id) FROM clicks) - ?", now - clicks_days * 86400, MAX_CLICKS)
 
 

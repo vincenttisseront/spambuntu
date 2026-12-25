@@ -1,15 +1,15 @@
 {% extends "portail_base.html" %}
-{% block title %}{{ {'warn': t.down_title if down else t.warn_title, 'block': t.down_title if down else t.block_title, 'leaving': t.leaving, 'slow': '429'}[state] }}{% endblock %}
+{% block title %}{{ {'warn': words.down_title if down else words.warn_title, 'block': words.down_title if down else words.block_title, 'leaving': words.leaving, 'slow': '429'}[state] }}{% endblock %}
 {% block content %}
 {% macro address(target) %}<p class="link-address" translate="no"><span>{{ target.before }}</span><strong>{{ target.host }}</strong><span>{{ target.after }}</span></p>
-{% if target.readable %}<p class="muted small">{{ t.site }} : <span translate="no">{{ target.readable }}</span></p>{% endif %}{% endmacro %}
-<div lang="{{ lang }}">
+{% if target.readable %}<p class="muted small">{{ words.site }} : <span translate="no">{{ target.readable }}</span></p>{% endif %}{% endmacro %}
+<div lang="{{ words_lang }}">
 {% if state == 'slow' %}
-<div class="banner warning" role="alert">{{ t.slow }}</div>
+<div class="banner warning" role="alert">{{ words.slow }}</div>
 {% elif state == 'leaving' %}
 <section class="card">
-  <h1>{{ t.leaving }}</h1>
-  <p>{{ t.leaving_lead }}</p>
+  <h1>{{ words.leaving }}</h1>
+  <p>{{ words.leaving_lead }}</p>
   <p class="link-address"><a href="{{ url }}" rel="noreferrer noopener nofollow">{{ url }}</a></p>
 </section>
 {% else %}
@@ -17,22 +17,22 @@
   <p class="link-sign" aria-hidden="true">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{% if state == 'block' and not down %}<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>{% else %}<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>{% endif %}</svg>
   </p>
-  <h1>{{ t.down_title if down else (t.block_title if state == 'block' else t.warn_title) }}</h1>
-  <p>{{ (t.down_block if state == 'block' else t.down_lead) if down else (t.block_lead if state == 'block' else t.warn_lead) }}</p>
+  <h1>{{ words.down_title if down else (words.block_title if state == 'block' else words.warn_title) }}</h1>
+  <p>{{ (words.down_block if state == 'block' else words.down_lead) if down else (words.block_lead if state == 'block' else words.warn_lead) }}</p>
   {% if target %}
-  <h2>{{ t.address }}</h2>
+  <h2>{{ words.address }}</h2>
   {{ address(target) }}
   {% endif %}
   {% if reasons %}
-  <h2>{{ t.why }}</h2>
+  <h2>{{ words.why }}</h2>
   <ul class="link-reasons" lang="fr">{% for reason in reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
   {% endif %}
-  {% if state == 'block' %}{% if not down %}<p class="muted small">{{ t.contact }}</p>{% endif %}
+  {% if state == 'block' %}{% if not down %}<p class="muted small">{{ words.contact }}</p>{% endif %}
   {% else %}
-  <p class="muted small">{{ t.never }}</p>
+  <p class="muted small">{{ words.never }}</p>
   {% if allow_continue %}
   <form method="post" class="actions"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button type="submit" class="danger">{{ t.continue }}</button>{% if not down %}<span class="muted small">{{ t.continue_note }}</span>{% endif %}
+    <button type="submit" class="danger">{{ words.continue }}</button>{% if not down %}<span class="muted small">{{ words.continue_note }}</span>{% endif %}
   </form>
   {% endif %}
   {% endif %}

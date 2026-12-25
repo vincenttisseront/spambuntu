@@ -32,7 +32,7 @@ function M.meta(task, extra)
     end
   end
   for _, r in ipairs(task:get_recipients("smtp") or {}) do
-    if #rcpts < 500 and r.addr and r.addr ~= "" then rcpts[#rcpts + 1] = r.addr end
+    if #rcpts < 300 and r.addr and r.addr ~= "" then rcpts[#rcpts + 1] = r.addr end
   end
   local data = {
     qid = tostring(task:get_queue_id() or ""), mid = tostring(task:get_message_id() or ""), internal = M.is_internal(task),
