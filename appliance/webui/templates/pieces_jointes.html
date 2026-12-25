@@ -114,16 +114,18 @@
   {{ f.toggle('open_passwords', 'Ouvrir les archives chiffrées dont le mot de passe est dans le message', cfg.open_passwords, "Écrire le mot de passe dans le corps du message est un procédé courant pour passer les antivirus. Les mots de passe trouvés servent seulement à ouvrir l'archive ; ils ne sont ni affichés ni conservés.") }}
   <div class="grid">
     {{ f.number('max_depth', "Niveaux d'imbrication", cfg.max_depth, 1, 10, hint='Archive dans une archive. Au-delà : « impossible à contrôler ».') }}
-    {{ f.number('max_files', 'Fichiers par message', cfg.max_files, 10, 5000) }}
+    {{ f.number('max_files', 'Fichiers par message', cfg.max_files, 10, 5000, hint='Contenu des archives compris. Au-delà, l’analyse est incomplète.') }}
     {{ f.number('max_unpacked_mb', 'Volume décompressé par message', cfg.max_unpacked_mb, 10, 1000, unit='Mo') }}
   </div>
   <h2>Limites</h2>
   <div class="grid">
-    {{ f.number('max_file_mb', 'Taille analysée par fichier', cfg.max_file_mb, 1, 100, unit='Mo', hint='Plus gros : seuls le type, le nom et l’empreinte sont contrôlés.') }}
+    {{ f.number('max_file_mb', 'Taille analysée par fichier', cfg.max_file_mb, 1, 100, unit='Mo', hint='Plus gros : seuls le type, le nom et l’empreinte sont contrôlés, et l’analyse est incomplète (sauf image, son ou vidéo).') }}
     {{ f.number('timeout_s', "Durée d'analyse par message", cfg.timeout_s, 3, 20, unit='s', hint='Au-delà, l’analyse est incomplète.') }}
     {{ f.number('cache_hours', 'Conservation des résultats', cfg.cache_hours, 1, 168, unit='h', hint='Effacés dès que les règles ou les limites changent.') }}
   </div>
-  {{ f.select('incomplete_action', 'Quand une analyse reste incomplète ou échoue', [('allow', 'Livrer : ne jamais bloquer le courrier'), ('tag', 'Marquer le message'), ('quarantine', 'Quarantaine : ne rien laisser passer sans contrôle')], cfg.incomplete_action, "Un fichier peut être fabriqué pour épuiser l'analyse. Si le service entier est arrêté, le courrier est toujours livré.") }}
+  <h2>Quand l'analyse n'aboutit pas</h2>
+  {{ f.select('incomplete_action', 'À cause du message', [('quarantine', 'Quarantaine : ne rien laisser passer sans contrôle'), ('tag', 'Marquer le message'), ('allow', 'Livrer : ne jamais bloquer le courrier')], cfg.incomplete_action, "Trop de pièces, fichier trop gros ou trop long à analyser, analyse qui échoue : un message peut être fabriqué pour cela. La quarantaine le place dans le dossier « Pièces jointes », que seul l'administrateur ouvre. Livrer ou marquer laisse passer des fichiers que personne n'a contrôlés. Si c'est la passerelle qui est débordée, l'expéditeur est d'abord prié de réessayer, quatre fois au plus.") }}
+  {{ f.select('service_down_action', "Service d'analyse arrêté ou injoignable", [('allow', 'Livrer sans analyse'), ('quarantine', 'Quarantaine'), ('defer', "Différer : l'expéditeur réessaie")], cfg.service_down_action, "Une panne concerne tous les messages avec pièce jointe. Livrer : le courrier continue, sans contrôle des types ni YARA. Quarantaine : chaque message attend que vous le libériez. Différer : rien ne se perd si la panne est courte, mais les messages arrivent en retard, et au bout de quelques jours l'expéditeur reçoit un avis d'échec. Dans tous les cas, la Supervision signale l'arrêt.") }}
   {{ f.save() }}
 </form>
 

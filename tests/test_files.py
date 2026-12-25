@@ -4,6 +4,7 @@ import random
 import subprocess
 import sys
 import time
+import zipfile
 
 import pytest
 
@@ -236,6 +237,17 @@ def test_nesting_bombs_and_limits(make):
     assert bomb["files"][0]["family"] == "archive_unreadable" and bomb["ms"] < 3000
     crowd = files.analyze_file(s.zipped({f"{n}.txt": "x" for n in range(60)}), "a.zip", make(max_files=20))
     assert crowd["files"][0]["family"] == "archive_unreadable"
+    assert {files.analyze_file(archive, "a.zip", make(max_depth=3))["action"], bomb["action"], crowd["action"]} == {"quarantine"}      # contenu non contrôlé
+
+
+@pytest.mark.parametrize("outer", ["zip", pytest.param("tar", marks=needs_7z)])
+def test_a_file_too_big_inside_an_archive_is_not_silently_cut(make, outer):
+    inner = s.zipped({"facture.exe": s.fake_exe() + bytes(2 << 20)}, zipfile.ZIP_STORED)          # compressible : l'archive extérieure reste petite
+    pack = lambda name, data: s.zipped({name: data}) if outer == "zip" else s.tar({name: data}, "gz")      # noqa: E731
+    name = "a.zip" if outer == "zip" else "a.tar.gz"
+    r = files.analyze_file(pack("doc.zip", inner), name, make(max_file_mb=1, max_depth=6))
+    assert r["action"] == "quarantine" and "Mo : contenu non analysé" in r["incomplete"]
+    assert files.analyze_file(pack("film.mp4", b"\0\0\0\x18ftypmp42" + bytes(2 << 20)), "a.zip", make(max_file_mb=3))["incomplete"] == ""
 
 
 @needs_7z
@@ -375,6 +387,31 @@ def test_an_incomplete_analysis_can_hold_the_message(make):
     for action, expected in (("allow", "allow"), ("quarantine", "quarantine")):
         result = files.analyze(mail, make(max_files=12, incomplete_action=action))
         assert result["incomplete"] and "SPAMBUNTU_FILE_INCOMPLETE" in names(result) and result["action"] == expected
+
+
+@pytest.mark.parametrize("what", ["pièces", "fichiers", "temps", "yara", "taille"])
+def test_a_message_that_prevents_its_own_analysis_is_held_by_default(make, monkeypatch, what):
+    """Une pièce piégée placée après ce qui épuise l'analyse ne doit pas être livrée."""
+    trap, analyzer = ("doc.zip", s.zipped({"a.txt": b"x"})), make(**{"fichiers": {"max_files": 12}, "taille": {"max_file_mb": 1}}.get(what, {}))
+    before = {"pièces": [(f"{n}.txt", b"%d" % n) for n in range(201)], "fichiers": [("a.zip", s.zipped({f"{n}.txt": b"%d" % n for n in range(30)}))],
+              "taille": [("gros.zip", s.zipped({"a.txt": b"x"}) + bytes(1 << 20))]}.get(what, [])
+    if what == "temps":
+        monkeypatch.setattr(files.up.Budget, "left", lambda self: -1.0)
+    if what == "yara":                                                                   # les règles n'ont pas fini : le fichier n'a pas été contrôlé
+        monkeypatch.setattr(analyzer.yara, "scan", lambda *a: setattr(analyzer.yara, "timeouts", analyzer.yara.timeouts + 1) or [])
+    for _ in range(2):                                                                   # le cache ne doit pas faire passer la seconde fois
+        r = files.analyze(s.message([*before, trap]), analyzer)
+        assert r["incomplete"] and r["action"] == "quarantine" and {"SPAMBUNTU_FILE_INCOMPLETE", "SPAMBUNTU_POLICY_QUARANTINE_ATT"} <= names(r)
+        assert "analyse incomplète" in r["reasons"][-1]["text"] and r["late"] is (what in ("temps", "yara"))
+
+
+def test_what_counts_as_an_incomplete_analysis(make):
+    import hashlib
+    video, big = b"\0\0\0\x18ftypmp42" + bytes(1 << 20), s.zipped({"a.txt": b"x"}) + bytes(1 << 20)
+    assert files.analyze(s.message([("film.mp4", video)]), make(max_file_mb=1))["action"] == "allow"                     # rien à ouvrir dans une vidéo
+    assert files.analyze(s.message([("film.zip", video)]), make(max_file_mb=1))["action"] == "quarantine"                # mais son nom doit le dire aussi
+    known = [{"sha256": hashlib.sha256(big).hexdigest(), "note": ""}]
+    assert files.analyze(s.message([("a.zip", big)]), make(max_file_mb=1, allowed_hashes=known))["incomplete"] == ""     # empreinte autorisée
 
 
 def test_verdict_effects(make):

@@ -1,4 +1,5 @@
-"""Pièces jointes : politique par famille, noms, tailles, exceptions et empreintes. Lue par spambuntu-filed (sans rechargement)."""
+"""Pièces jointes : politique par famille, noms, tailles, exceptions et empreintes. Lue par spambuntu-filed (sans rechargement), sauf
+les deux réglages dont le module de Rspamd a besoin quand le service ne répond pas."""
 from __future__ import annotations
 
 import json
@@ -14,7 +15,8 @@ import spambuntu_files as files  # noqa: E402
 NAME, TITLE = "attachments", "Pièces jointes"
 DEFAULTS = files.ATTACHMENTS
 PATH = "/etc/spambuntu-files/attachments.json"
-MANAGED = (PATH,)
+RSPAMD = "/etc/rspamd/local.d/spambuntu-files.json"
+MANAGED = (PATH, RSPAMD)
 VERDICT_EFFECTS = {"observe": "Observer, sans effet", "signal": "Signaler (30 points)", "tag": "Marquer le message", "quarantine": "Quarantaine", "reject": "Rejeter"}
 _LABELS = {"blocked_extensions_action": "Extensions interdites", "blocked_names_action": "Noms interdits", "max_size_action": "Taille maximale", "max_count_action": "Nombre maximal",
            "mismatch_action": "Extension trompeuse", "double_extension_action": "Double extension", "rtlo_action": "Nom inversé"}
@@ -76,6 +78,7 @@ def validate(raw) -> dict:
     as_choice(cfg["static_malicious"], "Fichier malveillant", [e for e in VERDICT_EFFECTS if e != "signal"])
     as_choice(cfg["static_suspicious"], "Fichier suspect", VERDICT_EFFECTS)
     as_choice(cfg["incomplete_action"], "Analyse incomplète", ("allow", "tag", "quarantine"))
+    as_choice(cfg["service_down_action"], "Service d'analyse arrêté", ("allow", "quarantine", "defer"))
     as_choice(cfg["blocked_hashes_action"], "Empreintes interdites", ("strip", "quarantine", "reject"))
     for key, (label, low, high) in _NUMBERS.items():
         cfg[key] = as_int(cfg[key], label, low, high)
@@ -100,4 +103,5 @@ def validate(raw) -> dict:
 
 
 def render(cfg: dict, ctx) -> Plan:
-    return Plan(files={PATH: File(json.dumps(cfg, indent=1, ensure_ascii=False) + "\n", 0o640, "root:spambuntu-filed")})
+    return Plan(files={PATH: File(json.dumps(cfg, indent=1, ensure_ascii=False) + "\n", 0o640, "root:spambuntu-filed"),
+                       RSPAMD: File(json.dumps({"service_down": cfg["service_down_action"], "incomplete": cfg["incomplete_action"]}) + "\n")})

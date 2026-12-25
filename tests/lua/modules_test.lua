@@ -109,6 +109,31 @@ do
   check(#requests == 2 and requests[2].body:find("filename%*=utf%-8''fac%%22ture%%0D%%0A.zip\r\n", 1) ~= nil, "seconde lecture : pièce manquante non soumise")
   requests[2].callback(nil, 200, "un")
   check(#requests == 2, "seconde lecture : elle ne doit pas se répéter")
+  -- plus de pièces manquantes qu'on ne peut en soumettre : le message n'a pas été analysé en entier
+  local many, found = {}, {}
+  for i = 1, 14 do many[i] = part(i .. ".zip", "cachée " .. i) end
+  t.get_parts, t.insert_result, requests = function() return many end, function(_, name) found[name] = true end, {}
+  symbols.SPAMBUNTU_FILES.callback(t)
+  requests[1].callback(nil, 200, "un")
+  check(#requests == 11 and found.SPAMBUNTU_FILE_INCOMPLETE and found.SPAMBUNTU_POLICY_QUARANTINE_ATT, "seconde lecture : pièces oubliées sans le dire")
+  ANSWERS, ANSWER = {}, nil
+end
+
+-- ------------------------------------------------------------------ service des pièces jointes débordé ou arrêté
+for _, case in ipairs({ { "débordé", "allow", "un", "soft reject" }, { "arrêté, livrer", "allow" }, { "arrêté, réglage absent" }, { "arrêté, quarantaine", "quarantine", nil, nil, true },
+                        { "arrêté, différer", "defer", nil, "soft reject" } }) do
+  CONF = { service_down = case[2] }
+  real_dofile(ROOT .. "/files/rspamd/spambuntu_files.lua")
+  for _, name in ipairs(case[3] and { "SPAMBUNTU_FILES" } or { "SPAMBUNTU_FILES", "SPAMBUNTU_FILES_LATE" }) do
+    local t, found, pre = task({}), {}, nil
+    t.insert_result = function(_, s) found[s] = true end
+    t.set_pre_result = function(_, action) pre = action end
+    t.cache_get = function() return "attente" end
+    ANSWERS.un, ANSWER, requests = true, case[3] and { ok = true, defer = true, symbols = { { name = "SPAMBUNTU_FILE_ERROR" } } } or nil, {}
+    symbols[name].callback(t)
+    if requests[1] then requests[1].callback(not case[3] and "connexion refusée" or nil, 200, "un") end
+    check(found.SPAMBUNTU_FILE_ERROR and pre == case[4] and (found.SPAMBUNTU_POLICY_QUARANTINE_ATT or false) == (case[5] or false), "service " .. case[1] .. " : " .. name)
+  end
   ANSWERS, ANSWER = {}, nil
 end
 

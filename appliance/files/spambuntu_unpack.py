@@ -45,6 +45,9 @@ class Exhausted(Exception):
     """Budget de temps, de fichiers ou de volume épuisé."""
 
 
+LATE = "temps d'analyse épuisé"
+
+
 @dataclass
 class Budget:
     """Ce que l'analyse d'un message peut consommer, tous fichiers confondus."""
@@ -53,13 +56,14 @@ class Budget:
     volume: int = 200 * MB
     started: float = field(default_factory=time.monotonic)
     exhausted: str = ""
+    late: bool = False                                  # le temps a manqué : sur une machine moins chargée, l'analyse aurait pu aboutir
 
     def left(self) -> float:
         return self.seconds - (time.monotonic() - self.started)
 
     def check(self) -> None:
         if self.left() <= 0:
-            self.exhausted = "temps d'analyse épuisé"
+            self.exhausted, self.late = LATE, True
             raise Exhausted(self.exhausted)
 
     def take(self, size: int) -> None:
@@ -80,7 +84,7 @@ class Unpacked:
     encrypted: bool = False                             # une partie du contenu est chiffrée
     password: str = ""                                  # mot de passe qui a ouvert l'archive
     names: list = field(default_factory=list)           # noms des membres chiffrés restés fermés
-    notes: list = field(default_factory=list)           # [(code, explication)] : bomb, damaged, unsupported, too_big
+    notes: list = field(default_factory=list)           # [(code, explication)] : bomb (une limite est atteinte), damaged, unsupported
 
 
 # --------------------------------------------------------------------------- mots de passe
@@ -230,7 +234,7 @@ def _open_7z(data: bytes, kind: str, name: str, limits: dict, budget: Budget, pa
     if not os.path.exists(SEVENZIP):
         result.notes.append(("unsupported", "7-Zip n'est pas installé : archive non ouverte"))
         return result
-    max_file = limits["max_file_mb"] * MB
+    max_file = limits["max_file_mb"] * MB + 1           # un octet de trop : l'analyse voit que le fichier dépasse la limite
     Path(WORK_DIR).mkdir(parents=True, exist_ok=True)
     work = tempfile.mkdtemp(prefix="a-", dir=WORK_DIR)
     try:
@@ -240,6 +244,9 @@ def _open_7z(data: bytes, kind: str, name: str, limits: dict, budget: Budget, pa
         with open(archive, "wb") as fh:
             fh.write(data)
         code, text = run_7z(["l", "-slt", "-p", "-bd", "--", archive], work, min(budget.left(), 10), max_file=8 * MB)
+        if code == -1:
+            result.notes.append(("bomb", "Lecture de l'archive interrompue : trop longue"))
+            return result
         locked = "Wrong password" in text or "encrypted archive" in text.lower()        # même la liste des noms est chiffrée
         _, members = _listing(text)
         if not members and not locked:
@@ -300,7 +307,9 @@ def _open_7z(data: bytes, kind: str, name: str, limits: dict, budget: Budget, pa
                 content = _read_plain(os.path.join(work, "sortie"), max_file)
                 if content:
                     result.files.append((_normal(path), content))
-            if len(missing) > 10 or not result.files:
+            if len(missing) > 10:
+                result.notes.append(("bomb", f"{len(missing)} fichiers de l'archive n'ont pas pu être extraits"))
+            elif not result.files:
                 result.notes.append(("damaged", f"{len(missing)} fichier(s) de l'archive n'ont pas pu être extraits"))
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -355,7 +364,7 @@ def _open_zip(data: bytes, name: str, limits: dict, budget: Budget, passwords: l
                 if volume < 0:
                     result.notes.append(("bomb", "Volume décompressé supérieur à la limite d'analyse"))
                     break
-                result.files.append((info.filename, content[:limit]))
+                result.files.append((info.filename, content))           # un octet de trop si le fichier dépasse la limite : l'analyse le voit
     except (zipfile.BadZipFile, OSError, ValueError, KeyError, RuntimeError, NotImplementedError, EOFError, IndexError, zlib.error, struct.error):
         return _open_7z(data, "zip", name, limits, budget, passwords)          # zip abîmé ou piégé : 7-Zip est plus tolérant, comme le poste du destinataire
     return result

@@ -60,7 +60,9 @@ ATTACHMENTS = {
     "exceptions": [],                   # [{"type": "sender" | "recipient", "value": "adresse" ou "domaine", "families": []}] ; [] : toutes
     "blocked_hashes": [], "blocked_hashes_action": "quarantine",        # [{"sha256": "", "note": ""}]
     "allowed_hashes": [],
-    "open_passwords": True, "incomplete_action": "allow",
+    "open_passwords": True,
+    "incomplete_action": "quarantine",  # le message lui-même empêche son analyse : trop de pièces, trop gros, trop long, fichier qui fait échouer l'analyse
+    "service_down_action": "allow",     # service arrêté ou injoignable (« defer » : refus temporaire) ; appliqué par le module Lua
     "max_depth": 5, "max_files": 500, "max_file_mb": 30, "max_unpacked_mb": 200, "timeout_s": 15, "cache_hours": 24,
 }
 ENGINES = {                             # écrit par la section « antivirus »
@@ -179,7 +181,7 @@ class Analyzer:
             return node
         before = self.budget.exhausted
         node = self._node(data, name, 0, self.clam_all, digest)
-        if not self.clam_all and not self.budget.exhausted and not before and not _any(node, lambda n: n.get("encrypted")):
+        if not self.clam_all and not self.budget.exhausted and not self.budget.late and not before and not _any(node, lambda n: n.get("encrypted")):
             self.cache.put(key, node, self.cfg["cache_hours"])
         return node
 
@@ -195,7 +197,11 @@ class Analyzer:
             node["skipped"] = self.budget.exhausted
             return node
         if len(data) > self.cfg["max_file_mb"] * MB:
-            node["skipped"] = f"plus de {self.cfg['max_file_mb']} Mo : contenu non analysé"
+            text = f"plus de {self.cfg['max_file_mb']} Mo : contenu non analysé"
+            if kind in ("image", "audio", "video") and ft.EXT_FAMILY.get(ft.ext_of(name)) == "media":     # reconnu à son contenu, rien à ouvrir : l'analyse n'est pas incomplète
+                node["findings"].append({"code": "too_big", "points": 0, "text": text[0].upper() + text[1:]})
+                return node
+            node["skipped"] = text
             if family in ("archive", "disk_image"):
                 node["family"] = "archive_unreadable" if family == "archive" else family
             return node
@@ -229,6 +235,7 @@ class Analyzer:
             node["findings"].append({"code": "too_deep", "points": 20, "text": f"Imbriqué à plus de {self.cfg['max_depth']} niveaux : contenu non analysé"})
             if container:
                 node["family"] = "archive_unreadable"
+                node["skipped"] = "archives trop imbriquées"
             return
         try:
             unpacked, text = up.unpack(data, kind, name, self.cfg, self.budget, self.passwords)
@@ -242,6 +249,9 @@ class Analyzer:
             node["findings"].append({"code": code, "points": points.get(code, 0), "text": message})
             if container and code in ("bomb", "unsupported", "damaged"):
                 node["family"] = "archive_unreadable"
+            if code == "bomb":                                  # limite de l'analyse, pas défaut du fichier : le reste n'a pas été vu
+                node["skipped"] = message
+                self.budget.late |= self.budget.left() < 1
         if unpacked.encrypted:
             node["encrypted"] = True
             if unpacked.password:
@@ -258,10 +268,13 @@ class Analyzer:
     def _yara(self, node: dict, data: bytes, kind: str, name: str, texts: list) -> None:
         seen = set()
         for filetype, content in ((kind, data), *texts[:12]):
-            left = min(yr.SCAN_TIMEOUT, self.budget.left())
+            left, before = min(yr.SCAN_TIMEOUT, self.budget.left()), self.yara.timeouts
             if left <= 0.05:
+                self.budget.late = True
                 break
-            for hit in self.yara.scan(content, filetype, name, left):
+            hits = self.yara.scan(content, filetype, name, left)
+            self.budget.late |= self.yara.timeouts > before
+            for hit in hits:
                 if hit["rule"] not in seen:
                     seen.add(hit["rule"])
                     node["yara"].append(hit)
@@ -475,14 +488,18 @@ def analyze_file(data: bytes, name: str, analyzer: Analyzer, text: str = "") -> 
 
 def _result(roots: list, analyzer: Analyzer, decision: Decision, started: float, incomplete: str) -> dict:
     files = [{**_public(path, node), "action": decision.per_path.get(path, "allow")} for root in roots for path, node in walk(root["node"])]
-    incomplete = incomplete or analyzer.budget.exhausted or next((f["skipped"] for f in files if f.get("skipped")), "")
+    allowed = {h["sha256"] for h in analyzer.cfg["allowed_hashes"]}
+    skipped = (n["skipped"] for root in roots for _, n in walk(root["node"], closed=allowed) if n.get("skipped") and n["sha256"] not in allowed)
+    incomplete = incomplete or analyzer.budget.exhausted or (up.LATE if analyzer.budget.late else next(skipped, ""))
+    late = analyzer.budget.late and RANK[decision.action] < RANK["quarantine"]            # seul le temps a manqué, et rien ne retient déjà le message
     if incomplete:
         decision.symbol("SPAMBUNTU_FILE_INCOMPLETE", incomplete)
         decision.policy(analyzer.cfg["incomplete_action"], f"analyse incomplète : {incomplete}")
     return {"ok": True, "verdict": decision.verdict, "score": decision.score, "threat": decision.threat, "sha256": decision.sha256, "action": decision.action,
             "reasons": decision.reasons[:20], "strip": decision.strip if decision.action != "reject" else [], **_accepted(roots, analyzer.cfg, decision),
             "symbols": [{"name": name, "options": options} for name, options in decision.symbols.items()], "files": files[:500], "count": len(files),
-            "cached": sum(1 for r in roots if r["node"].get("cached")), "incomplete": incomplete, "clamav_error": analyzer.clam_error,
+            "seen": list(dict.fromkeys(f["sha256"] for f in files if f["sha256"])),
+            "cached": sum(1 for r in roots if r["node"].get("cached")), "incomplete": incomplete, "late": late, "clamav_error": analyzer.clam_error,
             "ms": int((time.monotonic() - started) * 1000)}
 
 

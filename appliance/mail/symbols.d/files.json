@@ -41,7 +41,7 @@
   },
   "SPAMBUNTU_FILE_ERROR": {
     "category": "Pièces jointes",
-    "text": "L'analyse des pièces jointes n'a pas abouti"
+    "text": "Les pièces jointes n'ont pas pu être analysées (le détail dit pourquoi)"
   },
   "SPAMBUNTU_FILE_TYPE_EXECUTABLE": {
     "category": "Pièces jointes",

@@ -1,6 +1,7 @@
 -- Spambuntu : pièces jointes (service local spambuntu-filed) et suites données aux détections de ClamAV.
 -- Filtre normal, après DMARC (une exception d'expéditeur exige un message authentifié), avant l'IA et les règles. Le module
--- n'ajoute que des symboles et la liste des pièces à retirer ; si le service est absent, lent ou en erreur, le message suit son cours.
+-- n'ajoute que des symboles et la liste des pièces à retirer. Seule exception, le refus temporaire, qu'aucune règle ne sait exprimer :
+-- service débordé (demandé par le service, un petit nombre de fois par message) ou service arrêté si l'administrateur l'a choisi.
 local rspamd_http = require "rspamd_http"
 local rspamd_logger = require "rspamd_logger"
 local rspamd_util = require "rspamd_util"
@@ -9,7 +10,10 @@ local ucl = require "ucl"
 
 local URL = "http://127.0.0.1:11342/"
 local AV_CONF = "/etc/rspamd/local.d/spambuntu-antivirus.json"
+local CONF = "/etc/rspamd/local.d/spambuntu-files.json"        -- { service_down, incomplete }, écrit par la section « attachments »
 local TIMEOUT = 26.0
+local DEFER_MESSAGE = "Attachments could not be scanned, please try again later"
+local POLICY = { reject = "SPAMBUNTU_POLICY_REJECT_ATT", quarantine = "SPAMBUNTU_POLICY_QUARANTINE_ATT", tag = "SPAMBUNTU_POLICY_TAG_ATT" }
 
 local SYMBOLS = {
   "FILE_MALICIOUS", "FILE_SUSPICIOUS", "FILE_PHISHING", "FILE_DISGUISED", "FILE_OBSERVED", "FILE_STRIP", "FILE_INCOMPLETE", "FILE_ERROR",
@@ -30,6 +34,20 @@ local function read_json(text)
   if not parser:parse_string(tostring(text)) then return nil end
   local data = parser:get_object()
   return type(data) == "table" and data or nil
+end
+
+local conf_parser = ucl.parser()
+local conf = conf_parser:parse_file(CONF) and conf_parser:get_object() or {}
+
+local function defer(task)
+  if not task:has_pre_result() then task:set_pre_result("soft reject", DEFER_MESSAGE, "spambuntu_files") end
+end
+
+-- Service arrêté, injoignable ou muet : rien n'a été analysé, et ce message n'y est pour rien.
+local function service_down(task, why)
+  task:insert_result("SPAMBUNTU_FILE_ERROR", 0.0, why)
+  if conf.service_down == "defer" then return defer(task) end
+  if POLICY[conf.service_down] then task:insert_result(POLICY[conf.service_down], 0.0, "analyse impossible : " .. why) end
 end
 
 local function address(list)
@@ -87,16 +105,19 @@ end
 -- formé (délimiteur en double, ligne parasite dans les en-têtes…), et la messagerie du destinataire peut suivre l'un ou l'autre.
 local MAX_MISSED = 10
 local function missed_parts(task, seen)
-  local known_digest, out = {}, {}
+  local known_digest, out, left = {}, {}, 0
   for _, digest in ipairs(seen) do known_digest[digest] = true end
   for _, part in ipairs(task:get_parts() or {}) do
     local kind, name = part:get_type(), part:get_filename() or ""
-    if #out < MAX_MISSED and not part:is_multipart() and kind ~= "message" and (kind ~= "text" or name ~= "") then
+    if not part:is_multipart() and kind ~= "message" and (kind ~= "text" or name ~= "") then
       local content = part:get_content()
       if content and #content > 0 then
         local h = hash.create_specific("sha256")
         h:update(content)
-        if not known_digest[h:hex()] then
+        if not known_digest[h:hex()] and #out >= MAX_MISSED then
+          left = left + 1
+        elseif not known_digest[h:hex()] then
+          known_digest[h:hex()] = true
           local safe = name:gsub("[^%w._-]", function(c) return string.format("%%%02X", c:byte()) end):sub(1, 900)
           out[#out + 1] = "Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename*=utf-8''" .. (safe ~= "" and safe or "piece")
             .. "\r\nContent-Transfer-Encoding: base64\r\n\r\n" .. tostring(rspamd_util.encode_base64(content, 76))
@@ -104,7 +125,7 @@ local function missed_parts(task, seen)
       end
     end
   end
-  return out
+  return out, left
 end
 
 local id
@@ -135,9 +156,9 @@ id = rspamd_config:register_symbol({
           local res = not err and code == 200 and read_json(answer)
           if not res or not res.ok then
             rspamd_logger.warnx(task, "spambuntu_files : service indisponible (%s)", err or code)
-            task:insert_result("SPAMBUNTU_FILE_ERROR", 0.0, "service indisponible")
-            return
+            return service_down(task, "service indisponible")
           end
+          if res.defer == true then defer(task) end
           for _, item in ipairs(type(res.symbols) == "table" and res.symbols or {}) do
             if type(item.name) == "string" and known[item.name] then
               task:insert_result(item.name, 0.0, unpack(type(item.options) == "table" and item.options or {}))
@@ -153,8 +174,13 @@ id = rspamd_config:register_symbol({
             if #list > 0 then task:get_mempool():set_variable(variable, ucl.to_format(list, "json-compact")) end
           end
           if not last and type(res.seen) == "table" then
-            local good_parts, parts = pcall(missed_parts, task, res.seen)
+            local good_parts, parts, left = pcall(missed_parts, task, res.seen)
             for _, part in ipairs(good_parts and parts or {}) do ask(part, true) end
+            if good_parts and left > 0 and not task:has_symbol("SPAMBUNTU_FILE_INCOMPLETE") then
+              task:insert_result("SPAMBUNTU_FILE_INCOMPLETE", 0.0, "trop de pièces")
+              local policy = POLICY[conf.incomplete or "quarantine"]
+              if policy then task:insert_result(policy, 0.0, "analyse incomplète : trop de pièces") end
+            end
           end
         end,
       })
@@ -177,7 +203,7 @@ rspamd_config:register_symbol({
   priority = 5,
   flags = "nostat",
   callback = function(task)
-    if task:cache_get("spambuntu_files") == "attente" then task:insert_result("SPAMBUNTU_FILE_ERROR", 0.0, "délai dépassé") end
+    if task:cache_get("spambuntu_files") == "attente" then service_down(task, "délai dépassé") end
   end,
 })
 rspamd_config:set_metric_symbol({ name = "SPAMBUNTU_FILES_LATE", score = 0.0, description = "Analyse des pièces jointes : délai dépassé" })
@@ -192,7 +218,6 @@ if not av.enabled then
   return
 end
 
-local POLICY = { reject = "SPAMBUNTU_POLICY_REJECT_ATT", quarantine = "SPAMBUNTU_POLICY_QUARANTINE_ATT", tag = "SPAMBUNTU_POLICY_TAG_ATT" }
 local main = (av.action == "quarantine" or av.action == "reject") and "SPAMBUNTU_CLAMAV_MALWARE" or "SPAMBUNTU_CLAMAV_OBSERVED"
 
 local function follow(task, symbol, action, doubtful)

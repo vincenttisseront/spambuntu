@@ -132,12 +132,79 @@ def test_a_stuck_or_dead_analysis_is_replaced(tmp_path):
     pool.free.get().stop()
 
 
-def test_errors_become_a_symbol_and_never_block(service, monkeypatch):
+def test_a_message_that_breaks_the_analysis_follows_the_setting(service, monkeypatch):
     monkeypatch.setattr(service.pool, "run", lambda *a: {"ok": False, "error": "délai d'analyse dépassé"})
     answer = service.call("POST", "/analyze", s.message([("a.exe", b"x")]))[1]
-    assert answer["ok"] and [x["name"] for x in answer["symbols"]] == ["SPAMBUNTU_FILE_ERROR"] and service.events()[0]["verdict"] == "error"
-    (service.conf / "attachments.json").write_text(json.dumps({"incomplete_action": "quarantine"}))
-    assert "SPAMBUNTU_POLICY_QUARANTINE_ATT" in str(service.call("POST", "/analyze", s.message([("a.exe", b"x")]))[1]["symbols"])
+    assert answer["ok"] and "defer" not in answer and service.events()[0]["verdict"] == "error"
+    assert {x["name"] for x in answer["symbols"]} == {"SPAMBUNTU_FILE_ERROR", "SPAMBUNTU_POLICY_QUARANTINE_ATT"}
+    (service.conf / "attachments.json").write_text(json.dumps({"incomplete_action": "allow"}))
+    assert [x["name"] for x in service.call("POST", "/analyze", s.message([("a.exe", b"x")]))[1]["symbols"]] == ["SPAMBUNTU_FILE_ERROR"]
+
+
+def test_a_message_too_big_for_the_service_is_not_a_service_failure(service, monkeypatch):
+    monkeypatch.setattr(filed, "MAX_BODY", 1000)
+    status, answer = service.call("POST", "/analyze", b"x" * 5000)
+    assert status == 200 and "message trop gros" in str(answer["symbols"]) and "SPAMBUNTU_POLICY_QUARANTINE_ATT" in str(answer["symbols"])
+    assert service.call("POST", "/test", b"x" * 5000)[0] == 413
+
+
+def test_a_busy_service_asks_to_retry_a_few_times_only(service, monkeypatch):
+    """Tous les processus occupés : refus temporaire, compté par message ; ensuite l'analyse est tenue pour incomplète."""
+    monkeypatch.setattr(filed, "deadline_seconds", lambda: 0.2)
+    held = service.pool.free.get(timeout=5)                                              # le seul processus est pris
+    mail_, ctx = s.message([("a.exe", s.fake_exe())]), lambda n, mid="<1@a.test>": context(qid=f"Q{n}", mid=mid, sender="alice@a.test", recipients=["marie@exemple.fr"])
+    ask = lambda n, body=mail_, **kw: service.call("POST", "/analyze", body, **{"X-Context": ctx(n, **kw)})[1]      # noqa: E731
+    for n in range(1, filed.Refusals.MAX + 1):
+        answer = ask(n)
+        assert answer["defer"] is True and [x["name"] for x in answer["symbols"]] == ["SPAMBUNTU_FILE_ERROR"] and service.events()[-1]["detail"]["deferred"] == n
+        assert ask(n)["defer"] is True and service.events()[-1]["detail"]["deferred"] == n                          # autre pièce de la même remise : même refus
+    last = ask(9)
+    assert "defer" not in last and "SPAMBUNTU_POLICY_QUARANTINE_ATT" in str(last["symbols"])
+    assert ask(10, mid="<2@a.test>")["defer"] is True                                    # un autre message a son propre compte
+    monkeypatch.setattr(filed, "BIG", threading.BoundedSemaphore(1))
+    with filed.BIG:                                                                      # trop de gros messages à la fois : même traitement, sans attendre sans fin
+        assert ask(11, s.message([("a.bin", bytes(5 << 20))]), mid="<3@a.test>")["defer"] is True
+    service.pool.free.put(held)
+    monkeypatch.setattr(filed, "deadline_seconds", lambda: 60)
+    assert ask(12)["action"] == "quarantine"
+
+
+def test_only_a_lack_of_room_is_blamed_on_the_service():
+    class Fake:
+        proc, jobs = type("P", (), {"poll": staticmethod(lambda: None)}), 0
+
+        def __init__(self, act):
+            self.act = act
+
+        def ask(self, *a):
+            return self.act()
+
+        def kill(self):
+            pass
+
+        stop = kill
+
+    def slow():
+        raise TimeoutError
+    pool = filed.Pool(2, lambda: Fake(slow))
+    assert "busy" not in pool.run({}, b"", 5)                                            # seul, avec tout son temps : c'est le message
+    assert pool.run({}, b"", 5, waited=2)["busy"]                                        # il a attendu : on ne sait pas
+    pool = filed.Pool(1, lambda: Fake(lambda: {"ok": True, "late": True}))
+    assert pool.run({}, b"", 5)["busy"] and "busy" not in filed.Pool(2, lambda: Fake(lambda: {"ok": True, "late": True})).run({}, b"", 5)
+    assert "busy" not in filed.Pool(1, lambda: Fake(lambda: {"ok": True, "late": False})).run({}, b"", 5)
+
+
+def test_refusals_are_forgotten_and_bounded(monkeypatch):
+    r = filed.Refusals()
+    a = {"mid": "1@a", "sender": "x@a.test", "recipients": ["b@c.fr"]}
+    assert [r.rank({**a, "qid": f"Q{n}"}, "", now=100 + n) for n in range(6)] == [1, 2, 3, 4, 0, 0]
+    assert r.rank({**a, "qid": "Q9", "recipients": ["z@c.fr"]}, "", now=110) == 1         # même message à un autre destinataire : autre remise
+    assert r.rank({**a, "qid": "R1"}, "", now=106 + r.TTL) == 1                           # mémoire courte
+    assert [r.rank({"qid": f"S{n}"}, d, now=200) for n, d in enumerate(("e1", "e1", "e2"))] == [1, 2, 1]      # sans Message-ID : contenu
+    monkeypatch.setattr(filed.Refusals, "SIZE", 10)
+    for n in range(50):
+        r.rank({**a, "mid": str(n)}, "", now=300)
+    assert len(r.seen) == 10
 
 
 def test_clamav_detections_are_logged(service):
@@ -488,7 +555,7 @@ def test_few_big_messages_are_held_in_memory_at_once(tmp_path, monkeypatch):
     inside, peak, lock = [0], [0], threading.Lock()
 
     class SlowPool:
-        def run(self, request, body, seconds):
+        def run(self, request, body, seconds, waited):
             with lock:
                 inside[0] += 1
                 peak[0] = max(peak[0], inside[0])
