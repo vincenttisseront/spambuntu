@@ -2,6 +2,7 @@
 import http.server
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -155,3 +156,42 @@ def test_the_token_only_goes_to_github(setup, monkeypatch):
         with pytest.raises(SystemExit, match="inattendue"):
             gh.call("POST", url, b"x")
     assert len(sent) == 2
+
+
+@pytest.mark.skipif(not shutil.which("pwsh"), reason="PowerShell absent")
+def test_windows_script_signs_the_commit_and_nothing_else(tmp_path):
+    """publier.ps1 avec de faux git.exe et docker : ce que Docker reçoit, et ce qui reste du jeton dans la session."""
+    repo, tools, got = tmp_path / "depot", tmp_path / "bin", tmp_path / "recu"
+    for d in (repo / "tools", repo / "appliance", tools):
+        d.mkdir(parents=True)
+    shutil.copy(ROOT / "tools/publier.ps1", repo / "tools")
+    (repo / "VERSION").write_text("0.4.0\n")
+    (repo / ".gitignore").write_text("*.pem\ndist/\n")
+    (repo / "appliance/a.txt").write_text("a\n")
+    (tmp_path / "cle").write_text("CLE")
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    for cmd in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-qm", "x"]):
+        subprocess.run([*git, *cmd], check=True)
+    (repo / "appliance/brouillon.py").write_text("x")                               # non suivi, puis ignoré : ni l'un ni l'autre ne part
+    (repo / "appliance/perso.pem").write_text("x")
+    (tools / "git.exe").write_text(f"""#!/bin/bash
+case "$*" in "credential fill") cat > /dev/null; echo password=ghp_secret;; *" push "*) echo "$*" >> {tmp_path}/push;; *) exec git "$@";; esac
+""")
+    (tools / "docker").write_text(f"""#!/bin/bash
+[ "$1" = info ] && exit 0
+echo "$*" > {tmp_path}/docker; for a in "$@"; do case "$a" in *:/src.tar:ro) mkdir -p {got}; tar -xf "${{a%:/src.tar:ro}}" -C {got};; esac; done
+""")
+    for f in tools.iterdir():
+        f.chmod(0o755)
+
+    def run(extra=""):
+        script = f"function Read-Host {{ 'o' }}; try {{ & '{repo}/tools/publier.ps1' -Key '{tmp_path}/cle' {extra} }} catch {{ 'refus' }}; \"session=[$env:GITHUB_TOKEN]\""
+        env = {**{k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}, "PATH": f"{tools}:{os.environ['PATH']}", "USERPROFILE": str(tmp_path), "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1"}
+        return subprocess.run(["pwsh", "-NoProfile", "-Command", script], env=env, capture_output=True, text=True, timeout=120).stdout
+    assert "session=[]" in run()
+    assert sorted(p.relative_to(got).as_posix() for p in got.rglob("*") if p.is_file()) == [".gitignore", "VERSION", "appliance/a.txt", "tools/publier.ps1"]
+    assert "ghp_secret" not in (tmp_path / "docker").read_text() and "refs/heads/main" in (tmp_path / "push").read_text() and not list((repo / "dist").iterdir())
+    out = run("-CaCert /absent.pem")
+    assert "refus" in out and "session=[]" in out
+    subprocess.run([*git, "checkout", "-q", "--detach"], check=True)
+    assert "Aucune branche active" in run() and (tmp_path / "push").read_text().count("\n") == 1
