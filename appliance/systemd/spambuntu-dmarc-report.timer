@@ -1,0 +1,10 @@
+[Unit]
+Description=Envoi quotidien des rapports DMARC Spambuntu
+
+[Timer]
+OnCalendar=*-*-* 01:15:00
+RandomizedDelaySec=45min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Spambuntu - entretien de l'authentification (clés DKIM, rapports DMARC)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Vérifie les enregistrements DKIM dans le DNS, active les clés publiées, efface les anciennes.
+ExecStart=-/usr/local/sbin/spambuntu-dkim tick
+# Noms inverses des sources d'envoi et durée de conservation (le programme abandonne aussitôt ses droits root).
+ExecStart=-/usr/local/sbin/spambuntu-dmarc maintain
+TimeoutStartSec=10min
+PrivateTmp=yes
+ProtectHome=yes

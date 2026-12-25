@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Rapports DMARC · Spambuntu{% endblock %}
+{% macro percent(part, total) %}{{ '%.1f'|format(100 * part / total)|replace('.0', '')|replace('.', ',') if total else '0' }} %{% endmacro %}
+{% macro num(n) %}{{ '{:,}'.format(n)|replace(',', ' ') }}{% endmacro %}
+{% macro source_head() %}<thead><tr><th>Source</th><th class="r">Messages</th><th class="r">SPF</th><th class="r">DKIM</th><th class="r">DMARC</th><th>État</th><th class="act"><span class="sr-only">Décision</span></th></tr></thead>{% endmacro %}
+{% macro source_rows(items) %}{% for s in items %}<tr>
+      <td><details><summary><span class="mono">{{ s.key }}</span>{% if s.ip_count > 1 %} <span class="muted small nowrap">{{ s.ip_count }} adresses</span>{% endif %}</summary>
+        <div class="small auth-ips">{% if s.auth_domains %}<p class="muted">Domaines vérifiés : {{ s.auth_domains|join(', ') }}</p>{% endif %}
+        {% for i in s.ips %}<p><span class="mono">{{ i.ip }}</span> {% if i.name %}{{ i.name }}{% if not i.confirmed %} <span class="muted">(nom non confirmé)</span>{% endif %}{% else %}<span class="muted">sans nom inverse</span>{% endif %} · {{ num(i.total) }} message{{ 's' if i.total > 1 }}, {{ num(i.passed) }} conforme{{ 's' if i.passed > 1 }}</p>{% endfor %}
+        {% if s.ip_count > s.ips|length %}<p class="muted">et {{ s.ip_count - s.ips|length }} autres adresses</p>{% endif %}</div></details></td>
+      <td class="r num" data-label="Messages">{{ num(s.total) }}</td><td class="r num" data-label="SPF">{{ percent(s.spf, s.total) }}</td><td class="r num" data-label="DKIM">{{ percent(s.dkim, s.total) }}</td><td class="r num" data-label="DMARC">{{ percent(s.passed, s.total) }}</td>
+      <td>{% if s.decision == 'spoof' %}<span class="pill off">Usurpation</span>{% elif s.decision == 'legit' and s.state != 'ok' %}<span class="pill warn">Légitime, à corriger</span>{% elif s.todo %}<span class="pill error">À traiter</span>{% else %}<span class="pill ok">Conforme</span>{% endif %}</td>
+      <td class="act">{% if s.todo or s.decision %}<form method="post" action="{{ url_for('auth_reports_classify') }}" class="auth-actions">{{ f.csrf() }}<input type="hidden" name="source" value="{{ s.key }}"><input type="hidden" name="periode" value="{{ days }}"><input type="hidden" name="domaine" value="{{ domain }}">
+        {% if s.decision %}<button type="submit" name="status" value="none" class="small-btn">Annuler le choix</button>{% else %}<button type="submit" name="status" value="legit" class="small-btn">C'est nous</button><button type="submit" name="status" value="spoof" class="small-btn danger">Usurpation</button>{% endif %}</form>{% endif %}</td>
+    </tr>{% endfor %}{% endmacro %}
+{% macro report_head() %}<thead><tr><th>Émetteur</th><th>Domaine</th><th>Période</th><th class="r">Messages</th><th class="r">Conformes</th><th class="act"></th></tr></thead>{% endmacro %}
+{% macro report_rows(items) %}{% for r in items %}<tr>
+      <td><a href="{{ url_for('auth_report', ident=r.id) }}">{{ r.org }}</a>{% if r.source == 'upload' %} <span class="muted small">déposé</span>{% elif not r.verified %} <span class="pill warn" title="Le message qui portait ce rapport n'était pas conforme à DMARC : son contenu a pu être inventé.">Émetteur non vérifié</span>{% endif %}</td>
+      <td class="mono">{{ r.domain }}</td><td class="nowrap num">{{ (r.begin|timestamp)[:10] }}</td><td class="r num">{{ num(r.messages) }}</td><td class="r num">{{ percent(r.passed, r.messages) }}</td>
+      <td class="act"><a class="btn small-btn icon-btn" href="{{ url_for('auth_report', ident=r.id) }}" title="Détail" aria-label="Détail du rapport de {{ r.org }}">{{ icon('eye') }}</a></td></tr>{% endfor %}{% endmacro %}
+{% block content %}
+<h1>Rapports DMARC</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+{% if tool_error %}<div class="banner error" role="alert">{{ tool_error }}</div>{% endif %}
+
+{% if data %}
+<form method="get" action="{{ url_for('auth_reports') }}" class="filters card"><div class="filter-main">
+  <select name="domaine" aria-label="Domaine"><option value="">Tous les domaines</option>{% for d in domains %}<option{% if d == domain %} selected{% endif %}>{{ d }}</option>{% endfor %}</select>
+  <select name="periode" aria-label="Période">{% for key, label in periods.items() %}<option value="{{ key }}"{% if key == days %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  <button type="submit" class="primary">{{ icon('filter') }}Afficher</button>
+</div></form>
+
+{% if data.total %}
+<div class="tiles">
+  <div class="tile"><span class="tile-icon">{{ icon('mail') }}</span><div><strong>{{ num(data.total) }}</strong><span class="label">messages vus par les autres</span></div></div>
+  <div class="tile"><span class="tile-icon">{{ icon('shield-check') }}</span><div><strong>{{ percent(data.passed, data.total - data.spoofed) }}</strong><span class="label">conformes{% if data.spoofed %}, hors usurpations{% endif %}</span></div></div>
+  <div class="tile{{ ' cat-quarantined' if data.todo }}"><span class="tile-icon">{{ icon('search') }}</span><div><strong>{{ data.todo }}</strong><span class="label">source{{ 's' if data.todo > 1 }} à traiter</span></div></div>
+  <div class="tile"><span class="tile-icon">{{ icon('archive') }}</span><div><strong>{{ data.report_count }}</strong><span class="label">rapport{{ 's' if data.report_count > 1 }}</span></div></div>
+</div>
+
+<section class="card">
+  <h2>Conformité {{ 'par semaine' if chart.weekly else 'par jour' }}</h2>
+  <div class="auth-scale muted small"><span>{{ num(chart.peak) }} messages au plus</span></div>
+  <svg class="chart auth-chart" viewBox="0 0 720 140" preserveAspectRatio="none" role="img" aria-label="Messages conformes et non conformes, du {{ chart.first }} au {{ chart.last }}">
+    {% for b in chart.bars %}<rect class="bar {{ b.kind }}" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}"><title>{{ b.tip }}</title></rect>{% endfor %}
+  </svg>
+  <div class="auth-axis muted small"><span>{{ chart.first }}</span><span>{{ chart.last }}</span></div>
+  <div class="legend"><span class="key auth-pass">conformes à DMARC</span><span class="key auth-fail">non conformes</span></div>
+  <div class="scroll"><table class="list auth-table">
+    <thead><tr><th>Domaine</th><th class="r">Messages</th><th class="r">Conformes</th><th>Politique publiée</th><th class="r">Rapports</th></tr></thead>
+    <tbody>{% for d in data.domains %}<tr><td class="mono"><a href="{{ url_for('auth_reports', domaine=d.domain, periode=days) }}">{{ d.domain }}</a></td><td class="r num">{{ num(d.total) }}</td><td class="r num">{{ percent(d.passed, d.total) }}</td>
+      <td><span class="pill {{ {'reject': 'ok', 'quarantine': 'ok'}.get(d.p, 'warn') }}">{{ d.p or 'inconnue' }}{% if d.pct != 100 %} à {{ d.pct }} %{% endif %}</span></td><td class="r num">{{ d.reports }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+
+<section class="card" id="sources">
+  <h2>Sources d'envoi</h2>
+  <p class="muted small">Qui envoie en affichant votre domaine, d'après les destinataires. Une source inconnue est soit un service à vous qu'il faut déclarer (SPF) et faire signer (DKIM), soit une usurpation.
+    Tant qu'il reste des sources légitimes non conformes, ne durcissez pas votre politique.</p>
+  <div class="scroll"><table class="list auth-table auth-stack">
+    {{ source_head() }}
+    <tbody>{{ source_rows(data.sources[:20]) }}</tbody>
+  </table></div>
+  {% if data.sources|length > 20 %}<details class="auth-more"><summary>Afficher les {{ data.sources|length - 20 }} autres sources, de plus faible volume</summary><div class="scroll"><table class="list auth-table auth-stack">{{ source_head() }}<tbody>{{ source_rows(data.sources[20:]) }}</tbody></table></div></details>{% endif %}
+  {% if data.source_count > data.sources|length %}<p class="muted small">{{ data.sources|length }} sources affichées sur {{ data.source_count }}.</p>{% endif %}
+</section>
+
+<section class="card">
+  <h2>Rapports reçus</h2>
+  <div class="scroll"><table class="list auth-table">
+    {{ report_head() }}
+    <tbody>{{ report_rows(data.reports[:12]) }}</tbody>
+  </table></div>
+  {% if data.reports|length > 12 %}<details class="auth-more"><summary>Afficher les {{ data.reports|length - 12 }} rapports précédents</summary><div class="scroll"><table class="list auth-table">{{ report_head() }}<tbody>{{ report_rows(data.reports[12:]) }}</tbody></table></div></details>{% endif %}
+  {% if data.report_count > data.reports|length %}<p class="muted small">Les {{ data.reports|length }} plus récents sur {{ data.report_count }}.</p>{% endif %}
+</section>
+{% else %}
+<section class="card empty">{{ icon('archive') }}<p>{% if data.last_received %}Aucun rapport sur cette période.{% elif receiving %}Aucun rapport reçu pour l'instant. Publiez <code>rua=mailto:{{ cfg.report_address }}</code> dans votre enregistrement DMARC : les premiers arrivent sous 24 à 48 heures.
+  {% else %}Aucun rapport pour l'instant. Activez la réception ci-dessous, ou déposez des fichiers déjà reçus.{% endif %}</p></section>
+{% endif %}
+{% endif %}
+
+<div class="lists-grid">
+<form method="post" action="{{ url_for('auth_reports_save') }}" class="card form">{{ f.csrf() }}
+  <h2>Recevoir et envoyer des rapports</h2>
+  {{ f.toggle('report_in', 'Recevoir les rapports sur vos domaines', cfg.report_in, 'L\'adresse devient une boîte automatique : la passerelle lit les rapports et supprime tout autre message.') }}
+  <div data-show-if="report_in=on">
+  {{ f.text('report_address', 'Adresse de réception', cfg.report_address, 'Sur un domaine protégé. À publier dans DMARC : rua=mailto:cette-adresse.', placeholder='dmarc@' ~ (domains[0] if domains else 'exemple.fr')) }}
+  {{ f.number('report_retention_days', 'Conservation', cfg.report_retention_days, 30, 800, unit='jours') }}
+  </div>
+  {{ f.toggle('report_out', 'Envoyer des rapports aux autres domaines', cfg.report_out, 'Chaque nuit, les domaines qui le demandent apprennent combien de messages reçus ici étaient conformes. Ils contiennent des adresses IP et des volumes, jamais d\'adresses de personnes ni de contenu.') }}
+  <div data-show-if="report_out=on">
+  {{ f.text('report_out_from', 'Expéditeur', cfg.report_out_from, 'Sur un domaine protégé, signé en DKIM de préférence.', placeholder='dmarc-rapports@' ~ (domains[0] if domains else 'exemple.fr')) }}
+  {{ f.text('report_out_org', 'Nom de votre organisation', cfg.report_out_org, 'Lettres sans accent, chiffres, espaces.', placeholder='Exemple SA') }}
+  {% if data and data.last_sent %}<p class="small auth-note {{ 'ok' if data.last_sent.ok else 'warn' }}">{{ icon('check' if data.last_sent.ok else 'alert') }}<span>Dernier envoi le {{ data.last_sent.at|timestamp }} : {{ data.last_sent.detail }}</span></p>{% endif %}
+  </div>
+  {{ f.save() }}
+</form>
+<div>
+<form method="post" action="{{ url_for('auth_reports_upload') }}" class="card form" enctype="multipart/form-data">{{ f.csrf() }}
+  <h2>Déposer des rapports</h2>
+  <div class="field"><label for="u-reports">Fichiers .xml, .gz ou .zip</label><input id="u-reports" name="reports" type="file" multiple required accept=".xml,.gz,.zip" aria-describedby="uh-reports"><p class="hint-text" id="uh-reports">10 fichiers au plus, 10 Mo chacun. Seuls les rapports sur un domaine protégé sont gardés.</p></div>
+  {{ f.save('Déposer') }}
+</form>
+{% if data and data.ignored %}
+<section class="card"><h2>Messages ignorés</h2>
+  <p class="muted small">Derniers messages reçus à l'adresse des rapports et non enregistrés.</p>
+  {% for i in data.ignored[:8] %}<div class="auth-ignored"><p>{{ i.reason }}</p><p class="muted small">{{ i.at|shortdate }} · {{ i.sender or 'expéditeur inconnu' }}</p></div>{% endfor %}
+</section>{% endif %}
+</div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='auth.js') }}" defer></script>{% endblock %}

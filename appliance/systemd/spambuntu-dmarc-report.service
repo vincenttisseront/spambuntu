@@ -1,0 +1,13 @@
+[Unit]
+Description=Spambuntu - envoi des rapports DMARC aux autres domaines
+After=network-online.target rspamd.service redis-server.service postfix.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Sans effet tant que l'envoi n'est pas activé dans la console (Authentification, Rapports DMARC).
+ExecStart=/usr/local/sbin/spambuntu-dmarc send
+TimeoutStartSec=40min
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes

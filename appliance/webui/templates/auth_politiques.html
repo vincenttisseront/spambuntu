@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Authentification · Spambuntu{% endblock %}
+
+{% macro row(key, family, label, hint, choices, action, points, extra='') -%}
+<div class="auth-row" role="group" aria-labelledby="l-{{ key }}">
+  <div class="auth-what"><strong id="l-{{ key }}">{{ label }}</strong><p class="muted small">{{ hint }}{{ extra }}</p></div>
+  <select name="{{ key }}_action" aria-label="{{ family }}, {{ label|lower }} : action">{% for value, text in choices %}<option value="{{ value }}"{% if value == action %} selected{% endif %}>{{ text }}</option>{% endfor %}</select>
+  <div class="auth-points"><div class="with-unit" data-show-if="{{ key }}_action=score"><input type="number" name="{{ key }}_points" min="0" max="20" step="0.1" value="{{ points }}" aria-label="{{ family }}, {{ label|lower }} : points"><span class="unit">points</span></div></div>
+</div>
+{%- endmacro %}
+
+{% block content %}
+<h1>Authentification</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+{% if mail_state.status and not mail_state.status.ok %}<div class="banner error" role="alert"><strong>La règle DMARC n'a pas été appliquée.</strong> {{ mail_state.status.message }}</div>{% endif %}
+
+<form method="post" action="{{ url_for('auth_save') }}" class="form auth-form">{{ f.csrf() }}
+<section class="card">
+  <h2>Usurpation de vos propres domaines</h2>
+  <p class="muted small">Un message venu d'internet affiche une adresse {% if domains %}<code>@{{ domains[0] }}</code>{% else %}de l'un de vos domaines{% endif %} sans SPF ni DKIM valable
+    pour ce domaine. C'est la signature d'une fraude interne, ou celle d'un service qui écrit pour vous sans être déclaré.</p>
+  {{ row('own_spoof', 'Usurpation', 'Expéditeur « interne » non authentifié', 'Les réseaux de confiance et les comptes authentifiés ne sont pas concernés.', spoof_actions.items(), cfg.own_spoof.action, cfg.own_spoof.points) }}
+  {% if spoof_seen is not none %}
+  <p class="small auth-note">{{ icon('search') }}<span>{% if spoof_seen %}<strong>{{ spoof_seen }}{% if spoof_seen >= 500 %} ou plus{% endif %} message{{ 's' if spoof_seen > 1 }}</strong> en 24 heures.
+    <a href="{{ url_for('journal_page', regle='SPAMBUNTU_AUTH_OWN_SPOOF', hours=168) }}">Voir 7 jours dans le journal</a>{% if cfg.own_spoof.action == 'observe' %} : si tous sont des fraudes, passez à « Quarantaine ». Un service légitime se déclare dans
+    <a href="{{ url_for('auth_exceptions') }}">Exceptions</a>.{% endif %}{% else %}Aucun message concerné en 24 heures. <a href="{{ url_for('journal_page', regle='SPAMBUNTU_AUTH_OWN_SPOOF', hours=168) }}">Voir 7 jours dans le journal</a>{% if cfg.own_spoof.action == 'observe' %} avant de passer à « Quarantaine »{% endif %}.{% endif %}</span></p>
+  {% endif %}
+  <p class="muted small">La protection des dirigeants, des domaines imitateurs et des caractères trompeurs se règle dans <a href="{{ url_for('mail_page') }}">Messagerie</a>.</p>
+</section>
+
+{% for name, title, intro in families %}
+<section class="card">
+  <h2>{{ title }}</h2>
+  <p class="muted small">{{ intro }}</p>
+  {% if name == 'DMARC' %}
+  {% set custom = [('custom', 'Personnalisée (page Règles)')] if rule.action == 'custom' else [] %}
+  <div class="auth-row" role="group" aria-labelledby="l-dmarc_reject">
+    <div class="auth-what"><strong id="l-dmarc_reject">Échec, p=reject</strong><p class="muted small">Le domaine demande le refus. Cette décision est la règle <a href="{{ url_for('rules_page') }}"><code>inbound_dmarc</code></a>, évaluée à son rang dans vos règles.</p></div>
+    <select name="dmarc_reject_action" aria-label="DMARC, échec p=reject : action">{% for value, text in custom + rule_actions.items()|list %}<option value="{{ value }}"{% if value == rule.action %} selected{% endif %}>{{ text }}</option>{% endfor %}</select>
+    <div class="auth-points"><div class="with-unit" data-show-if="dmarc_reject_action=none"><input type="number" name="dmarc_reject_points" min="0" max="20" step="0.1" value="{{ cfg.dmarc_reject_points }}" aria-label="DMARC, échec p=reject : points"><span class="unit">points</span></div></div>
+  </div>
+  {% endif %}
+  {% for r in rows[name] %}
+  {% set choices = actions.items()|list if r.defer else actions.items()|rejectattr(0, 'equalto', 'defer')|list %}
+  {{ row(r.key, name, r.label, r.hint, choices, r.policy.action, r.policy.points) }}
+  {% endfor %}
+  {% if name == 'SPF' %}
+  <div class="auth-row">
+    <div class="auth-what"><strong id="l-direct">Échec sans serveur relais ni TLS</strong><p class="muted small">S'ajoute aux lignes « Échec » et « Échec souple » quand le message arrive directement d'un poste, ou sans chiffrement. 0 pour ne pas en tenir compte.</p></div>
+    <span class="muted small auth-fixed">Ajouter des points</span>
+    <div class="auth-points"><div class="with-unit"><input type="number" name="direct_spf_points" min="0" max="20" step="0.1" value="{{ cfg.direct_spf_points }}" aria-labelledby="l-direct"><span class="unit">points</span></div></div>
+  </div>
+  {% endif %}
+  {% if name == 'ARC' %}
+  {{ f.lines('arc_trusted', 'Transitaires de confiance, un domaine par ligne', trusted_text, 'Quand un de ces transitaires atteste que le message était conforme à DMARC avant la redirection, son échec est annulé. Il faut une chaîne ARC valide dont le dernier maillon est dans cette liste. Exemples : google.com (Gmail, Google Groups), microsoft.com (Microsoft 365), groups.io.', 3, 'google.com') }}
+  {{ f.toggle('arc_seal', 'Sceller les messages que la passerelle transmet', cfg.arc_seal, 'Votre serveur de messagerie, ou un service hébergé derrière la passerelle, peut alors se fier aux contrôles faits ici.') }}
+  {% if cfg.arc_seal and not rsa_domains %}<p class="small auth-note warn">{{ icon('alert') }}<span>Aucun message n'est scellé : il faut une clé RSA active. <a href="{{ url_for('auth_dkim') }}">Créer une clé</a></span></p>
+  {% elif cfg.arc_seal and domains|length > rsa_domains|length %}<p class="small auth-note">{{ icon('help') }}<span>Domaines scellés : {{ rsa_domains|join(', ') }}. Les autres n'ont pas de clé RSA active.</span></p>{% endif %}
+  {% endif %}
+</section>
+{% endfor %}
+
+<section class="card">
+  <h2>Priorités et délais</h2>
+  {{ f.toggle('dmarc_pass_wins', 'Un message conforme à DMARC l\'emporte', cfg.dmarc_pass_wins, 'Une redirection casse souvent SPF, une liste de diffusion casse souvent DKIM. Si DMARC reste conforme grâce à l\'autre contrôle, l\'échec isolé ne marque pas, ne retient pas et n\'ajoute pas de points.') }}
+  {{ f.number('defer_hours', 'Durée maximale de report', cfg.defer_hours, 1, 24, unit='heures', hint='Pour l\'action « Différer » : l\'expéditeur réessaie tout seul. Passé ce délai, le message suit le filtrage habituel.') }}
+</section>
+<div class="auth-save"><button type="submit" class="primary">Appliquer</button><span class="muted small">Le courrier déjà livré ou retenu n'est pas réévalué.</span></div>
+</form>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='auth.js') }}" defer></script>{% endblock %}

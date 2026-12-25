@@ -1,0 +1,17 @@
+# Installé par install.sh dans /etc/sudoers.d/spambuntu-auth
+# Clés DKIM et rapports DMARC : la console ne lance que ces sous-commandes, qui valident elles-mêmes leurs arguments.
+# Aucune ne renvoie de clé privée. spambuntu-dmarc abandonne ses droits root avant de lire un rapport.
+Cmnd_Alias SPAMBUNTU_AUTH = \
+    /usr/local/sbin/spambuntu-dkim list, \
+    /usr/local/sbin/spambuntu-dkim generate --domain * --selector * --type *, \
+    /usr/local/sbin/spambuntu-dkim import --domain * --selector * --upload *, \
+    /usr/local/sbin/spambuntu-dkim check --domain * --selector *, \
+    /usr/local/sbin/spambuntu-dkim activate --domain * --selector *, \
+    /usr/local/sbin/spambuntu-dkim delete --domain * --selector *, \
+    /usr/local/sbin/spambuntu-dmarc overview --days *, \
+    /usr/local/sbin/spambuntu-dmarc rates, \
+    /usr/local/sbin/spambuntu-dmarc report --id *, \
+    /usr/local/sbin/spambuntu-dmarc import --upload *, \
+    /usr/local/sbin/spambuntu-dmarc classify --source * --as *, \
+    /usr/local/sbin/spambuntu-dmarc delete --id *
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_AUTH

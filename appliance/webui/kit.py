@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from dataclasses import dataclass
 from functools import wraps
 from pathlib import Path
@@ -153,11 +154,24 @@ class Kit:
     def _console_dir(self) -> Path:
         return Path(self.app.config["CONSOLE_DIR"])
 
+    def _waiting(self, section: str) -> dict | None:
+        """Demande pas encore appliquée : déposée, ou en cours d'application (ignorée si elle est restée après un arrêt brutal)."""
+        for suffix in ("request", "applying"):
+            path = self._console_dir() / f"{section}-{suffix}.json"
+            try:
+                fresh = time.time() - path.stat().st_mtime < mailcfg.REQUEST_MAX_AGE
+            except OSError:
+                continue
+            data = upd.read_json(path, None) if fresh or suffix == "request" else None
+            if isinstance(data, dict):
+                return data
+        return None
+
     def load(self, section: str) -> dict:
         """Réglages à afficher : la demande encore en attente si elle existe, sinon la configuration appliquée."""
         module = config.get(section)
-        waiting = upd.read_json(self._console_dir() / f"{section}-request.json", None)
-        if isinstance(waiting, dict):
+        waiting = self._waiting(section)
+        if waiting is not None:
             try:
                 return module.validate({k: v for k, v in waiting.items() if k != "__clear__" and k not in getattr(module, "SECRETS", ())})
             except config.ConfigError:
@@ -169,7 +183,7 @@ class Kit:
 
     def state(self, section: str) -> dict:
         """À passer au modèle pour la macro `config_state` : {"pending", "status", "secrets"}."""
-        return {"pending": (self._console_dir() / f"{section}-request.json").exists(),
+        return {"pending": self._waiting(section) is not None,
                 "status": upd.read_json(self._console_dir() / f"{section}-status.json", None),
                 "secrets": config.secrets_set(section, self.app.config["CONF_DIR"])}
 
