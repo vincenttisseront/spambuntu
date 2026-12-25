@@ -24,7 +24,7 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
-from flask import Flask, abort, g, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, Request, abort, current_app, g, jsonify, redirect, render_template, request, session, url_for
 
 RELEASE_DIR = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(RELEASE_DIR / d) for d in ("webui", "admin", "config", "sandbox", "ai", "mail", "updater", "common")]
@@ -44,8 +44,21 @@ except OSError:
 
 DEFAULT_CONF = "/etc/spambuntu/webui.json"
 CONSOLE_STATE = Path("/var/lib/spambuntu/console")         # sessions et blocages : seul répertoire propre à la console
+ANONYMOUS_MAX = 64 * 1024                                   # taille d'une requête sans session
 LOGIN_MAX_FAILURES = 8                                      # échecs d'une même adresse avant blocage (access.py)
 ACTION_LABELS = {"delivered": "Livré", "tagged": "Marqué", "quarantined": "Quarantaine", "rejected": "Rejeté", "deferred": "Différé"}
+
+
+class ConsoleRequest(Request):
+    """Taille des requêtes. Sans compte connecté, un formulaire de connexion suffit : un inconnu ne fait pas remplir la mémoire
+    de la console. Avec un compte, les fichiers vont sur le disque (MAX_CONTENT_LENGTH) ; les champs de texte restent bornés."""
+    max_form_memory_size = 20 * 1024 * 1024
+
+    @property
+    def max_content_length(self):
+        if not g.get("account"):
+            return ANONYMOUS_MAX
+        return current_app.config["MAX_CONTENT_LENGTH"] if self.mimetype == "multipart/form-data" else self.max_form_memory_size
 
 
 def start_unit_via_sudo(unit: str):
@@ -94,6 +107,7 @@ def duration(seconds: float) -> str:
 
 def create_app(conf_path: str | None = None, update_conf: str | None = None) -> Flask:
     app = Flask(__name__)
+    app.request_class = ConsoleRequest
     conf_path = conf_path or os.environ.get("SPAMBUNTU_WEBUI_CONF", DEFAULT_CONF)
     try:
         conf = json.loads(Path(conf_path).read_text(encoding="utf-8"))
@@ -247,6 +261,12 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None) -> 
     @app.errorhandler(upd.UpdateError)
     def handle_update_error(exc):
         return jsonify(error=str(exc)), 500
+
+    @app.errorhandler(413)
+    def too_large(_exc):
+        if not kit.account():
+            return render_template("login.html", error="Requête trop volumineuse, ou session expirée : reconnectez-vous."), 413
+        return "Requête trop volumineuse", 413
 
     @app.errorhandler(403)
     def forbidden(_exc):

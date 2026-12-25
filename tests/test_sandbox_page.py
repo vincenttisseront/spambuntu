@@ -30,7 +30,7 @@ def ui(auth, tmp_path):  # noqa: F811
     auth.calls, auth.answers = [], {}
     app = auth.app
     app.config.update(CONSOLE_DIR=str(tmp_path / "console"), CONF_DIR=str(tmp_path / "conf"), MAIL_CONF=str(tmp_path / "mail.json"))
-    (tmp_path / "console").mkdir()
+    (tmp_path / "console").mkdir(exist_ok=True)
 
     def runner(program, args, timeout):
         auth.calls.append((program, args))
