@@ -154,7 +154,8 @@
     const showLatest = !!(s.check.update_available && s.check.latest);
     $("latest-card").hidden = !showLatest;
     if (showLatest) renderLatest(s);
-    $("up-to-date").hidden = showLatest || !s.check.checked_at || !!s.check.error || inProgress;
+    const incomplete = !!apply && !!apply.incomplete;   // coupure en pleine installation
+    $("up-to-date").hidden = showLatest || !s.check.checked_at || !!s.check.error || inProgress || incomplete;
     if (canWrite) {
       $("rollback-card").hidden = !s.can_rollback;
       $("previous-label").textContent = s.previous_label;
@@ -187,7 +188,9 @@
       }
       return false;
     }
-    if (!inProgress && !expecting && s.running_version !== s.current) {
+    if (!inProgress && !expecting && incomplete) {
+      banner("error", apply.message);
+    } else if (!inProgress && !expecting && s.running_version !== s.current) {
       banner("warning", `La console tourne encore en version ${s.running_version} alors que la version ${s.current} est installée : redémarrez le service spambuntu-webui.`);
     }
     return inProgress || expecting;

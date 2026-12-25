@@ -1,6 +1,10 @@
 import json
 import os
+import signal
+import subprocess
+import sys
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
@@ -422,6 +426,39 @@ def test_status_of_dead_process_is_reported_as_failed(env):
     assert st["state"] == "failed"
     (env.state / "status.json").write_text(json.dumps({"state": "running", "pid": os.getpid()}))
     assert upd.read_status(env.cfg())["state"] == "running"
+
+
+def test_a_reused_process_number_does_not_block_updates_forever(env):
+    """Après un redémarrage de la machine, le numéro enregistré est celui d'un autre programme."""
+    upd.Progress(env.cfg(), "update", "0.1.0", "0.2.0").step("download", 10, "x")
+    assert upd.read_status(env.cfg())["state"] == "running"
+    (env.state / "status.json").write_text(json.dumps({**env.status(), "pid": os.getppid()}))
+    st = upd.read_status(env.cfg())
+    assert st["state"] == "failed" and "incomplete" not in st                 # coupée avant la bascule : la version en place est entière
+
+
+SLOW_HOOK = """#!/bin/bash
+echo "post to=$SPAMBUNTU_TO rollback=$SPAMBUNTU_ROLLBACK" >> "$TEST_MARKER"
+[ -n "$SPAMBUNTU_ROLLBACK" ] || exec sleep 20
+"""
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGKILL])
+def test_an_update_stopped_after_the_switch_never_looks_finished(env, number):
+    env.extra_conf.update(source="branch", branch="main")
+    env.github.push("main", files={"appliance/hooks/post-update.sh": SLOW_HOOK})
+    run = subprocess.Popen([sys.executable, upd.__file__, "--conf", str(env.write_conf()), "apply"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    deadline = time.monotonic() + 30
+    while not any(line.startswith("post") for line in env.hook_log()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    os.killpg(run.pid, number)                                                # comme systemd : tout le groupe
+    run.wait(30)
+    st = upd.read_status(env.cfg())
+    if number == signal.SIGKILL:                                              # ou coupure de courant : personne n'a pu revenir en arrière
+        assert st["state"] == "failed" and st["incomplete"] and "incomplète" in st["message"] and st["to"] == env.current()
+    else:
+        assert st["state"] == "rolled_back" and number.name in st["message"] and env.current() == "0.1.0"
+        assert env.hook_log()[-1].endswith("rollback=1")
 
 
 def test_apply_requires_root(env, monkeypatch):

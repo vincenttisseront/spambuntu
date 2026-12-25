@@ -39,6 +39,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import ssl
 import subprocess
 import sys
@@ -325,6 +326,7 @@ class Progress:
             "from": from_version,
             "to": to_version,
             "pid": os.getpid(),
+            "process": _process_id(os.getpid()),
             "started_at": now_iso(),
             "finished_at": None,
         }
@@ -336,7 +338,8 @@ class Progress:
             write_json_atomic(self.cfg.state_dir / "status.json", self.data)
 
     def log(self, message: str) -> None:
-        print(message, flush=True)
+        with contextlib.suppress(OSError):              # terminal fermé en cours de route : le journal continue
+            print(message, flush=True)
         with contextlib.suppress(OSError):
             self.cfg.log_file.parent.mkdir(parents=True, exist_ok=True)
             with open(self.cfg.log_file, "a", encoding="utf-8") as fh:
@@ -376,11 +379,38 @@ def _pid_alive(pid) -> bool:
     return True
 
 
+def _process_id(pid) -> str:
+    """Identité d'un processus. Son numéro resservira, surtout après un redémarrage de la machine ; son heure de lancement, non."""
+    with contextlib.suppress(OSError, IndexError):
+        started = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()[19]
+        return f"{Path('/proc/sys/kernel/random/boot_id').read_text().strip()}:{started}"
+    return ""
+
+
 def read_status(cfg: Config):
     st = read_json(cfg.state_dir / "status.json", None)
-    if isinstance(st, dict) and st.get("state") == "running" and not _pid_alive(st.get("pid")):
+    if not isinstance(st, dict):
+        return None
+    if st.get("state") == "running" and not (_pid_alive(st.get("pid")) and st.get("process") in (None, _process_id(st.get("pid")))):
         st = {**st, "state": "failed", "message": "Opération interrompue (le processus s'est arrêté)"}
+        current = current_version(cfg)
+        if st.get("to") == current or st.get("step") == "rollback":     # après la bascule : unités, migrations ou services pas tous faits
+            st.update(incomplete=True, message=f"Opération interrompue avant la fin : la version {version_label(current)} est en service, mais son installation est "
+                                               "incomplète. Revenez à la version précédente, ou installez-en une autre.")
     return st
+
+
+def stop_cleanly() -> None:
+    """Arrêt demandé en pleine opération (délai de systemd, extinction, Ctrl+C, terminal fermé) : c'est un échec comme un autre, donc un
+    retour à la version précédente, que les signaux suivants n'interrompent pas."""
+    signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+
+    def stop(number, _frame):
+        for s in signals:
+            signal.signal(s, lambda *_: None)
+        raise UpdateError(f"opération arrêtée par le système ({signal.Signals(number).name})")
+    for s in signals:
+        signal.signal(s, stop)
 
 
 def log_tail(cfg: Config, lines: int = 40) -> list:
@@ -938,10 +968,10 @@ def apply_update(cfg: Config, requested: str | None = None, from_request: bool =
             shutil.rmtree(final)
         os.rename(top, final)
         os.sync()                               # sinon une coupure de courant laisse « current » sur des fichiers encore vides
+        swapped = True
         if old_dir:
             set_link(cfg.previous_link, os.path.relpath(old_dir, cfg.opt_dir))
         set_link(cfg.current_link, f"releases/{target}")
-        swapped = True
 
         env["SPAMBUNTU_NEW_DIR"] = str(final)
         p.step("migrate", 84, "Migrations et mise à jour des unités système…")
@@ -1206,8 +1236,10 @@ def main(argv=None) -> int:
                       f"({result['size'] // 1024} Ko), installable depuis {result['current']} : "
                       f"{'oui' if result['installable_from_current'] else 'NON'}")
         elif args.cmd == "apply":
+            stop_cleanly()
             return apply_update(cfg, args.version, args.from_request, args.force)
         elif args.cmd == "rollback":
+            stop_cleanly()
             return manual_rollback(cfg)
         elif args.cmd == "source":
             path = Path(args.conf or os.environ.get("SPAMBUNTU_CONF", DEFAULT_CONF))
