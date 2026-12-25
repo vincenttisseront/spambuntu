@@ -75,8 +75,6 @@ LABELS = {
     "spambuntu-backup.timer": ("Sauvegarde planifiée", "Selon les réglages"), "spambuntu-auth.timer": ("Authentification", "Contrôle des clés DKIM et du DNS"),
     "spambuntu-dmarc-report.timer": ("Rapports DMARC", "Envoi aux domaines qui en demandent"), "spambuntu-threats.timer": ("Menaces", "Regroupement en campagnes"),
     "spambuntu-directory-check.timer": ("Annuaire", "Synchronisation des destinataires"), "spambuntu-quarantine-purge.timer": ("Purge de la quarantaine", "Selon la durée de conservation"),
-    "spambuntu-sandbox-gw.service": ("Liaison du sandbox", "Échanges avec les machines d'analyse"),
-    "spambuntu-sandboxd-verdict.service": ("Décisions du sandbox", "Libère ou garde les messages retenus"),
     "spambuntu-postfix-dns.service": ("Résolveur de Postfix", "Exécuté au démarrage"),
     "spambuntu-postfix-dns.path": ("Résolveur de Postfix, suivi", "Réagit à un changement de DNS"),
     "spambuntu-clamav.service": ("Choix de l'antivirus", "Exécuté au démarrage"),
