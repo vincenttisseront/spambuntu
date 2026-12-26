@@ -145,7 +145,7 @@ def test_one_code_configures_both_sides(gateway, box, pair):
     assert (status["state"], status["approved"], status["waiting"], status["recipients"]) == ("ok", ["exemple.fr"], ["autre.fr"], 2)
     files = nodes.tables(mail, gateway.state())
     assert files[nodes.RECIPIENTS].splitlines()[1:] == ["contact@exemple.fr OK", "jean@exemple.fr OK"]
-    assert files[nodes.DOMAINS].splitlines()[1:] == ["exemple.fr 550 5.1.1 Recipient address rejected: User unknown"]
+    assert files[nodes.DOMAINS].splitlines()[1:] == ["exemple.fr 550 5.1.1 User unknown"]
     # Journal d'audit, des deux côtés.
     events = gateway.events()
     assert [e[0] for e in events if e[0].startswith("node.")] == ["node.code", "node.paired"]
@@ -481,7 +481,65 @@ def test_port_is_open_only_when_needed(gateway):
     assert not gw.needed()
     gateway.code("exemple.fr")
     assert gw.needed()
+    nodes.write_state({"used": True, "nodes": []})                               # un nœud rompu doit pouvoir l'apprendre
+    assert gw.needed()
+    (gateway.etc / "nodes.json").unlink()
+    gateway.code("exemple.fr")
     state = json.loads((gateway.etc / "nodes.json").read_text())
     state["grant"]["expires"] = 5
     (gateway.etc / "nodes.json").write_text(json.dumps(state))
     assert not gw.needed()
+
+
+# --------------------------------------------------------------------------- consoles
+
+from test_webui import auth, csrf, login, web  # noqa: E402, F401
+from test_webui_boxes import admin, node  # noqa: E402, F401
+
+
+def test_gateway_page(auth):  # noqa: F811
+    calls = []
+    ident = "a" * 12
+    row = {"id": ident, "name": "boites", "address": NODE_IP, "address_seen": "10.0.0.50", "created": 1, "last_seen": 2, "online": True, **nodes.clean_report(SENT),
+           "domains": [{"name": "exemple.fr", "recipients": 2, "signed": False}], "waiting": [{"name": "<b>.fr", "relay": "10.0.0.9:25"}], "absent": ["futur.fr"], "fresh": True,
+           "moved": True, "trusted": False, "problems": [{"severity": "critical", "title": "Panne", "detail": ""}]}
+    view = {"ok": True, "nodes": [row], "error": "", "port": 8446, "max": 8, "grant": None}
+
+    def tool(program, args, timeout=60, stdin=None):
+        calls.append((program, args, json.loads(stdin) if stdin else None))
+        return {"list": view, "pair": {"ok": True, "code": "ABCD-EFGH", "expires": 1000, "domains": ["exemple.fr"], "address": ""}}.get(args[0], {"ok": True, "message": "Fait"})
+    auth.app.config["TOOL_RUNNER"] = tool
+    page = auth.client.get("/noeuds").get_data(as_text=True)
+    assert "10.0.0.50" in page and "futur.fr" in page and "Panne" in page and "<b>.fr" not in page and "style=" not in page
+    token = csrf(auth.client, "/noeuds")
+    post = lambda path, **data: auth.client.post(path, data={**data, "csrf_token": token})  # noqa: E731
+    assert "ABCD-EFGH" in post("/noeuds/code", domains="exemple.fr\n").get_data(as_text=True)
+    assert "ABCD-EFGH" not in auth.client.get("/noeuds").get_data(as_text=True)
+    assert [c for c in calls if c[1] == ["pair"]][0][2]["domains"] == ["exemple.fr"]
+    post(f"/noeuds/{ident}/rompre")
+    assert not [c for c in calls if c[1] == ["revoke"]]                          # confirmation exigée
+    post(f"/noeuds/{ident}/rompre", confirm="on")
+    assert [c for c in calls if c[1] == ["revoke"]][0][2]["id"] == ident
+    assert post(f"/noeuds/{ident}/autre").status_code == 404 and post("/noeuds/../accorder").status_code == 404
+
+
+def test_node_page(admin):  # noqa: F811
+    calls = []
+    admin.app.config["TOOL_RUNNER"] = lambda program, args, timeout=60, stdin=None: (calls.append((program, args, json.loads(stdin))), {"ok": True, "message": "Fait"})[1]
+    page = admin.get("/reglages")
+    assert 'name="code"' in page and "Sans appairage" in page
+    admin.post("/reglages/appairage", gateway="10.0.0.2", code="ABCD")
+    assert calls[-1][:2] == ("spambuntu-boxes-link", ["pair"]) and calls[-1][2]["code"] == "ABCD" and calls[-1][2]["actor"] == "admin"
+    admin.state.mkdir(exist_ok=True)
+    (admin.state / "link-status.json").write_text(json.dumps({"state": "ok", "at": time.time(), "gateway": "10.0.0.2", "approved": ["exemple.fr"], "waiting": ["vide.fr"], "recipients": 3}))
+    page = admin.get("/reglages")
+    assert "Liaison active" in page and "vide.fr" in page and 'name="gateway"' not in page and "appairée" in admin.get("/")
+    admin.post("/reglages", hostname="boites.exemple.fr", gateway="10.6.6.6")
+    assert admin.sent()["gateway"] == "10.0.0.2"                                 # la passerelle ne se change qu'en rompant l'appairage
+    count = len(calls)
+    admin.post("/reglages/appairage/rompre")
+    assert len(calls) == count
+    admin.post("/reglages/appairage/rompre", confirm="on")
+    assert calls[-1][1] == ["unpair"]
+    (admin.state / "link-status.json").write_text("[]")
+    assert 'name="code"' in admin.get("/reglages")
