@@ -11,6 +11,10 @@ console web de l'appliance au moment de proposer la mise à jour.
   contacts. L'analyse préalable ne modifie rien ; l'import se relance sans écraser ce qui a changé sur le nœud.
 - Non repris, listé dans le rapport : règles, transferts, réponses d'absence, partages et dossiers publics
   (voir `docs/migration-grommunio.md`).
+- **Outlook classique (Windows)** : un outil à télécharger depuis le nœud installe le connecteur libre Outlook CalDav Synchronizer, dont il
+  vérifie l'empreinte et la signature, puis relie agendas, contacts et tâches. Nouvelle page « Outlook » et mode d'emploi `docs/outlook.md`.
+- **Configuration automatique du courrier** pour Outlook (Autodiscover) et Thunderbird (autoconfig), avec les enregistrements DNS à créer et
+  leur contrôle. Désactivée tant que vous ne l'activez pas dans la page « Outlook ».
 
 ## [0.4.0] - 2026-12-25
 

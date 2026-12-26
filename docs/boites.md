@@ -13,7 +13,7 @@ Flux : Internet -> passerelle -> Boîtes (port 25, réservé à la passerelle). 
 authentifié) -> relayhost = passerelle, qui signe avec la clé DKIM active du domaine (page Authentification) puis remet aux
 destinataires. Condition : l'IP du nœud Boîtes est dans les réseaux de confiance de la passerelle ; sans elle, ni relais ni signature.
 
-Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md).
+Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md). Outlook et Thunderbird : [logiciels de messagerie](outlook.md).
 
 ## Lots
 1. Socle : rôle `boxes` (ISO, install.sh, paquets, pare-feu, TLS, unités systemd, Dovecot/Postfix).
