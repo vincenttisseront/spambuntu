@@ -153,9 +153,16 @@ class Client:
     def _tcp(self, server: str, query: bytes) -> bytes:
         with socket.create_connection((server, 53), timeout=TIMEOUT) as s:
             s.sendall(struct.pack(">H", len(query)) + query)
-            with s.makefile("rb") as fh:
-                head = fh.read(2)
-                return fh.read(struct.unpack(">H", head)[0]) if len(head) == 2 else b""
+            # Durée totale bornée, et pas seulement l'attente entre deux morceaux : un serveur qui répond octet par octet
+            # retiendrait la console pendant des heures.
+            deadline, data = time.monotonic() + TIMEOUT, b""
+            while len(data) < 2 or len(data) < 2 + struct.unpack_from(">H", data)[0]:
+                s.settimeout(max(deadline - time.monotonic(), 0.001))
+                chunk = s.recv(65536) if time.monotonic() < deadline else b""
+                if not chunk:
+                    raise OSError("réponse incomplète")
+                data += chunk
+            return data[2:2 + struct.unpack_from(">H", data)[0]]
 
 
 # --------------------------------------------------------------------------- enregistrements
