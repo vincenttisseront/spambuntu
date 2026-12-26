@@ -1,0 +1,31 @@
+﻿Configurer Outlook (Windows, version classique)
+================================================
+
+1. Extrayez toute l'archive dans un dossier.
+2. Ouvrez « Installer ». Windows demande une autorisation d'administrateur pour installer le connecteur.
+3. Saisissez votre adresse et votre mot de passe, puis suivez les indications.
+
+L'outil peut être relancé à tout moment. Relancez-le après un changement de mot de passe.
+
+
+Ancien serveur
+--------------
+Si Outlook contient encore l'ancien compte de votre adresse, créez un profil neuf avant de lancer l'outil :
+  1. Dans Outlook : Fichier, Paramètres du compte, Gérer les profils (ou Panneau de configuration, Courrier).
+  2. Afficher les profils, Ajouter, puis donnez un nom, par exemple « Messagerie ».
+  3. Si l'assistant demande un compte, annulez et acceptez un profil sans compte : l'outil le fera ajouter.
+  4. Choisissez « Toujours utiliser ce profil » et sélectionnez le nouveau.
+L'ancien profil reste en place : vous pouvez y revenir.
+
+
+Administrateur
+--------------
+Installer le connecteur sur un parc, sans question (compte administrateur ou système) :
+  powershell -ExecutionPolicy Bypass -File Spambuntu-Outlook.ps1 -InstallerSeulement
+Puis, dans la session de chaque utilisateur :
+  powershell -ExecutionPolicy Bypass -File Spambuntu-Outlook.ps1 -ConfigurerSeulement -Adresse prenom.nom@exemple.fr
+État du poste, sans rien modifier :
+  powershell -ExecutionPolicy Bypass -File Spambuntu-Outlook.ps1 -Verifier
+Poste sans internet : posez OutlookCalDavSynchronizer-4.7.1.zip à côté du script.
+
+Journal : %LOCALAPPDATA%\Spambuntu\outlook.log (aucun mot de passe). Journal du connecteur : %LOCALAPPDATA%\CalDavSynchronizer\log.txt.

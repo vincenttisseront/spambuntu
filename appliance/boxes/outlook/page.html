@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Configurer Outlook</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main>
+<h1>Configurer Outlook</h1>
+<p>Un outil prépare Outlook pour Windows : courrier, agendas, contacts et tâches. Comptez cinq minutes, votre adresse et votre mot de passe.</p>
+
+<section>
+<h2>1. Téléchargez l'outil</h2>
+<p><a class="bouton" href="@@OUTIL@@" download>Télécharger l'outil</a></p>
+<p class="doux">Il fonctionne avec Outlook classique pour Windows (2016 et suivants, Microsoft 365). Il ne convient ni au « nouvel Outlook », ni au Mac.</p>
+@@LOCAL@@
+</section>
+
+<section>
+<h2>2. Lancez-le</h2>
+<ol>
+<li>Ouvrez le fichier téléchargé, puis choisissez « Extraire tout ».</li>
+<li>Dans le dossier extrait, ouvrez « Installer ». Si Windows demande une confirmation, vérifiez que le fichier vient bien de cette page avant d'accepter.</li>
+<li>Suivez les indications : l'outil demande votre adresse et votre mot de passe, puis redémarre Outlook.</li>
+</ol>
+<p class="doux">Windows demande une autorisation d'administrateur pour installer le connecteur. Si vous ne l'avez pas, contactez votre service informatique.</p>
+</section>
+
+<section>
+<h2>Réglages à saisir à la main</h2>
+<dl>
+<dt>Réception</dt><dd>IMAP, @@HOTE@@, port 993, SSL/TLS</dd>
+<dt>Envoi</dt><dd>SMTP, @@HOTE@@, port 465, SSL/TLS, avec authentification</dd>
+<dt>Identifiant</dt><dd>votre adresse complète, en minuscules</dd>
+<dt>Agendas et contacts</dt><dd>https://@@HOTE@@/SOGo/dav/votre-adresse/</dd>
+</dl>
+</section>
+
+<section>
+<h2>Ce que l'outil installe</h2>
+<p>Outlook ne sait pas lire un agenda ni un carnet partagés par un serveur standard. L'outil ajoute donc le complément libre
+Outlook CalDav Synchronizer @@VERSION@@, après avoir vérifié son empreinte. Licence AGPL, <a href="@@SOURCE@@" rel="noreferrer">code source</a>.</p>
+<p class="doux">SHA-256 de l'outil : <code>@@EMPREINTE@@</code></p>
+</section>
+</main>
+</body>
+</html>

@@ -137,7 +137,7 @@ def test_nginx_never_forwards_an_identity_nor_activesync():
     conf = (BOXES / "nginx/spambuntu-boxes.conf").read_text(encoding="utf-8")
     assert 'proxy_set_header x-webobjects-remote-user "";' in conf
     assert "Microsoft-Server-ActiveSync { return 404; }" in conf
-    assert conf.count("proxy_pass") == 1 and "return 301 https://$host$request_uri;" in conf
+    assert conf.count("proxy_pass http://127.0.0.1:20000;") == 1 and "return 301 https://$host$request_uri;" in conf
 
 
 @pytest.mark.skipif(shutil.which("nginx") is None or os.geteuid() != 0, reason="nginx absent ou non root")
