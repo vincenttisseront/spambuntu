@@ -8,7 +8,7 @@
 {{ f.form_error(error) }}{{ f.config_state(state) }}
 <form method="post" action="{{ url_for('reputation_save', tab='origine') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
   {% macro rules(prefix, items, label, placeholder, blank, more) %}
-  <table class="edit-table sm-narrow" data-more="{{ more }}" aria-label="{{ label }}"><thead><tr><th>{{ label }}</th><th>Action</th><th class="n">Points</th></tr></thead><tbody>
+  <table class="edit-table sm-narrow" data-grow="{{ more }}" aria-label="{{ label }}"><thead><tr><th>{{ label }}</th><th>Action</th><th class="n">Points</th></tr></thead><tbody>
   {% for r in items %}<tr><td data-label="{{ label }}">{{ s.cell_input(prefix ~ '-value', label, r.value) }}</td><td data-label="Action">{{ s.cell_select(prefix ~ '-mode', 'Action', rep.RULE_MODES.items(), r.mode) }}</td><td class="n" data-label="Points">{{ s.cell_input(prefix ~ '-points', 'Points', r.points, 'number', min=-20, max=20, step=0.5) }}</td></tr>{% endfor %}
   {% for n in range(blank) %}<tr><td data-label="{{ label }}">{{ s.cell_input(prefix ~ '-value', label, placeholder=placeholder) }}</td><td data-label="Action">{{ s.cell_select(prefix ~ '-mode', 'Action', rep.RULE_MODES.items(), 'score') }}</td><td class="n" data-label="Points">{{ s.cell_input(prefix ~ '-points', 'Points', '2', 'number', min=-20, max=20, step=0.5) }}</td></tr>{% endfor %}
   </tbody></table>

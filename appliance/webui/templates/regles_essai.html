@@ -82,7 +82,7 @@
   {% call f.step('Envoi', 'D\'où vient-il, et pour qui ?', 'Tout est facultatif : ce qui reste vide est repris des en-têtes du message.') %}
   {{ f.text('ip', "Adresse IP du serveur d'envoi", form.ip or '', "Une adresse d'un réseau de confiance fait évaluer les règles sortantes.", placeholder='203.0.113.10') }}
   {{ f.text('sender', "Expéditeur d'enveloppe", form.sender or '', placeholder='expediteur@exemple.org') }}
-  {{ f.lines('rcpts', 'Destinataires', (form.rcpts or '')|replace(', ', '\n'), rows=2, placeholder='marie@' ~ domain, list='address') }}
+  {{ f.lines('rcpts', 'Destinataires', (form.rcpts or '')|replace(', ', '\n'), rows=2, placeholder='marie@' ~ domain, list='email') }}
   <details{% if form.helo or form.hostname or form.user %} open{% endif %}><summary>Plus de détails</summary>
     {{ f.text('hostname', "Nom DNS du serveur d'envoi", form.hostname or '', placeholder='mail.exemple.org') }}
     {{ f.text('helo', 'Nom annoncé (HELO)', form.helo or '', placeholder='mail.exemple.org') }}

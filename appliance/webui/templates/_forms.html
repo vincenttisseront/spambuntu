@@ -22,9 +22,10 @@
 <nav class="tabs" aria-label="Sections de la page">{% for key, label, href in items %}<a href="{{ href }}" {% if key == current %}class="active" aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
 {%- endmacro %}
 
-{% macro text(name, label, value='', hint='', type='text', placeholder='', required=False, mono=False) -%}
+{# needed : obligatoire quand cette case est cochée ; check : domain, email, host ou network (contrôle dans l'assistant). #}
+{% macro text(name, label, value='', hint='', type='text', placeholder='', required=False, mono=False, needed='', check='', same='') -%}
 <div class="field"><label for="f-{{ name }}">{{ label }}</label>
-<input id="f-{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ value }}" autocomplete="off" spellcheck="false"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if required %} required{% endif %}{% if mono %} class="mono"{% endif %}{% if hint %} aria-describedby="h-{{ name }}"{% endif %}>
+<input id="f-{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ value }}" autocomplete="off" spellcheck="false"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if required %} required{% endif %}{% if needed %} data-needed="{{ needed }}"{% endif %}{% if check %} data-check="{{ check }}"{% endif %}{% if same %} data-same="{{ same }}"{% endif %}{% if mono %} class="mono"{% endif %}{% if hint %} aria-describedby="h-{{ name }}"{% endif %}>
 {% if hint %}<p class="hint-text" id="h-{{ name }}">{{ hint }}</p>{% endif %}</div>
 {%- endmacro %}
 
@@ -66,10 +67,12 @@
 <label class="check"><input type="checkbox" name="{{ name }}" value="{{ value }}"{% if checked %} checked{% endif %}> {{ label }}</label>
 {%- endmacro %}
 
-{% macro lines(name, label, value, hint='', rows=4, placeholder='', list='', required=False) -%}
+{# list : une case par information (genres dans wizard.js) ; raw : syntaxe de la zone de texte, montrée seulement quand elle sert
+   (sans script ou au-delà de 300 lignes) ; required : au moins une ligne ; needed : quand cette case est cochée ; suggest : identifiant d'une <datalist>. #}
+{% macro lines(name, label, value, hint='', rows=4, placeholder='', list='', raw='', needed='', suggest='', required=False) -%}
 <div class="field"><label for="f-{{ name }}">{{ label }}</label>
-<textarea id="f-{{ name }}" name="{{ name }}" rows="{{ rows }}"{% if list %} data-list="{{ list }}"{% endif %}{% if required %} required{% endif %} spellcheck="false" autocomplete="off"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if hint %} aria-describedby="h-{{ name }}"{% endif %}>{{ value if value is string else value|join('\n') }}</textarea>
-{% if hint %}<p class="hint-text" id="h-{{ name }}">{{ hint }}</p>{% endif %}</div>
+<textarea id="f-{{ name }}" name="{{ name }}" rows="{{ rows }}"{% if list %} data-list="{{ list }}"{% endif %}{% if required %} required{% endif %}{% if needed %} data-needed="{{ needed }}"{% endif %}{% if suggest %} data-suggest="{{ suggest }}"{% endif %} spellcheck="false" autocomplete="off"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if hint %} aria-describedby="h-{{ name }}"{% endif %}>{{ value if value is string else value|join('\n') }}</textarea>
+{% if hint %}<p class="hint-text" id="h-{{ name }}">{{ hint }}</p>{% endif %}{% if raw %}<p class="hint-text" data-raw>{{ raw }}</p>{% endif %}</div>
 {%- endmacro %}
 
 {# Champ secret : jamais réaffiché. `stored` : nom présent dans state.secrets. #}

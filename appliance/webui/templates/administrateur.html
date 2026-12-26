@@ -16,23 +16,27 @@
 {{ f.form_error(error) }}
 <div class="{{ 'split' if target }}">
 <section class="card">
-  <h2>{{ 'Compte « ' ~ target ~ ' »' if target else 'Nouveau compte' }}</h2>
-  <form method="post" action="{{ url_for('admin_save', user=target) if target else url_for('admin_create') }}" class="form">{{ f.csrf() }}
-    {% if not target %}{{ f.text('user', 'Identifiant', v.user, 'Lettres sans accent, chiffres, point, tiret ou souligné. Il ne se change plus ensuite.', required=True) }}{% endif %}
+  <h2>{{ 'Compte « ' ~ target ~ ' »' if target else 'Nouveau compte' }}</h2>
     {% if a and a.source != 'local' %}
     <p class="muted">Ce compte vient de l'annuaire : son nom, son adresse et son rôle y sont repris à chaque connexion.</p>
     <dl class="facts"><dt>Nom</dt><dd>{{ a.name }}</dd><dt>Adresse</dt><dd>{{ a.email }}</dd><dt>Rôle</dt><dd>{{ (roles.get(a.role) or {}).name }}</dd></dl>
     {% else %}
-    {{ f.text('name', 'Nom affiché', v.name) }}
-    {{ f.text('email', 'Adresse de messagerie', v.email, type='email') }}
+  <form method="post" action="{{ url_for('admin_save', user=target) if target else url_for('admin_create') }}" class="form" data-wizard="{{ 'edit' if target or error else 'create' }}">{{ f.csrf() }}
+    {% call f.step('Personne', 'Qui utilisera ce compte ?') %}
+    {% if not target %}{{ f.text('user', 'Identifiant', v.user, 'Lettres sans accent, chiffres, point, tiret ou souligné. Il ne se change plus ensuite.', placeholder='marie.curie', required=True) }}{% endif %}
+    {{ f.text('name', 'Nom affiché', v.name, placeholder='Marie Curie') }}
+    {{ f.text('email', 'Adresse de messagerie', v.email, type='email', placeholder='marie.curie@exemple.fr') }}
+    {% endcall %}
+    {% call f.step('Rôle', 'Que pourra faire cette personne ?') %}
     <fieldset class="field ad-choices"><legend>Rôle</legend>
       {% for id, r in roles.items() %}
       <label class="ad-choice"><input type="radio" name="role" value="{{ id }}" {% if v.role == id %}checked{% endif %}><span><strong>{{ r.name }}</strong><span class="muted small">{{ r.description or (r.permissions|length ~ ' droits') }}</span></span></label>
       {% endfor %}
     </fieldset>
+    {% endcall %}
     {{ f.save('Enregistrer' if target else 'Créer le compte') }}
-    {% endif %}
   </form>
+    {% endif %}
 </section>
 {% if a %}
 <div>

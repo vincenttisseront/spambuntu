@@ -299,10 +299,10 @@
   }
 
   // Lignes d'en-têtes repliées : les lignes utilisées plus une, et un bouton pour en ajouter.
-  each(form.querySelectorAll("fieldset[data-grow]"), function (group) {
+  each(form.querySelectorAll("fieldset[data-headers]"), function (group) {
     var lines = Array.prototype.slice.call(group.querySelectorAll(".hdr-row")), shown = 1;
     lines.forEach(function (line, i) { if (Array.prototype.some.call(line.querySelectorAll("input"), function (n) { return n.value; })) shown = i + 1; });
-    var button = el("button", { type: "button", "class": "small-btn", text: group.dataset.grow });
+    var button = el("button", { type: "button", "class": "small-btn", text: group.dataset.headers });
     function refresh() { lines.forEach(function (line, i) { line.hidden = i >= shown; }); button.hidden = shown >= lines.length; }
     button.addEventListener("click", function () { shown++; refresh(); lines[shown - 1].querySelector("input").focus(); });
     group.insertAdjacentElement("afterend", button);

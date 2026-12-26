@@ -42,7 +42,8 @@ def register(app, kit):
 
     def current() -> dict:
         """Section « digest ». Jamais enregistrée : les anciens réglages de la page Messagerie servent de point de départ."""
-        saved = (Path(app.config["CONF_DIR"]) / "digest.json").exists() or (Path(app.config["CONSOLE_DIR"]) / "digest-request.json").exists()
+        waiting = (Path(app.config["CONSOLE_DIR"]) / f"digest-{step}.json" for step in ("request", "applying"))      # déposée, ou en cours d'application
+        saved = (Path(app.config["CONF_DIR"]) / "digest.json").exists() or any(path.exists() for path in waiting)
         if saved:
             return kit.load("digest")
         module = config.get("digest")

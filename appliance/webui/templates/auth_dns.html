@@ -42,7 +42,7 @@
 
 <form method="post" action="{{ url_for('auth_dns_save') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
   {% call f.step('Contrôle', 'De quel point de vue contrôler vos domaines ?', 'Laissez vide si le contrôle ci-dessus donne le bon résultat.') %}
-  {{ f.lines('gateway_addresses', 'Adresses IP publiques de la passerelle', cfg.gateway_addresses, 'Utile derrière une traduction d\'adresse (NAT). Vide : l\'adresse du nom d\'hôte de la passerelle est utilisée.', 2, '203.0.113.10', list='ip') }}
+  {{ f.lines('gateway_addresses', 'Adresses IP publiques de la passerelle', cfg.gateway_addresses, 'Utile derrière une traduction d\'adresse (NAT). Vide : l\'adresse du nom d\'hôte de la passerelle est utilisée.', 2, '203.0.113.10', list='network') }}
   {{ f.text('dns_resolver', 'Serveur DNS à interroger', cfg.dns_resolver, 'Vide : celui de la passerelle. Si votre DNS interne ne donne pas les mêmes réponses qu\'internet, indiquez un résolveur public.', placeholder='9.9.9.9', mono=True) }}
   {% endcall %}
   {{ f.save() }}

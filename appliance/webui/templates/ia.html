@@ -58,7 +58,7 @@
   {% endcall %}
   {% call f.step('Exclusions', 'Quels messages ne jamais envoyer ?') %}
   {{ f.lines('exclude_domains', "Domaines d'expéditeur exclus", cfg.exclude_domains, 'Sous-domaines compris. Exemple : le cabinet qui gère votre paie.', 3, 'cabinet-paie.fr', list='domain') }}
-  {{ f.lines('exclude_addresses', 'Adresses exclues', cfg.exclude_addresses, 'Expéditeur ou destinataire.', 3, 'rh@exemple.fr', list='address') }}
+  {{ f.lines('exclude_addresses', 'Adresses exclues', cfg.exclude_addresses, 'Expéditeur ou destinataire.', 3, 'rh@exemple.fr', list='email') }}
   {% if groups %}<fieldset class="mn-checks"><legend>Groupes exclus</legend>{% for gid, name in groups[:60] %}{{ f.check('exclude_groups', name, gid in cfg.exclude_groups, gid) }}{% endfor %}</fieldset>
   {% else %}{% for gid in cfg.exclude_groups %}<input type="hidden" name="exclude_groups" value="{{ gid }}">{% endfor %}{% endif %}
   {{ f.lines('exclude_words', "Mots de l'objet ou du nom d'une pièce jointe", cfg.exclude_words, 'Exemples : bulletin de paie, arrêt de travail, dossier médical.', 3, 'bulletin de paie', list='word') }}

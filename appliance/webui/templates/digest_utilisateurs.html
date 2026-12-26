@@ -13,12 +13,10 @@
   </dl>
   {% if can('quarantine.read') %}<p><a class="btn" href="{{ url_for('digest_preview', boite=person.address) }}" target="_blank" rel="noopener">{{ icon('eye') }}Voir le résumé de cette boîte à cet instant</a></p>{% endif %}
   {% if can('config.write') %}
-  <form method="post" action="{{ url_for('digest_person_save') }}" class="form">{{ f.csrf() }}<input type="hidden" name="adresse" value="{{ person.address }}">
-    <div class="grid">
-      {{ f.select('lang', 'Langue', [('', 'Automatique'), ('fr', 'Français'), ('en', 'Anglais')], person.prefs.lang) }}
-      {{ f.select('freq', 'Fréquence', [('all', 'Chaque envoi'), ('daily', 'Une fois par jour'), ('weekly', 'Une fois par semaine'), ('never', 'Aucun résumé')], person.prefs.freq or 'all') }}
-    </div>
-    <div class="actions"><button type="submit" name="operation" value="preferences" class="primary">Enregistrer</button></div>
+  <form method="post" action="{{ url_for('digest_person_save') }}" class="form" data-wizard="edit" data-review="off">{{ f.csrf() }}<input type="hidden" name="adresse" value="{{ person.address }}">
+      {% call f.step('Langue', 'Dans quelle langue lui écrire ?') %}{{ f.select('lang', 'Langue', [('', 'Automatique'), ('fr', 'Français'), ('en', 'Anglais')], person.prefs.lang) }}{% endcall %}
+      {% call f.step('Fréquence', 'À quel rythme ?') %}{{ f.select('freq', 'Fréquence des résumés', [('all', 'Chaque envoi'), ('daily', 'Une fois par jour'), ('weekly', 'Une fois par semaine'), ('never', 'Aucun résumé')], person.prefs.freq or 'all') }}{% endcall %}
+    <div class="actions form-actions"><button type="submit" name="operation" value="preferences" class="primary">Enregistrer</button></div>
   </form>{% endif %}
 </section>
 <div class="lists-grid">

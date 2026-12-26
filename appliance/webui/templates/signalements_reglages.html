@@ -8,7 +8,7 @@
 {% if orphans and not error %}<div class="banner warning" role="status">{{ orphans|join(', ') }} : ce domaine n'est plus protégé, l'adresse n'est pas reçue par la passerelle.</div>{% endif %}
 <form method="post" action="{{ url_for('reports_settings_save') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
   {% call f.step('Adresse', 'À quelle adresse signaler un message ?') %}
-  {{ f.lines('addresses', 'Adresses reçues par la passerelle', cfg.addresses, 'Dans un de vos domaines. Le courrier envoyé à ces adresses arrive ici et n\'est plus transmis à votre serveur : ne prenez pas une adresse déjà lue par quelqu\'un.', 3, 'phishing@' ~ (domains[0] if domains else 'exemple.fr'), list='address') }}
+  {{ f.lines('addresses', 'Adresses reçues par la passerelle', cfg.addresses, 'Dans un de vos domaines. Le courrier envoyé à ces adresses arrive ici et n\'est plus transmis à votre serveur : ne prenez pas une adresse déjà lue par quelqu\'un.', 3, 'phishing@' ~ (domains[0] if domains else 'exemple.fr'), list='email') }}
   <p class="hint-text">Votre serveur de messagerie interne doit envoyer ces adresses vers la passerelle (connecteur ou contact externe), sinon il les traite lui-même. Demandez aux utilisateurs de transférer le message <strong>en pièce jointe</strong>.</p>
   {{ f.toggle('accept_external', "Accepter les signalements de l'extérieur", cfg.accept_external, "Pour une adresse abuse@ publique. Ces signalements sont marqués « non vérifiés », passent par le filtrage normal et ne reçoivent jamais de réponse.") }}
   {% endcall %}

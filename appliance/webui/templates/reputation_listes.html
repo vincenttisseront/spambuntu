@@ -34,7 +34,7 @@
   {% call f.step(title, title ~ ' : quelles listes consulter ?', "Le poids multiplie les points de la liste : 1 garde la valeur d'origine, 0,5 la divise par deux, 0 observe sans compter.") %}
   <div class="sm-check-list" role="group" aria-label="Listes consultées" data-review="rows">
     {% for id, l in rep.LISTS.items() if l.kind == kind %}{% set item = cfg.lists[id] %}{% set top = l.scores.values()|max %}
-    <div class="list-row">
+    <div class="list-row" data-line>
       <label class="check"><input type="checkbox" name="on-{{ id }}"{% if item.enabled %} checked{% endif %}> <span><strong>{{ l.title }}</strong> <span class="muted small mono">{{ l.zone }}</span></span></label>
       <span class="muted small pts">{% if top > 0 %}jusqu'à {{ (top * (item.weight|float))|points }}{% else %}retire des points{% endif %}</span>
       <div class="with-unit"><span class="unit">poids</span><input type="number" name="weight-{{ id }}" min="0" max="5" step="0.1" value="{{ item.weight }}" aria-label="Poids de {{ l.title }}"></div>
@@ -51,7 +51,7 @@
 
   {% endcall %}
   {% call f.step('Vos listes', "Ajouter d'autres listes DNS ?") %}
-  <table class="edit-table" data-more="Ajouter une liste" aria-label="Listes personnalisées"><thead><tr><th>Zone</th><th>Nature</th><th class="n">Points</th><th>Réponses retenues</th></tr></thead><tbody>
+  <table class="edit-table" data-grow="Ajouter une liste" aria-label="Listes personnalisées"><thead><tr><th>Zone</th><th>Nature</th><th class="n">Points</th><th>Réponses retenues</th></tr></thead><tbody>
   {% set kinds = [('ip', 'Adresses IP'), ('domain', 'Domaines et liens')] %}
   {% for c in cfg.custom %}<tr><td data-label="Zone">{{ s.cell_input('custom-zone', 'Zone', c.zone) }}{{ result(c.zone) }}</td><td data-label="Nature">{{ s.cell_select('custom-kind', 'Nature', kinds, c.kind) }}</td><td class="n" data-label="Points">{{ s.cell_input('custom-points', 'Points', c.points, 'number', min=-20, max=20, step=0.5) }}</td><td data-label="Réponses retenues">{{ s.cell_input('custom-codes', 'Réponses retenues', c.codes|join(' ')) }}</td></tr>{% endfor %}
   {% for n in range(2) %}<tr><td data-label="Zone">{{ s.cell_input('custom-zone', 'Nouvelle zone', placeholder='bl.exemple.net') }}</td><td data-label="Nature">{{ s.cell_select('custom-kind', 'Nature', kinds, 'ip') }}</td><td class="n" data-label="Points">{{ s.cell_input('custom-points', 'Points', '2', 'number', min=-20, max=20, step=0.5) }}</td><td data-label="Réponses retenues">{{ s.cell_input('custom-codes', 'Réponses retenues', placeholder='127.0.0.2 (vide : toutes)') }}</td></tr>{% endfor %}

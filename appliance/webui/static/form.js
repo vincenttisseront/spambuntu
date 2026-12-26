@@ -11,7 +11,7 @@ document.addEventListener('DOMContentLoaded', () => {
     form.addEventListener('submit', (event) => {
       if (event.defaultPrevented) return;                   // saisie refusée avant l'envoi : le bouton reste utilisable
       const button = form.querySelector('button.primary[type=submit]');
-      if (button) { button.setAttribute('aria-busy', 'true'); setTimeout(() => { button.disabled = true; }, 0); }
+      if (button && !('keepEnabled' in form.dataset)) { button.setAttribute('aria-busy', 'true'); setTimeout(() => { button.disabled = true; }, 0); }
     });
   });
   // data-show-if="champ=valeur|valeur" : n'affiche le bloc que si le champ (liste ou case) a cette valeur.

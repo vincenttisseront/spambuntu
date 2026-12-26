@@ -55,7 +55,7 @@
   {% call f.step('Internet', 'Comment sortir vers internet ?', 'Laissez tout vide si la passerelle y accède directement.') %}
     {{ f.text('proxy', 'Proxy sortant', cfg.proxy, 'http://nom:port. Le proxy doit accepter CONNECT vers les ports 80 et 443, avec une adresse IP comme destination.', placeholder='http://proxy.exemple.fr:3128', mono=True) }}
     {{ f.secret('proxy_auth', 'Identifiant du proxy', 'proxy_auth' in state.secrets, 'Sous la forme utilisateur:motdepasse.') }}
-    {{ f.lines('deny_networks', 'Réseaux jamais contactés', cfg.deny_networks, 'En plus des réseaux privés, toujours refusés : vos plages d\'adresses publiques, par exemple.', rows=3, placeholder='198.51.100.0/24', list='ip') }}
+    {{ f.lines('deny_networks', 'Réseaux jamais contactés', cfg.deny_networks, 'En plus des réseaux privés, toujours refusés : vos plages d\'adresses publiques, par exemple.', rows=3, placeholder='198.51.100.0/24', list='network') }}
   {% endcall %}
   {% call f.step('Réécriture', 'Revérifier chaque lien au moment du clic ?') %}
   <p class="muted small">Dans les messages livrés, chaque lien passe par le portail, qui le revérifie au moment du clic : un site devenu dangereux après la livraison est bloqué. Le nom du vrai site reste lisible dans l'adresse.</p>

@@ -79,7 +79,7 @@
   {% endcall %}
 
   {% call f.step('Conditions', 'Quels messages sont concernés ?') %}
-  <div data-review="no">
+  <div data-review="off">
   {% if locked %}
   <div class="locked-conds">
     {{ description_text }}
@@ -109,7 +109,7 @@
   {% if not quarantine_enabled %}<p class="muted small" data-show-if="disposition=quarantine">La quarantaine est désactivée dans « Messagerie » : le message sera marqué à la place.</p>{% endif %}
   <div class="folder-block" data-show-if="disposition=quarantine">
     <div class="field"><label for="f-folder">Dossier de quarantaine</label>
-      <input id="f-folder" name="folder" value="{{ rule.folder }}" maxlength="40" list="known-folders" autocomplete="off" placeholder="Spam"></div>
+      <input id="f-folder" data-needed="*" name="folder" value="{{ rule.folder }}" maxlength="40" list="known-folders" autocomplete="off" placeholder="Spam"></div>
     <datalist id="known-folders">{% for name in known_folders %}<option value="{{ name }}">{% endfor %}</datalist>
     {% if out %}<p class="muted small">Un message sortant retenu n'est visible que de l'administrateur.</p>
     {% else %}{{ f.toggle('user_access', 'Accessible au destinataire', rule.user_access, "Il peut consulter et libérer ces messages (portail et résumé). Un message dangereux reste de toute façon réservé à l'administrateur.") }}{% endif %}
@@ -118,7 +118,7 @@
     {{ f.text('message', "Message renvoyé au serveur d'envoi", rule.message or '', "Facultatif. L'expéditeur le lira dans l'avis de non-remise ; les accents sont retirés à l'envoi.", placeholder='Pièce jointe refusée, écrivez à postmaster@exemple.fr') }}
   </div>
   <div data-show-if="disposition=redirect">
-    {{ f.lines('redirect', 'Rediriger vers', rule.redirect or [], 'Cinq adresses au plus. Les destinataires d\'origine ne reçoivent rien.', 2, list='address', placeholder='securite@' ~ (domains[0] if domains else 'exemple.fr')) }}
+    {{ f.lines('redirect', 'Rediriger vers', rule.redirect or [], 'Cinq adresses au plus. Les destinataires d\'origine ne reçoivent rien.', 2, list='email', placeholder='securite@' ~ (domains[0] if domains else 'exemple.fr')) }}
   </div>
   <p class="banner warning" data-show-if="disposition=discard">Le serveur d'envoi croit le message remis, personne n'est prévenu et rien n'est conservé. Réservez cette action à ce qui est certain, après une période d'observation.</p>
   <p class="muted small" data-show-if="disposition=defer">Un serveur ordinaire réessaie pendant plusieurs jours, puis prévient l'expéditeur si la règle s'applique toujours.</p>
@@ -137,18 +137,18 @@
     <div data-show-if="strip=ext">{{ f.lines('strip_ext', 'Extensions', rule.strip if rule.strip and rule.strip != 'all' else [], rows=2, placeholder='exe', list='extension') }}</div>
   </div>
   <p class="muted small">Une archive est retirée en entier si elle contient un fichier de ce type. Ces changements ne concernent que les messages livrés.</p>
-  {{ f.lines('bcc', 'Copie cachée à', rule.bcc or [], "Les destinataires ne la voient pas. Si cette adresse refuse la copie, l'expéditeur reçoit un avis qui la mentionne : utilisez une boîte fiable.", 2, list='address', placeholder='archives@' ~ (domains[0] if domains else 'exemple.fr')) }}
+  {{ f.lines('bcc', 'Copie cachée à', rule.bcc or [], "Les destinataires ne la voient pas. Si cette adresse refuse la copie, l'expéditeur reçoit un avis qui la mentionne : utilisez une boîte fiable.", 2, list='email', placeholder='archives@' ~ (domains[0] if domains else 'exemple.fr')) }}
   </div>
   {% endcall %}
 
   {% call f.step('Alerte', 'Qui prévenir, et comment étiqueter le message ?', 'Tout est facultatif.') %}
-  {{ f.lines('notify', "Prévenir l'administrateur à", rule.notify or [], "Une alerte par courriel, sans le contenu du message. Les suivantes sont regroupées par quart d'heure.", 2, list='address', placeholder='admin@' ~ (domains[0] if domains else 'exemple.fr')) }}
+  {{ f.lines('notify', "Prévenir l'administrateur à", rule.notify or [], "Une alerte par courriel, sans le contenu du message. Les suivantes sont regroupées par quart d'heure.", 2, list='email', placeholder='admin@' ~ (domains[0] if domains else 'exemple.fr')) }}
   {{ f.toggle('external', "Autoriser l'envoi hors de mes domaines", rule.external, "Nécessaire si une redirection, une copie ou une alerte part vers une adresse extérieure" ~ (" à " ~ domains|join(', ') if domains and domains|length < 5 else "") ~ ".") }}
   <details class="more-headers" {% if rule.headers or rule.remove_headers or not rule.explain %}open{% endif %}><summary>En-têtes du message</summary>
     {{ f.toggle('explain', 'Ajouter X-Spambuntu-Rule et X-Spambuntu-Scores', rule.explain, "Recommandé : le destinataire de votre serveur peut retrouver la règle appliquée.") }}
-    <fieldset data-grow="Ajouter un en-tête" data-review="rows" aria-label="En-têtes ajoutés"><legend class="field-legend">En-têtes ajoutés</legend>
+    <fieldset data-headers="Ajouter un en-tête" data-review="rows" aria-label="En-têtes ajoutés"><legend class="field-legend">En-têtes ajoutés</legend>
       {% for h in headers %}
-      <div class="hdr-row">
+      <div class="hdr-row" data-line>
         <input name="hdr_name_{{ loop.index0 }}" value="{{ h.name }}" maxlength="50" autocomplete="off" spellcheck="false" placeholder="X-Mon-En-Tete" aria-label="Nom de l'en-tête {{ loop.index }}">
         <input name="hdr_value_{{ loop.index0 }}" value="{{ h.value }}" maxlength="200" autocomplete="off" placeholder="valeur" aria-label="Valeur de l'en-tête {{ loop.index }}">
       </div>

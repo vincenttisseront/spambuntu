@@ -73,6 +73,15 @@ def test_schedule_form(console):
     assert console.started == ["spambuntu-config-apply.service"]
 
 
+def test_a_second_save_while_the_first_is_being_applied_keeps_it(console):
+    data = {"enabled": "on", "time": "14:30", "day": "0", "when": "new", "period": "last"}
+    post(console, "/digest-portail/planification", data)
+    waiting = console.tmp / "attente"
+    (waiting / "digest-request.json").rename(waiting / "digest-applying.json")        # l'application a commencé, digest.json n'existe pas encore
+    post(console, "/digest-portail/limites", {"max_score": "6", "daily": "3"})
+    assert console.request()["enabled"] is True and console.request()["schedule"]["times"] == ["14:30"]
+
+
 @pytest.mark.parametrize("tab,data,message", [
     ("planification", {"enabled": "on", "time": "07:32", "day": "0", "when": "new", "period": "last"}, "de 5 en 5 minutes"),
     ("planification", {"enabled": "on", "time": "", "day": "0", "when": "new", "period": "last"}, "au moins un envoi"),

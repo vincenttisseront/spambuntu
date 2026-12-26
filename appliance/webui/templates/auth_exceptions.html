@@ -32,11 +32,11 @@
     {% if editing == 'exception' %}<input type="hidden" name="index" value="{{ edited.index }}"><input type="hidden" name="original" value="{{ cfg.exceptions[edited.index].domain }}">{% endif %}
     {% call f.step('Expéditeur', 'Quel expéditeur dispenser, et de quoi ?') %}
     <div class="field"><label for="x-domain">Domaine expéditeur</label><input id="x-domain" name="domain" value="{{ e.domain }}" placeholder="partenaire.fr" autocomplete="off" spellcheck="false" required></div>
-    <fieldset class="auth-checks" data-need-one><legend>Contrôles à ignorer</legend>{% for key, label in ignorable.items() %}<label class="check"><input type="checkbox" name="ignore" value="{{ key }}"{% if key in e.ignore %} checked{% endif %}> {{ label }}</label>{% endfor %}</fieldset>
+    <fieldset class="auth-checks" data-one="Cochez au moins une case"><legend>Contrôles à ignorer</legend>{% for key, label in ignorable.items() %}<label class="check"><input type="checkbox" name="ignore" value="{{ key }}"{% if key in e.ignore %} checked{% endif %}> {{ label }}</label>{% endfor %}</fieldset>
     <p class="hint-text">« Exigence d'authentification » dispense ce domaine du contrôle d'usurpation et des exigences ci-dessous : utile pour un prestataire qui écrit en votre nom. Cochez aussi DMARC si votre domaine publie une politique stricte.</p>
     {% endcall %}
     {% call f.step('Adresses', 'Depuis quels serveurs ?') %}
-    {{ f.lines('networks', 'Seulement depuis ces adresses IP ou réseaux', e.networks, 'Recommandé : sans adresse, un fraudeur qui usurpe ce domaine profite aussi de l\'exception.', 2, '203.0.113.0/24', list='ip') }}
+    {{ f.lines('networks', 'Seulement depuis ces adresses IP ou réseaux', e.networks, 'Recommandé : sans adresse, un fraudeur qui usurpe ce domaine profite aussi de l\'exception.', 2, '203.0.113.0/24', list='network') }}
     <div class="field"><label for="x-note">Note</label><input id="x-note" name="note" value="{{ e.note }}" maxlength="120" placeholder="Signalé au partenaire le 12 mars" autocomplete="off"></div>
     {% endcall %}
     <div class="actions form-actions"><button type="submit" class="primary">{{ 'Enregistrer l\'exception' if editing == 'exception' else 'Ajouter l\'exception' }}</button>{% if editing == 'exception' %}<a class="btn" href="{{ url_for('auth_exceptions') }}">Annuler</a>{% endif %}</div>

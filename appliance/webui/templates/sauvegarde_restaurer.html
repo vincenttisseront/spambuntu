@@ -10,9 +10,9 @@
 <section class="card">
   <h2>Depuis un fichier</h2>
   <p>L'étape suivante montre le contenu et ce qui changerait. Rien n'est modifié avant votre confirmation.</p>
-  <form method="post" action="{{ url_for('restore_open') }}" enctype="multipart/form-data" class="form">{{ f.csrf() }}
-    <div class="field"><label for="f-file">Fichier de sauvegarde (.sbk)</label><input id="f-file" name="file" type="file" accept=".sbk" required></div>
-    <div class="field"><label for="f-passphrase">Phrase secrète</label><input id="f-passphrase" name="passphrase" type="password" autocomplete="off" required></div>
+  <form method="post" action="{{ url_for('restore_open') }}" enctype="multipart/form-data" class="form" data-wizard="create" data-review="off">{{ f.csrf() }}
+    {% call f.step('Fichier', 'Quelle sauvegarde ouvrir ?') %}<div class="field"><label for="f-file">Fichier de sauvegarde (.sbk)</label><input id="f-file" name="file" type="file" accept=".sbk" required></div>{% endcall %}
+    {% call f.step('Phrase secrète', 'Quelle phrase secrète la protège ?') %}<div class="field"><label for="f-passphrase">Phrase secrète</label><input id="f-passphrase" name="passphrase" type="password" autocomplete="off" required aria-describedby="h-passphrase"><p class="hint-text" id="h-passphrase">Celle que vous avez choisie en créant la sauvegarde.</p></div>{% endcall %}
     {{ f.save('Ouvrir la sauvegarde') }}
   </form>
 </section>
