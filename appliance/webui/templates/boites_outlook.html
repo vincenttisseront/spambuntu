@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% from "_auth.html" import copy %}
+{% block title %}Outlook · Spambuntu{% endblock %}
+{% block content %}
+<h1>Outlook et autres logiciels</h1>
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+{% if not ready %}
+<div class="banner warning" role="status">Renseignez d'abord un nom d'hôte complet, par exemple courrier.exemple.fr, dans <a href="{{ url_for('boites.settings_page') }}">Réglages</a>.
+  C'est l'adresse que les logiciels contactent ; rien n'est publié sans lui.</div>
+{% elif bad_certificate %}
+<div class="banner warning" role="alert"><strong>Le certificat du nœud n'est pas reconnu.</strong> Outlook, son connecteur et Thunderbird refuseront de se
+  connecter ou afficheront des avertissements. Installez un certificat d'une autorité reconnue au nom de {{ hostname }}
+  (<code>/etc/spambuntu/tls/mail.crt</code> et <code>mail.key</code>).</div>
+{% endif %}
+
+<form method="post" action="{{ url_for('boites.outlook_save') }}" class="card form">{{ f.csrf() }}
+  <h2>Ce que le nœud publie</h2>
+  {{ f.toggle('enabled', 'Configuration automatique du courrier', cfg.enabled, 'Outlook et Thunderbird trouvent seuls le serveur et les ports. La réponse est la même que l\'adresse existe ou non.') }}
+  {{ f.toggle('outlook', 'Page de téléchargement de l\'outil Outlook', cfg.outlook, 'Page publique, sans connexion : elle donne le nom du serveur et l\'outil qui prépare Outlook classique sous Windows.') }}
+  {{ f.text('dns_resolver', 'Serveur DNS à interroger', cfg.dns_resolver, 'Pour le contrôle ci-dessous. Vide : celui de cette machine. Si votre DNS interne diffère d\'internet, indiquez un résolveur public.', placeholder='9.9.9.9', mono=True) }}
+  {{ f.save() }}
+</form>
+
+{% if ready and cfg.outlook %}
+<section class="card">
+  <h2>Adresse à donner aux utilisateurs</h2>
+  <div class="auth-field"><span class="muted small">Page</span><code id="ol-page">{{ page_url }}</code>{{ copy('ol-page', "Copier l'adresse") }}</div>
+  <p class="muted small">L'utilisateur télécharge l'outil, saisit son adresse et son mot de passe, puis retrouve courrier, agendas, contacts et tâches.
+    L'outil convient à Outlook classique pour Windows, pas au « nouvel Outlook » ni au Mac.</p>
+</section>
+{% endif %}
+
+<form method="post" action="{{ url_for('boites.outlook_connector') }}" enctype="multipart/form-data" class="card form">{{ f.csrf() }}
+  <h2>Connecteur pour les postes sans internet <span class="pill {{ 'ok' if connector_present else 'off' }}">{{ 'Déposé' if connector_present else 'Facultatif' }}</span></h2>
+  <p>L'outil télécharge Outlook CalDav Synchronizer {{ connector.version }} depuis sa publication officielle et vérifie son empreinte. Si les postes
+    n'ont pas accès à GitHub, déposez ici le fichier <code>{{ connector_name }}</code> : ils le prendront sur ce nœud.</p>
+  <dl class="facts one"><dt>Publication officielle</dt><dd>{{ connector.url }}</dd><dt>SHA-256 attendue</dt><dd>{{ connector.sha256 }}</dd></dl>
+  <label>Fichier<input type="file" name="connecteur" accept=".zip" required></label>
+  <div class="actions"><button type="submit">{{ icon('upload') }}{{ 'Remplacer' if connector_present else 'Déposer' }}</button></div>
+</form>
+
+{% if dns %}
+<section class="card" id="dns">
+  <h2>Enregistrements DNS de {{ domain }}</h2>
+  <p>Créez-les chez l'hébergeur DNS du domaine. Les deux premiers suffisent pour Outlook et Thunderbird ; les autres aident les mobiles et les agendas.</p>
+  <form method="get" action="{{ url_for('boites.outlook_page') }}#dns" class="toolbar-row">
+    {% if domains|length > 1 %}<label class="ol-domain">Domaine <select name="domaine">{% for d in domains %}<option value="{{ d }}"{% if d == domain %} selected{% endif %}>{{ d }}</option>{% endfor %}</select></label>{% endif %}
+    <input type="hidden" name="controle" value="1">
+    <button type="submit">{{ icon('refresh') }}Vérifier</button>
+  </form>
+  {% for level, text in dns.notes %}<div class="banner {{ level }}" role="alert">{{ text }}</div>{% endfor %}
+  {% for r in dns.rows %}
+  <div class="auth-record">
+    <p><strong>{{ r.usage }}</strong>{% if checked %} <span class="pill {{ r.level }}">{{ r.text }}</span>{% elif not r.needed %} <span class="muted small">facultatif</span>{% endif %}</p>
+    <div class="auth-field"><span class="muted small">Nom</span><code id="ol-{{ r.key }}-n">{{ r.name }}</code>{{ copy('ol-' ~ r.key ~ '-n', 'Copier le nom') }}</div>
+    <div class="auth-field"><span class="muted small">Type</span><code>{{ r.type }}</code></div>
+    <div class="auth-field"><span class="muted small">Valeur</span><code id="ol-{{ r.key }}-v">{{ r.value }}</code>{{ copy('ol-' ~ r.key ~ '-v', 'Copier la valeur') }}</div>
+    {% if r.found %}<p class="muted small">Publié actuellement : {{ r.found|join(', ') }}</p>{% endif %}
+  </div>
+  {% endfor %}
+  <p class="muted small">Valeur SRV : priorité, poids, port, serveur. Ne créez pas autodiscover.{{ domain }} : Outlook l'essaierait en premier et le certificat du nœud ne couvre pas ce nom.</p>
+</section>
+{% elif ready %}
+<section class="card empty">{{ icon('globe') }}<p>Déclarez un domaine dans <a href="{{ url_for('boites.domains_page') }}">Domaines</a> pour voir les enregistrements DNS à créer.</p></section>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='auth.js') }}" defer></script>{% endblock %}

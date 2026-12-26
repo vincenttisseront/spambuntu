@@ -1,0 +1,9 @@
+[Unit]
+Description=Spambuntu - surveille le nom d'hôte et les domaines (autoconfiguration des logiciels de messagerie)
+
+[Path]
+PathChanged=/etc/spambuntu/boxes.json
+PathChanged=/etc/spambuntu/clients.json
+
+[Install]
+WantedBy=paths.target

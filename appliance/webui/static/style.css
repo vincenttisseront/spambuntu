@@ -1378,3 +1378,4 @@ table.list td.addr a:hover { text-decoration: underline; }
 .qr-row { margin-bottom: 1rem; display: flex; flex-wrap: wrap; gap: 1rem 1.5rem; align-items: flex-start; }
 .qr-row > div:last-child { flex: 1 1 16rem; }
 .qr-row ol { margin: 0 0 .75rem; padding-left: 1.25rem; }
+.ol-domain { display: flex; gap: .5rem; align-items: center; }

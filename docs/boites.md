@@ -15,7 +15,7 @@ destinataires. Condition : l'IP du nœud Boîtes est dans les réseaux de confia
 
 Appairage avec la passerelle et supervision du nœud : [nœuds Boîtes](noeuds-boites.md). Il fait ces réglages des deux côtés.
 
-Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md).
+Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md). Outlook et Thunderbird : [logiciels de messagerie](outlook.md).
 
 ## Lots
 1. Socle : rôle `boxes` (ISO, install.sh, paquets, pare-feu, TLS, unités systemd, Dovecot/Postfix).

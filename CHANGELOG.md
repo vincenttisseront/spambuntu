@@ -16,6 +16,10 @@ console web de l'appliance au moment de proposer la mise à jour.
   n'envoie qu'au nom de ces domaines (voir `docs/noeuds-boites.md`).
 - **Supervision du nœud dans la passerelle** : services, file d'attente, disques, sauvegarde, certificats, version, avec les alertes existantes.
   Aucune donnée de messagerie n'est transmise.
+- **Outlook classique (Windows)** : un outil à télécharger depuis le nœud installe le connecteur libre Outlook CalDav Synchronizer, dont il
+  vérifie l'empreinte et la signature, puis relie agendas, contacts et tâches. Nouvelle page « Outlook » et mode d'emploi `docs/outlook.md`.
+- **Configuration automatique du courrier** pour Outlook (Autodiscover) et Thunderbird (autoconfig), avec les enregistrements DNS à créer et
+  leur contrôle. Désactivée tant que vous ne l'activez pas dans la page « Outlook ».
 
 ### Sécurité
 - **Appairage d'un nœud sandbox** : une machine placée entre le nœud et la passerelle pouvait se faire passer pour elle en joignant sa propre autorité à

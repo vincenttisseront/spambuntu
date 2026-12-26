@@ -1,0 +1,13 @@
+[Unit]
+Description=Spambuntu - publication des réglages d'Outlook et de Thunderbird (nœud Boîtes)
+# Démarrée par la console via sudo (voir sudoers), par spambuntu-boxes-clients.path et au démarrage de la machine.
+After=local-fs.target
+ConditionPathExists=/opt/spambuntu/current/boxes/spambuntu_boxes_clients.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-boxes-clients apply
+TimeoutStartSec=1min
+
+[Install]
+WantedBy=multi-user.target
