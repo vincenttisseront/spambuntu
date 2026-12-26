@@ -98,8 +98,14 @@ def pid_alive(pid):
         return False
 
 
+NEW_POSTFIX = os.path.isfile("/lib/systemd/system/postfix@.service") and "debian-systemd-start" in open("/lib/systemd/system/postfix@.service").read()     # Ubuntu 26.04
+PG = ["/usr/bin/pg_ctlcluster", "--skip-systemctl-redirect", *(os.listdir("/etc/postgresql")[:1] if os.path.isdir("/etc/postgresql") else []), "main"]
+os.environ.update(MAIL_CONFIG="/etc/postfix", INVOCATION_ID="banc")
+
+
 def special(name):
-    return {"postfix.service": (["/usr/sbin/postfix", "start"], ["/usr/sbin/postfix", "stop"], ["/usr/sbin/postfix", "reload"])}.get(name)
+    return {"postfix.service": (["/usr/sbin/postfix", "debian-systemd-start" if NEW_POSTFIX else "start"], ["/usr/sbin/postfix", "stop"], ["/usr/sbin/postfix", "reload"], ["/usr/sbin/postfix", "status"]),
+            "postgresql.service": tuple([*PG, verb] for verb in ("start", "stop", "reload", "status"))}.get(name)
 
 
 def remains(u):
@@ -108,7 +114,7 @@ def remains(u):
 
 def active(name):
     if special(name):
-        return subprocess.run(["/usr/sbin/postfix", "status"], capture_output=True).returncode == 0
+        return subprocess.run(special(name)[3], capture_output=True).returncode == 0
     return pid_alive(state(name).get("pid", 0)) or bool(state(name).get("timer") or state(name).get("done"))
 
 
@@ -129,6 +135,9 @@ def start(name):
     if u is None:
         print(f"Unit {name} not found.", file=sys.stderr)
         return 5
+    for needed in " ".join(u.get("Requires", [])).split():
+        if needed.startswith("spambuntu-") and start(needed):
+            return 1
     env = environment(u)
     for kind, base in (("RuntimeDirectory", "/run"), ("StateDirectory", "/var/lib"), ("CacheDirectory", "/var/cache"), ("LogsDirectory", "/var/log")):
         for d in " ".join(u.get(kind, [])).split():
