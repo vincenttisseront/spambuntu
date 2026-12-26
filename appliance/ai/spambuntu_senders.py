@@ -13,7 +13,14 @@ Signaux déterministes (`observe`), calculés avant l'IA et transmis au moteur d
   HABIT_BREAK        au moins deux habitudes rompues (pays, logiciel, heure, signature)
   FAKE_REPLY         « Re: » sans aucun message d'origine, d'un expéditeur peu connu
   THREAD_HIJACK      réponse à un échange connu, envoyée par quelqu'un qui n'y participait pas
+  THREAD_LOOKALIKE   la même chose, depuis un domaine qui ressemble à celui d'un participant
+  THREAD_NAME        la même chose, sous le nom d'un participant mais avec une autre adresse
   NEW_IBAN           ce partenaire communique un IBAN qu'il n'avait jamais utilisé
+  IBAN_LOOKALIKE     IBAN inconnu, envoyé par une adresse qui imite un correspondant connu
+
+Mémoire des IBAN. Elle ne retient que des empreintes, et seulement d'un message authentifié, livré sans marquage. Le premier IBAN d'un
+partenaire sert de référence ; un autre n'est cru qu'une fois confirmé par l'administrateur, ou après `iban_trust_days` jours sans que
+personne ne l'ait refusé. L'IBAN d'une adresse imitatrice n'est jamais appris de lui-même.
 """
 from __future__ import annotations
 
@@ -28,13 +35,24 @@ import threading
 import time
 from pathlib import Path
 
+import spambuntu_bank as bank
+import spambuntu_visual as visual
+from spambuntu_dnscheck import org_domain
+
 DB_NAME = "senders.db"
 SALT_NAME = "salt"
-CODES = ("FIRST_CONTACT", "NAME_NEW_ADDRESS", "REPLYTO_CHANGED", "AUTH_BREAK", "HABIT_BREAK", "FAKE_REPLY", "THREAD_HIJACK", "NEW_IBAN")
+CODES = ("FIRST_CONTACT", "NAME_NEW_ADDRESS", "REPLYTO_CHANGED", "AUTH_BREAK", "HABIT_BREAK", "FAKE_REPLY", "THREAD_HIJACK", "THREAD_LOOKALIKE", "THREAD_NAME", "NEW_IBAN",
+         "IBAN_LOOKALIKE")
+IBAN_CODES, THREAD_CODES = ("NEW_IBAN", "IBAN_LOOKALIKE"), ("THREAD_LOOKALIKE", "THREAD_NAME")
+# Un message livré avec l'un de ces signaux et un marquage est trop douteux pour devenir une habitude.
+STRONG = ("THREAD_HIJACK", "NAME_NEW_ADDRESS", *IBAN_CODES, *THREAD_CODES)
 ESTABLISHED = 5                             # messages livrés à partir desquels une habitude compte
 MAX_DISTINCT = 12                           # valeurs différentes gardées par habitude
 MAX_RCPTS = 50
-IBAN_PROBATION = 7 * 86400
+IBAN_TRUST_DAYS = 30
+MANY_IBANS = 6                              # plateforme de facturation, affacturage : un IBAN de plus n'y veut rien dire
+ALERT_DAYS, MAX_ALERTS = 180, 5000
+MAX_LOOKS = 2_000_000                       # formes de noms de domaine gardées (une trentaine par correspondant)
 FREEMAIL = frozenset(("gmail.com", "outlook.com", "hotmail.com", "hotmail.fr", "outlook.fr", "live.fr", "live.com", "yahoo.com", "yahoo.fr", "orange.fr", "wanadoo.fr",
                       "free.fr", "sfr.fr", "laposte.net", "icloud.com", "me.com", "proton.me", "protonmail.com", "gmx.com", "gmx.fr", "bbox.fr", "aol.com"))
 REPLY_RE = re.compile(r"^\s*(?:re|ré|rép|aw|sv|antw)\s*(?:\[\d+\])?\s*:", re.I)
@@ -51,11 +69,18 @@ CREATE TABLE IF NOT EXISTS relations(s BLOB, r BLOB, first INTEGER, last INTEGER
 CREATE TABLE IF NOT EXISTS names(k BLOB, s BLOB, last INTEGER, n INTEGER, PRIMARY KEY(k, s)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS threads(m BLOB, p BLOB, t INTEGER, PRIMARY KEY(m, p)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS ibans(d BLOB, i BLOB, first INTEGER, last INTEGER, n INTEGER, PRIMARY KEY(d, i)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS correspondents(k BLOB PRIMARY KEY, first INTEGER, last INTEGER, n INTEGER) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS looks(v BLOB, d BLOB, PRIMARY KEY(v, d)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS own_ibans(i BLOB PRIMARY KEY, t INTEGER) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS alerts(ref TEXT PRIMARY KEY, d BLOB, i BLOB, t INTEGER, last INTEGER, n INTEGER, code TEXT, country TEXT, sender TEXT, qid TEXT,
+  state TEXT, decided INTEGER) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS senders_last ON senders(last);
 CREATE INDEX IF NOT EXISTS relations_last ON relations(last);
 CREATE INDEX IF NOT EXISTS threads_t ON threads(t);
+CREATE INDEX IF NOT EXISTS looks_d ON looks(d);
 """
+TABLES = ("senders", "domains", "relations", "names", "threads", "ibans", "correspondents", "looks", "own_ibans", "alerts")
 
 
 def _salt(path: Path) -> bytes:
@@ -86,7 +111,7 @@ class SenderBase:
     def __init__(self, directory: Path, now=time.time):
         self.dir, self.now = Path(directory), now
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.salt = _salt(self.dir / SALT_NAME)
+        self._load_salt()
         self.lock = threading.Lock()
         path = self.dir / DB_NAME
         self.db = sqlite3.connect(path, timeout=5, check_same_thread=False, isolation_level=None)
@@ -95,7 +120,21 @@ class SenderBase:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.executescript(SCHEMA)
+        if "ok" not in {r[1] for r in self.db.execute("PRAGMA table_info(ibans)")}:          # base d'une version précédente
+            with contextlib.suppress(sqlite3.OperationalError):                              # ajoutée au même instant par l'autre programme
+                self.db.execute("ALTER TABLE ibans ADD COLUMN ok INTEGER DEFAULT 0")
         self.db.execute("INSERT OR IGNORE INTO meta VALUES('since', ?)", (str(int(self.now())),))
+
+    def _load_salt(self) -> None:
+        self.salt = _salt(self.dir / SALT_NAME)
+        self._salt_seen = (self.dir / SALT_NAME).stat().st_ino, (self.dir / SALT_NAME).stat().st_mtime_ns
+
+    def _follow_salt(self) -> None:
+        """La console efface la base par un autre programme, qui renouvelle le sel : le service doit suivre."""
+        with contextlib.suppress(OSError):
+            stat = (self.dir / SALT_NAME).stat()
+            if (stat.st_ino, stat.st_mtime_ns) != self._salt_seen:
+                self._load_salt()
 
     def close(self) -> None:
         with self.lock:
@@ -115,18 +154,45 @@ class SenderBase:
 
     # ------------------------------------------------------------------ observation
 
-    def observe(self, meta: dict, parts: dict, warmup_days: int = 14) -> dict:
-        """Compare un message entrant à la base, sans la modifier : {"signals": [{code, text}], "facts": [...], "warm", "known"}.
+    def _partner(self, address: str, domain: str) -> bytes:
+        """À qui rattacher un IBAN. Un domaine de messagerie gratuite ne désigne pas un partenaire : la relation se lit sur l'adresse."""
+        return self._h("a", address) if domain in FREEMAIL else self._h("d", org_domain(domain))
+
+    def _imitated(self, domain: str) -> set:
+        """Correspondants connus dont le nom de domaine ressemble à celui-ci, et qui étaient là avant lui."""
+        if domain in FREEMAIL:
+            return set()
+        org = org_domain(domain)
+        own, (exact, near) = self._h("d", org), visual.variants(org)
+        keys = [self._h("v", v) for v in exact | visual.words(org)] + [self._h("w", v) for v in near]
+        if not keys:
+            return set()
+        first = (self._one("SELECT first FROM correspondents WHERE k=?", (own,)) or (int(self.now()) + 1,))[0]
+        rows = self.db.execute(f"SELECT DISTINCT d FROM looks JOIN correspondents ON k=d WHERE v IN ({','.join('?' * len(keys))}) AND d<>? AND first<? LIMIT 20",  # noqa: S608
+                               (*keys, own, first))
+        return {r[0] for r in rows}
+
+    def _namesakes(self, name: str, sender: bytes, domain: str, first: int) -> set:
+        """Correspondants établis qui portent ce nom avec une autre adresse, hors de ce domaine, et connus avant celui-ci."""
+        out = set()
+        if name:
+            rows = self.db.execute("SELECT names.s, senders.d, senders.first FROM names JOIN senders ON senders.k=names.s WHERE names.k=? AND names.s<>? AND names.n>=2"
+                                   " ORDER BY names.n DESC LIMIT 10", (self._h("n", name), sender)).fetchall()
+            for other, dom, since in rows:
+                if (domain in FREEMAIL or dom != self._h("d", domain)) and (not first or since < first):
+                    out |= {other, dom}                      # l'IBAN connu est rangé sous l'adresse (messagerie gratuite) ou sous le domaine
+        return out
+
+    def observe(self, meta: dict, parts: dict, warmup_days: int = 14, trust_days: int = IBAN_TRUST_DAYS) -> dict:
+        """Compare un message entrant à la base, sans la modifier : {"signals": [{code, text}], "facts": [...], "warm", "known", "alerts"}.
 
         `meta` : from_addr, rcpts, auth (bool), country, hour. `parts` : résultat de spambuntu_ai_text.extract."""
-        from spambuntu_ai_text import ibans
+        self._follow_salt()
         now, address = int(self.now()), (meta.get("from_addr") or parts.get("from_addr") or "").lower()
-        out = {"signals": [], "facts": [], "warm": False, "known": 0, "domain_known": 0}
+        out = {"signals": [], "facts": [], "warm": False, "known": 0, "domain_known": 0, "alerts": []}
         if "@" not in address:
             return out
         domain, sender = _domain(address), self._h("a", address)
-        # Un domaine de messagerie gratuite ne désigne pas un partenaire : la relation se lit sur l'adresse.
-        partner = self._h("a" if domain in FREEMAIL else "d", address if domain in FREEMAIL else domain)
         rcpts = [r.lower() for r in meta.get("rcpts", []) if "@" in r][:MAX_RCPTS]
         auth = bool(meta.get("auth"))
         signal = lambda code, text: out["signals"].append({"code": code, "text": text})      # noqa: E731
@@ -172,8 +238,9 @@ class SenderBase:
                 signal("HABIT_BREAK", "Habitudes rompues : " + ", ".join(broken))
             if broken:
                 out["facts"].append("Changement d'habitude de l'expéditeur : " + ", ".join(broken) + ".")
-            self._thread(parts, address, domain, rcpts, count, auth, signal, out)
-            self._bank(parts, ibans(parts.get("full_text") or parts.get("text", "")), partner, dom[0] if domain not in FREEMAIL else count, signal, out)
+            imitated = self._imitated(domain)
+            self._thread(parts, address, domain, name, imitated, count, signal, out)
+            self._bank(parts, address, domain, imitated | self._namesakes(name, sender, domain, first), trust_days, signal, out)
         return out
 
     def _broken_habits(self, habits: dict, count: int, meta: dict, parts: dict) -> list:
@@ -201,57 +268,166 @@ class SenderBase:
             broken.append("signature différente")
         return broken
 
-    def _thread(self, parts, address, domain, rcpts, count, auth, signal, out) -> None:
+    def _thread(self, parts, address, domain, name, imitated, count, signal, out) -> None:
         parents = [p for p in dict.fromkeys([parts.get("in_reply_to", ""), *parts.get("references", [])]) if p][:12]
         if not parents:
             if REPLY_RE.match(parts.get("subject", "")) and count < 2:
                 signal("FAKE_REPLY", "L'objet annonce une réponse, mais le message ne se rattache à aucun échange")
                 out["facts"].append("L'objet commence par « Re: » mais le message ne se rattache à aucun échange antérieur.")
             return
-        people, seen = set(), False
+        people, mine = set(), {self._h("a", address)} | ({self._h("d", domain), self._h("d", org_domain(domain))} if domain not in FREEMAIL else set())
+        targets = set()
         for parent in parents:
-            rows = [r[0] for r in self.db.execute("SELECT p FROM threads WHERE m=?", (self._h("m", parent),))]
-            seen = seen or bool(rows)
-            people.update(rows)
-        if not seen:
+            present = {r[0] for r in self.db.execute("SELECT p FROM threads WHERE m=?", (self._h("m", parent),))}
+            people |= present
+            if not present & mine:                       # les deux domaines réunis dans un même message : deux vrais participants
+                targets |= present & imitated
+            else:
+                imitated = imitated - present
+        targets &= imitated
+        if not people:
             return
+        # Vérifié même pour un participant : la victime a pu répondre une première fois à l'imitateur.
+        if targets:
+            signal("THREAD_LOOKALIKE", "Réponse à un échange connu, depuis un domaine qui ressemble à celui d'un participant")
+            out["facts"].append("Le message reprend un échange connu depuis un domaine qui imite celui d'un participant.")
         # Participants : adresses ou domaines (un collègue peut prendre le relais).
-        if self._h("a", address) in people or (domain not in FREEMAIL and self._h("d", domain) in people):
-            out["facts"].append("Réponse dans un échange connu, d'un de ses participants.")
+        if people & mine:
+            if not targets:
+                out["facts"].append("Réponse dans un échange connu, d'un de ses participants.")
             return
+        # Le nom figurait dans l'échange, ou c'est celui sous lequel un participant écrit d'habitude.
+        if name and (self._h("t", name) in people or any(r[0] in people for r in self.db.execute("SELECT s FROM names WHERE k=? LIMIT 50", (self._h("n", name),)))):
+            signal("THREAD_NAME", "Réponse à un échange connu, sous le nom d'un participant mais avec une autre adresse")
+            out["facts"].append("Le message porte le nom d'un participant de l'échange, avec une autre adresse que la sienne.")
         signal("THREAD_HIJACK", "Réponse à un échange connu, envoyée par une adresse étrangère à cet échange")
         out["facts"].append("Le message reprend un échange connu, mais son expéditeur n'y participait pas.")
 
-    def _bank(self, parts, found, partner, seen, signal, out) -> None:
+    # ------------------------------------------------------------------ IBAN
+
+    @staticmethod
+    def ibans_of(parts: dict) -> list:
+        """IBAN du message : ceux que le service a lus (texte et documents), sinon ceux du texte."""
+        found = parts.get("ibans")
+        return found if isinstance(found, list) else bank.find(f"{parts.get('subject', '')}\n{parts.get('full_text') or parts.get('text', '')}")
+
+    def _bank(self, parts, address, domain, imitated, trust_days, signal, out) -> None:
         announced = bool(BANK_CHANGE_RE.search(f"{parts.get('subject', '')}\n{parts.get('full_text') or parts.get('text', '')}"[:20000]))
-        if found:
-            # Un nouvel IBAN reste « nouveau » pendant sept jours, même après une première livraison : le temps de vérifier.
-            seen_ibans = dict(self.db.execute("SELECT i, first FROM ibans WHERE d=?", (partner,)).fetchall())
-            origin, limit = min(seen_ibans.values(), default=0), int(self.now()) - IBAN_PROBATION
-            known = {i for i, first in seen_ibans.items() if first <= max(origin, limit)}
-            fresh = [i for i in found if self._h("i", i) not in known]
-            countries = sorted({i[:2] for i in found})
-            if fresh and known:
-                signal("NEW_IBAN", "IBAN différent de ceux que ce partenaire a déjà communiqués")
-                out["facts"].append(f"IBAN différent de ceux déjà communiqués par ce partenaire (pays du compte : {', '.join(countries)}).")
-            elif fresh and announced:
-                signal("NEW_IBAN", "Changement de coordonnées bancaires annoncé, avec un IBAN jamais vu")
-                out["facts"].append(f"Changement de coordonnées bancaires annoncé, IBAN jamais vu (pays du compte : {', '.join(countries)}).")
-            elif not fresh:
-                out["facts"].append("L'IBAN cité est déjà connu pour ce partenaire.")
-        elif announced:
-            out["facts"].append("Le message parle d'un changement de coordonnées bancaires.")
+        ours = {r[0] for r in self.db.execute("SELECT i FROM own_ibans")}
+        found = {self._h("i", i): i[:2] for i in self.ibans_of(parts)}
+        found = {h: country for h, country in found.items() if h not in ours}
+        if not found:
+            if announced:
+                out["facts"].append("Le message parle d'un changement de coordonnées bancaires.")
+            return
+        partner, old = self._partner(address, domain), self._h("d", domain)           # `old` : clé des versions précédentes (sous-domaine)
+        refused = {r[0] for r in self.db.execute("SELECT i FROM alerts WHERE state='refused'")}
+        known, confirmed = self._trusted({partner, old}, trust_days)
+        theirs = set()
+        for other in imitated - {partner, old}:
+            theirs |= self._trusted({other}, trust_days)[0]
+        if imitated - {partner, old}:
+            fresh = [h for h in found if h not in confirmed | theirs]
+            code, text = "IBAN_LOOKALIKE", "IBAN inconnu, envoyé par une adresse qui ressemble à celle d'un correspondant connu"
+            fact = "L'expéditeur ressemble à un correspondant connu sans être lui, et communique un IBAN jamais vu"
+        else:
+            fresh = [h for h in found if h not in known]
+            code, text, fact = "NEW_IBAN", "IBAN différent de ceux que ce partenaire a déjà communiqués", "IBAN différent de ceux déjà communiqués par ce partenaire"
+            if fresh and len(known) >= MANY_IBANS and not refused & set(found):
+                out["facts"].append("Cet expéditeur communique d'ordinaire beaucoup d'IBAN différents.")
+                return
+            if fresh and not known and not refused & set(found):
+                if not announced:
+                    return
+                text, fact = "Changement de coordonnées bancaires annoncé, avec un IBAN jamais vu", "Changement de coordonnées bancaires annoncé, IBAN jamais vu"
+        if refused & set(found):                         # quel que soit l'expéditeur : l'escroc change de nom, pas toujours de compte
+            fresh = list(dict.fromkeys([*fresh, *(refused & set(found))]))
+            text, fact = "IBAN que l'administrateur a refusé", "IBAN déjà refusé par l'administrateur"
+        if not fresh:
+            out["facts"].append("L'IBAN cité est déjà connu pour ce partenaire.")
+            return
+        signal(code, text)
+        out["facts"].append(f"{fact} (pays du compte : {', '.join(sorted({found[h] for h in fresh}))}).")
+        out["alerts"] = [{"ref": self._ref(partner, h), "d": partner, "i": h, "code": code, "country": found[h], "sender": address} for h in fresh[:10]]
+
+    @staticmethod
+    def _ref(partner: bytes, iban: bytes) -> str:
+        return hashlib.sha256(partner + iban).hexdigest()[:16]
+
+    def _trusted(self, partners: set, trust_days: int) -> tuple:
+        """(IBAN crus, dont ceux que l'administrateur a confirmés). Le premier vu d'un partenaire sert de référence, sauf s'il a été signalé."""
+        limit = int(self.now()) - trust_days * 86400 if trust_days else -1            # 0 : jamais sans confirmation
+        known, confirmed = set(), set()
+        for d in partners:
+            state = dict(self.db.execute("SELECT i, state FROM alerts WHERE d=?", (d,)))
+            rows = self.db.execute("SELECT i, first, ok FROM ibans WHERE d=?", (d,)).fetchall()
+            origin = min((first for _, first, _ in rows), default=0)
+            for i, first, ok in rows:
+                if ok:
+                    confirmed.add(i)
+                elif state.get(i) != "refused" and (first <= limit or first <= origin and i not in state):
+                    known.add(i)
+        return known | confirmed, confirmed
+
+    def note_alerts(self, alerts: list, qid: str = "") -> None:
+        """Garde trace des IBAN signalés, pour que l'administrateur les confirme ou les refuse. Seule table où l'expéditeur est lisible."""
+        now = int(self.now())
+        with self.lock:
+            for a in alerts:
+                self.db.execute("INSERT INTO alerts VALUES(?,?,?,?,?,1,?,?,?,?,'',0) ON CONFLICT DO UPDATE SET last=excluded.last, n=n+1, qid=excluded.qid, code=excluded.code",
+                                (a["ref"], a["d"], a["i"], now, now, a["code"], a["country"], a["sender"][:254], qid[:25]))
+            self.db.execute("DELETE FROM alerts WHERE state='' AND ref IN (SELECT ref FROM alerts WHERE state='' ORDER BY last DESC LIMIT -1 OFFSET ?)", (MAX_ALERTS,))
+
+    def alerts(self, limit: int = 100) -> list:
+        """IBAN signalés, ceux qui attendent une décision d'abord."""
+        fields = ("ref", "t", "last", "n", "code", "country", "sender", "qid", "state", "decided")
+        with self.lock:
+            return [dict(zip(fields, r, strict=True)) for r in self.db.execute(
+                f"SELECT {', '.join(fields)} FROM alerts ORDER BY state<>'', last DESC LIMIT ?", (limit,))]          # noqa: S608
+
+    def decide(self, ref: str, verdict: str, iban: str = "") -> None:
+        """`partner` : IBAN vérifié auprès du correspondant ; `own` : l'un de nos comptes ; `refused` : fraude ou erreur ; `reset`.
+        Une confirmation exige de saisir l'IBAN vérifié : il doit être celui qui a été signalé. Lève ValueError."""
+        now = int(self.now())
+        with self.lock:
+            row = self._one("SELECT d, i FROM alerts WHERE ref=?", (ref,))
+            if row is None:
+                raise ValueError("Cet IBAN n'est plus dans la liste")
+            if verdict in ("partner", "own"):
+                typed = bank.find(iban)
+                if len(typed) != 1:
+                    raise ValueError("IBAN incomplet ou mal recopié : sa clé de contrôle est fausse")
+                if self._h("i", typed[0]) != row[1]:
+                    raise ValueError("Cet IBAN n'est pas celui du message : ne payez pas, le message est probablement frauduleux")
+            elif verdict not in ("refused", "reset"):
+                raise ValueError("Décision inconnue")
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                self.db.execute("DELETE FROM own_ibans WHERE i=?", (row[1],))
+                if verdict != "refused":                 # sinon gardé : l'IBAN suivant ne doit pas passer pour le premier
+                    self.db.execute("DELETE FROM ibans WHERE d=? AND i=?", row)
+                if verdict == "partner":
+                    self.db.execute("INSERT INTO ibans(d, i, first, last, n, ok) VALUES(?,?,?,?,1,1)", (*row, now, now))
+                elif verdict == "own":
+                    self.db.execute("INSERT INTO own_ibans VALUES(?,?)", (row[1], now))
+                self.db.execute("UPDATE alerts SET state=?, decided=? WHERE ref=?", ("" if verdict == "reset" else verdict, 0 if verdict == "reset" else now, ref))
+                self.db.execute("COMMIT")
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
 
     # ------------------------------------------------------------------ apprentissage
 
-    def commit(self, meta: dict, parts: dict) -> None:
-        """Mémorise un message livré (entrant), ou un message sortant (meta["internal"])."""
-        from spambuntu_ai_text import ibans
+    def commit(self, meta: dict, parts: dict, signals=(), clean: bool = True) -> None:
+        """Mémorise un message livré (entrant), ou un message sortant (meta["internal"]). `signals` : codes levés à son arrivée ;
+        `clean` : livré sans marquage. Un IBAN ou un correspondant n'est retenu que d'un message authentifié et livré sans marquage."""
+        self._follow_salt()
         now, address = int(self.now()), (meta.get("from_addr") or parts.get("from_addr") or "").lower()
         rcpts = [r.lower() for r in meta.get("rcpts", []) if "@" in r][:MAX_RCPTS]
         if "@" not in address:
             return
         domain, sender = _domain(address), self._h("a", address)
+        proven, hijack = bool(meta.get("auth")) and clean, "THREAD_HIJACK" in signals or "THREAD_LOOKALIKE" in signals
         with self.lock:
             self.db.execute("BEGIN IMMEDIATE")
             try:
@@ -259,21 +435,44 @@ class SenderBase:
                     # Courrier sortant : le destinataire externe devient un correspondant connu de son auteur.
                     for r in rcpts:
                         self._relation(self._h("a", r), sender, now)
+                    for d in {_domain(r) for r in rcpts}:
+                        self._correspondent(d, now)
                 else:
                     self._sender(sender, domain, meta, parts, now)
                     for r in rcpts:
                         self._relation(sender, self._h("a", r), now)
-                    partner = self._h("a" if domain in FREEMAIL else "d", address if domain in FREEMAIL else domain)
-                    for iban in ibans(parts.get("full_text") or parts.get("text", "")):
-                        self.db.execute("INSERT INTO ibans VALUES(?,?,?,?,1) ON CONFLICT DO UPDATE SET last=excluded.last, n=n+1", (partner, self._h("i", iban), now, now))
+                    if proven:
+                        self._correspondent(domain, now)
+                    if proven and "IBAN_LOOKALIKE" not in signals:
+                        partner = self._partner(address, domain)
+                        for iban in self.ibans_of(parts):
+                            self.db.execute("INSERT INTO ibans(d, i, first, last, n, ok) VALUES(?,?,?,?,1,0) ON CONFLICT DO UPDATE SET last=excluded.last, n=n+1",
+                                            (partner, self._h("i", iban), now, now))
                 if parts.get("mid"):
-                    people = {self._h("a", address), *(self._h("a", r) for r in rcpts), *(self._h("a", a) for _, a in parts.get("people", []) if "@" in a)}
-                    people |= {self._h("d", d) for d in {domain, *(_domain(a) for _, a in parts.get("people", []) if "@" in a)} if d and d not in FREEMAIL}
-                    self.db.executemany("INSERT OR IGNORE INTO threads VALUES(?,?,?)", [(self._h("m", parts["mid"]), p, now) for p in list(people)[:80]])
+                    # Un expéditeur étranger à l'échange n'en devient pas un participant parce que son message a été livré.
+                    cited = [(n, a) for n, a in parts.get("people", []) if "@" in a and not (hijack and a.lower() == address)]
+                    people = {*(self._h("a", r) for r in rcpts), *(self._h("a", a) for _, a in cited), *(() if hijack else (sender,))}
+                    spoken = {_domain(a) for _, a in cited} | {_domain(r) for r in rcpts} | ({domain} if not hijack else set())
+                    if hijack:
+                        spoken.discard(domain)
+                    people |= {self._h("d", x) for d in spoken if d and d not in FREEMAIL for x in (d, org_domain(d))}
+                    people |= {self._h("t", n) for n in (self._name(n) for n, _ in cited) if n}
+                    self.db.executemany("INSERT OR IGNORE INTO threads VALUES(?,?,?)", [(self._h("m", parts["mid"]), p, now) for p in list(people)[:150]])
                 self.db.execute("COMMIT")
             except BaseException:
                 self.db.execute("ROLLBACK")
                 raise
+
+    def _correspondent(self, domain: str, now: int) -> None:
+        """Retient un domaine avec qui l'organisation échange, et les formes qui permettront de reconnaître son imitation."""
+        if not domain or domain in FREEMAIL:
+            return
+        org = org_domain(domain)
+        key, (exact, near) = self._h("d", org), visual.variants(org)
+        fresh = self._one("SELECT 1 FROM correspondents WHERE k=?", (key,)) is None
+        self.db.execute("INSERT INTO correspondents VALUES(?,?,?,1) ON CONFLICT DO UPDATE SET last=excluded.last, n=n+1", (key, now, now))
+        if fresh:
+            self.db.executemany("INSERT OR IGNORE INTO looks VALUES(?,?)", [(self._h("v", v), key) for v in exact] + [(self._h("w", v), key) for v in near])
 
     def _relation(self, s: bytes, r: bytes, now: int) -> None:
         self.db.execute("INSERT INTO relations VALUES(?,?,?,?,1) ON CONFLICT DO UPDATE SET last=excluded.last, n=n+1", (s, r, now, now))
@@ -313,27 +512,37 @@ class SenderBase:
         limit = int(self.now()) - retention_days * 86400
         removed = 0
         with self.lock:
-            for table, column in (("senders", "last"), ("domains", "last"), ("relations", "last"), ("names", "last"), ("ibans", "last")):
+            for table, column in (("senders", "last"), ("domains", "last"), ("relations", "last"), ("names", "last"), ("ibans", "last"), ("correspondents", "last")):
+                if table == "ibans":                     # une vérification faite par l'administrateur ne s'oublie pas aussi vite
+                    removed += self.db.execute("DELETE FROM ibans WHERE last<? AND (ok=0 OR last<?)", (limit, limit - 730 * 86400)).rowcount
+                    continue
                 removed += self.db.execute(f"DELETE FROM {table} WHERE {column}<?", (limit,)).rowcount
+            # Un domaine vu une seule fois n'est pas un correspondant : oublié au bout de 90 jours.
+            self.db.execute("DELETE FROM correspondents WHERE n<2 AND last<?", (int(self.now()) - 90 * 86400,))
+            if self._one("SELECT count(*) FROM looks")[0] > MAX_LOOKS:
+                self.db.execute("DELETE FROM correspondents WHERE k IN (SELECT k FROM correspondents ORDER BY n, last LIMIT (SELECT count(*)/4 FROM correspondents))")
+            self.db.execute("DELETE FROM looks WHERE d NOT IN (SELECT k FROM correspondents)")
+            self.db.execute("DELETE FROM alerts WHERE state<>'refused' AND last<?", (int(self.now()) - ALERT_DAYS * 86400,))
             removed += self.db.execute("DELETE FROM threads WHERE t<?", (max(limit, int(self.now()) - 90 * 86400),)).rowcount
         return removed
 
     def clear(self) -> None:
         """Efface tout, y compris le sel : les empreintes précédentes deviennent définitivement inutilisables."""
         with self.lock:
-            for table in ("senders", "domains", "relations", "names", "threads", "ibans"):
+            for table in TABLES:
                 self.db.execute(f"DELETE FROM {table}")
             self.db.execute("INSERT OR REPLACE INTO meta VALUES('since', ?)", (str(int(self.now())),))
             self.db.execute("VACUUM")
             (self.dir / SALT_NAME).unlink(missing_ok=True)
-            self.salt = _salt(self.dir / SALT_NAME)
+            self._load_salt()
 
     def stats(self) -> dict:
         with self.lock:
             count = lambda table: self._one(f"SELECT count(*) FROM {table}")[0]              # noqa: E731
             size = sum(p.stat().st_size for p in self.dir.glob(DB_NAME + "*"))
             return {"since": int(self._one("SELECT v FROM meta WHERE k='since'")[0]), "senders": count("senders"), "domains": count("domains"),
-                    "relations": count("relations"), "ibans": count("ibans"), "bytes": size}
+                    "relations": count("relations"), "ibans": count("ibans"), "correspondents": count("correspondents"),
+                    "waiting": self._one("SELECT count(*) FROM alerts WHERE state=''")[0], "bytes": size}
 
 
 def auth_same_domain(base: SenderBase, known: list, domain: str) -> bool:

@@ -106,6 +106,7 @@ la colonne « 24 h », puis terminez l'observation avec le bouton ▷ de la list
 | `policy_reject` | refus décidés par les pages Authentification, Pièces jointes, Liens, Réputation |
 | `inbound_malware`, `inbound_impostor`, `inbound_phish` | dangers : quarantaine de l'administrateur |
 | `policy_att`, `policy_url` | quarantaines décidées par les pages Pièces jointes et Liens |
+| `policy_fraud` | quarantaines décidées par la page Analyse IA, onglet « IBAN et échanges détournés » |
 | `user_block` | expéditeur bloqué par le destinataire (portail) : quarantaine accessible |
 | `inbound_safe` | liste sûre, expéditeur authentifié : livraison |
 | `inbound_dmarc` | échec DMARC avec politique « reject » : rejet |

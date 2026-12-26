@@ -27,6 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # exécuté avec python3 -I
 import spambuntu_ai as ai  # noqa: E402
+import spambuntu_bank as bank  # noqa: E402
 import spambuntu_events as events  # noqa: E402
 import spambuntu_senders as senders  # noqa: E402
 import spambuntu_similarity as similar  # noqa: E402
@@ -81,8 +82,8 @@ class Engine:
             self.cache.purge(max(1, cfg["similar_hours"]) * 3600)
 
     @staticmethod
-    def _extract(raw: bytes, meta: dict, cfg: dict) -> dict:
-        parts = ai.extract(raw, cfg["max_chars"])
+    def _extract(raw: bytes, meta: dict, cfg: dict, on_file=None) -> dict:
+        parts = ai.extract(raw, cfg["max_chars"], on_file)
         if meta.get("truncated") and parts["files"]:
             parts["files"] = parts["files"][:-1]            # gros message coupé par Rspamd : l'empreinte de la dernière pièce serait fausse
         return parts
@@ -91,13 +92,26 @@ class Engine:
 
     def sender(self, raw: bytes, meta: dict) -> dict:
         cfg = self.config()
-        parts = self._extract(raw, meta, cfg)
+        documents = bank.Documents() if cfg["sender_mode"] != "off" and not meta["internal"] else None
+        parts = self._extract(raw, meta, cfg, documents)
+        if documents:
+            parts["ibans"] = list(dict.fromkeys([*bank.find(f"{parts['subject']}\n{parts['full_text']}"), *documents.ibans]))
         meta = {**meta, "auth": meta["authenticated"], "hour": time.localtime(self.now()).tm_hour}
         out = {"ok": True, "mode": cfg["sender_mode"], "signals": [], "ai": cfg["mode"] != "off"}
-        observed = {"signals": [], "facts": [], "known": 0, "warm": False}
+        observed = {"signals": [], "facts": [], "known": 0, "warm": False, "alerts": []}
         if cfg["sender_mode"] != "off" and not meta["internal"]:
-            observed = self.base.observe(meta, parts, cfg["sender_warmup_days"])
+            observed = self.base.observe(meta, parts, cfg["sender_warmup_days"], cfg["iban_trust_days"])
             out["signals"] = observed["signals"]
+            for key, codes in (("iban_action", senders.IBAN_CODES), ("thread_action", senders.THREAD_CODES)):
+                raised = [s for s in observed["signals"] if s["code"] in codes]
+                if raised and cfg[key] != "signal":          # réglage propre à cette fraude : publié même quand le reste est en observation
+                    for s in raised:
+                        s["publish"] = True
+                    if cfg[key] == "quarantine":
+                        out["quarantine"] = raised[0]["text"]
+            if observed["alerts"] and not meta["rescan"]:
+                with contextlib.suppress(sqlite3.Error):
+                    self.base.note_alerts(observed["alerts"], meta["qid"])
         if not meta["rescan"]:
             if not meta["internal"]:
                 self._print(meta, parts)
@@ -176,10 +190,10 @@ class Engine:
             item = self.pending.pop(uid, None)
         if item is None or item["meta"]["rescan"] or action not in ("no action", "add header", "rewrite subject") or self.config()["sender_mode"] == "off":
             return False
-        # Un message livré avec un marquage et un signal fort est trop douteux pour devenir une habitude.
-        if any(s["code"] in ("THREAD_HIJACK", "NAME_NEW_ADDRESS", "NEW_IBAN") for s in item["observed"]["signals"]) and action != "no action":
+        codes = [s["code"] for s in item["observed"]["signals"]]
+        if any(code in senders.STRONG for code in codes) and action != "no action":
             return False
-        self.base.commit(item["meta"], item["parts"])
+        self.base.commit(item["meta"], item["parts"], codes, action == "no action")
         return True
 
 

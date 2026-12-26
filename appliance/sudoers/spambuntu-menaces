@@ -29,7 +29,9 @@ Cmnd_Alias SPAMBUNTU_AI = \
     /usr/local/sbin/spambuntu-ai corrections, \
     /usr/local/sbin/spambuntu-ai forget *, \
     /usr/local/sbin/spambuntu-ai senders, \
-    /usr/local/sbin/spambuntu-ai senders --clear
+    /usr/local/sbin/spambuntu-ai senders --clear, \
+    /usr/local/sbin/spambuntu-ai iban-alerts, \
+    /usr/local/sbin/spambuntu-ai iban-decide *
 spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_THREATS, SPAMBUNTU_REPORTS, SPAMBUNTU_AI
 # Le portail signale un message au nom de SON destinataire, vérifié par un jeton signé (contrat 6).
 spambuntu-portal ALL=(root) NOPASSWD: /usr/local/sbin/spambuntu-reports submit --recipient * --qid * --source portail

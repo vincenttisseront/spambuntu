@@ -100,6 +100,8 @@ up() {
         printf 'Banc.Test.Virus:0:*:%s\n' "$(printf 'SPAMBUNTU-VIRUS-DE-TEST' | od -An -tx1 | tr -d ' \n')" > "$r/var/lib/clamav/banc.ndb"
         inside "$n" chown -R clamav:clamav /var/lib/clamav
     fi
+    # Hôte sans IPv6 : le paquet Postfix laisse alors inet_protocols vide, et n'écoute nulle part.
+    [ "$role" != gateway ] || [ -e /proc/net/if_inet6 ] || inside "$n" postconf -e inet_protocols=ipv4
     copy_code "$r"
     inside "$n" env SKIP_PACKAGES=1 SPAMBUNTU_PASSWORD_FILE=/root/console-password bash /opt/src/install.sh --role "$role"
     if [ "$role" = gateway ]; then

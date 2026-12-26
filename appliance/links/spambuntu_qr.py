@@ -34,14 +34,17 @@ def available() -> dict:
 LIMITS = ["/usr/bin/prlimit", f"--as={640 * 1024 * 1024}", "--cpu=6", f"--fsize={64 * 1024 * 1024}", "--core=0", "--"]
 
 
-def _run(args: list, cwd: str, timeout: float = 8.0) -> bytes:
-    with _SLOTS:
-        try:
-            r = subprocess.run([*LIMITS, *args], cwd=cwd, env={**ENV, "TMPDIR": cwd}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                               timeout=timeout, check=False)
-            return r.stdout[:256 * 1024]
-        except (OSError, subprocess.SubprocessError):
-            return b""
+def _run(args: list, cwd: str, timeout: float = 8.0, limits=None, patience: float = -1) -> bytes:
+    if not _SLOTS.acquire(timeout=patience):
+        return b""
+    try:
+        r = subprocess.run([*(limits or LIMITS), *args], cwd=cwd, env={**ENV, "TMPDIR": cwd}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=timeout, check=False)
+        return r.stdout[:256 * 1024]
+    except (OSError, subprocess.SubprocessError):
+        return b""
+    finally:
+        _SLOTS.release()
 
 
 def image_kind(data: bytes) -> str:
@@ -115,6 +118,22 @@ def read_pdf(data: bytes) -> dict:
             pages = sorted(p.name for p in Path(tmp).glob("page*.png"))[:PDF_PAGES]
             return {"links": list(dict.fromkeys(links))[:40], "qr": _zbar([f"png:{p}" for p in pages], tmp) if pages else []}
     return _cached(data, compute)
+
+
+def pdf_text(data: bytes, pages: int, timeout: float) -> str:
+    """Texte des premières pages d'un PDF. Limites plus basses que LIMITS : le service qui l'appelle (analyse IA) a 512 Mo en tout."""
+    if b"%PDF-" not in data[:1024] or not shutil.which("pdftotext", path=ENV["PATH"]):
+        return ""
+    limits = ["/usr/bin/prlimit", f"--as={200 * 1024 * 1024}", "--cpu=3", f"--fsize={8 * 1024 * 1024}", "--core=0", "--"]
+    until = time.monotonic() + timeout
+    with tempfile.TemporaryDirectory(prefix="pdf-") as tmp:
+        Path(tmp, "doc.pdf").write_bytes(data)
+        _run(["pdftotext", "-layout", "-l", str(pages), "-q", "doc.pdf", "text"], tmp, max(0.2, until - time.monotonic()), limits, max(0.0, timeout / 2))
+        try:                                                # par un fichier : sa taille est limitée, celle d'un tube ne l'est pas
+            with open(Path(tmp, "text"), "rb") as fh:
+                return fh.read(1024 * 1024).decode("utf-8", "replace")
+        except OSError:
+            return ""
 
 
 def collect(images: list, pdfs: list, deadline: float) -> tuple:

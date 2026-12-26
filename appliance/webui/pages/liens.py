@@ -193,7 +193,7 @@ def register(app, kit):
         for c in result.get("clicks", []):
             writer.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(c["at"])), *[safe(str(v)) for v in (
                 c["rcpt"], c["others"], c["sender"], c["url"], VERDICTS.get(c["verdict"], (c["verdict"],))[0], ACTIONS.get(c["action"], c["action"]), " | ".join(c["reasons"]), c["qid"], c["ip"])]])
-        kit.audit("links.clicks.export")
+        kit.audit("links.clicks_export")
         response = app.make_response("\ufeff" + out.getvalue())
         response.headers.update({"Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store",
                                  "Content-Disposition": f'attachment; filename="clics-{time.strftime("%Y%m%d")}.csv"'})

@@ -5,6 +5,15 @@ console web de l'appliance au moment de proposer la mise à jour.
 
 ## [Non publié]
 
+### Protection
+- **IBAN des correspondants** : la passerelle retient, sous forme d'empreintes, les IBAN que chaque correspondant a envoyés (texte, PDF, Word, Excel).
+  Un IBAN différent, ou envoyé par une adresse qui imite un correspondant, est signalé : journal, bannière ou quarantaine, à choisir dans
+  Analyse IA, « IBAN et échanges détournés ». Vous confirmez un IBAN en saisissant celui que le correspondant vous a dicté.
+- **Échanges détournés** : une réponse dans un échange connu, depuis un domaine ressemblant ou sous le nom d'un participant, est signalée de la même façon.
+- La règle fournie `policy_fraud` s'ajoute à vos règles ; elle n'a d'effet que si vous choisissez la quarantaine.
+- Un nouvel IBAN est désormais signalé pendant 30 jours au lieu de 7, et n'est retenu que d'un message authentifié et livré sans marquage.
+- Correction : l'effacement de la base des expéditeurs figure dans le journal d'audit, et le service en tient compte sans redémarrage.
+
 ### Nœud Boîtes
 - **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
   repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les

@@ -3,7 +3,7 @@ local rspamd_util = require "rspamd_util"
 local ucl = require "ucl"
 local sender = dofile("/etc/rspamd/spambuntu/sender_auth.lua")
 
-local M = {}
+local M = { MAX_DOCUMENT = 3 * 1024 * 1024 }   -- un document coupé serait illisible : il est transmis entier jusqu'à cette taille
 local MAX_BODY = 1024 * 1024            -- un message plus gros est tronqué : son début suffit à l'analyse du texte
 
 function M.is_internal(task)
@@ -17,12 +17,26 @@ function M.is_rescan(task)
   return task:get_request_header("X-Spambuntu-Rescan") ~= nil
 end
 
-function M.body(task)
+-- Une pièce jointe que le service sait lire (PDF, bureautique, texte) : un IBAN peut s'y trouver.
+function M.has_document(task)
+  local good, found = pcall(function()
+    for i, part in ipairs(task:get_parts() or {}) do
+      if i > 100 then break end
+      local ext = tostring(part:get_detected_ext() or ""):lower()
+      if ext == "pdf" or ext == "docx" or ext == "xlsx" or ext == "odt" or ext == "ods" then return true end
+    end
+    return false
+  end)
+  return good and found
+end
+
+function M.body(task, limit)
+  limit = limit or MAX_BODY
   local content = task:get_content()
-  if #content > MAX_BODY then
-    local good, part = pcall(function() return content:span(1, MAX_BODY) end)
+  if #content > limit then
+    local good, part = pcall(function() return content:span(1, limit) end)
     if good and part then return part end
-    return tostring(content):sub(1, MAX_BODY)
+    return tostring(content):sub(1, limit)
   end
   return content
 end
@@ -38,7 +52,7 @@ local function addr(list)
   return (first and first.addr or ""):sub(1, 320)
 end
 
-function M.meta(task)
+function M.meta(task, limit)
   local symbols, rcpts = {}, {}
   for _, s in ipairs(task:get_symbols_all() or {}) do symbols[s.name] = tonumber(s.score) or 0 end
   for i, r in ipairs(task:get_recipients("smtp") or {}) do
@@ -49,7 +63,7 @@ function M.meta(task)
   local meta = {
     uid = tostring(task:get_uid() or ""), qid = tostring(task:get_queue_id() or ""), env_from = addr(task:get_from("smtp")), rcpts = rcpts,
     ip = (ip and ip:is_valid()) and tostring(ip) or "", country = tostring(task:get_mempool():get_variable("country") or ""),
-    symbols = symbols, internal = M.is_internal(task), authenticated = sender.authenticated(task), rescan = M.is_rescan(task), truncated = task:get_size() > MAX_BODY,
+    symbols = symbols, internal = M.is_internal(task), authenticated = sender.authenticated(task), rescan = M.is_rescan(task), truncated = task:get_size() > (limit or MAX_BODY),
   }
   return tostring(rspamd_util.encode_base64(ucl.to_format(meta, "json-compact")))
 end

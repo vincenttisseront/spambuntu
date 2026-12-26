@@ -317,8 +317,9 @@ def _addresses(msg, name: str) -> list:
         return []
 
 
-def extract(raw: bytes, max_chars: int) -> dict:
-    """Extrait du message ce qui sert à l'analyse : en-têtes utiles, texte, liens, pièces jointes, particularités."""
+def extract(raw: bytes, max_chars: int, on_file=None) -> dict:
+    """Extrait du message ce qui sert à l'analyse : en-têtes utiles, texte, liens, pièces jointes, particularités.
+    `on_file(nom, type, contenu)` : appelé pour chaque pièce jointe, dont le contenu n'est pas gardé."""
     msg = spambuntu_message.parse(raw, spambuntu_message.MODERN)
     body, plain, attachments, files, hosts, tags, hidden, forms = [], [], [], [], [], [], [], 0
     for index, part in enumerate(msg.walk()):
@@ -337,6 +338,8 @@ def extract(raw: bytes, max_chars: int) -> dict:
                 payload = b""
             attachments.append(f"{CONTROL_RE.sub(' ', name or '(sans nom)')[:80]} ({ctype[:60]})")
             files.append({"name": CONTROL_RE.sub(" ", name or "")[:80], "type": ctype[:60], "size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()})
+            if on_file:
+                on_file(name or "", ctype, payload)
             continue
         try:
             content = part.get_content()

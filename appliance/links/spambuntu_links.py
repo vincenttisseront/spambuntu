@@ -20,6 +20,7 @@ from pathlib import Path
 import spambuntu_html as htm
 import spambuntu_message as msgs
 import spambuntu_mime as mime
+from spambuntu_visual import skeleton  # noqa: F401 - nom public de ce module
 
 CONF_PATH = Path("/etc/spambuntu-links/links.json")
 SUFFIX_FILE = Path("/usr/share/rspamd/effective_tld_names.dat")
@@ -333,17 +334,6 @@ def defang(text: str) -> str:
 
 
 # --------------------------------------------------------------------------- ressemblances
-
-CONFUSABLES = {ord(pair[0]): pair[1] for pair in """аa еe оo рp сc уy хx ѕs іi јj ӏl кk һh ԁd ԛq ԝw ѵv ьb АA ВB ЕE КK МM НH ОO РP СC ТT ХX ІI ЈJ ЅS
- αa οo ρp νv ιi κk υu ΑA ΒB ΕE ΖZ ΗH ΙI ΚK ΜM ΝN ΟO ΡP ΤT ΥY ΧX օo սu հh ɡg ɑa ıi""".split()}
-
-
-def skeleton(text: str) -> str:
-    """Empreinte visuelle : deux noms qui se ressemblent à l'œil ont la même."""
-    text = "".join(c for c in unicodedata.normalize("NFKD", text.translate(CONFUSABLES)) if not unicodedata.combining(c)).lower().translate(CONFUSABLES)
-    text = re.sub(r"[-_.]", "", text).replace("rn", "m").replace("vv", "w").replace("cl", "d")
-    return text.translate(str.maketrans("01i3457", "olleast"))
-
 
 def distance(a: str, b: str, limit: int) -> int:
     """Distance d'édition avec transposition, abandonnée au-delà de `limit`."""

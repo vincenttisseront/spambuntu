@@ -139,6 +139,7 @@ LOCKED_CONDITIONS = {   # conditions non modifiables de ces règles
     "policy_auth": _policy("quarantine_auth"),
     "policy_att": _policy("quarantine_att"),
     "policy_url": _policy("quarantine_url"),
+    "policy_fraud": _policy("quarantine_fraud"),
     "policy_rep": _policy("quarantine_rep"),
     "policy_tag": _policy("tag_auth", "tag_att", "tag_url", "tag_rep"),
     "user_block": [_cond("symbol", "present", "SPAMBUNTU_USER_BLOCK")],
@@ -159,6 +160,7 @@ PROVIDED_HELP = {   # d'où vient la décision : affiché dans l'éditeur sous l
     "policy_auth": "elle applique les réglages « quarantaine » de la page Authentification",
     "policy_att": "elle applique les réglages « quarantaine » de la page Pièces jointes",
     "policy_url": "elle applique les réglages « quarantaine » de la page Liens",
+    "policy_fraud": "elle applique les réglages « quarantaine » de la page Analyse IA, Contexte de l'expéditeur (IBAN, échanges détournés)",
     "policy_rep": "elle applique les réglages « quarantaine » de la page Réputation",
     "policy_tag": "elle applique les réglages « marquer » des pages Authentification, Pièces jointes, Liens et Réputation",
     "user_block": "elle s'appuie sur les listes personnelles des destinataires (portail)",
@@ -191,6 +193,7 @@ def default_rules(dmarc_action: str = "reject") -> list:
         _rule("inbound_phish", "Hameçonnage", [_cond("phish", ">=", 80)], "quarantine", folder="Hameçonnage"),
         _provided("policy_att", "Politique des pièces jointes", "quarantine", folder="Pièces jointes"),
         _provided("policy_url", "Politique des liens", "quarantine", folder="Liens"),
+        _provided("policy_fraud", "IBAN inhabituel ou échange détourné", "quarantine", folder="Fraude au virement"),
         _provided("user_block", "Expéditeur bloqué par le destinataire", "quarantine", folder="Bloqués par l'utilisateur", user_access=True),
         _provided("inbound_safe", "Liste sûre", "deliver"),
         dmarc,
@@ -212,12 +215,13 @@ PROVIDED = tuple(r["id"] for r in default_rules())
 # Règles fournies arrivées après la 0.3.0 : (identifiant, à placer après celles-ci, sinon avant celles-ci). Ajoutées une seule fois
 # à une configuration existante, voir merge_provided.
 _AFTER_DANGER = ("inbound_blocked", "policy_reject", *DANGER_RULES)
-_AFTER_SAFE = (*_AFTER_DANGER, "policy_att", "policy_url", "user_block", "inbound_safe", "inbound_dmarc")
+_AFTER_SAFE = (*_AFTER_DANGER, "policy_att", "policy_url", "policy_fraud", "user_block", "inbound_safe", "inbound_dmarc")
 ADDED_RULES = (
     ("policy_reject", ("inbound_blocked",), ()),
     ("policy_att", _AFTER_DANGER, ("inbound_safe",)),
     ("policy_url", (*_AFTER_DANGER, "policy_att"), ("inbound_safe",)),
-    ("user_block", (*_AFTER_DANGER, "policy_att", "policy_url"), ("inbound_safe",)),
+    ("policy_fraud", (*_AFTER_DANGER, "policy_att", "policy_url"), ("inbound_safe",)),
+    ("user_block", (*_AFTER_DANGER, "policy_att", "policy_url", "policy_fraud"), ("inbound_safe",)),
     ("policy_auth", _AFTER_SAFE, ("inbound_spam_definite", "inbound_spam", "inbound_junk")),
     ("policy_rep", (*_AFTER_SAFE, "policy_auth"), ("inbound_spam_definite", "inbound_spam", "inbound_junk")),
     ("user_safe", (*_AFTER_SAFE, "policy_auth", "policy_rep"), ("inbound_spam_definite", "inbound_spam", "inbound_junk")),
@@ -512,14 +516,15 @@ def merge_provided(rules: list, seen) -> tuple:
 
 
 def free_reserved_names(raw, seen):
-    """Règles brutes d'une configuration 0.3.0 : une règle personnelle qui portait déjà le nom d'une nouvelle règle fournie est renommée,
+    """Règles brutes d'une version précédente : une règle personnelle qui portait déjà le nom d'une nouvelle règle fournie est renommée,
     pour garder ses conditions."""
-    if seen is not None or not isinstance(raw, list):
+    seen = [] if seen is None else seen
+    if not isinstance(seen, list) or not isinstance(raw, list):
         return raw
     out, taken = [], {r.get("id") for r in raw if isinstance(r, dict)}
     for rule in raw:
         ident = rule.get("id") if isinstance(rule, dict) else None
-        if any(ident == x[0] for x in ADDED_RULES) and rule.get("conditions") != LOCKED_CONDITIONS[ident]:
+        if any(ident == x[0] for x in ADDED_RULES) and ident not in seen and rule.get("conditions") != LOCKED_CONDITIONS[ident]:
             fresh = next(n for n in (f"{ident}_perso", *(f"{ident}_perso{i}" for i in range(2, 300))) if n not in taken)
             taken.add(fresh)
             rule = {**rule, "id": fresh}
