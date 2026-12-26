@@ -759,7 +759,7 @@ def test_phone_profile_is_the_only_console_address_on_443():
     conf = (ROOT / "appliance/boxes/nginx/spambuntu-boxes.conf").read_text(encoding="utf-8")
     block = conf[conf.index('location ~ "^/mobile/'):]
     block = block[:block.index("\n    }")]
-    assert conf.count("8443") == 1 and "proxy_pass_request_headers off;" in block and "limit_except GET" in block and "access_log off;" in block
+    assert conf.count("8443") == 1 and "proxy_pass_request_headers off;" in block and "limit_except GET" in block and "access_log off;" in block and "error_log /dev/null crit;" in block
     pattern = re.search(r'~ "(.*?)"', block).group(1).replace("?<", "?P<")
     token = mobiles.make_token("k" * 32, "jean@exemple.fr")
     assert re.search(pattern, f"/mobile/{token}") and re.search(pattern, "/mobile/" + mobiles.make_token("k", "a" * 64 + "@" + "b" * 253))
