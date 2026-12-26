@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}Migration · Spambuntu{% endblock %}
+{% block content %}
+<h1>Migration</h1>
+{{ f.tabs(tabs, 'files') }}
+{{ f.form_error(error) }}
+<p>IMAP ne transporte que le courrier. Exportez l'agenda (ICS) et les contacts (VCF) depuis l'ancien logiciel, puis envoyez les fichiers ici : ils rejoignent l'agenda et le carnet personnels du compte.</p>
+{% if deposit %}
+<section class="card">
+  <h2>Fichiers analysés</h2>
+  <p>{{ deposit.address }} : {{ deposit.events }} rendez-vous ou tâche(s), {{ deposit.contacts }} contact(s){% if deposit.refused %}, {{ deposit.refused }} élément(s) illisible(s) ou en double{% endif %}. Rien n'a encore été modifié.</p>
+  {% if can('config.write') %}
+  <div class="actions">
+    <form method="post" action="{{ url_for('boites.imap_files_run', action='importer') }}">{{ f.csrf() }}<button type="submit" class="primary">Importer</button></form>
+    <form method="post" action="{{ url_for('boites.imap_files_run', action='annuler') }}">{{ f.csrf() }}<button type="submit">Écarter ces fichiers</button></form>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+{% if can('config.write') %}
+<form method="post" action="{{ url_for('boites.imap_files_send') }}" enctype="multipart/form-data" class="card form">{{ f.csrf() }}
+  <h2>Envoyer des fichiers</h2>
+  {{ f.text('address', 'Compte de ce nœud', address, placeholder='jean@exemple.fr', required=True) }}
+  <div class="field"><label for="f-files">Fichiers ICS ou VCF</label>
+    <input id="f-files" name="files" type="file" accept=".ics,.vcf,text/calendar,text/vcard" multiple required aria-describedby="h-files">
+    <p class="hint-text" id="h-files">20 fichiers et 40 Mo au plus. Importer deux fois le même fichier n'ajoute rien ; un rendez-vous modifié ou supprimé ici depuis reste tel quel.</p></div>
+  <div class="actions form-actions"><button type="submit" class="primary">Analyser</button></div>
+</form>
+{% endif %}
+{% endblock %}

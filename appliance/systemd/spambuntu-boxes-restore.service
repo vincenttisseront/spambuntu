@@ -1,0 +1,14 @@
+[Unit]
+Description=Spambuntu - restauration d'une partie d'une sauvegarde du nœud Boîtes
+# Démarrée par spambuntu-boxes-backup, qui a contrôlé la demande de la console et l'a rangée hors de sa portée.
+Wants=postgresql.service
+After=postgresql.service dovecot.service sogo.service remote-fs.target
+ConditionPathExists=/opt/spambuntu/current/boxes/spambuntu_boxes_backup.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-boxes-backup request
+# La sauvegarde est relue en entier : la durée dépend de sa taille.
+TimeoutStartSec=infinity
+Nice=10
+UMask=0077

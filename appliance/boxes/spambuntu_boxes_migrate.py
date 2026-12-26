@@ -51,7 +51,7 @@ FOLDER_KINDS = {"mail", "notes", "calendar", "tasks", "contacts"}
 ITEM_FILES = {"mail": ("mail", "eml"), "event": ("cal", "ics"), "task": ("cal", "ics"), "contact": ("card", "vcf")}
 FLAGS_RE = re.compile(r"D?F?P?R?S?T?")
 KEY_RE = re.compile(r"f[0-9]{1,20}")
-SOGO_NAME_RE = re.compile(r"grommunio-[0-9]{1,20}\.(ics|vcf)")
+SOGO_NAME_RE = re.compile(r"(grommunio-[0-9]{1,20}|import-[0-9a-f]{40})\.(ics|vcf)")
 # Dossiers par défaut de grommunio : Calendrier (0xf), Tâches (0x12), Contacts (0x13) vont dans les dossiers personnels de SOGo.
 PERSONAL = {"f15": "Calendar/personal", "f18": "Calendar/personal", "f19": "Contacts/personal"}
 
@@ -537,7 +537,11 @@ def import_sogo(uid: str, package: Package, folders: dict, items: list, failed: 
         targets.setdefault(relative, ("", []))
     if not targets:
         return count, notes
-    present = {str(i["id"]) for i in items} | {str(i) for i in failed}
+    return sync_sogo(uid, targets, {str(i["id"]) for i in items} | {str(i) for i in failed}, state, mirror, count, notes, psql, restore)
+
+
+def sync_sogo(uid: str, targets: dict, present: set, state: dict, mirror: bool, count: dict, notes: list, psql, restore) -> tuple:
+    """Écrit dans le webmail les objets de `targets` : dossier -> (nom affiché, [(clé, nom SOGo, empreinte, contenu)])."""
     existing = read_sogo(uid, psql)
     tables, expected, replaced = {}, {}, []
     for relative, (display, entries) in targets.items():

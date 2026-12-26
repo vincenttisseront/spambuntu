@@ -60,10 +60,12 @@ def test_boxes_role_installs_only_its_parts(boxes):
                      "spambuntu-boxes-autoconf.service", "spambuntu-boxes-clients.service", "spambuntu-boxes-clients.path",
                      "spambuntu-boxes-sso.service", "spambuntu-boxes-sso.socket", "spambuntu-boxes-directory.service",
                      "spambuntu-boxes-directory-check.service", "spambuntu-boxes-directory-check.timer",
-                     "spambuntu-boxes-watch.service", "spambuntu-boxes-watch.timer"}
+                     "spambuntu-boxes-watch.service", "spambuntu-boxes-watch.timer",
+                     "spambuntu-boxes-restore.service", "spambuntu-boxes-imap.service", "spambuntu-boxes-imap-plan.service",
+                     "spambuntu-boxes-imap-forget.service", "spambuntu-boxes-imap-forget.timer"}
     wrappers = {p.name for p in (dest / "usr/local/sbin").iterdir()}
     assert wrappers == {"spambuntu-update", "spambuntu-passwd", "spambuntu-boxes", "spambuntu-boxes-firewall",
-                        "spambuntu-boxes-backup", "spambuntu-boxes-migrate", "spambuntu-boxes-link", "spambuntu-boxes-clients",
+                        "spambuntu-boxes-backup", "spambuntu-boxes-migrate", "spambuntu-boxes-imap", "spambuntu-boxes-link", "spambuntu-boxes-clients",
                         "spambuntu-boxes-identity", "spambuntu-boxes-flow", "spambuntu-boxes-recall", "spambuntu-boxes-guard",
                         "spambuntu-accounts", "spambuntu-audit", "spambuntu-local"}
     assert (dest / "etc/spambuntu/webui.json").is_file()
@@ -86,8 +88,9 @@ def test_boxes_sudoers_only_start_known_units(boxes):
     assert [c for c in commands if "systemctl" not in c] == [f"/usr/local/sbin/spambuntu-{c}" for c in (
         "accounts login", "accounts code", "accounts self", "accounts manage", "audit append", "audit list", "audit verify",
         "boxes-link pair", "boxes-link unpair", "boxes-identity apply", "boxes-identity test", "boxes-identity accept",
-        "boxes-flow set", "boxes-recall list", "boxes-recall restore", "boxes-guard list", "boxes-guard decide")]
-    assert len(re.findall(r"^\s+/", text, re.M)) == 24 and "*" not in text
+        "boxes-flow set", "boxes-recall list", "boxes-recall restore", "boxes-guard list", "boxes-guard decide",
+        "boxes-backup console", "boxes-imap console")]
+    assert len(re.findall(r"^\s+/", text, re.M)) == 26 and "*" not in text
     if shutil.which("visudo"):
         run(["visudo", "-cf", str(ROOT / "appliance/sudoers/spambuntu-boxes")])
 

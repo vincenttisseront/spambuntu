@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_forms.html" as f with context %}
+{% block title %}Sauvegardes · Spambuntu{% endblock %}
+{% block head %}{% if last.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h1>Sauvegardes</h1>
+{% if not data.ok %}<div class="banner error" role="alert">Sauvegardes illisibles : {{ data.error }}</div>{% endif %}
+
+{% if last %}
+{% set kind = 'Lecture de la sauvegarde' if last.action == 'index' else 'Restauration de ' ~ last.account %}
+{% if last.running %}<div class="banner warning" role="status">{{ kind }} en cours. La page se recharge seule.</div>
+{% elif last.ok %}<div class="banner success" role="status">{{ kind }} terminée le {{ last.at|timestamp }}.{% for line in last.lines %}<br>{{ line }}{% endfor %}</div>
+{% else %}<div class="banner error" role="alert">{{ kind }} en échec le {{ last.at|timestamp }} : {{ last.message }}</div>{% endif %}
+{% endif %}
+
+<section class="card">
+  <h2>Chiffrement</h2>
+  {% if data.key %}
+  {{ f.status_row('ok', 'Les sauvegardes sont chiffrées et scellées', 'Clé ' ~ data.key ~ '. Gardez votre copie de la clé de secours hors de ce nœud : sans elle, si le nœud est perdu, les sauvegardes le sont aussi.') }}
+  {% else %}
+  {{ f.status_row('warn', 'Les sauvegardes ne sont pas chiffrées', 'Quiconque accède à la destination lit tous les messages, les empreintes de mots de passe et les clés privées.') }}
+  {% endif %}
+  {% if data.pending and not data.key and can('system.write') %}
+  <form method="post" action="{{ url_for('boites.backup_key_confirm') }}" class="form">{{ f.csrf() }}
+    {{ f.text('tail', '8 derniers caractères de la clé ' ~ data.pending, hint='Recopiez-les depuis l\'endroit où vous avez rangé la clé. Tant qu\'elle n\'est pas confirmée, elle ne chiffre rien.', required=True, mono=True) }}
+    <div class="actions"><button type="submit" class="primary">Confirmer ma copie</button></div>
+  </form>
+  {% endif %}
+  {% if data.key %}<p class="muted small">Pour la remplacer, sur le nœud : <code>sudo spambuntu-boxes-backup key create</code>, puis <code>key confirm</code>. Gardez aussi l'ancienne clé tant qu'il reste des sauvegardes faites avec elle.</p>
+  {% elif can('system.write') and data.ok %}
+  <form method="post" action="{{ url_for('boites.backup_key') }}">{{ f.csrf() }}
+    <div class="actions"><button type="submit"{% if not data.pending %} class="primary"{% endif %}>{{ 'Créer une autre clé' if data.pending else 'Créer la clé de secours' }}</button></div>
+  </form>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Sauvegardes disponibles</h2>
+  {% if can('system.write') %}<form method="post" action="{{ url_for('boites.backup_create') }}">{{ f.csrf() }}<div class="actions"><button type="submit">Sauvegarder maintenant</button></div></form>{% endif %}
+  {% if data.backups %}
+  <div class="scroll"><table class="list">
+    <thead><tr><th>Date</th><th>Taille</th><th>Protection</th><th>Contenu</th></tr></thead>
+    <tbody>
+    {% for b in data.backups %}
+      <tr>
+        {% if b.error %}<td>{{ b.name }}</td><td colspan="3"><span class="pill cat-rejected">Inutilisable</span> {{ b.error }}</td>{% else %}
+        <td>{{ b.at|timestamp }}</td><td class="num">{{ b.size|size }}</td>
+        <td>{% if not b.encrypted %}<span class="pill cat-tagged">En clair</span>{% elif b.readable %}<span class="pill cat-delivered">Chiffrée</span>{% else %}<span class="pill cat-rejected">Clé absente</span>{% endif %}</td>
+        <td>{% if not can('system.write') %}–{% elif not b.readable %}Clé à fournir en ligne de commande
+          {% elif b.indexed %}<a class="btn" href="{{ url_for('boites.backup_browse', name=b.name) }}">Parcourir et restaurer</a>
+          {% else %}<form method="post" action="{{ url_for('boites.backup_index', name=b.name) }}">{{ f.csrf() }}
+            {% if data.key and not b.encrypted %}{{ f.check('accept_clear', 'Je me fie à cette sauvegarde en clair', False) }}{% endif %}
+            <button type="submit">Lire le contenu</button></form>{% endif %}</td>{% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="muted">Aucune sauvegarde sur la destination.</p>{% endif %}
+  <p class="muted small">Remplacer toutes les données de la machine se fait en ligne de commande : <code>sudo spambuntu-boxes-backup restore NOM</code>.</p>
+</section>
+{% endblock %}

@@ -18,7 +18,7 @@ Appairage avec la passerelle et supervision du nœud : [nœuds Boîtes](noeuds-b
 Comptes d'Active Directory ou d'OpenLDAP, connexion unique : [annuaire](boites-annuaire.md).
 Courrier interne filtré, comptes surveillés, messages retirés après livraison : [protection du courrier](protection-courrier.md).
 
-Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md). Outlook et Thunderbird : [logiciels de messagerie](outlook.md).
+Reprise d'un serveur existant : [grommunio](migration-grommunio.md) ; [IMAP, Exchange, Microsoft 365, fichiers ICS et VCF](migration-imap.md). Outlook et Thunderbird : [logiciels de messagerie](outlook.md).
 
 ## Lots
 1. Socle : rôle `boxes` (ISO, install.sh, paquets, pare-feu, TLS, unités systemd, Dovecot/Postfix).
@@ -99,9 +99,20 @@ Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md). O
   `/var/backups/spambuntu-boites`, ne protège pas d'une panne de disque : utiliser un partage monté par `/etc/fstab` et renseigner
   `mount_point` (la sauvegarde échoue s'il n'est pas monté). Partage SMB : options `uid=0,gid=0,file_mode=0600,dir_mode=0700`,
   sinon elle est refusée. Un dossier de destination par nœud.
-- Contenu d'une sauvegarde (dossier `boites-<date UTC>/`, 0700, fichiers 0600) : `sogo.dump` (`pg_dump -Fc`), `fichiers.tar.gz`
+- **Chiffrement** : désactivé tant qu'aucune clé de secours n'est confirmée (page « Sauvegardes », ou `spambuntu-boxes-backup key create` puis
+  `key confirm`). La clé s'affiche une fois ; il faut en recopier la fin pour l'activer. **Conservez-la hors du nœud : si le nœud est détruit et
+  que vous n'avez plus la clé, toutes les sauvegardes chiffrées sont perdues, sans recours.** `key show` la réaffiche en root tant que le nœud vit.
+- Format chiffré : `sogo.dump.age` et `fichiers.tar.gz.age` (paquet Ubuntu `age`), `manifest.json` lisible (date, machine, tailles) et
+  `manifest.mac`, sceau HMAC-SHA256 tiré de la clé de secours. Rien n'est écrit en clair sur la destination. Le sceau et les empreintes sont
+  contrôlés avant toute restauration : une sauvegarde modifiée, fabriquée ou renommée est refusée. À la main : `age -d -i cle fichiers.tar.gz.age | tar tz`.
+- La clé reste sur le nœud (`/etc/spambuntu/secrets/backup.key`, root) pour sauvegarder et restaurer sans personne ; elle n'entre jamais dans une
+  sauvegarde. Le chiffrement protège donc la destination, pas un nœud dont root est compromis. Après `key create` + `key confirm`, l'ancienne clé est
+  gardée (`backup-ancienne-<id>.key`) ; la console crée la première clé mais ne remplace jamais une clé en service ; l'administrateur garde aussi sa copie tant qu'il reste des sauvegardes faites avec elle.
+- Une fois le chiffrement actif, une sauvegarde en clair reste lisible mais demande `--accept-clear` (ou la case de la console) : rien ne prouve son
+  origine. Celles déjà faites restent en clair sur la destination jusqu'à ce que la rétention les retire.
+- Contenu d'une sauvegarde en clair (dossier `boites-<date UTC>/`, 0700, fichiers 0600) : `sogo.dump` (`pg_dump -Fc`), `fichiers.tar.gz`
   (`/etc/spambuntu/`, `/var/vmail/`, `/etc/dovecot/spambuntu/local.d/`, `/etc/default/sogo`) et `manifest.json` (tailles, SHA-256).
-  Tout le reste est régénéré. Elle n'est PAS chiffrée et contient empreintes et clés privées : protéger la destination.
+  Tout le reste est régénéré. Sans clé de secours, elle n'est PAS chiffrée et contient empreintes et clés privées : protéger la destination.
 - Chaque sauvegarde est complète (pas d'incrémental) : prévoir `keep` fois la taille des messages compressés. La messagerie reste
   en service ; les dossiers sont relus jusqu'à ce qu'aucun message n'ait bougé. `create` relit l'archive avant de la valider ; la
   rétention ne s'applique qu'après un succès et `create` s'arrête s'il reste moins de 512 Mo sur la destination.
@@ -111,14 +122,33 @@ Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md). O
   relance `spambuntu-boxes-sogo`, `pg_restore --clean --if-exists` (une transaction), `spambuntu-boxes apply` et les services. Un échec
   remet l'état précédent. Après un succès, les anciennes données restent dans des dossiers `*avant-restauration-<date>` et dans
   `/var/lib/spambuntu/backups/` (chemins affichés) : il faut donc la place des deux jeux, et les supprimer ensuite.
-- Machine neuve : installer la même version avec l'ISO Boîtes, monter le partage, puis `restore <chemin>`. Le mot de passe de la console
+- Machine neuve : installer la même version avec l'ISO Boîtes, monter le partage, puis `restore <chemin>` (sauvegarde chiffrée : la clé de secours est
+  demandée au clavier, ou `--key-file FICHIER` ; elle devient celle de la machine). Le mot de passe de la console
   redevient celui de la sauvegarde. Adresse IP et nom de la machine ne sont pas restaurés, ni la file d'attente de Postfix.
 - Archive hostile : seuls les chemins des quatre racines sont admis ; doublons, liens physiques, périphériques et liens sortant de
   la boîte sont refusés ; propriétaires et droits viennent de listes fermées ; la clé des mises à jour et celle du journal d'audit
   de la machine sont conservées (le journal d'audit lui-même n'est pas sauvegardé). Le
-  manifeste détecte un dommage, pas une falsification : la base et la configuration sont restaurées avec les droits de `postgres` et
-  de root. Ne restaurer que ses propres sauvegardes.
-- Console : le tableau de bord lit `/var/lib/spambuntu/boxes/backup-status.json` (écrit par root) ; alerte après 48 heures. Aucune action.
+  manifeste d'une sauvegarde en clair détecte un dommage, pas une falsification : la base et la configuration sont restaurées avec les droits de
+  `postgres` et de root. Ne restaurer en clair que ses propres sauvegardes.
+- Console : le tableau de bord lit `/var/lib/spambuntu/boxes/backup-status.json` (écrit par root) ; alerte après 48 heures.
+
+### Restaurer une boîte, un dossier, un message, des agendas ou des contacts
+- Page « Sauvegardes » (droit « Mettre à jour, sauvegarder, redémarrer »), ou en ligne de commande :
+  `browse SAUVEGARDE [--account A [--folder F] [--search TEXTE]]` donne les repères des messages, puis
+  `extract SAUVEGARDE --account A [--only mail|calendars|contacts] [--folder F] [--message REPÈRE]`. La messagerie reste en service.
+- Rien de ce qui existe n'est remplacé ni supprimé. Un message encore présent n'est pas ajouté deux fois ; s'il a été déplacé, il reste où il est (sauf dans
+  Trash ou Junk, ou s'il est demandé par son repère). `--apart` range tout dans « Restauration JJ-MM-AAAA ». Relancer n'ajoute rien.
+- Agendas et contacts : ce qui manque est remis ; ce qui a changé depuis reste tel quel, sauf `--replace`.
+- Compte supprimé : `--recreate` le recrée avec son mot de passe, son nom et son quota d'alors. Ses alias sont à refaire. Dans la console, il faut en plus le droit
+  « Modifier les réglages ».
+- La base sauvegardée est ouverte à part, sous un rôle PostgreSQL provisoire sans aucun droit ailleurs : une copie fabriquée ne peut rien exécuter sur le nœud.
+- Non repris par cette voie (une restauration complète les reprend) : étiquettes de couleur des messages, filtres et réponse d'absence, préférences du
+  webmail, partages d'agenda.
+- Quota : si les messages remis ne tiennent pas, rien n'est écrit (une boîte pleine ne reçoit plus rien).
+- La sauvegarde est relue en entier à chaque restauration (empreinte contrôlée avant de remettre quoi que ce soit) : la durée dépend de sa taille.
+- Parcourir s'appuie sur une liste (`/var/lib/spambuntu/boxes/restore/`, root : compte, dossier, date, expéditeur, objet) écrite pendant la sauvegarde et
+  supprimée avec elle ; « Lire le contenu » la refait. Chaque consultation d'un compte depuis la console est inscrite au journal d'audit.
+- La console dépose sa demande par `spambuntu-boxes-backup console` (JSON validé en root) ; `spambuntu-boxes-restore.service` l'exécute.
 
 ## Console (lot 4)
 - `webui/boites.py` (blueprint `boites`, gabarits `boites_*.html`) n'est chargé que si le rôle vaut `boxes`, avec les pages communes de

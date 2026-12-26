@@ -427,7 +427,8 @@ def test_installed_parts(boxes):  # noqa: F811
     assert "ExecStart=/usr/local/sbin/spambuntu-boxes-backup create" in unit and "TimeoutStartSec=infinity" in unit
     assert "Persistent=true" in (dest / "etc/systemd/system/spambuntu-boxes-backup.timer").read_text(encoding="utf-8")
     assert "enable spambuntu-boxes-backup.timer" in (script.parent / "manifest.d/50-boites.conf").read_text(encoding="utf-8")
-    assert "backup" not in (dest / "etc/sudoers.d/spambuntu-boxes").read_text(encoding="utf-8")
+    allowed = [line for line in (dest / "etc/sudoers.d/spambuntu-boxes").read_text(encoding="utf-8").splitlines() if "backup" in line]
+    assert [line.strip(" ,\\") for line in allowed] == ["/usr/local/sbin/spambuntu-boxes-backup console"]     # aucun argument libre
 
 
 def test_console_shows_the_last_backup(admin):  # noqa: F811
@@ -444,5 +445,4 @@ def test_console_shows_the_last_backup(admin):  # noqa: F811
     assert "En retard" in card() and "même volume" in card()
     status.write_text(json.dumps({"ok": False, "at": now, "message": "partage <absent>", "last": last}))
     assert "En échec" in card() and "partage &lt;absent&gt;" in card()
-    assert "<form" not in card() and "restaur" not in card().lower()
-    assert not [r for r in admin.app.url_map.iter_rules() if "backup" in r.rule or "sauvegarde" in r.rule]
+    assert "<form" not in card()

@@ -42,6 +42,14 @@ console web de l'appliance au moment de proposer la mise à jour.
 - **Session Windows** : avec Active Directory seul, le webmail s'ouvre sans ressaisie depuis un poste du domaine (Kerberos). Outlook et les agendas utilisent
   l'adresse et le mot de passe Windows. La mise à jour installe `python3-gssapi`.
 - Webmail : l'erreur « module is not defined » de la page Courrier, due au paquet Ubuntu, est corrigée.
+- **Sauvegardes chiffrées** : créez une clé de secours dans la nouvelle page « Sauvegardes », rangez-la hors du nœud et confirmez-la. Les sauvegardes suivantes
+  sont chiffrées et scellées, et toute modification est détectée avant restauration. Sans cette clé, une sauvegarde chiffrée est perdue si le nœud l'est.
+  Tant que vous ne créez pas de clé, rien ne change ; les anciennes sauvegardes restent lisibles.
+- **Migration depuis un serveur IMAP, Exchange ou Microsoft 365** (page « Migration ») : un mot de passe par compte, un compte administrateur ou une application
+  Microsoft 365. L'analyse ne modifie rien, l'import se relance sans doublons. Les identifiants restent en mémoire et sont effacés à la fin. Agendas et contacts
+  s'importent par fichiers ICS et VCF. Exchange et Microsoft 365 n'ont pas encore été essayés en réel (voir `docs/migration-imap.md`).
+- **Restauration fine** : remettez une boîte, un dossier, un message, des agendas ou des contacts depuis la console ou la ligne de commande, sans arrêter la
+  messagerie ni toucher au reste. Un compte supprimé peut être recréé avec son mot de passe.
 - **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
   repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les
   contacts. L'analyse préalable ne modifie rien ; l'import se relance sans écraser ce qui a changé sur le nœud.

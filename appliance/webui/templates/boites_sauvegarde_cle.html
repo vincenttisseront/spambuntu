@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}Clé de secours · Spambuntu{% endblock %}
+{% block content %}
+<h1>Clé de secours des sauvegardes</h1>
+<div class="banner warning" role="alert"><strong>Cette clé ne sera plus affichée ici.</strong> Rangez-la hors de ce nœud, dans un gestionnaire de mots de passe ou un coffre.
+  Si le nœud est détruit et que vous n'avez plus cette clé, toutes les sauvegardes chiffrées sont perdues, définitivement : personne ne peut les ouvrir.</div>
+<section class="card">
+  <h2>1. Copiez la clé</h2>
+  <pre class="preview">{{ key }}</pre>
+</section>
+<form method="post" action="{{ url_for('boites.backup_key_confirm') }}" class="card form">{{ f.csrf() }}
+  <h2>2. Confirmez votre copie</h2>
+  {{ f.text('tail', '8 derniers caractères de la clé', hint='Recopiez-les depuis l\'endroit où vous l\'avez rangée. Tant qu\'elle n\'est pas confirmée, elle ne chiffre rien.', required=True, mono=True) }}
+  <div class="actions"><button type="submit" class="primary">Confirmer ma copie</button> <a class="btn" href="{{ url_for('boites.backups_page') }}">Plus tard</a></div>
+</form>
+{% endblock %}

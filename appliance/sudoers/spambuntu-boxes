@@ -1,6 +1,6 @@
 # Installé par install.sh dans /etc/sudoers.d/spambuntu-boxes (rôle « boxes »)
 # La console web (utilisateur « spambuntu ») ne peut lancer QUE les unités systemd citées ici et les programmes de ses propres comptes, de son
-# journal d'audit, de l'appairage avec la passerelle, de l'annuaire et de la protection du courrier, sans aucun argument libre : ils valident
+# journal d'audit, de l'appairage avec la passerelle, de l'annuaire, de la protection du courrier et des sauvegardes, sans aucun argument libre : ils valident
 # eux-mêmes leur demande (entrée standard).
 Cmnd_Alias SPAMBUNTU_UPDATE = \
     /usr/bin/systemctl start --no-block spambuntu-update-apply.service, \
@@ -32,4 +32,7 @@ Cmnd_Alias SPAMBUNTU_COURRIER = \
     /usr/local/sbin/spambuntu-boxes-recall restore, \
     /usr/local/sbin/spambuntu-boxes-guard list, \
     /usr/local/sbin/spambuntu-boxes-guard decide
-spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_UPDATE, SPAMBUNTU_BOXES, SPAMBUNTU_ACCOUNTS, SPAMBUNTU_LINK, SPAMBUNTU_IDENTITY, SPAMBUNTU_COURRIER
+Cmnd_Alias SPAMBUNTU_DATA = \
+    /usr/local/sbin/spambuntu-boxes-backup console, \
+    /usr/local/sbin/spambuntu-boxes-imap console
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_UPDATE, SPAMBUNTU_BOXES, SPAMBUNTU_ACCOUNTS, SPAMBUNTU_LINK, SPAMBUNTU_IDENTITY, SPAMBUNTU_COURRIER, SPAMBUNTU_DATA

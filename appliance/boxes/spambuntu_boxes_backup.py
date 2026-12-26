@@ -5,22 +5,29 @@
   spambuntu-boxes-backup list                   liste les sauvegardes de la destination
   spambuntu-boxes-backup verify [SAUVEGARDE]    relit et contrôle une sauvegarde (la plus récente par défaut)
   spambuntu-boxes-backup restore SAUVEGARDE     remplace les données de cette machine (confirmation demandée, ou --yes)
+  spambuntu-boxes-backup browse SAUVEGARDE      montre comptes, dossiers et messages d'une sauvegarde
+  spambuntu-boxes-backup extract SAUVEGARDE     remet une boîte, un dossier, un message, des agendas ou des contacts, sans toucher au reste
+  spambuntu-boxes-backup key ACTION             chiffrement : status, create, confirm, show, import, disable
 
 SAUVEGARDE est un nom affiché par « list » ou le chemin d'un dossier de sauvegarde. Réglages (destination, rétention) :
 /etc/spambuntu/backup.conf. Une sauvegarde est un dossier de trois fichiers : manifest.json, fichiers.tar.gz, sogo.dump.
 
-Elle contient les messages, des empreintes de mots de passe et des clés privées : fichiers en 0600, dossiers en 0700.
-Bibliothèque standard uniquement.
+Elle contient les messages, des empreintes de mots de passe et des clés privées : fichiers en 0600, dossiers en 0700. Dès qu'une clé
+de secours est confirmée (spambuntu_boxes_key.py), les deux fichiers de données sont chiffrés (« .age ») et le manifeste est scellé
+(manifest.mac). Sans la clé de secours, une sauvegarde chiffrée est perdue.
 """
 from __future__ import annotations
 
 import argparse
 import configparser
 import contextlib
+import dataclasses
 import fcntl
+import getpass
 import grp
 import gzip
 import hashlib
+import hmac
 import json
 import os
 import pwd
@@ -37,6 +44,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))        # « python3 -I » n'ajoute pas le dossier du script
 import spambuntu_boxes as boxes  # noqa: E402
+import spambuntu_boxes_extract as extract  # noqa: E402
+import spambuntu_boxes_key as keys  # noqa: E402
 
 CONF_PATH = Path("/etc/spambuntu/backup.conf")
 STATUS_NAME = "backup-status.json"              # dans STATE_DIR (root) : la console ne fait que le lire
@@ -44,9 +53,12 @@ SAFETY_DIR = Path("/var/lib/spambuntu/backups")
 DEFAULT_DESTINATION = "/var/backups/spambuntu-boites"
 DEFAULT_KEEP = 7
 
-FORMAT = 1
-MANIFEST, FILES, DUMP = "manifest.json", "fichiers.tar.gz", "sogo.dump"
+FORMAT, SEALED = 1, 2                           # en clair ; chiffrée et scellée
+MANIFEST, FILES, DUMP, SEAL = "manifest.json", "fichiers.tar.gz", "sogo.dump", "manifest.mac"
+SUFFIX = ".age"
 NAME_RE = re.compile(r"boites-\d{8}T\d{6}Z")
+KEY_ID_RE = re.compile(r"[0-9a-f]{12}")
+KEY_RE = re.compile(r"\.?backup[a-z0-9-]*\.key(\.tmp)?")
 PARTIAL_RE = re.compile(r"\.en-cours-boites-\d{8}T\d{6}Z")
 MANIFEST_MAX = 64 * 1024
 CHUNK = 1024 * 1024
@@ -62,8 +74,7 @@ VMAIL_ID = 5000                                 # numéro fixe du compte « vmai
 POSTGRES = ["runuser", "-u", "postgres", "--"]
 
 
-class BackupError(Exception):
-    """Opération impossible (message destiné à l'administrateur)."""
+BackupError = keys.BackupError
 
 
 def _run(cmd, **kw):
@@ -135,12 +146,13 @@ def check_private(path: Path) -> None:
 class HashWriter:
     """Écrit en calculant taille et SHA-256 ; s'arrête avant de remplir le volume."""
 
-    def __init__(self, fh, min_free: int = MIN_FREE):
+    def __init__(self, fh, min_free: int = MIN_FREE, volume=None):
         self.fh, self.sha, self.size, self.min_free, self._next = fh, hashlib.sha256(), 0, min_free, 0
+        self.volume = volume or fh                  # fichier dont le volume est surveillé, si `fh` est un tube
 
     def write(self, data) -> int:
         if self.size >= self._next:
-            vfs = os.fstatvfs(self.fh.fileno())
+            vfs = os.fstatvfs(self.volume.fileno())
             if vfs.f_bavail * vfs.f_frsize < self.min_free:
                 raise BackupError(f"espace libre insuffisant sur la destination (moins de {size_label(self.min_free)})")
             self._next = self.size + 64 * 2**20
@@ -173,17 +185,27 @@ class HashReader:
             raise BackupError(f"{name} est abîmé : taille ou empreinte SHA-256 différente du manifeste")
 
 
-class ExactReader:
-    """Fournit exactement `size` octets : un index de Dovecot peut raccourcir ou grandir pendant sa copie."""
+def digest_of(path: Path) -> dict:
+    with secure_open(path) as fh:
+        reader = HashReader(fh)
+        while reader.read(CHUNK):
+            pass
+    return {"size": reader.size, "sha256": reader.sha.hexdigest()}
 
-    def __init__(self, fh, size: int):
-        self.fh, self.left = fh, size
+
+class ExactReader:
+    """Fournit exactement `size` octets : un index de Dovecot peut raccourcir ou grandir pendant sa copie. `head` garde le début."""
+
+    def __init__(self, fh, size: int, keep: int = 0):
+        self.fh, self.left, self.head, self.keep = fh, size, b"", keep
 
     def read(self, n: int = -1) -> bytes:
         n = self.left if n < 0 else min(n, self.left)
         data = self.fh.read(n)
         data += b"\0" * (n - len(data))
         self.left -= n
+        if len(self.head) < self.keep:
+            self.head += data[:self.keep - len(self.head)]
         return data
 
 
@@ -206,8 +228,8 @@ class ArchiveWriter:
     """Parcourt les sources descripteur par descripteur, sans suivre de lien : /var/vmail appartient à « vmail », et root
     ne doit pas pouvoir être amené à copier un autre fichier du système dans une boîte."""
 
-    def __init__(self, tar: tarfile.TarFile):
-        self.tar = tar
+    def __init__(self, tar: tarfile.TarFile, index=None):
+        self.tar, self.index = tar, index       # index : liste des messages, pour les retrouver ensuite sans tout relire
         self.seen, self.entries, self.bytes, self.skipped, self.missed = set(), 0, 0, [], 0
 
     def _add(self, name: str, st, kind=tarfile.REGTYPE, fh=None, target: str = "") -> None:
@@ -220,7 +242,11 @@ class ArchiveWriter:
             ti.gname = grp.getgrgid(st.st_gid).gr_name
         if fh is not None:
             ti.size = st.st_size
-            self.tar.addfile(ti, ExactReader(fh, st.st_size))
+            indexed = self.index is not None and self.index.wants(name)
+            reader = ExactReader(fh, st.st_size, self.index.HEAD if indexed else 0)
+            self.tar.addfile(ti, reader)
+            if indexed:
+                self.index.add(name, ti.size, ti.mtime, reader.head)
         else:
             self.tar.addfile(ti)
         self.entries += 1
@@ -259,6 +285,8 @@ class ArchiveWriter:
                 continue                        # restes d'une restauration, dossiers du système de fichiers
             if entry.name.startswith("dovecot") and entry.name.endswith(".lock"):
                 continue
+            if name == f"{ETC}/secrets" and KEY_RE.fullmatch(entry.name):
+                continue                        # la clé des sauvegardes ne voyage jamais avec elles
             try:
                 self._entry(fd, entry, child, follow)
             except FileNotFoundError:
@@ -323,10 +351,33 @@ def split_member(name: str) -> tuple:
     raise BackupError(f"archive refusée : chemin inattendu {name[:200]!r}")
 
 
+class Part:
+    """Fichier de données d'une sauvegarde, déchiffré au passage s'il le faut. `finish` contrôle son empreinte."""
+
+    def __init__(self, fh, expected: dict, name: str, identity: str | None = None):
+        self.hash, self.expected, self.name = HashReader(fh), expected, name
+        self.plain = keys.Decrypting(identity, self.hash) if identity else None
+
+    def read(self, n: int = -1) -> bytes:
+        return (self.plain or self.hash).read(n)
+
+    def finish(self) -> None:
+        if self.plain:
+            try:
+                self.plain.finish()
+            except keys.KeyProblem as exc:
+                raise BackupError(f"{self.name} : {exc}") from None
+        self.hash.check(self.expected, self.name)
+
+    def close(self) -> None:
+        if self.plain:
+            self.plain.close()
+
+
 def read_archive(fh, manifest: dict, sink=None) -> None:
     """Lit et contrôle toute l'archive. `sink` (Extractor) reçoit chaque entrée validée. Les entrées spéciales (liens
     physiques, périphériques, tubes, fichiers à trous) n'existent pas dans nos sauvegardes : elles sont refusées."""
-    raw = HashReader(fh)
+    raw = fh if isinstance(fh, Part) else Part(fh, manifest["files"][FILES], FILES)
     dirs, names, total = set(), set(), 0
     try:
         with gzip.GzipFile(fileobj=raw, mode="rb") as gz:
@@ -359,7 +410,7 @@ def read_archive(fh, manifest: dict, sink=None) -> None:
         if exc.errno is None:                   # zlib, fin prématurée
             raise BackupError(f"{FILES} illisible : {str(exc)[:200]}") from None
         raise
-    raw.check(manifest["files"][FILES], FILES)
+    raw.finish()
     if (len(names), total) != (manifest["entries"], manifest["bytes"]):
         raise BackupError(f"{FILES} est incomplet")
     missing = [n for n in (*REQUIRED, VMAIL) if n not in names]
@@ -417,25 +468,42 @@ class Extractor:
         os.sync()
 
 
-def read_manifest(folder: Path) -> dict:
+def _read_small(path: Path, limit: int) -> bytes:
     try:
-        with secure_open(folder / MANIFEST) as fh:
-            data = json.loads(fh.read(MANIFEST_MAX + 1)[:MANIFEST_MAX].decode("utf-8"))
+        with secure_open(path) as fh:
+            return fh.read(limit + 1)[:limit]
     except OSError as exc:
-        raise BackupError(f"{folder / MANIFEST} illisible : {exc.strerror}") from None
+        raise BackupError(f"{path} illisible : {exc.strerror}") from None
+
+
+def read_manifest(folder: Path, identity=None) -> dict:
+    """Manifeste contrôlé. `identity` (identifiant de clé -> clé) est exigé pour s'y fier : le sceau d'une sauvegarde chiffrée est alors
+    vérifié sur les octets mêmes qui sont lus ici. Sans lui, le résultat ne sert qu'à l'affichage."""
+    raw = _read_small(folder / MANIFEST, MANIFEST_MAX)
+    try:
+        data = json.loads(raw.decode("utf-8"))
     except (ValueError, RecursionError):
         raise BackupError(f"{folder / MANIFEST} illisible") from None
 
-    def number(value):
-        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
-    if not isinstance(data, dict) or data.get("format") != FORMAT:
+    def number(value, limit=2**60):             # au-delà, la date ou la taille ne s'affiche même plus
+        return isinstance(value, int) and not isinstance(value, bool) and 0 <= value < limit
+    if not isinstance(data, dict) or data.get("format") not in (FORMAT, SEALED) or isinstance(data["format"], bool):
         raise BackupError(f"{folder.name} : format de sauvegarde inconnu (version plus récente de Spambuntu ?)")
-    files = data.get("files")
-    if (not all(number(data.get(k)) for k in ("created", "entries", "bytes"))
+    sealed, files = data["format"] == SEALED, data.get("files")
+    expected = {n + SUFFIX for n in (FILES, DUMP)} if sealed else {FILES, DUMP}
+    if (not all(number(data.get(k)) for k in ("entries", "bytes")) or not number(data.get("created"), 2**33)
             or not all(isinstance(data.get(k), str) and data[k].isprintable() and len(data[k]) < 300 for k in ("version", "hostname"))
-            or not isinstance(files, dict) or set(files) != {FILES, DUMP}
-            or not all(isinstance(f, dict) and set(f) == {"size", "sha256"} and number(f["size"]) for f in files.values())):
+            or not isinstance(files, dict) or set(files) != expected
+            or not all(isinstance(f, dict) and set(f) == {"size", "sha256"} and number(f["size"]) for f in files.values())
+            or sealed and not (isinstance(data.get("key"), str) and KEY_ID_RE.fullmatch(data["key"])
+                               and isinstance(data.get("name"), str) and NAME_RE.fullmatch(data["name"]))):
         raise BackupError(f"{folder.name} : manifeste invalide")
+    if sealed and identity is not None:
+        given = _read_small(folder / SEAL, 200).strip()
+        if not hmac.compare_digest(given, keys.seal(identity(data["key"]), raw).encode()):
+            raise BackupError(f"{folder.name} : sceau du manifeste faux. Cette sauvegarde n'a pas été faite avec votre clé, ou elle a été modifiée")
+        if data["name"] != folder.name.removeprefix(".en-cours-"):      # ancienne sauvegarde présentée sous un nom plus récent
+            raise BackupError(f"{folder.name} : cette sauvegarde s'appelle en réalité {data['name']}, rendez-lui son nom si vous l'avez renommée")
     return data
 
 
@@ -448,6 +516,9 @@ class Backup:
         self.root, self.run, self.min_free = root, run, min_free
         self.settings = load_settings(self.p(CONF_PATH))
         self.destination = self.p(self.settings["destination"])
+        self.keys = keys.Keyring(self.p(keys.SECRETS))
+        self.given: str | None = None           # clé de secours fournie pour cette opération (machine neuve)
+        self.accept_clear = False               # accepter une sauvegarde sans sceau alors que ce nœud chiffre les siennes
 
     def p(self, path) -> Path:
         return self.root / str(path).lstrip("/") if self.root else Path("/") / path
@@ -473,6 +544,64 @@ class Backup:
             except BlockingIOError:
                 raise BackupError("une sauvegarde ou une restauration est déjà en cours") from None
             yield
+
+    # ------------------------------------------------------------------ clé
+
+    def identity(self, ident: str) -> str:
+        """Clé qui ouvre une sauvegarde : celle fournie par l'administrateur, sinon une de celles du nœud."""
+        if self.given and keys.key_id(self.given) == ident:
+            return self.given
+        found = self.keys.find(ident)
+        if found is None:
+            raise BackupError(f"cette sauvegarde est chiffrée avec la clé {ident}, que ce nœud n'a pas"
+                              + (" et qui n'est pas celle que vous avez fournie" if self.given else
+                                 " : fournissez votre clé de secours (--key-file). Sans elle, la sauvegarde est perdue"))
+        return found
+
+    def trusted_manifest(self, folder: Path) -> dict:
+        """Manifeste d'une sauvegarde à restaurer. Un nœud qui chiffre les siennes n'accepte pas une sauvegarde en clair sans qu'on le lui
+        dise : celui qui écrit sur le partage pourrait sinon remplacer une sauvegarde scellée par une fausse."""
+        manifest = read_manifest(folder, self.identity)
+        if manifest["format"] == FORMAT and not self.accept_clear and (self.given or self.keys.active()):
+            raise BackupError(f"{folder.name} n'est ni chiffrée ni scellée : rien ne prouve son origine. Si elle date d'avant le chiffrement et "
+                              "que vous êtes sûr de l'emplacement où elle était gardée, ajoutez --accept-clear")
+        return manifest
+
+    @contextlib.contextmanager
+    def part(self, folder: Path, manifest: dict, name: str):
+        """Fichier de données ouvert en lecture (déchiffré). Rien de ce qu'il donne n'est sûr avant Part.finish()."""
+        sealed = manifest["format"] == SEALED
+        on_disk = name + SUFFIX if sealed else name
+        with secure_open(folder / on_disk) as fh:
+            part = Part(fh, manifest["files"][on_disk], on_disk, self.identity(manifest["key"]) if sealed else None)
+            try:
+                yield part
+            finally:
+                part.close()
+
+    def scan(self, folder: Path, manifest: dict, sink) -> None:
+        """Lit et contrôle toute l'archive ; `sink` reçoit chaque entrée validée."""
+        with self.part(folder, manifest, FILES) as part:
+            read_archive(part, manifest, sink)
+
+    def _scratch(self, program: str, args: list, role: str, password: str, stdin) -> bytes:
+        """Une copie de base contient des commandes SQL libres : elle n'est ouverte et lue qu'avec un rôle sans aucun droit ailleurs."""
+        return self.check(["runuser", "-u", "nobody", "--", program, "-h", "127.0.0.1", "-U", role, "-w", *args],
+                          "Lecture de la base sauvegardée impossible", stdin=stdin, env={**os.environ, "PGPASSWORD": password}, timeout=6 * 3600).stdout
+
+    def open_scratch(self, dump: Path, db: str, tables: tuple, password: str) -> None:
+        with secure_open(dump) as fh:
+            self._scratch("pg_restore", ["--no-owner", "--no-acl", "--exit-on-error", *[a for t in tables for a in ("-t", t)], "-d", db], db, password, fh)
+
+    def query_scratch(self, sql: str, db: str, password: str) -> str:
+        return self._scratch("psql", ["-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-d", db, "-c", sql], db, password,
+                             subprocess.DEVNULL).decode("utf-8", "replace")
+
+    def fetch_dump(self, folder: Path, manifest: dict, path: Path) -> None:
+        """Copie locale de la base, déchiffrée, dont l'empreinte est contrôlée : c'est elle, et non le partage, qui est ensuite relue."""
+        with self.part(folder, manifest, DUMP) as src, secure_create(path) as out:
+            shutil.copyfileobj(src, out, CHUNK)
+            src.finish()
 
     # ------------------------------------------------------------------ destination
 
@@ -520,24 +649,28 @@ class Backup:
 
     # ------------------------------------------------------------------ création
 
-    def dump(self, path: Path) -> dict:
+    def dump(self, path: Path, identity: str | None = None) -> dict:
         """pg_dump écrit dans un fichier que root a créé en 0600 : « postgres » n'a aucun accès à la destination."""
+        # sogo_openid : jetons de session du service de connexion. Une sauvegarde ne doit ouvrir aucune boîte.
+        command, what = [*POSTGRES, "pg_dump", "-Fc", "--exclude-table-data=sogo_openid", "sogo"], "Copie de la base du webmail impossible"
         with secure_create(path) as fh:
-            # Jetons de session du service de connexion : une sauvegarde ne doit ouvrir aucune boîte.
-            self.check([*POSTGRES, "pg_dump", "-Fc", "--exclude-table-data=sogo_openid", "sogo"], "Copie de la base du webmail impossible", stdout=fh)
+            if identity:
+                with keys.encrypting(identity, fh) as plain:        # la destination ne voit jamais la base en clair
+                    self.check(command, what, stdout=plain)
+            else:
+                self.check(command, what, stdout=fh)
             os.fsync(fh.fileno())
-        with secure_open(path) as fh:
-            reader = HashReader(fh)
-            while reader.read(CHUNK):
-                pass
-        if not reader.size:
+        summary = digest_of(path)
+        if not summary["size"]:
             raise BackupError("Copie de la base du webmail impossible : fichier vide")
-        return {"size": reader.size, "sha256": reader.sha.hexdigest()}
+        return summary
 
     def create(self) -> dict:
         now = int(time.time())
         name = time.strftime("boites-%Y%m%dT%H%M%SZ", time.gmtime(now))
         self.open_destination()
+        identity = self.keys.active()                       # clé illisible : échec, jamais de repli en clair
+        suffix = SUFFIX if identity else ""
         boxes.load_config(self.p(boxes.CONF_PATH))          # une configuration illisible ne donnerait rien de restaurable
         for entry in list(os.scandir(self.destination)):    # sauvegarde interrompue par un arrêt brutal
             if PARTIAL_RE.fullmatch(entry.name) and entry.is_dir(follow_symlinks=False):
@@ -548,39 +681,51 @@ class Backup:
         os.mkdir(partial, 0o700)
         try:
             check_private(partial)
-            files = {DUMP: self.dump(partial / DUMP)}
-            check_private(partial / DUMP)
-            with secure_create(partial / FILES) as fh:
-                out = HashWriter(fh, self.min_free)
-                with gzip.GzipFile(filename="", fileobj=out, mode="wb", compresslevel=1, mtime=now) as gz:
-                    with tarfile.open(fileobj=gz, mode="w|", format=tarfile.GNU_FORMAT, encoding="utf-8",
-                                      errors="surrogateescape") as tar:
-                        writer = ArchiveWriter(tar)
-                        writer.tree(self.p(ETC), ETC, follow=True)
-                        if self.p(LOCAL_D).is_dir():
-                            writer.tree(self.p(LOCAL_D), LOCAL_D, follow=True)
-                        if self.p(SOGO_DEFAULT).is_file():
-                            writer._file(os.open(self.p(SOGO_DEFAULT), os.O_RDONLY), SOGO_DEFAULT)
-                        writer.mailboxes(self.p(VMAIL))
+            files = {DUMP + suffix: self.dump(partial / (DUMP + suffix), identity)}
+            check_private(partial / (DUMP + suffix))
+            index = extract.IndexWriter(self.p(extract.INDEX_DIR), name)
+            with secure_create(partial / (FILES + suffix)) as fh, contextlib.ExitStack() as stack:
+                out = HashWriter(stack.enter_context(keys.encrypting(identity, fh)) if identity else fh, self.min_free, volume=fh)
+                writer = self.write_archive(out, now, index)
+                out.flush()
+                stack.close()                   # fin du chiffrement : tout est dans le fichier
                 fh.flush()
                 os.fsync(fh.fileno())
-            files[FILES] = out.summary()
-            manifest = {"format": FORMAT, "created": now, "version": installed_version(), "hostname": socket.gethostname(),
-                        "entries": writer.entries, "bytes": writer.bytes, "files": files}
-            with secure_create(partial / MANIFEST) as fh:
-                fh.write((json.dumps(manifest, indent=2) + "\n").encode())
-                fh.flush()
-                os.fsync(fh.fileno())
+            files[FILES + suffix] = digest_of(partial / (FILES + suffix)) if identity else out.summary()
+            manifest = {"format": SEALED if identity else FORMAT, "created": now, "version": installed_version(),
+                        "hostname": socket.gethostname(), "entries": writer.entries, "bytes": writer.bytes, "files": files}
+            if identity:
+                manifest.update(name=name, key=keys.key_id(identity))
+            raw = (json.dumps(manifest, indent=2) + "\n").encode()
+            for path, content in ((partial / MANIFEST, raw), *([(partial / SEAL, (keys.seal(identity, raw) + "\n").encode())] if identity else [])):
+                with secure_create(path) as fh:
+                    fh.write(content)
+                    fh.flush()
+                    os.fsync(fh.fileno())
             self.verify(partial)
             os.rename(partial, final)
         except BaseException:
             shutil.rmtree(partial, ignore_errors=True)
             raise
+        index.keep()
         for item in writer.skipped[:20]:
             print(f"Ignoré (lien ou fichier spécial) : /{item!r}", file=sys.stderr)
         size = sum(f["size"] for f in files.values())
         removed = self.prune(name)
-        return {"name": name, "at": now, "size": size, "removed": removed, "skipped": len(writer.skipped)}
+        extract.prune_indexes(self.p(extract.INDEX_DIR), self.names())
+        return {"name": name, "at": now, "size": size, "removed": removed, "skipped": len(writer.skipped), "encrypted": bool(identity)}
+
+    def write_archive(self, out, now: int, index) -> ArchiveWriter:
+        with gzip.GzipFile(filename="", fileobj=out, mode="wb", compresslevel=1, mtime=now) as gz:
+            with tarfile.open(fileobj=gz, mode="w|", format=tarfile.GNU_FORMAT, encoding="utf-8", errors="surrogateescape") as tar:
+                writer = ArchiveWriter(tar, index)
+                writer.tree(self.p(ETC), ETC, follow=True)
+                if self.p(LOCAL_D).is_dir():
+                    writer.tree(self.p(LOCAL_D), LOCAL_D, follow=True)
+                if self.p(SOGO_DEFAULT).is_file():
+                    writer._file(os.open(self.p(SOGO_DEFAULT), os.O_RDONLY), SOGO_DEFAULT)
+                writer.mailboxes(self.p(VMAIL))
+        return writer
 
     def prune(self, created: str) -> list:
         """Seulement après une sauvegarde réussie : une suite d'échecs n'efface jamais les anciennes. Celle qui vient
@@ -598,7 +743,7 @@ class Backup:
         except (OSError, ValueError, AttributeError):
             last = None
         if result:
-            last = {k: result[k] for k in ("name", "at", "size")}
+            last = {k: result[k] for k in ("name", "at", "size", "encrypted")}
         same = None
         with contextlib.suppress(OSError):
             same = os.stat(self.destination).st_dev == os.stat(self.p(VMAIL)).st_dev
@@ -609,21 +754,33 @@ class Backup:
     # ------------------------------------------------------------------ contrôle
 
     def verify(self, folder: Path) -> dict:
-        manifest = read_manifest(folder)
-        with secure_open(folder / FILES) as fh:
-            read_archive(fh, manifest)
-        with secure_open(folder / DUMP) as fh:
-            HashReader(fh).check(manifest["files"][DUMP], DUMP)
-        with secure_open(folder / DUMP) as fh:
-            self.check([*POSTGRES, "pg_restore", "--list"], f"{DUMP} illisible", stdin=fh)
+        manifest = read_manifest(folder, self.identity)
+        self.scan(folder, manifest, None)
+        safety = self.p(SAFETY_DIR)
+        safety.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if manifest["format"] == SEALED:        # pg_restore lit une copie locale : le contrôle d'empreinte a déjà eu lieu
+            local = safety / f".controle-{os.getpid()}.dump"
+            try:
+                self.fetch_dump(folder, manifest, local)
+                self.list_dump(local)
+            finally:
+                local.unlink(missing_ok=True)
+        else:
+            with self.part(folder, manifest, DUMP) as part:
+                part.finish()
+            self.list_dump(folder / DUMP)
         return manifest
+
+    def list_dump(self, path: Path) -> None:
+        with secure_open(path) as fh:
+            self.check([*POSTGRES, "pg_restore", "--list"], f"{DUMP} illisible", stdin=fh)
 
     # ------------------------------------------------------------------ restauration
 
     def restore(self, folder: Path) -> None:
         """Rien n'est touché avant que tout soit extrait et contrôlé ; ensuite, tout échec remet l'état précédent."""
         tag = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        manifest = read_manifest(folder)
+        manifest = self.trusted_manifest(folder)
         free = shutil.disk_usage(self.p(VMAIL)).free
         if free < manifest["bytes"] + self.min_free:
             raise BackupError(f"espace insuffisant dans /{VMAIL} : {size_label(manifest['bytes'] + self.min_free)} nécessaires "
@@ -647,13 +804,9 @@ class Backup:
                 self.p(root).parent.mkdir(parents=True, exist_ok=True)
                 os.mkdir(stages[root], 0o700)
             extractor = Extractor(stages, chown=self.root is None)
-            with secure_open(folder / FILES) as fh:
-                read_archive(fh, manifest, extractor)
+            self.scan(folder, manifest, extractor)
             extractor.finish()
-            with secure_open(folder / DUMP) as src, secure_create(new_dump) as out:
-                shutil.copyfileobj(src, out, CHUNK)
-            with secure_open(new_dump) as fh:                   # la copie locale, celle qui sera restaurée
-                HashReader(fh).check(manifest["files"][DUMP], DUMP)
+            self.fetch_dump(folder, manifest, new_dump)
             self.check_config(stages[ETC])
             self.replace(stages, extractor.present, new_dump, old_dump, tag)
         finally:
@@ -682,6 +835,20 @@ class Backup:
                     os.fchmod(out.fileno(), mode)
             elif name == "secrets/audit.key":
                 restored.unlink(missing_ok=True)
+        # Clés des sauvegardes : celles de cette machine, et celle que l'administrateur vient de fournir. Jamais celles de l'archive.
+        secrets = etc / "secrets"
+        secrets.mkdir(mode=0o700, exist_ok=True)
+        for path in list(secrets.iterdir()):
+            if KEY_RE.fullmatch(path.name):
+                path.unlink()
+        live = self.p(keys.SECRETS)
+        for path in sorted(live.iterdir()) if live.is_dir() else []:
+            if keys.KEY_FILE_RE.fullmatch(path.name) and not path.is_symlink():
+                with secure_create(secrets / path.name) as out:
+                    out.write(path.read_bytes())
+        ring = keys.Keyring(secrets)
+        if self.given and ring.active() is None:
+            ring.install(self.given)            # machine neuve : ses prochaines sauvegardes sont chiffrées avec la même clé
 
     def swap(self, stages: dict, present: set, tag: str, moved: list) -> None:
         """Met les fichiers en place par renommage. `moved` reçoit chaque renommage, pour pouvoir revenir en arrière."""
@@ -815,8 +982,9 @@ def cmd_list(b: Backup) -> int:
         except BackupError as exc:
             print(f"{name}  INUTILISABLE : {exc}")
         else:
+            sealed = f", chiffrée (clé {m['key']})" if m["format"] == SEALED else ", en clair"
             print(f"{name}  {date_label(m['created'])}  {size_label(sum(f['size'] for f in m['files'].values())):>12}  "
-                  f"{m['hostname']}, version {m['version']}")
+                  f"{m['hostname']}, version {m['version']}{sealed}")
     if not names:
         print(f"Aucune sauvegarde dans {b.destination}")
     return 0
@@ -824,18 +992,217 @@ def cmd_list(b: Backup) -> int:
 
 def cmd_verify(b: Backup, wanted: str | None) -> int:
     folder = b.find(wanted)
+    ask_key(b, folder)
     m = b.verify(folder)
     print(f"{folder.name} : sauvegarde complète et lisible ({date_label(m['created'])}, {m['entries']} fichiers et dossiers, "
-          f"{size_label(m['bytes'])})")
+          f"{size_label(m['bytes'])}), " + ("chiffrée, sceau vérifié" if m["format"] == SEALED else
+                                            "en clair et sans sceau : rien ne prouve qu'elle n'a pas été modifiée"))
+    return 0
+
+
+def ask_key(b: Backup, folder: Path) -> None:
+    """Machine neuve : la clé de secours est demandée au clavier si le nœud ne l'a pas."""
+    m = read_manifest(folder)
+    if m["format"] == SEALED and b.given is None and b.keys.find(m["key"]) is None and sys.stdin.isatty():
+        b.given = keys.parse_identity(getpass.getpass(f"Clé de secours {m['key']} (rien ne s'affiche) : "))
+
+
+def cmd_browse(b: Backup, args) -> int:
+    folder = b.find(args.backup)
+    ask_key(b, folder)
+    with b.lock():
+        if not extract.index_path(b, folder.name).is_file():
+            print("Lecture complète de la sauvegarde pour en dresser la liste…", file=sys.stderr)
+            extract.build_index(b, folder)
+        found = extract.browse(b, folder, args.account and args.account.lower(), args.folder, args.search, args.page)
+    if args.account is None:
+        for a in found["accounts"]:
+            print(f"{a['address']}  {a['messages']} message(s), {size_label(a['size'])}")
+        return 0
+    if args.folder is None and not args.search:
+        for f in found["folders"]:
+            print(f"{f['name']}  {f['messages']} message(s)")
+        return 0
+    for m in found["messages"]:
+        print(f"{m['id']}  {date_label(m['date'])}  {size_label(m['size']):>12}  [{m['folder']}]  {m['from']}  |  {m['subject']}")
+    print(f"Page {found['page']} sur {found['pages']}, {found['total']} message(s)")
+    return 0
+
+
+def cmd_extract(b: Backup, args) -> int:
+    folder = b.find(args.backup)
+    ask_key(b, folder)
+    choice = extract.Choice(args.account, args.only or extract.SCOPES, args.folder, args.message, args.apart, args.recreate, args.replace)
+    with b.lock():
+        report = extract.extract(b, folder, choice)
+    print("\n".join(extract.describe(report)))
+    return 0
+
+
+# --------------------------------------------------------------------------- clé de secours
+
+KEY_WARNING = """CONSERVEZ CETTE CLÉ HORS DE CE NŒUD (gestionnaire de mots de passe, coffre). Si le nœud est détruit et que vous
+n'avez plus cette clé, TOUTES les sauvegardes chiffrées sont perdues, définitivement : personne ne peut les ouvrir, ni Spambuntu
+ni son éditeur."""
+
+
+def cmd_key(b: Backup, args) -> int:
+    ring = b.keys
+    if args.action == "status":
+        active, pending = ring.active(), ring.pending()
+        print(f"Sauvegardes chiffrées avec la clé {keys.key_id(active)}" if active else "Sauvegardes NON chiffrées : aucune clé confirmée")
+        if pending:
+            print(f"Clé {keys.key_id(pending)} en attente de confirmation : spambuntu-boxes-backup key confirm")
+    elif args.action == "create":
+        print(ring.create() + "\n\n" + KEY_WARNING + "\n\nElle ne sert pas encore : confirmez votre copie avec « spambuntu-boxes-backup key confirm ».")
+    elif args.action == "confirm":
+        print(f"Les prochaines sauvegardes seront chiffrées avec la clé {keys.key_id(ring.confirm(input('8 derniers caractères de la clé : ')))}")
+        print("Les sauvegardes en clair déjà faites restent telles quelles sur la destination jusqu'à leur remplacement.")
+    elif args.action == "show":
+        identity = ring.active()
+        if not identity:
+            raise BackupError("aucune clé active")
+        print(identity + "\n\n" + KEY_WARNING)
+    elif args.action == "import":
+        text = sys.stdin.read(4096) if not sys.stdin.isatty() else getpass.getpass("Clé de secours (rien ne s'affiche) : ")
+        identity = keys.parse_identity(text)
+        ring.install(identity)
+        print(f"Clé {keys.key_id(identity)} installée : les prochaines sauvegardes seront chiffrées avec elle")
+    else:
+        if not args.yes:
+            raise BackupError("les prochaines sauvegardes seraient lisibles par quiconque accède à la destination : confirmez avec --yes")
+        ring.disable()
+        print("Les prochaines sauvegardes ne seront PAS chiffrées. La clé est gardée pour lire les anciennes")
+    return 0
+
+
+# --------------------------------------------------------------------------- console
+
+REQUEST_NAME, RESTORE_UNIT, CREATE_UNIT = "restore-request.json", "spambuntu-boxes-restore.service", "spambuntu-boxes-backup.service"
+CONSOLE_MAX = 256 * 1024
+
+
+def _field(data: dict, name: str, kind=str, default=""):
+    value = data.get(name, default)
+    if not isinstance(value, kind) or isinstance(value, str) and len(value) > 1000:
+        raise BackupError(f"demande invalide ({name})")
+    return value
+
+
+def console(b: Backup, data: dict) -> dict:
+    """Demande de la console. Elle ne désigne une sauvegarde que par son nom : jamais un chemin."""
+    action = _field(data, "action")
+    if action == "list":
+        items = []
+        for name in reversed(b.names()):
+            try:
+                m = read_manifest(b.destination / name)
+                items.append({"name": name, "at": m["created"], "size": sum(f["size"] for f in m["files"].values()), "hostname": m["hostname"],
+                              "encrypted": m["format"] == SEALED, "readable": m["format"] == FORMAT or b.keys.find(m["key"]) is not None,
+                              "indexed": extract.index_path(b, name).is_file()})
+            except BackupError as exc:
+                items.append({"name": name, "error": str(exc)})
+        active, pending = b.keys.active(), b.keys.pending()
+        return {"backups": items, "key": active and keys.key_id(active), "pending": pending and keys.key_id(pending)}
+    if action in ("key-create", "key-confirm") and b.keys.active():
+        # Sinon une console détournée changerait la clé sans bruit : les sauvegardes suivantes ne s'ouvriraient plus avec celle de l'administrateur.
+        raise BackupError("une clé de secours est déjà en service : pour la remplacer, lancez « spambuntu-boxes-backup key create » puis « key confirm » sur le nœud")
+    if action == "key-create":
+        identity = b.keys.create()
+        return {"key": identity, "id": keys.key_id(identity)}
+    if action == "key-confirm":
+        return {"id": keys.key_id(b.keys.confirm(_field(data, "tail")))}
+    if action == "create":
+        b.systemctl("start", "--no-block", CREATE_UNIT)
+        return {}
+    name = _field(data, "backup")
+    if not NAME_RE.fullmatch(name):
+        raise BackupError("nom de sauvegarde invalide")
+    folder = b.find(name)
+    if action == "browse":
+        page = _field(data, "page", int, 1)
+        sealed = read_manifest(folder)["format"] == SEALED
+        return {"encrypted": sealed} | extract.browse(b, folder, _field(data, "account").lower() or None, _field(data, "folder") or None, _field(data, "search"), page)
+    if action not in ("index", "extract"):
+        raise BackupError("demande inconnue")
+    b.accept_clear = _field(data, "accept_clear", bool, False)
+    b.trusted_manifest(folder)                              # un refus se lit tout de suite, pas dans un journal
+    request = {"action": action, "backup": name, "accept_clear": b.accept_clear}
+    if action == "extract":
+        request["choice"] = dataclasses.asdict(choice_from(data))
+    try:
+        with b.lock():
+            pass
+    except BackupError:
+        raise BackupError("une sauvegarde ou une restauration est déjà en cours : réessayez quand elle sera finie") from None
+    boxes.write_atomic(b.p(boxes.STATE_DIR) / REQUEST_NAME, json.dumps(request), 0o600)
+    restore_status(b, running=True, action=action, account=data.get("account", ""), backup=name)
+    b.systemctl("start", "--no-block", RESTORE_UNIT)
+    return {}
+
+
+def choice_from(data: dict) -> extract.Choice:
+    return extract.Choice(_field(data, "account"), _field(data, "scopes", list, list(extract.SCOPES)), _field(data, "folder") or None,
+                          _field(data, "messages", list, []), *(_field(data, k, bool, False) for k in ("apart", "recreate", "replace")))
+
+
+def restore_status(b: Backup, **fields) -> None:
+    boxes.write_atomic(b.p(boxes.STATE_DIR) / extract.STATUS_NAME, json.dumps({"running": False, "ok": False, "at": int(time.time()), "lines": [],
+                       "message": "", **fields}, ensure_ascii=False), 0o640, None if b.root else "spambuntu")
+
+
+def cmd_console(b_factory) -> int:
+    """Toujours une réponse JSON : c'est la console qui l'affiche."""
+    try:
+        data = json.loads(sys.stdin.read(CONSOLE_MAX + 1)[:CONSOLE_MAX])
+        if not isinstance(data, dict):
+            raise BackupError("demande invalide")
+        result = {"ok": True, **console(b_factory(), data)}
+    except (ValueError, RecursionError):
+        result = {"ok": False, "error": "demande invalide"}
+    except (BackupError, boxes.BoxesError, OSError, KeyError, subprocess.SubprocessError) as exc:
+        result = {"ok": False, "error": describe(exc)}
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def cmd_request(b: Backup) -> int:
+    """Unité lancée par la console (spambuntu-boxes-restore.service)."""
+    path = b.p(boxes.STATE_DIR) / REQUEST_NAME
+    try:
+        request = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return 0
+    path.unlink()
+    about = {"action": request["action"], "backup": request["backup"], "account": (request.get("choice") or {}).get("account", "")}
+    try:
+        b.accept_clear = request["accept_clear"]
+        with b.lock():
+            folder = b.find(request["backup"])
+            lines = []
+            if request["action"] == "index":
+                extract.build_index(b, folder)
+            else:
+                lines = extract.describe(extract.extract(b, folder, extract.Choice(**request["choice"])))
+    except BaseException as exc:
+        restore_status(b, message=describe(exc), **about)
+        raise
+    restore_status(b, ok=True, lines=lines, **about)
+    print("\n".join(lines) or "Liste établie")
     return 0
 
 
 def cmd_restore(b: Backup, wanted: str, yes: bool) -> int:
     with b.lock():
         folder = b.find(wanted)
+        ask_key(b, folder)
+        b.trusted_manifest(folder)
         print(f"Contrôle de {folder}")
         m = b.verify(folder)
         print(f"Sauvegarde du {date_label(m['created'])}, machine {m['hostname']}, version {m['version']}, {size_label(m['bytes'])}")
+        if m["format"] == FORMAT:
+            print("ATTENTION : sauvegarde en clair et sans sceau. Rien ne prouve qu'elle n'a pas été modifiée : ne la restaurez que si vous êtes "
+                  "sûr de l'emplacement où elle était gardée", file=sys.stderr)
         if m["version"] != installed_version():
             print(f"ATTENTION : cette machine est en version {installed_version()}", file=sys.stderr)
         if not yes:
@@ -876,6 +1243,30 @@ def main(argv=None) -> int:
     r = sub.add_parser("restore", help="restaurer une sauvegarde sur cette machine")
     r.add_argument("backup", metavar="SAUVEGARDE")
     r.add_argument("--yes", action="store_true", help="ne pas demander de confirmation")
+    w = sub.add_parser("browse", help="montrer le contenu d'une sauvegarde")
+    w.add_argument("backup", metavar="SAUVEGARDE")
+    w.add_argument("--account", help="dossiers de ce compte")
+    w.add_argument("--folder", help="messages de ce dossier")
+    w.add_argument("--search", default="", help="texte cherché dans l'expéditeur et l'objet")
+    w.add_argument("--page", type=int, default=1)
+    x = sub.add_parser("extract", help="remettre une partie d'une sauvegarde, sans toucher au reste")
+    x.add_argument("backup", metavar="SAUVEGARDE")
+    x.add_argument("--account", required=True, help="compte à servir")
+    x.add_argument("--only", action="append", choices=extract.SCOPES, help="messages, agendas ou contacts seulement (répétable)")
+    x.add_argument("--folder", help="ce dossier de messages et ses sous-dossiers")
+    x.add_argument("--message", action="append", default=[], metavar="REPÈRE", help="ce message (repère donné par « browse », répétable)")
+    x.add_argument("--apart", action="store_true", help="ranger les messages dans un dossier « Restauration <date> »")
+    x.add_argument("--recreate", action="store_true", help="recréer le compte s'il a été supprimé")
+    x.add_argument("--replace", action="store_true", help="agendas et contacts : reprendre la version sauvegardée de ce qui a changé depuis")
+    for p in (v, r, w, x):
+        p.add_argument("--key-file", type=Path, help="fichier qui contient la clé de secours, si ce nœud ne l'a pas")
+    for p in (r, w, x):
+        p.add_argument("--accept-clear", action="store_true", help="accepter une sauvegarde en clair, d'origine invérifiable")
+    k = sub.add_parser("key", help="clé de secours et chiffrement")
+    k.add_argument("action", choices=["status", "create", "confirm", "show", "import", "disable"])
+    k.add_argument("--yes", action="store_true")
+    sub.add_parser("console", help="demande de la console (JSON sur l'entrée standard)")
+    sub.add_parser("request", help="exécute la restauration demandée par la console")
     args = ap.parse_args(argv)
     if os.geteuid() != 0:
         print("Erreur : cette commande doit être exécutée en root", file=sys.stderr)
@@ -884,9 +1275,14 @@ def main(argv=None) -> int:
     sys.stdout.reconfigure(line_buffering=True)     # messages et erreurs dans l'ordre, même dans le journal
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, _interrupt)
+    if args.cmd == "console":
+        return cmd_console(Backup)
     try:
         try:
             b = Backup()
+            if getattr(args, "key_file", None):
+                b.given = keys.parse_identity(args.key_file.read_text(encoding="utf-8", errors="replace"))
+            b.accept_clear = getattr(args, "accept_clear", False)
         except BackupError as exc:              # réglages invalides : la console doit aussi le montrer
             if args.cmd == "create":
                 boxes.write_atomic(boxes.STATE_DIR / STATUS_NAME, json.dumps(
@@ -898,7 +1294,9 @@ def main(argv=None) -> int:
             return cmd_list(b)
         if args.cmd == "verify":
             return cmd_verify(b, args.backup)
-        return cmd_restore(b, args.backup, args.yes)
+        if args.cmd == "restore":
+            return cmd_restore(b, args.backup, args.yes)
+        return {"browse": cmd_browse, "extract": cmd_extract, "key": cmd_key, "request": lambda b, _: cmd_request(b)}[args.cmd](b, args)
     except (BackupError, boxes.BoxesError, OSError, KeyError, subprocess.SubprocessError, KeyboardInterrupt) as exc:
         print(f"Erreur : {describe(exc)}", file=sys.stderr)
         return 1

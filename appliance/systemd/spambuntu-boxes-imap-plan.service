@@ -1,0 +1,24 @@
+[Unit]
+Description=Spambuntu - analyse d'un serveur IMAP (rien n'est modifié)
+# Démarrée par spambuntu-boxes-imap, qui a contrôlé et rangé les réglages venus de la console.
+Wants=postgresql.service network-online.target
+After=postgresql.service dovecot.service sogo.service network-online.target
+ConditionPathExists=/opt/spambuntu/current/boxes/spambuntu_boxes_imap.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-boxes-imap plan
+# La durée dépend du volume des messages et du serveur d'origine.
+TimeoutStartSec=infinity
+Nice=10
+UMask=0077
+# Lit les réponses d'un serveur inconnu.
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+MemoryMax=2G
+LimitCORE=0

@@ -94,7 +94,7 @@ def test_gateway_console_is_unchanged(web):  # noqa: F811
 def test_boxes_console_only_has_its_pages(admin):
     html = admin.get("/")
     assert re.findall(r'</svg>([^<]+)</a>', html.split("<nav")[1].split("</nav>")[0]) == [
-        "Tableau de bord", "Comptes", "Alias", "Domaines", "Protection", "Réglages", "Annuaire", "Connexion unique", "Outlook", "Migration", "Administrateurs", "Journal d&#39;audit", "Mises à jour"]
+        "Tableau de bord", "Comptes", "Alias", "Domaines", "Protection", "Réglages", "Annuaire", "Connexion unique", "Outlook", "Migration", "Administrateurs", "Journal d&#39;audit", "Sauvegardes", "Mises à jour"]
     for path in ("/quarantaine", "/journal", "/regles", "/ia", "/messagerie", "/authentification", "/connexion-smtp", "/supervision", "/sauvegarde", "/administrateurs/annuaire", "/administrateurs/jetons",
                  "/digest/x", "/mes-messages/x"):
         assert admin.client.get(path).status_code == 404, path
@@ -130,7 +130,7 @@ def test_every_boxes_view_requires_a_permission(node):
             assert getattr(view, "permission", None), endpoint
     for rule in node.app.url_map.iter_rules():
         if rule.endpoint.startswith("boites.") and "POST" in rule.methods:
-            assert node.app.view_functions[rule.endpoint].permission == "config.write", rule.endpoint
+            assert node.app.view_functions[rule.endpoint].permission == ("system.write" if rule.endpoint.startswith("boites.backup") else "config.write"), rule.endpoint
 
 
 def test_changes_are_audited_by_address_without_any_hash(admin):
