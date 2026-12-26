@@ -19,7 +19,7 @@
   <p class="muted small">Un message retiré n'est jamais détruit : le nœud le garde à part, hors de portée de l'utilisateur. Pour en retirer un, ouvrez sa fiche depuis le <a href="{{ url_for('journal_page') }}">journal</a> ou une alerte après livraison.</p>
   {% if recalls %}<ul class="feed">{% for r in recalls %}<li>
     <span class="feed-when num">{{ r.created|shortdate }}</span>
-    <span class="feed-main wrap-main">{% if r.qid %}<a href="{{ url_for('threat_message', ident=r.qid) }}">{{ r.sender or '(expéditeur vide)' }}</a>{% else %}(message ancien){% endif %} <span class="pill {{ r.level }}">{{ r.label }}</span>
+    <span class="feed-main wrap-main"><span>{% if r.qid %}<a href="{{ url_for('threat_message', ident=r.qid) }}">{{ r.sender or '(expéditeur vide)' }}</a>{% else %}(message ancien){% endif %} <span class="pill {{ r.level }}">{{ r.label }}</span></span>
       <span>{{ outcome(r) }}</span>
       <span class="muted small">{{ r.reason }} · {{ 'automatique' if r.auto else 'demandé par ' ~ r.actor }} · à {{ r.recipients|join(', ') }}{% if r.count > r.recipients|length %} et {{ r.count - r.recipients|length }} autre(s){% endif %}</span></span>
     {% if r.state in ('searching', 'done') and r.moved and can('quarantine.act') %}<form method="post" action="{{ url_for('threat_recall_restore', ident=r.id) }}" class="feed-act">{{ f.csrf() }}<label class="check"><input type="checkbox" name="confirm" required> Il est sans danger</label><button type="submit">{{ icon('inbox') }}Remettre dans les boîtes</button></form>{% endif %}</li>{% endfor %}</ul>

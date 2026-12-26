@@ -54,3 +54,34 @@ Limites : un message livré avant cette version n'a pas de repère. Un exemplair
 d'atteinte. Un domaine qui n'est pas sur un nœud Boîtes n'est pas concerné.
 
 Journal d'audit : les deux consoles inscrivent la demande, le résultat et la remise.
+
+## Repérer un compte compromis
+Page Protection du nœud, « Comptes surveillés ». Désactivé au départ. Chaque minute, le nœud relit le journal de Postfix et les filtres actifs des comptes.
+
+| Signe | Seuil |
+| --- | --- |
+| Envoi en nombre | 200 destinataires en une heure (réglable) ; après sept jours d'historique, aussi un envoi d'au moins 50 destinataires, cinq fois le maximum horaire du mois, dont la moitié à des inconnus de ce compte |
+| Rejets en série | 20 adresses refusées en une heure (réglable), par le nœud, par la passerelle ou par avis de non-remise |
+| Filtre qui expédie | redirection vers une adresse hors des domaines du nœud |
+| Filtre qui cache | tout le courrier, ou celui qui parle de paiement, de sécurité ou de non-remise, supprimé, marqué lu ou rangé dans un dossier peu consulté |
+
+**Alerte.** Tableau de bord du nœud, journal d'audit, courriel au compte choisi, et page Nœuds Boîtes de la passerelle avec ses alertes (surveillance « Compte d'un nœud Boîtes peut-être compromis » : à cocher
+dans Alertes et export si vous aviez déjà enregistré cette page). La passerelle ne reçoit que des nombres, jamais le nom du compte.
+
+**Mise en attente, si vous l'activez.** Pour les envois en nombre et les refus en série, les messages du compte et ses nouveaux envois attendent dans la file « hold ». Vous les relâchez ou les supprimez. Le compte
+reçoit toujours. Un filtre n'entraîne jamais d'attente (une redirection est souvent légitime), un avis de non-remise non plus : n'importe qui peut en forger. Vous pouvez aussi mettre un compte en attente à la main.
+
+**Envoi légitime.** « Envois en nombre autorisés » : compte, dernier jour, plafond par heure. Dans ces limites, il n'alerte plus pour le volume et n'est jamais retenu.
+
+**Un compte est compromis ?** Changez son mot de passe (ses sessions se ferment), supprimez les envois en attente, retirez le filtre dans son webmail, prévenez ses correspondants.
+
+Données gardées : nombres par compte et par heure (un mois), empreintes HMAC des destinataires (400 jours sans échange), dans `/var/lib/spambuntu/boxes/guard/` (root seul, pas dans la sauvegarde).
+
+Limites : le contrôle passe toutes les minutes ; un pirate rapide envoie donc jusqu'à une minute avant la mise en attente. Un filtre continue d'expédier tant qu'il n'est pas retiré. Seul le filtre
+actif est lu. Un envoi lent, sous les seuils et vers des correspondants habituels, n'est pas repéré.
+
+## Pour les développeurs
+Nœud : `boxes/spambuntu_boxes_flow.py` (réglages `/etc/spambuntu/courrier.json`, détour par `content_filter`), `spambuntu_boxes_recall.py` (retraits, état dans `/etc/spambuntu/retraits/`), `spambuntu_boxes_guard.py`
+(surveillance), `spambuntu_boxes_sieve.py` (lecture des filtres), `webui/boites_protection.py`. Unité `spambuntu-boxes-watch.{service,timer}`, chaque minute.
+Passerelle : `mail/rspamd/internal_lib.lua` (reconnaît le courrier interne), `spambuntu_trace.lua` (repère et registre `/var/log/spambuntu/relais/messages.jsonl`), `mail/spambuntu_recall.py`, section `recall`,
+`webui/retraits.py`. Liaison : `/v1/status` renvoie aussi `filter` (domaines rendus au nœud), `/v1/recalls` échange demandes et résultats. Un nœud et une passerelle de versions différentes restent compatibles.

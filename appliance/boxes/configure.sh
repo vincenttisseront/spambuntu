@@ -33,7 +33,8 @@ install -d -m 0755 "$POSTFIX" "$POSTFIX/spambuntu"
 install -m 0644 "$HERE/postfix/sender_self.regexp" "$POSTFIX/spambuntu/sender_self.regexp"
 install -m 0644 "$HERE/postfix/gateway_status.regexp" "$POSTFIX/spambuntu/gateway_status.regexp"
 # Tables générées par « spambuntu-boxes apply » : vides au départ, donc aucun domaine accepté (jamais de relais ouvert).
-for table in vmailbox_domains vmailbox virtual; do
+# « held » : comptes dont les envois attendent (spambuntu-boxes-guard).
+for table in vmailbox_domains vmailbox virtual held; do
     [ -e "$POSTFIX/spambuntu/$table" ] || install -m 0644 /dev/null "$POSTFIX/spambuntu/$table"
 done
 if [ -f "$POSTFIX/main.cf" ] && command -v postconf >/dev/null 2>&1; then
@@ -55,7 +56,7 @@ if [ -f "$POSTFIX/main.cf" ] && command -v postconf >/dev/null 2>&1; then
             "smtpd_sasl_auth_enable=yes" \
             "message_size_limit=52428800" \
             "smtpd_client_restrictions=permit_sasl_authenticated,reject" \
-            "smtpd_sender_restrictions=reject_sender_login_mismatch" \
+            "smtpd_sender_restrictions=check_sasl_access,texthash:/etc/postfix/spambuntu/held,reject_sender_login_mismatch" \
             "smtpd_relay_restrictions=permit_sasl_authenticated,reject" \
             "smtpd_recipient_restrictions=reject_non_fqdn_recipient,permit_sasl_authenticated,reject"; do
             postconf -c "$POSTFIX" -P "$name/inet/$option"

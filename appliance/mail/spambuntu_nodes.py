@@ -64,6 +64,8 @@ UNITS = {"dovecot.service": "Lecture du courrier (Dovecot)", "postfix.service": 
          "spambuntu-webui.service": "Console du nœud"}
 DISKS = ("/", "/var", "/var/vmail", "/var/spool/postfix")            # ceux que le nœud annonce (boxes/spambuntu_boxes_link.py)
 UNIT_STATES = ("active", "activating", "reloading", "deactivating", "inactive", "failed")
+INTERNAL = {"active": "Filtré par cette passerelle", "off": "Non filtré : à activer dans la console du nœud, page « Protection »", "domains": "Non filtré : accordez d'abord au nœud tous ses domaines",
+            "old": "Non filtré", "refused": "Non filtré", "unpaired": "Non filtré"}
 CERTIFICATES = {"mail": "messagerie et webmail", "console": "console"}
 
 
@@ -173,7 +175,8 @@ def clean_report(raw) -> dict:
     for name in raw["domains"][:MAX_DOMAINS] if isinstance(raw.get("domains"), list) else []:
         with contextlib.suppress(NodesError):
             domains += [d for d in clean_domains([name]) if d not in domains]
-    queue, backup = (raw.get(k) if isinstance(raw.get(k), dict) else {} for k in ("queue", "backup"))
+    queue, backup, courrier = (raw.get(k) if isinstance(raw.get(k), dict) else {} for k in ("queue", "backup", "courrier"))
+    inside = courrier.get("internal")
     return {
         "version": pick(raw.get("version"), r"[0-9A-Za-z.+-]{1,30}"), "domains": domains,
         "services": [{"unit": s["unit"], "state": s["state"]} for s in entries("services", 20)
@@ -181,6 +184,7 @@ def clean_report(raw) -> dict:
         "queue": {k: _int(queue.get(k)) for k in ("waiting", "deferred", "oldest")},
         "disks": [{"path": d["path"], "percent": min(_int(d.get("percent")), 100), "free": _int(d.get("free")), "total": _int(d.get("total"))}
                   for d in entries("disks", len(DISKS)) if d.get("path") in DISKS],
+        "courrier": {"internal": inside if isinstance(inside, str) and inside in INTERNAL else "", **{k: _int(courrier.get(k), 1_000_000) for k in ("waiting", "alerts", "held")}},
         "backup": {"state": backup.get("state") if backup.get("state") in ("ok", "failed", "never") else "", "at": _int(backup.get("at"))},
         "certificates": [{"name": c["name"], "expires": _int(c.get("expires"))} for c in entries("certificates", 4) if isinstance(c.get("name"), str) and c["name"] in CERTIFICATES],
     }
@@ -649,6 +653,11 @@ def problems(node: dict, limits: dict, now: float) -> list:
         if days < limits["certificate_days"]:
             when = "expiré" if days < 0 else f"expire dans {days} jour(s)"
             out.append(("certificate", c["name"], "critical" if days <= 3 else "warning", f"{name} : certificat ({CERTIFICATES[c['name']]}) {when}", ""))
+    courrier = node["courrier"]
+    if courrier["alerts"] or courrier["held"]:
+        held = f"{courrier['held']} compte(s) dont les envois attendent. " if courrier["held"] else ""
+        out.append(("compromise", "accounts", "critical" if courrier["held"] else "warning", f"{name} : {courrier['alerts']} alerte(s) sur des comptes peut-être compromis",
+                    f"{held}Voir la console du nœud, page « Protection », « Comptes surveillés »."))
     backup = node["backup"]
     if backup["state"] == "failed":
         out.append(("backup", "last", "warning", f"{name} : la dernière sauvegarde a échoué", "Le motif est affiché sur le tableau de bord du nœud."))

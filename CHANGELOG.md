@@ -11,6 +11,9 @@ console web de l'appliance au moment de proposer la mise à jour.
   perdu, et l'administrateur est prévenu. Activé par un nouvel appairage ; sur un nœud déjà appairé, activez-le dans la page Protection.
 - **Retrait après livraison** : un message reconnu dangereux trop tard est retiré des boîtes du nœud, sur votre décision ou, si vous l'activez, dès le verdict du
   sandbox ou d'un lien ouvert. Il est mis de côté, jamais détruit, et peut être remis à sa place. Un expéditeur ne peut pas faire retirer le message d'un autre.
+- **Comptes surveillés** : envois en nombre inhabituels, adresses refusées en série, filtres qui expédient ou cachent le courrier. Le nœud alerte ; si vous l'activez, il met aussi
+  les envois du compte en attente. Un envoi en nombre légitime s'annonce dans la même page. Désactivé au départ.
+- Règles : les en-têtes ajoutés par la réécriture n'étaient pas posés quand la règle appliquée n'expliquait pas sa décision.
 
 ### Protection
 - **IBAN des correspondants** : la passerelle retient, sous forme d'empreintes, les IBAN que chaque correspondant a envoyés (texte, PDF, Word, Excel).

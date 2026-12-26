@@ -17,7 +17,7 @@
     l'aller-retour par la passerelle, qui arrête les programmes malveillants, l'hameçonnage et les pièces que vous refusez.</p>
   <form method="post" action="{{ url_for('boites.protection_save') }}">{{ f.csrf() }}
     {{ f.toggle('internal', 'Faire passer le courrier entre boîtes par la passerelle', cfg.internal, 'Si la passerelle est arrêtée, ce courrier attend son retour au lieu d\'être remis tout de suite.') }}
-    {{ f.select('notify', 'Compte à prévenir', [('', 'Personne : je consulte cette page')] + choices, cfg.notify, 'Il reçoit un courriel quand le courrier attend. Le message est remis sur ce nœud, même si la passerelle est arrêtée.') }}
+    {{ f.select('notify', 'Compte à prévenir', [('', 'Personne : je consulte cette page')] + choices, cfg.notify, 'Il reçoit un courriel quand ce courrier attend, ou quand un compte surveillé paraît compromis. Le message est remis sur ce nœud, même si la passerelle est arrêtée.') }}
     {% if can('config.write') %}{{ f.save() }}{% endif %}
   </form>
 </section>

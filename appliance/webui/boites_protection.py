@@ -1,8 +1,10 @@
-"""Nœud Boîtes, page « Protection » : courrier interne filtré par la passerelle, messages retirés après livraison. Les réglages sont écrits et appliqués par le programme root
+"""Nœud Boîtes, page « Protection » : courrier interne filtré par la passerelle, messages retirés après livraison, comptes surveillés. Les réglages sont écrits et appliqués par le programme root
 spambuntu-boxes-flow, qui les revalide et les inscrit au journal d'audit ; la console ne lit que des états sans contenu de message."""
 from __future__ import annotations
 
+import datetime
 import json
+import re
 import time
 from pathlib import Path
 
@@ -43,7 +45,18 @@ def warnings(cfg: dict, domains: list) -> list:
         out.append(("error", f"{inside['waiting']} message(s) entre boîtes attendent la passerelle. Rien n'est perdu : ils partiront dès son retour."))
     elif cfg["internal"] and inside["state"] != "active":
         out.append(("warning", "Le courrier interne n'est pas filtré. " + inside["label"] + "."))
+    guard = state("guard-status.json")
+    if guard.get("held"):
+        out.append(("error", f"Envois mis en attente pour {guard['held']} compte(s) : relâchez-les ou supprimez-les."))
+    if guard.get("open"):
+        out.append(("error" if guard.get("held") else "warning", f"{guard['open']} alerte(s) sur des comptes peut-être compromis."))
     return out
+
+
+def number(value: str) -> int:
+    """Nombre saisi ; une saisie invalide devient -1, que le programme root refuse avec son explication."""
+    value = (value or "").strip()
+    return int(value) if re.fullmatch(r"[0-9]{1,9}", value) else -1
 
 
 def register(app, kit) -> None:
@@ -51,7 +64,7 @@ def register(app, kit) -> None:
     kit.nav("Protection", "protection", "Protection", "shield-check", "boites.protection_page", order=10)
 
 
-TABS = (("internal", "Courrier interne", "boites.protection_page"), ("recalls", "Messages retirés", "boites.recalls_page"))
+TABS = (("internal", "Courrier interne", "boites.protection_page"), ("guard", "Comptes surveillés", "boites.guard_page"), ("recalls", "Messages retirés", "boites.recalls_page"))
 
 
 def routes(bp, kit, working_config) -> None:
@@ -102,3 +115,61 @@ def routes(bp, kit, working_config) -> None:
             kit.flash("error", "Cochez la case de confirmation pour remettre le message")
             return redirect(url_for("boites.recalls_page"))
         return run("spambuntu-boxes-recall", "restore", {"id": (request.form.get("id") or "")[:40]}, "boites.recalls_page")
+
+    # ------------------------------------------------------------------ comptes surveillés
+
+    @bp.get("/protection/comptes")
+    @kit.require("config.read")
+    def guard_page():
+        cfg, error = settings()
+        data = kit.tool("spambuntu-boxes-guard", ["list"]) if cfg["guard"]["enabled"] or state("guard-status.json").get("held") else {"ok": True}
+        accounts = sorted(a["address"] for a in working_config()["accounts"])
+        allow = [{**a, "over": bool(a["until"]) and a["until"] < time.time()} for a in cfg["guard"]["allow"]]
+        return show("boites_surveillance.html", "guard", cfg=cfg["guard"], error=error or (None if data.get("ok") else data.get("error")), data=data, allow=allow, known=set(accounts),
+                    choices=[(a, a) for a in accounts])
+
+    @bp.post("/protection/comptes")
+    @kit.require("config.write")
+    def guard_save():
+        form = request.form
+        return run("spambuntu-boxes-flow", "set", {"guard": {"enabled": form.get("enabled") == "on", "hold": form.get("hold") == "on", "recipients_hour": number(form.get("recipients_hour")),
+                                                             "rejects_hour": number(form.get("rejects_hour"))}}, "boites.guard_page")
+
+    @bp.post("/protection/comptes/autoriser")
+    @kit.require("config.write")
+    def guard_allow():
+        """Envoi en nombre annoncé : le compte, jusqu'à un jour compris, et un plafond."""
+        cfg, error = settings()
+        form, until = request.form, 0
+        if (form.get("until") or "").strip():
+            try:
+                until = int((datetime.datetime.strptime(form["until"].strip(), "%Y-%m-%d") + datetime.timedelta(days=1)).timestamp())
+            except (ValueError, OverflowError, OSError):
+                error = error or "Date invalide"
+        if error:
+            kit.flash("error", error)
+            return redirect(url_for("boites.guard_page"))
+        account = (form.get("account") or "").strip()[:320]
+        item = {"account": account, "until": until, "limit": number(form.get("limit") or "0"), "note": (form.get("note") or "").strip()[:200]}
+        return run("spambuntu-boxes-flow", "set", {"guard": {"allow": [*(a for a in cfg["guard"]["allow"] if a["account"] != account), item]}}, "boites.guard_page")
+
+    @bp.post("/protection/comptes/retirer")
+    @kit.require("config.write")
+    def guard_disallow():
+        cfg, error = settings()
+        if error:
+            kit.flash("error", error)
+            return redirect(url_for("boites.guard_page"))
+        return run("spambuntu-boxes-flow", "set", {"guard": {"allow": [a for a in cfg["guard"]["allow"] if a["account"] != request.form.get("account")]}}, "boites.guard_page")
+
+    @bp.post("/protection/comptes/decider")
+    @kit.require("config.write")
+    def guard_decide():
+        action, ident = request.form.get("action"), request.form.get("id") or ""
+        if action not in ("ack", "hold", "release", "delete"):
+            kit.flash("error", "Action inconnue")
+            return redirect(url_for("boites.guard_page"))
+        if action == "delete" and request.form.get("confirm") != "on":
+            kit.flash("error", "Cochez la case de confirmation : ces messages seront perdus")
+            return redirect(url_for("boites.guard_page"))
+        return run("spambuntu-boxes-guard", "decide", {"action": action, "id": number(ident), "account": (request.form.get("account") or "")[:320]}, "boites.guard_page")

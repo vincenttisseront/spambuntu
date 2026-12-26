@@ -321,10 +321,11 @@ local function evaluate(task)
     task:set_pre_result(plan.action, message, "spambuntu_rules")
   end
   request_changes(task, facts, plan)
-  local reply = { add_headers = plan.add, remove_headers = plan.remove }
+  if plan.loop_mark then plan.add[LOOP_HEADER] = loop_token(task) end
+  -- Une table vide passe pour une liste : les en-têtes ajoutés ensuite par d'autres modules (repère, réécriture) seraient perdus.
+  local reply = { add_headers = next(plan.add) and plan.add or nil, remove_headers = plan.remove }
   if #plan.add_rcpt > 0 then reply.add_rcpt = plan.add_rcpt end
   if #plan.del_rcpt > 0 then reply.del_rcpt = plan.del_rcpt end
-  if plan.loop_mark then reply.add_headers[LOOP_HEADER] = loop_token(task) end
   -- Suppression sans avis : Rspamd 3.8 n'a pas d'action « discard », mais sa réponse milter l'accepte à côté d'un rejet.
   -- Postfix répond 250 à l'expéditeur, ne livre rien et écrit « milter-discard » dans son journal.
   if plan.discard then reply.reject = "discard" end

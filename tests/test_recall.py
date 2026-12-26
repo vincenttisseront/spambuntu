@@ -442,3 +442,9 @@ def test_node_page_of_withdrawn_messages(admin):  # noqa: F811
     assert calls[-1][:2] == ("spambuntu-boxes-recall", ["restore"]) and calls[-1][2]["id"] == "1" * 16 and calls[-1][2]["actor"] == "admin"
     admin.post("/protection/retraits/reglages", recall="on")
     assert calls[-1] == ("spambuntu-boxes-flow", ["set"], {"recall": True, "actor": "admin", "ip": "127.0.0.1"})
+
+
+def test_the_mark_is_not_lost_after_a_silent_rule():
+    """Relevé sur le banc : « add_headers » vide, une règle sans explication effaçait les en-têtes ajoutés ensuite, dont le repère."""
+    rules = (Path(__file__).resolve().parents[1] / "appliance/mail/rspamd/spambuntu_rules.lua").read_text()
+    assert "add_headers = next(plan.add) and plan.add or nil" in rules and "reply.add_headers[" not in rules

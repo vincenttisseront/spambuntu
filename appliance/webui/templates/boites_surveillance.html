@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Comptes surveillés · Protection · Spambuntu{% endblock %}
+{% block content %}
+<h1>Comptes surveillés</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}
+{% for h in data.held or [] %}
+<section class="card">
+  <h2>{{ h.account }} <span class="pill error">Envois en attente</span></h2>
+  <p>{{ h.messages }} message(s) attendent depuis le {{ h.since|timestamp }}{% if h.actor != 'systeme' %}, à la demande de {{ h.actor }}{% endif %}. Les nouveaux envois de ce compte s'y ajoutent ; il reçoit toujours son courrier.</p>
+  {% if can('config.write') %}
+  <form method="post" action="{{ url_for('boites.guard_decide') }}" class="revoke">{{ f.csrf() }}<input type="hidden" name="account" value="{{ h.account }}"><input type="hidden" name="action" value="release">
+    <span class="muted">C'est bien l'utilisateur : ses messages partent.</span><button type="submit">{{ icon('send') }}Relâcher les envois</button></form>
+  <form method="post" action="{{ url_for('boites.guard_decide') }}" class="revoke">{{ f.csrf() }}<input type="hidden" name="account" value="{{ h.account }}"><input type="hidden" name="action" value="delete">
+    <label class="check"><input type="checkbox" name="confirm" required> Détruire ces messages et rouvrir les envois : j'ai déjà changé le mot de passe</label><button type="submit" class="danger">{{ icon('trash') }}Supprimer les envois</button></form>
+  {% if h.account in known %}<p><a href="{{ url_for('boites.account_edit', address=h.account) }}">Changer le mot de passe de ce compte</a></p>{% endif %}
+  {% endif %}
+</section>
+{% endfor %}
+
+{% if cfg.enabled %}
+<section class="card">
+  <h2>À vérifier</h2>
+  {% if data.open %}<ul class="feed">{% for a in data.open %}<li>
+    <span class="feed-when num">{{ a.last|shortdate }}</span>
+    <span class="feed-main wrap-main"><span>{% if a.account in known %}<a href="{{ url_for('boites.account_edit', address=a.account) }}">{{ a.account }}</a>{% else %}{{ a.account }}{% endif %} <span class="pill warn">{{ a.label }}</span></span>
+      <span>{{ a.text }}.</span></span>
+    {% if can('config.write') %}<span class="feed-act"><form method="post" action="{{ url_for('boites.guard_decide') }}">{{ f.csrf() }}<input type="hidden" name="action" value="ack"><input type="hidden" name="id" value="{{ a.id }}">
+      <button type="submit">{{ 'Accepter ce filtre' if a.kind in ('forward', 'hide') else 'Marquer comme traitée' }}</button></form>
+      {% if a.account not in (data.held or [])|map(attribute='account')|list %}<form method="post" action="{{ url_for('boites.guard_decide') }}">{{ f.csrf() }}<input type="hidden" name="action" value="hold"><input type="hidden" name="account" value="{{ a.account }}">
+      <button type="submit" class="danger">{{ icon('ban') }}Mettre ses envois en attente</button></form>{% endif %}</span>{% endif %}</li>{% endfor %}</ul>
+  <p class="muted small">Si l'utilisateur n'y est pour rien : changez son mot de passe, ce qui ferme ses sessions, retirez le filtre dans son webmail, puis prévenez les personnes à qui le compte a écrit.</p>
+  {% else %}<p class="muted">Rien à vérifier.</p>{% endif %}
+  {% if data.done %}<details><summary>Alertes traitées</summary><ul class="feed">{% for a in data.done %}<li><span class="feed-when num">{{ a.last|shortdate }}</span><span class="feed-main wrap-main">{{ a.account }} <span>{{ a.text }}.</span>
+    <span class="muted small">{{ a.actor }}</span></span></li>{% endfor %}</ul></details>{% endif %}
+</section>
+{% endif %}
+
+<form method="post" action="{{ url_for('boites.guard_save') }}" class="card form">{{ f.csrf() }}
+  <h2>Surveillance</h2>
+  {{ f.toggle('enabled', 'Surveiller les comptes', cfg.enabled, 'Envois en nombre, adresses refusées en série, filtres qui expédient le courrier à l\'extérieur ou le cachent à l\'utilisateur. Les destinataires sont comptés, jamais enregistrés en clair.') }}
+  <div class="grid">
+    {{ f.number('recipients_hour', 'Destinataires par heure', cfg.recipients_hour, 10, 100000, hint='Au-delà, alerte. Après sept jours, un envoi cinq fois plus gros que d\'habitude, surtout vers des inconnus, alerte aussi à partir de 50.') }}
+    {{ f.number('rejects_hour', 'Adresses refusées par heure', cfg.rejects_hour, 3, 10000, hint='Un pirate écrit à des listes périmées : les refus s\'accumulent.') }}
+  </div>
+  {{ f.toggle('hold', 'Mettre aussi les envois du compte en attente', cfg.hold, 'Pour les envois en nombre et les refus en série. Rien n\'est perdu : vous relâchez ou supprimez. Sans ce réglage, vous êtes seulement prévenu.') }}
+  <p class="muted small">Le compte à prévenir par courriel se choisit dans l'onglet <a href="{{ url_for('boites.protection_page') }}">Courrier interne</a>.</p>
+  {% if can('config.write') %}{{ f.save() }}{% endif %}
+</form>
+
+<section class="card">
+  <h2>Envois en nombre autorisés</h2>
+  <p class="muted small">Lettre d'information, convocation, relance : annoncez-les ici, ils n'alertent plus et ne sont jamais retenus, dans la limite indiquée.</p>
+  {% if allow %}<div class="scroll"><table class="list"><thead><tr><th>Compte</th><th>Jusqu'au</th><th>Au plus par heure</th><th>Motif</th><th></th></tr></thead><tbody>
+    {% for a in allow %}<tr><td class="addr">{{ a.account }}</td><td>{% if a.over %}terminé{% elif a.until %}{{ ((a.until - 60)|timestamp)[:10] }}{% else %}sans limite{% endif %}</td><td class="num">{{ a.limit or 'sans plafond' }}</td><td>{{ a.note }}</td>
+      <td>{% if can('config.write') %}<form method="post" action="{{ url_for('boites.guard_disallow') }}">{{ f.csrf() }}<input type="hidden" name="account" value="{{ a.account }}"><button type="submit">Retirer</button></form>{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>{% endif %}
+  {% if can('config.write') and choices %}<form method="post" action="{{ url_for('boites.guard_allow') }}" class="form">{{ f.csrf() }}
+    <div class="grid">
+      {{ f.select('account', 'Compte', choices, '') }}
+      {{ f.text('until', 'Jusqu\'au (facultatif)', '', 'Dernier jour compris.', type='date') }}
+      {{ f.number('limit', 'Destinataires par heure au plus', 0, 0, 1000000, hint='0 : sans plafond.') }}
+      {{ f.text('note', 'Motif (facultatif)', '') }}
+    </div>
+    <div class="actions"><button type="submit">{{ icon('plus') }}Autoriser</button></div></form>{% endif %}
+</section>
+{% endblock %}

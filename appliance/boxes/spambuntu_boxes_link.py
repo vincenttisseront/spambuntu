@@ -11,8 +11,9 @@ Le nœud appelle la passerelle (port 8446, TLS mutuel) ; elle n'ouvre aucune con
 l'empreinte de l'autorité de la passerelle : elle est vérifiée avant d'envoyer quoi que ce soit. La clé privée est créée ici et n'en sort pas.
 
 Transmis : version, état des services, longueur de la file, remplissage des disques, date et résultat de la dernière sauvegarde, échéance des
-certificats, noms des domaines, adresses des comptes et des alias des domaines accordés. Jamais : messages, objets, expéditeurs, mots de
-passe, empreintes, noms des personnes. La passerelle ne peut rien commander au nœud : elle répond seulement quels domaines elle accepte.
+certificats, état du filtrage interne, nombre de comptes à vérifier, noms des domaines, adresses des comptes et des alias des domaines accordés. Jamais : messages, objets, expéditeurs, mots de
+passe, empreintes, noms des personnes. La passerelle répond quels domaines elle accepte ; le reste ne se commande pas, sauf la mise de côté d'un message qu'elle a
+elle-même remis, si l'administrateur du nœud l'accepte (spambuntu_boxes_recall.py).
 """
 from __future__ import annotations
 
@@ -149,7 +150,18 @@ def collect_report(cfg: dict) -> dict:
         "disks": [{"path": d["path"], "percent": round(max(d["percent"], d["inodes"])), "free": d["free"], "total": d["total"]} for d in health.disks(DISKS)],
         "backup": {"state": state, "at": last.get("at", 0)},
         "certificates": [{"name": c["name"], "expires": c["expires"]} for c in health.certificate_states([(n, str(TLS_DIR / f"{n}.crt")) for n in ("mail", "console")])],
+        "courrier": courrier(cfg),
     }
+
+
+def courrier(cfg: dict) -> dict:
+    """Protection du courrier : un mot connu et trois nombres. Ni compte ni destinataire."""
+    inside, guard = flow.read_state(flow.STATUS_NAME), flow.read_state("guard-status.json")
+    try:
+        state = flow.decide(cfg["domains"], flow.load(), flow.read_state(STATUS_NAME))[0]
+    except flow.FlowError:
+        state = ""
+    return {"internal": state, "waiting": inside.get("waiting", 0) if state == "active" else 0, "alerts": guard.get("open", 0), "held": guard.get("held", 0)}
 
 
 def recipients(cfg: dict, approved: list) -> list:

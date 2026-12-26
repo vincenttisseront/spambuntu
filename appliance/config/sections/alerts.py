@@ -16,6 +16,7 @@ CHECKS = {
     "malware": "Pic de logiciels malveillants", "rejected": "Pic de rejets", "external": "Serveur de messagerie ou DNS injoignable",
     "ai": "Analyse IA en panne", "worker": "Worker du sandbox muet", "siem": "Export SIEM interrompu", "backup": "Sauvegarde planifiée en échec",
     "login": "Échecs de connexion à la console", "audit": "Journal d'audit altéré", "update": "Mise à jour disponible",
+    "compromise": "Compte d'un nœud Boîtes peut-être compromis",
 }
 FORMATS = {"teams": "Microsoft Teams (Workflows)", "slack": "Slack", "mattermost": "Mattermost", "generic": "JSON générique", "custom": "Modèle personnalisé"}
 PLACEHOLDERS = ("event", "severity", "host", "title", "text", "date")

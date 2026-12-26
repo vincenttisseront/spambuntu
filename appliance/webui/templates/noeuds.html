@@ -59,6 +59,8 @@
     {% if n.version %}<dt>Version</dt><dd>{{ n.version }}</dd>{% endif %}
     {% if n.services %}<dt>Services</dt><dd>{% set running = n.services|selectattr('state', 'equalto', 'active')|list %}{{ running|length }} actif(s) sur {{ n.services|length }}{% for s in n.services if s.state != 'active' %}<br>{{ units[s.unit] }} : {{ {'failed': 'en échec', 'inactive': 'arrêté'}.get(s.state, 'transitoire') }}{% endfor %}</dd>
     <dt>File d'attente</dt><dd>{{ n.queue.waiting }} message(s){% if n.queue.deferred %}, dont {{ n.queue.deferred }} différé(s) ; le plus ancien du {{ n.queue.oldest|timestamp }}{% endif %}</dd>
+    {% if n.courrier.internal %}<dt>Courrier entre boîtes</dt><dd>{{ internal[n.courrier.internal] }}{% if n.courrier.waiting %} ; {{ n.courrier.waiting }} message(s) attendent{% endif %}</dd>
+    <dt>Comptes surveillés</dt><dd>{{ n.courrier.alerts }} alerte(s) à traiter{% if n.courrier.held %}, {{ n.courrier.held }} compte(s) dont les envois attendent{% endif %}</dd>{% endif %}
     <dt>Disques</dt><dd>{% for d in n.disks %}{{ d.path }} : {{ d.percent }} %, {{ d.free|size }} libres{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>
     <dt>Dernière sauvegarde réussie</dt><dd>{{ n.backup.at|timestamp if n.backup.at else 'aucune' }}{% if n.backup.state == 'failed' %} (la dernière a échoué){% endif %}</dd>
     <dt>Certificats</dt><dd>{% for c in n.certificates %}{{ certificates[c.name] }} : jusqu'au {{ (c.expires|timestamp)[:10] }}{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}
