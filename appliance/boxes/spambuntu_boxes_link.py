@@ -194,6 +194,8 @@ def send_report(link: dict, pause=time.sleep) -> dict:
     client, cfg = client_of(link), boxes.load_config()
     answer = ask(client, "/v1/status", {"report": collect_report(cfg)})
     approved, waiting = names(answer.get("approved")), names(answer.get("waiting"))
+    # Domaines dont la passerelle rend vraiment le courrier à ce nœud ; None : version de la passerelle qui ne le dit pas.
+    served = names(answer["filter"]) if isinstance(answer.get("filter"), list) else None
     addresses = recipients(cfg, approved)
     mark = hashlib.sha256("\n".join(addresses).encode("utf-8")).hexdigest()
     if ask(client, "/v1/recipients", {"hash": mark}).get("need"):
@@ -204,8 +206,6 @@ def send_report(link: dict, pause=time.sleep) -> dict:
             pause(11)
         if code != 200:
             raise LinkError(said(answer, code))
-    # Domaines dont la passerelle rend vraiment le courrier à ce nœud ; None : version de la passerelle qui ne le dit pas.
-    served = names(answer["filter"]) if isinstance(answer.get("filter"), list) else None
     status = write_status("ok", gateway=link["gateway"], paired_at=link["paired_at"], approved=[d for d in approved if d in cfg["domains"]], waiting=waiting,
                           served=served, recipients=len(addresses), ok_at=int(time.time()))
     follow()

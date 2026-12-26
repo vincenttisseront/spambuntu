@@ -68,6 +68,18 @@ def test_a_new_pairing_turns_it_on_and_leaving_turns_it_off(gateway, server, box
     assert [d["state"] for e, _, d in gateway.events() if e == "flow.internal"] == ["active", "unpaired"]
 
 
+def test_a_new_account_does_not_suspend_the_filtering(gateway, server, box, pair, install):  # noqa: F811
+    """Relevé au laboratoire : l'annonce qui transmet une liste de comptes modifiée coupait le filtrage jusqu'à la suivante."""
+    pair("exemple.fr", "autre.fr")
+    install()
+    link.report()
+    cfg = box.config()
+    box.conf.write_text(json.dumps({**cfg, "accounts": [*cfg["accounts"], {**cfg["accounts"][0], "address": "neuf@exemple.fr"}]}))
+    server.last_list.clear()                                                      # la passerelle espace les listes de dix secondes
+    link.report()
+    assert box.status()["recipients"] == 4 and box.status()["served"] == ["exemple.fr", "autre.fr"] and box.postfix.filter == flow.TRANSPORT
+
+
 def test_an_updated_node_changes_nothing_by_itself(gateway, server, box, pair, install):  # noqa: F811
     pair("exemple.fr", "autre.fr")
     flow.CONF_PATH.unlink()                                                       # appairé avant cette version
