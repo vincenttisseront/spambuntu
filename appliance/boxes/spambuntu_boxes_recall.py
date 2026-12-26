@@ -44,6 +44,7 @@ TOKEN_RE, ID_RE = re.compile(r"[0-9a-f]{32}"), re.compile(r"[0-9a-f]{16}")
 GUID_RE, UID_RE = re.compile(r"[0-9a-f]{32}"), re.compile(r"[1-9]\d{0,9}")
 # Un message peut encore attendre dans une file (boîte pleine, nœud arrêté) au moment de la demande : on cherche de nouveau pendant un jour.
 RETRY = (300, 1800, 7200, 43200, 86400)
+GIVE_UP = 2 * 86400                                         # Dovecot en panne : on insiste jusque-là
 MAX_HOUR = 200                                              # nouvelles demandes traitées par heure : le reste attend
 MAX_FOUND = 50                                              # exemplaires d'un même message dans une boîte
 MAX_ACCOUNTS = 5000
@@ -167,11 +168,12 @@ RECEIVED_RE = re.compile(r"from [^\s()\[\]]+ \([^()\[\]]*\[(?:IPv6:)?([0-9A-Fa-f
 def from_gateway(raw: bytes, token: str, gateway) -> bool:
     """Ce message est-il arrivé ici par la passerelle, avec ce repère ? Les en-têtes s'empilent : on lit du plus récent au plus ancien et on n'admet, avant la
     ligne écrite pour la passerelle, que la remise locale (LMTP) et une redirection Sieve (port 25 local, sans authentification)."""
-    head = re.split(rb"\r?\n\r?\n", raw[:1 << 20], maxsplit=1)[0].decode("latin-1")
-    lines, passed = re.sub(r"\r?\n(?=[ \t])", " ", head).splitlines(), False
+    # Lignes coupées au seul saut de ligne : l'expéditeur choisit les autres caractères, et la longueur de ses en-têtes.
+    head = re.split(rb"\r?\n\r?\n", raw, maxsplit=1)[0].decode("latin-1")
+    lines, passed = re.sub(r"\r?\n(?=[ \t])", " ", head).split("\n"), False
     for line in lines:
         name, _, value = line.partition(":")
-        name, value = name.strip().lower(), value.strip()
+        name, value = name.lower(), value.strip()
         if not passed and name == "received":
             if re.match(r"from \S+\s+by \S+\s+with LMTP\s", value):
                 continue
@@ -282,8 +284,10 @@ def handle(req: dict, cfg: dict, settings: dict, gateway, now: float, run=dovead
     before = sum(i["moved"] for i in entry["items"])
     withdraw(entry, cfg, gateway, now, run)
     moved = sum(i["moved"] for i in entry["items"])
-    if entry["tries"] < len(RETRY):
-        entry["next"] = int(now) + RETRY[entry["tries"]] if not entry["trouble"] else int(now) + RETRY[0]
+    if entry["trouble"] and now - entry["first"] < GIVE_UP:         # une recherche qui a échoué ne compte pas
+        entry["next"] = int(now) + RETRY[0]
+    elif entry["tries"] < len(RETRY):
+        entry["next"] = int(now) + RETRY[entry["tries"]]
         entry["tries"] += 1
     else:
         entry["state"] = "done"

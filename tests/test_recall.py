@@ -295,6 +295,8 @@ def test_automatic_withdrawal_is_off_by_default():
     (eml(TOKEN, OUTSIDE), False), (eml(OTHER), False), (eml(None), False), (eml(TOKEN, LOCAL), False),
     (eml(TOKEN, HOP.replace("ESMTPS", "ESMTPSA")), False), (eml(None, extra=f"X-Spambuntu-Id: {OTHER}\nX-Spambuntu-Id: {TOKEN}\n"), False),
     (eml(TOKEN, HOP.replace(f"(unknown [{GATEWAY_IP}])", f"(x [203.0.113.5]) (unknown [{GATEWAY_IP}])")), False),
+    (eml(extra=f"X-Spambuntu-Id : {OTHER}\nX-A: a\x0bX-Spambuntu-Id: {OTHER}\nX-B: b\x1cX-Spambuntu-Id: {OTHER}\n"), True),        # échapper au retrait
+    (eml(extra="X-A: a\n" * 200_000), True),
     (f"X-Spambuntu-Id: {TOKEN}\n".encode() + eml(), False), (b"", False), (b"\n\n" + eml(), False), (eml(None) + eml(), False),
 ])
 def test_the_mark_counts_only_under_the_gateway(raw, want):
@@ -338,6 +340,19 @@ def test_late_copies_are_searched_for_a_day(box, gateway, vmail):  # noqa: F811
     count = len(vmail.dovecot.calls)
     handle(vmail, now=now + 10 ** 6)
     assert len(vmail.dovecot.calls) == count
+
+
+def test_a_long_outage_does_not_end_the_search(box, gateway, vmail):  # noqa: F811
+    vmail.dovecot.add("jean@exemple.fr", eml())
+    vmail.dovecot.fail = "fetch"
+    for n in range(20):
+        assert handle(vmail, now=NOW + n * 301)["state"] == "searching"
+    vmail.dovecot.fail = ""
+    assert handle(vmail, now=NOW + 20 * 301)["items"][0]["moved"]
+    vmail.dovecot.fail = "fetch"
+    for n in range(12):
+        entry = handle(vmail, now=NOW + 3 * 86400 + n * 86400)
+    assert entry["state"] == "done"
 
 
 def test_interruption_between_copy_and_removal(box, gateway, vmail, capsys):  # noqa: F811
