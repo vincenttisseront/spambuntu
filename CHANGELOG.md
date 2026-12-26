@@ -31,6 +31,11 @@ console web de l'appliance au moment de proposer la mise à jour.
 - Aucune conformité légale n'est revendiquée : `docs/archivage.md` dit ce que l'archive prouve, ce qu'elle ne prouve pas, et ce que votre organisation doit traiter (RGPD).
 - Sauvegarde : ajoutez « Clés de l'archive » à vos sauvegardes manuelles. Sans ces clés, l'archive est illisible.
 
+### Sensibilisation à l'hameçonnage
+- **Exercices pour vos propres utilisateurs** (page « Sensibilisation », nouveau droit dédié) : cinq messages génériques, un lien vers une page du portail qui dit tout de suite que c'était un
+  exercice et explique les indices. Résultats en totaux ; suivi nominatif sur motif, annoncé aux personnes. Un exercice transféré à l'adresse de signalement compte comme une réussite.
+- Garde-fous fixés dans le code et contrôlés pour chaque message : destinataires et expéditeur dans vos domaines, ni texte libre, ni pièce jointe, ni autre lien (voir `docs/sensibilisation.md`).
+
 ### Nœud Boîtes
 - **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
   repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les

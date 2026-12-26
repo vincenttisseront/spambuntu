@@ -13,6 +13,7 @@ console refuse de toute façon une requête forgée.
 | Sécurité | quarantaine complète, menaces, règles et réglages ; voir l'état du système |
 | Assistance | quarantaine ordinaire et journal. Un message dangereux reste visible, mais ne peut être ni libéré ni supprimé |
 | Lecture seule | voir sans rien modifier |
+| Sensibilisation | les exercices d'hameçonnage seulement ([sensibilisation](sensibilisation.md)) |
 | Archiviste | l'archive du courrier seulement, avec un motif à chaque consultation ([archivage](archivage.md)) |
 
 Une page que le rôle peut seulement consulter reste lisible, avec ses formulaires inactifs et sans bouton. Un nouveau composant en profite sans

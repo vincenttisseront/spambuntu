@@ -54,6 +54,7 @@ PERMISSIONS = {
     "system.read": "Voir l'état du système",
     "system.write": "Mettre à jour, sauvegarder, redémarrer",
     "admin.users": "Gérer les administrateurs et le journal d'audit",
+    "awareness.manage": "Lancer des exercices d'hameçonnage pour les utilisateurs",
     "archive.read": "Rechercher, lire, exporter et geler le courrier archivé",
     "account.self": "Gérer son propre compte",
 }
@@ -71,6 +72,7 @@ ROLES = {
                 ("dashboard.read", "quarantine.read", "quarantine.act", "journal.read")),
     "reader": ("Lecture seule", "Voir sans rien modifier.",
                ("dashboard.read", "quarantine.read", "journal.read", "config.read", "system.read")),
+    "trainer": ("Sensibilisation", "Exercices d'hameçonnage pour les utilisateurs de l'organisation, et rien d'autre.", ("awareness.manage",)),
     "archivist": ("Archiviste", "Archive du courrier seulement : recherche, lecture, export et gel, chaque fois avec un motif inscrit au journal d'audit.", ("archive.read",)),
 }
 MAIN_ROLE = "admin"

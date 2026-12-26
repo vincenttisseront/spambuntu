@@ -87,6 +87,7 @@ LABELS = {
     "spambuntu-links-groups.path": ("Groupes des bannières", "Réagit à une synchronisation de l'annuaire"),
     "spambuntu-local.service": ("Cloisonnement local", "Réserve chaque service interne aux comptes qui en ont besoin"),
     "spambuntu-archive.service": ("Archivage", "Ajoute à l'archive les messages acceptés"), "spambuntu-archive-tick.timer": ("Archivage, suivi", "Trous, ancrage et effacement à échéance"),
+    "spambuntu-awareness.timer": ("Exercices de sensibilisation", "Envois prévus et fin des campagnes"),
     "spambuntu-rules-notify.timer": ("Notifications des règles", "Envoi aux personnes désignées par une règle"),
 }
 CRITICAL = {"postfix.service", "rspamd.service", "redis-server.service"}         # sans eux, le courrier n'est plus filtré ou plus reçu

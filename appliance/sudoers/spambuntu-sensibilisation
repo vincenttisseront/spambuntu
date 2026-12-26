@@ -1,0 +1,9 @@
+# Exercices d'hameçonnage. Console : aucun argument, la demande arrive sur l'entrée standard avec le ticket signé d'un compte qui a le droit « awareness.manage ».
+# Portail : il peut seulement signaler qu'un lien d'exercice, signé par la passerelle, a été ouvert.
+Cmnd_Alias SPAMBUNTU_AWARENESS = \
+    /usr/local/sbin/spambuntu-awareness list, \
+    /usr/local/sbin/spambuntu-awareness create, \
+    /usr/local/sbin/spambuntu-awareness stop, \
+    /usr/local/sbin/spambuntu-awareness delete
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_AWARENESS
+spambuntu-portal ALL=(root) NOPASSWD: /usr/local/sbin/spambuntu-awareness click --token *

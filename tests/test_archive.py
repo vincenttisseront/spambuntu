@@ -628,7 +628,9 @@ FOUND = {"seg": "20261226-001", "id": "a" * 32, "t": 1_800_000_000, "kind": "msg
 
 
 @pytest.fixture
-def pages(auth):  # noqa: F811
+def pages(auth, tmp_path):  # noqa: F811
+    (tmp_path / "console-conf").mkdir()
+    auth.app.config["CONSOLE_DIR"] = str(tmp_path / "console-conf")
     auth.calls, auth.answers = [], {"status": STATUS, "search": {"ok": True, "results": [FOUND, {**FOUND, "kind": "gap", "reason": "plus de place"}], "truncated": True, "unreadable": ["Segment X"]},
                                     "read": {"ok": True, "message": {**FOUND, "hto": "", "date": "", "ip": "", "user": "", "sha256": "cd" * 32}, "chain": {"n": 3, "t": 1, "h": "ef" * 32}, "anchor": None,
                                              "preview": {"text": "<i>texte</i>", "truncated": True, "attachments": [{"name": "<a>.pdf", "type": "application/pdf", "size": 9}], "links": []}},

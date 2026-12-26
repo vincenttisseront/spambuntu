@@ -14,7 +14,7 @@ from spambuntu_audit import LABELS
 
 RIGHT = "admin.users"
 FAMILIES = (("login", "Connexions"), ("session", "Sessions"), ("access", "Refus"), ("account", "Comptes"), ("role", "Rôles"), ("policy", "Règles d'accès"),
-            ("token", "Jetons d'API"), ("config", "Réglages"), ("quarantine", "Quarantaine"), ("archive", "Archive"), ("queue", "File d'attente"), ("service", "Services"),
+            ("token", "Jetons d'API"), ("config", "Réglages"), ("quarantine", "Quarantaine"), ("archive", "Archive"), ("awareness", "Sensibilisation"), ("queue", "File d'attente"), ("service", "Services"),
             ("system", "Machine"), ("backup", "Sauvegardes"), ("alert", "Alertes"), ("siem", "Export SIEM"), ("audit", "Journal d'audit"), ("console", "Autres actions"))
 PERIODS = {**listing.PERIODS, "90j": 90 * 86400}
 PERIOD_NAMES = (*listing.PERIOD_NAMES, ("90j", "90 jours"))
@@ -22,7 +22,7 @@ KEYS = {"user": "compte", "role": "rôle", "name": "nom", "fields": "champs", "s
         "ids": "messages", "learn": "apprentissage", "danger": "message dangereux", "refused": "refusé", "seconds": "durée (s)", "count": "nombre", "unit": "service",
         "page": "page", "recovery_left": "codes restants", "double": "second facteur", "permissions": "droits", "secrets": "secrets remplacés", "cleared": "secrets effacés",
         "method": "méthode", "days": "jours", "months": "mois", "files": "fichiers", "groups": "contenu", "file": "fichier", "domain": "domaine", "action": "action",
-        "criteria": "critères", "address": "adresse", "from": "du", "to": "au", "from_version": "version d'origine", "host": "machine d'origine", "rows": "lignes", "version": "version"}
+        "criteria": "critères", "model": "modèle", "names": "nominatif", "address": "adresse", "from": "du", "to": "au", "from_version": "version d'origine", "host": "machine d'origine", "rows": "lignes", "version": "version"}
 HIDDEN = {"login.ok": {"role"}, "access.denied": {"method"}}
 
 

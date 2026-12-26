@@ -1390,3 +1390,8 @@ table.list td.addr a:hover { text-decoration: underline; }
 .ar-hash { overflow-wrap: anywhere; font-size: .8rem; }
 .ar-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 32rem; overflow: auto; }
 .ar-dates { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0 1rem; }
+
+/* Sensibilisation (aw-) */
+.aw-model { margin: .35rem 0 .6rem; }
+.aw-model details { margin: .2rem 0 0 1.75rem; }
+.aw-model summary { cursor: pointer; color: var(--muted); font-size: .875rem; }

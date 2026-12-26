@@ -66,6 +66,7 @@ LABELS = {
     "link.paired": "Appairage avec la passerelle", "link.unpaired": "Appairage avec la passerelle rompu",
     "archive.search": "Archive : recherche", "archive.view": "Archive : message lu", "archive.export": "Archive : export", "archive.hold": "Archive : gel ouvert",
     "archive.release": "Archive : gel levé", "archive.purge": "Archive : messages effacés à échéance",
+    "awareness.create": "Exercice d'hameçonnage créé", "awareness.stop": "Exercice d'hameçonnage arrêté", "awareness.delete": "Exercice d'hameçonnage supprimé",
     "alert.test": "Alerte d'essai envoyée", "siem.test": "Essai de l'export SIEM", "audit.export": "Journal d'audit exporté",
     "audit.prune": "Anciens événements purgés",
 }

@@ -1,0 +1,25 @@
+{% extends "portail_base.html" %}
+{% block title %}Ceci était un exercice{% endblock %}
+{% block content %}
+<section class="card" lang="fr">
+  <h1>Ceci était un exercice</h1>
+  <p><strong>Le lien que vous venez d'ouvrir se trouvait dans un message envoyé par votre organisation pour vous entraîner à reconnaître l'hameçonnage.</strong> Vous n'avez rien à faire : aucune donnée n'a été demandée, votre poste et votre compte ne risquent rien.</p>
+  <p>{% if names %}Pour cette campagne, votre organisation peut voir que le lien de votre message a été ouvert. Votre nom est effacé des résultats au bout de 90 jours.{% else %}L'ouverture du lien est comptée dans un total, sans votre nom.{% endif %}</p>
+  {% if model %}
+  <h2>Ce qui aurait pu vous alerter</h2>
+  <p>Message : « {{ model.subject }} »</p>
+  <ul>{% for hint in model.hints %}<li>{{ hint }}</li>{% endfor %}</ul>
+  {% endif %}
+  <h2>Face à un message inattendu</h2>
+  <ul>
+    <li>Regardez l'adresse complète de l'expéditeur, et celle du lien en le survolant, sans cliquer.</li>
+    <li>Méfiez-vous de l'urgence, de la peur et des promesses.</li>
+    <li>Vérifiez par un autre moyen : un numéro que vous connaissez déjà, l'outil habituel.</li>
+    <li>Signalez le message, même en cas de doute. Si vous avez cliqué sur un vrai message frauduleux, prévenez tout de suite votre administrateur : chaque minute compte.</li>
+  </ul>
+</section>
+<section class="card" lang="en">
+  <h2>This was an exercise</h2>
+  <p>Your organisation sent this message to help you recognise phishing. You do not need to do anything: no data was requested, and your computer and account are safe. {% if names %}For this campaign, your organisation can see that the link in your message was opened.{% else %}The click is counted in a total, without your name.{% endif %}</p>
+</section>
+{% endblock %}

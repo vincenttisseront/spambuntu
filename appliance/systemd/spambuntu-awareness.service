@@ -1,0 +1,8 @@
+[Unit]
+Description=Spambuntu - exercices de sensibilisation : envois prévus
+ConditionPathExists=/opt/spambuntu/current/awareness/spambuntu_awareness.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-awareness tick
+TimeoutStartSec=20min

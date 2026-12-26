@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Sensibilisation · Spambuntu{% endblock %}
+{% macro share(part, whole) %}{% if part is none %}<span class="muted">moins de {{ data.limits.people }} envois</span>{% elif whole %}{{ part }} ({{ (100 * part / whole)|round|int }} %){% else %}0{% endif %}{% endmacro %}
+{% block content %}
+<h1>Sensibilisation</h1>
+<p>Envoyez à vos propres utilisateurs un faux message d'hameçonnage. Le lien mène à une page qui dit tout de suite que c'était un exercice et explique les indices. Rien n'est demandé à la personne.</p>
+{{ f.form_error(error) }}
+{% if not data.ok %}<div class="banner error" role="alert">{{ data.error or 'Le programme des exercices ne répond pas.' }}</div>{% endif %}
+{% if data.problem %}<div class="banner warning" role="status">{{ data.problem }}.</div>{% endif %}
+
+{% for c in data.campaigns or [] %}
+<section class="card">
+  <h2>{{ c.name }} <span class="pill {{ states[c.state][0] }}">{{ states[c.state][1] }}</span></h2>
+  {% if c.note %}<div class="banner warning" role="status">{{ c.note }}</div>{% endif %}
+  <dl class="facts">
+    <dt>Modèle</dt><dd>{{ models[c.model].title if c.model in models else c.model }}, au nom de {{ c.domain }}</dd>
+    <dt>Envois</dt><dd>{{ c.sent }} sur {{ c.people }}{% if c.waiting %}, {{ c.waiting }} à venir{% endif %}{% if c.skipped %}, {{ c.skipped }} écarté(s) (exercice reçu depuis moins de {{ data.limits.rest }} jours){% endif %}{% if c.failed %}, {{ c.failed }} en échec{% endif %}</dd>
+    <dt>Lien ouvert</dt><dd>{{ share(c.clicked, c.sent) }}</dd>
+    <dt>Message signalé</dt><dd>{{ share(c.reported, c.sent) }}</dd>
+    <dt>Période</dt><dd>du {{ c.start|timestamp }} au {{ c.end|timestamp }}, créée par {{ c.author }}</dd>
+    {% if c.names %}<dt>Suivi nominatif</dt><dd>{{ c.reason }}<br>{% if c.who %}{{ c.who|join(', ') }}{% else %}Aucun nom{% endif %}</dd>{% endif %}
+  </dl>
+  {% if c.state == 'open' %}<form method="post" action="{{ url_for('awareness_action', ident=c.id, action='arreter') }}">{{ f.csrf() }}<div class="actions"><button type="submit">{{ icon('ban') }}Arrêter les envois</button></div></form>
+  {% else %}<form method="post" action="{{ url_for('awareness_action', ident=c.id, action='supprimer') }}" class="revoke">{{ f.csrf() }}<label class="check"><input type="checkbox" name="confirm" required> Effacer aussi les résultats</label><button type="submit" class="danger">{{ icon('trash') }}Supprimer</button></form>{% endif %}
+</section>
+{% else %}{% if data.ok %}<section class="card empty">{{ icon('mail-warning') }}<p>Aucune campagne.</p></section>{% endif %}{% endfor %}
+
+{% if data.ok and data.domains %}
+<form method="post" action="{{ url_for('awareness_create') }}" class="form">{{ f.csrf() }}
+<section class="card">
+  <h2>Nouvelle campagne</h2>
+  {{ f.text('name', 'Nom', typed.name or '', 'Pour vous : il ne figure pas dans le message.', placeholder='Printemps 2027', required=True) }}
+  <fieldset class="field"><legend>Message</legend>
+  {% for key, m in models.items() %}<div class="aw-model"><label class="check"><input type="radio" name="model" value="{{ key }}" required{% if (typed.model or 'partage') == key %} checked{% endif %}> {{ m.title }}</label>
+    <details><summary>Lire le message</summary><p><strong>{{ m.name }}</strong> &lt;{{ m.local }}@{{ typed.domain or data.domains[0] }}&gt;<br>{{ m.subject }}</p>{% for p in m.text %}<p>{{ p }}</p>{% endfor %}<p>[ {{ m.link }} ]</p></details></div>{% endfor %}
+  <p class="hint-text">Les textes sont fixes et n'imitent aucune marque, administration ni service réel. Pas de pièce jointe, pas d'autre lien que celui de la page de sensibilisation.</p></fieldset>
+  {{ f.select('domain', "Domaine de l'expéditeur", domain_choices, typed.domain or '') }}
+</section>
+<section class="card">
+  <h2>Destinataires</h2>
+  <p>Uniquement des adresses de {{ data.domains|join(', ') }}. {{ data.limits.people }} personnes au moins, pour que les totaux ne désignent personne ; un exercice par personne et par semaine au plus.</p>
+  {{ f.select('scope', 'Envoyer à', [('all', 'Toutes les adresses connues (' ~ data.known ~ ')'), ('list', 'Une liste')], typed.scope or ('all' if data.known else 'list')) }}
+  <div data-show-if="scope=list">{{ f.lines('addresses', 'Adresses', typed.addresses or [], 'Une par ligne.', 6) }}</div>
+  {{ f.lines('exclude', 'Sauf', typed.exclude or [], 'Personnes à ne pas solliciter, une adresse par ligne.', 3) }}
+</section>
+<section class="card">
+  <h2>Quand</h2>
+  <div class="ar-dates">{{ f.text('start', 'Début', typed.start or '', 'Vide : maintenant.', type='datetime-local') }}
+  {{ f.number('spread', 'Étaler les envois sur', typed.spread or 4, 0, 72, unit='heures') }}
+  {{ f.number('days', 'Compter les résultats pendant', typed.days or 7, 1, 30, unit='jours') }}</div>
+</section>
+<section class="card">
+  <h2>Résultats</h2>
+  <p>Vous voyez des totaux. Aucun lien entre une personne et un clic n'est conservé.</p>
+  {{ f.toggle('names', 'Suivi nominatif', typed.names, "À éviter : un exercice sert à apprendre, pas à sanctionner. La page de sensibilisation le dira à chaque personne. Noms effacés 90 jours après la fin. Ce choix ne se change plus ensuite.") }}
+  <div data-show-if="names=on">{{ f.text('reason', 'Motif du suivi nominatif', typed.reason or '', "Inscrit au journal d'audit.") }}</div>
+  {{ f.check('informed', "Les utilisateurs et leurs représentants sont informés que de tels exercices ont lieu", typed.informed) }}
+  {{ f.save('Créer la campagne') }}
+</section>
+</form>
+{% endif %}
+{% endblock %}
