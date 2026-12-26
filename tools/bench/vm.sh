@@ -5,49 +5,55 @@
 #
 #   tools/bench/vm.sh gateway [--boots 2]     passerelle ; --boots : nombre de démarrages successifs
 #   tools/bench/vm.sh sandbox                 worker (sans image de détonation)
+#   tools/bench/vm.sh boxes --passerelle BANC nœud Boîtes (Ubuntu 26.04) relié à une passerelle de bench.sh : appairage, ordres, redémarrage (vm_noeud.sh)
 #   tools/bench/vm.sh gateway --maj           mise à jour par une branche, puis coupure de courant en pleine installation (vm_maj.sh)
 set -euo pipefail
 BASE="${BENCH_BASE:-/srv/bench}"; REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ROLE="${1:?gateway ou sandbox}"; BOOTS=1; ESSAI=vm_essai.sh; [ "${2:-}" != --boots ] || BOOTS="$3"
+NET=user; [ "${2:-}" != --passerelle ] || { BOOTS=2; ESSAI=vm_noeud.sh; NET=tap,ifname=vm0,script=no,downscript=no; PID="$(cat "$BASE/run/$3/pid")"; }
 [ "${2:-}" != --maj ] || { BOOTS=2; ESSAI=vm_maj.sh; }
-W="$BASE/vm/$ROLE"; R="$W/racine"
+W="$BASE/vm/$ROLE"; R="$W/racine"; SYSTEME=base; MODELE="$BASE/vm/modele"
+[ "$ROLE" != boxes ] || { SYSTEME=base-boxes; MODELE="$BASE/vm/modele-boxes"; }
 [ "$(id -u)" -eq 0 ] || { echo "à lancer en root" >&2; exit 1; }
-[ -d "$BASE/base" ] || { echo "système de base absent : lancez « bench.sh base »" >&2; exit 1; }
+[ -d "$BASE/$SYSTEME" ] || { echo "système de base absent : lancez « bench.sh base »" >&2; exit 1; }
 in_root() {   # comme « curtin in-target » : /proc, /sys et /dev montés, dans un espace de montage à part qui disparaît ensuite
     unshare --mount --pid --fork bash -c 'root="$1"; shift; mount --make-rprivate /; mount -t proc proc "$root/proc"; mount -t sysfs -o ro sysfs "$root/sys"
         mount --rbind /dev "$root/dev"; mount -t tmpfs tmpfs "$root/run"; exec chroot "$root" env -i "$@"' in_root "${R:?}" \
         PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive http_proxy="${http_proxy:-}" "$@"
 }
 
-if [ ! -f "$BASE/vm/modele/pret" ]; then            # système de base complété, une seule fois
-    M="$BASE/vm/modele"; mkdir -p "$M"; [ -d "$M/racine" ] || cp -a "$BASE/base" "$M/racine"
+if [ ! -f "$MODELE/pret" ]; then            # système de base complété, une seule fois
+    M="$MODELE"; mkdir -p "$M"; [ -d "$M/racine" ] || cp -a "$BASE/$SYSTEME" "$M/racine"
     R="$M/racine"
-    cp -L /etc/resolv.conf "$R/etc/resolv.conf"
+    rm -f "$R/etc/resolv.conf"; cp -L /etc/resolv.conf "$R/etc/resolv.conf"
     in_root apt-get update -q >/dev/null
     in_root apt-get install -y -q --no-install-recommends systemd-sysv dbus udev kmod netplan.io cloud-init openssh-server systemd-resolved \
         systemd-timesyncd apparmor cron nftables >/dev/null
+    rm -f "$R/etc/resolv.conf"; cp -L /etc/resolv.conf "$R/etc/resolv.conf"        # systemd-resolved vient de le remplacer par un lien
     KERNEL="$(in_root apt-cache depends linux-image-generic | awk '/Depends: linux-image-[0-9]/ {print $2; exit}')"
     mkdir -p "$M/noyau"
-    in_root sh -c "cd /tmp && apt-get download -q $KERNEL ${KERNEL/image/modules}" >/dev/null 2>&1
+    in_root sh -c "cd /tmp && apt-get -o APT::Sandbox::User=root download -q $KERNEL ${KERNEL/image/modules}" >/dev/null
     for deb in "$R"/tmp/linux-*.deb; do dpkg -x "$deb" "$M/noyau"; done; rm -f "$R"/tmp/linux-*.deb
     cp "$M"/noyau/boot/vmlinuz-* "$M/vmlinuz"; mkdir -p "$R/lib/modules"; cp -a "$M"/noyau/lib/modules/* "$R/lib/modules/" 2>/dev/null || cp -a "$M"/noyau/usr/lib/modules/* "$R/lib/modules/"
     in_root depmod "${KERNEL#linux-image-}"
     in_root apt-get clean
     touch "$M/pret"
 fi
-R="$W/racine"; rm -rf "${W:?}"; mkdir -p "$W"; cp -a "$BASE/vm/modele/racine" "$R"
+[ "${2:-}" != --modele ] || exit 0
+R="$W/racine"; rm -rf "${W:?}"; mkdir -p "$W"; cp -a "$MODELE/racine" "$R"
 rm -f "$R/usr/sbin/policy-rc.d" "$R/etc/resolv.conf"; ln -s ../run/systemd/resolve/stub-resolv.conf "$R/etc/resolv.conf"
 echo "vm-$ROLE" > "$R/etc/hostname"; printf '127.0.0.1 localhost\n127.0.1.1 vm-%s.exemple.test vm-%s\n' "$ROLE" "$ROLE" > "$R/etc/hosts"
 echo '/dev/vda / ext4 defaults 0 1' > "$R/etc/fstab"
 mkdir -p "$R/etc/netplan" "$R/etc/cloud/cloud.cfg.d"
-printf 'network:\n  version: 2\n  ethernets:\n    tout:\n      match: {name: "e*"}\n      dhcp4: true\n' > "$R/etc/netplan/50-vm.yaml"; chmod 600 "$R/etc/netplan/50-vm.yaml"
+printf 'network:\n  version: 2\n  ethernets:\n    tout:\n      match: {name: "e*"}\n      %s\n' "$([ "$NET" = user ] && echo 'dhcp4: true' || echo 'addresses: [10.77.0.2/24]')" > "$R/etc/netplan/50-vm.yaml"; chmod 600 "$R/etc/netplan/50-vm.yaml"
 printf 'datasource_list: [None]\nnetwork: {config: disabled}\npackage_update: false\npackage_upgrade: false\ncloud_init_modules: []\ncloud_config_modules: []\ncloud_final_modules: []\n' > "$R/etc/cloud/cloud.cfg.d/99-vm.cfg"
 : > "$R/etc/machine-id"
 mkdir -p "$R/root/spambuntu-install" "$R/bench/inbox"; cp -a "$REPO/appliance/." "$R/root/spambuntu-install/"; cp "$REPO/VERSION" "$R/root/spambuntu-install/VERSION"
 find "$R/root/spambuntu-install" -name __pycache__ -prune -exec rm -rf {} +
 cp "$REPO"/tools/bench/*.py "$REPO"/tools/bench/*.json "$REPO"/tools/bench/vm_*.sh "$R/bench/"; chmod -R a+rX "$R/bench"; chmod 1777 "$R/bench/inbox"
 echo "== Installation (comme l'ISO)"
-if [ "$ROLE" = sandbox ]; then in_root SKIP_PACKAGES=1 bash /root/spambuntu-install/install.sh --no-start --role sandbox
+if [ "$ROLE" = boxes ]; then in_root SKIP_PACKAGES=1 SPAMBUNTU_PASSWORD_FILE=/root/spambuntu-console-password.txt bash /root/spambuntu-install/install.sh --no-start --role boxes
+elif [ "$ROLE" = sandbox ]; then in_root SKIP_PACKAGES=1 bash /root/spambuntu-install/install.sh --no-start --role sandbox
     # Pare-feu posé comme après un appairage : on vérifie qu'il est chargé avant le réseau.
     in_root python3 -c 'import sys; sys.path[:0] = ["/opt/spambuntu/current/sandbox", "/opt/spambuntu/current/common"]
 import spambuntu_sandbox_node as n; n.apply_firewall(n.render_firewall("10.0.2.2"), load=False)'
@@ -78,12 +84,18 @@ if [ "$ESSAI" = vm_maj.sh ]; then       # deux versions servies par un faux GitH
 fi
 in_root systemctl enable vm-essai.service 2>/dev/null; in_root systemctl set-default graphical.target 2>/dev/null
 truncate -s 8G "$W/disque.img"; mkfs.ext4 -q -F -d "$R" "$W/disque.img"; rm -rf "${R:?}"
+dans=()
+if [ "$NET" != user ]; then           # la machine virtuelle est branchée sur le réseau du banc de la passerelle
+    dans=(nsenter -t "$PID" -n)
+    "${dans[@]}" sh -c 'ip link del vm0 2>/dev/null; ip tuntap add vm0 mode tap && ip addr add 10.77.0.1/24 dev vm0 && ip link set vm0 up'
+    "$REPO/tools/bench/bench.sh" exec "$3" sh -c 'pkill -f vm_passerelle.py; setsid python3 /bench/vm_passerelle.py > /bench/vm_passerelle.out 2>&1 < /dev/null &'
+fi
 accel=tcg,thread=multi; cpu=max; [ ! -w /dev/kvm ] || { accel=kvm; cpu=host; }
 code=0
 for i in $(seq "$BOOTS"); do
     echo "== Démarrage $i ($accel)"
-    timeout 4500 qemu-system-x86_64 -accel "$accel" -cpu "$cpu" -smp 2 -m "${VM_MEM:-2560}" -kernel "$BASE/vm/modele/vmlinuz" -append "root=/dev/vda rw console=ttyS0 systemd.default_timeout_start_sec=900 systemd.show_status=0 quiet net.ifnames=1" \
-        -drive "file=$W/disque.img,format=raw,if=virtio" -nic user,model=virtio-net-pci -nographic -no-reboot < /dev/null > "$W/serie-$i.log" 2>&1 || true
+    timeout 4500 "${dans[@]}" qemu-system-x86_64 -accel "$accel" -cpu "$cpu" -smp 2 -m "${VM_MEM:-2560}" -kernel "$MODELE/vmlinuz" -append "root=/dev/vda rw console=ttyS0 systemd.default_timeout_start_sec=900 systemd.show_status=0 quiet net.ifnames=1" \
+        -drive "file=$W/disque.img,format=raw,if=virtio" -nic "$NET,model=virtio-net-pci" -nographic -no-reboot < /dev/null > "$W/serie-$i.log" 2>&1 || true
     sed -n '/^=== DEBUT/,/^=== FIN/p' "$W/serie-$i.log" | tr -d '\r'
     grep -q '^=== FIN 0' "$W/serie-$i.log" || code=1
 done
