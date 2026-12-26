@@ -43,6 +43,7 @@ import spambuntu_held as admin_held  # noqa: E402
 import spambuntu_local as local  # noqa: E402
 import spambuntu_logs as maillogs  # noqa: E402
 import spambuntu_mail as mailcfg  # noqa: E402
+import spambuntu_nodes as nodes  # noqa: E402
 import spambuntu_tail as tail  # noqa: E402
 
 sys.modules.setdefault("spambuntu_health", sys.modules[__name__])       # lancé comme programme : spambuntu_alerts doit retrouver ce module-ci
@@ -65,6 +66,8 @@ LABELS = {
     "redis-server.service": ("Redis", "Réputation, listes et statistiques du filtre"), "rspamd.service": ("Rspamd", "Moteur d'analyse du courrier"),
     "postfix.service": ("Postfix", "Réception et livraison du courrier"), "spambuntu-ai.service": ("Analyse IA", "Interroge le serveur de modèles"),
     "spambuntu-sandboxd.service": ("Sandbox", "Analyse des pièces jointes"), "spambuntu-sandbox-gw.service": ("Sandbox : workers", "Leur confie les fichiers à ouvrir"),
+    "spambuntu-nodes.service": ("Nœuds Boîtes", "Reçoit leur état et leurs destinataires"), "spambuntu-nodes-sync.path": ("Nœuds Boîtes, suivi", "Réagit à leurs annonces"),
+    "spambuntu-nodes-sync.timer": ("Nœuds Boîtes, contrôle", "Toutes les cinq minutes"),
     "spambuntu-sandboxd-verdict.service": ("Sandbox : verdicts", "Libère ou garde les messages retenus"), "spambuntu-webui.service": ("Console web", "Cette interface"),
     "spambuntu-portal.service": ("Portail utilisateur", "Espace des destinataires"), "spambuntu-siem.service": ("Export SIEM", "Envoi des événements"),
     "spambuntu-filed.service": ("Analyse des fichiers", "Types, YARA et politique des pièces jointes"),
@@ -250,9 +253,9 @@ def memory() -> dict:
             "swap_total": swap, "swap_used": swap - info.get("SwapFree", 0)}
 
 
-def disks() -> list:
+def disks(paths=("/", "/var", "/var/log", "/var/lib/spambuntu", str(SPOOL), "/boot")) -> list:
     out, seen = [], set()
-    for path in ("/", "/var", "/var/log", "/var/lib/spambuntu", str(SPOOL), "/boot"):
+    for path in paths:
         with contextlib.suppress(OSError):
             device = os.stat(path).st_dev
             if device in seen:
@@ -300,6 +303,11 @@ def certificates() -> list:
     smtp = smtp or run(["postconf", "-h", "smtpd_tls_chain_files"]).stdout.split(",")[0].strip()
     paths += [("Réception du courrier (STARTTLS)", smtp), ("Portail utilisateur", "/etc/spambuntu-portal/portal.crt"),
               ("Export SIEM (certificat client)", "/etc/spambuntu/siem/client.crt")]
+    return certificate_states(paths)
+
+
+def certificate_states(paths: list) -> list:
+    """Échéance de chaque certificat de [(nom, chemin)] qui existe."""
     out = []
     for name, path in paths:
         if not path or not Path(path).is_file():
@@ -435,15 +443,16 @@ def sandbox_worker(runner=run) -> list:
 
 def external() -> list:
     targets = external_targets()
+    linked = sandbox_worker() + nodes.connections()
     if not targets:
-        return sandbox_worker()
+        return linked
 
     def check(item):
         key, name, target, probe = item
         state, detail, ms = probe()
         return {"key": key, "name": name, "target": target, "state": state, "detail": detail, "ms": ms, "at": int(time.time())}
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
-        return list(pool.map(check, targets)) + sandbox_worker()
+        return list(pool.map(check, targets)) + linked
 
 
 # --------------------------------------------------------------------------- file d'attente de Postfix
@@ -733,7 +742,7 @@ def status(fresh: bool = False) -> dict:
     time.sleep(max(0.0, 0.2 - 0.02 * len(svc)))
     return {"ok": True, "at": int(time.time()), "host": machine(), "services": svc, "cpu": cpu_percent(before, cpu_times()), "memory": memory(), "disks": disks(),
             "certificates": certificates(), "signatures": signatures(), "external": ext, "external_at": ext_at, "queue": queue_counts(),
-            "collected_at": cached.get("at", 0)}
+            "nodes": nodes.supervision(), "collected_at": cached.get("at", 0)}
 
 
 def collect(now: float | None = None) -> dict:
@@ -746,7 +755,7 @@ def collect(now: float | None = None) -> dict:
     cpu = cpu_percent(tuple(state.get("cpu", times)), times) if state.get("cpu") else 0.0
     counts, mem, dsk, waiting = count_mail(state), memory(), disks(), queue_counts()
     due = now - float(cached.get("external_at", 0) or 0) >= EXTERNAL_EVERY - 5
-    snapshot = {"ok": True, "at": int(now), "host": machine(), "services": services(), "cpu": cpu, "memory": mem, "disks": dsk, "queue": waiting,
+    snapshot = {"ok": True, "at": int(now), "host": machine(), "services": services(), "cpu": cpu, "memory": mem, "disks": dsk, "queue": waiting, "nodes": nodes.supervision(now),
                 "certificates": certificates() if due or not cached.get("certificates") else cached["certificates"], "signatures": signatures(),
                 "external": external() if due else cached.get("external", []), "external_at": int(now) if due else cached.get("external_at")}
     with history_db() as con:

@@ -1,0 +1,14 @@
+[Unit]
+Description=Spambuntu - annonce du nœud Boîtes à sa passerelle (supervision, domaines, destinataires)
+After=network-online.target spambuntu-boxes-apply.service
+# Sans appairage, rien n'est envoyé.
+ConditionPathExists=/etc/spambuntu/link/link.json
+ConditionPathExists=/opt/spambuntu/current/boxes/spambuntu_boxes_link.py
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-boxes-link report
+TimeoutStartSec=5min
+Nice=10
+UMask=0077

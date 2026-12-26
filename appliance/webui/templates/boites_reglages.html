@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_boites.html" import apply_banner %}
+{% from "_icons.html" import icon %}
 {% block title %}Réglages · Spambuntu{% endblock %}
 {% block content %}
 <h1>Réglages</h1>
@@ -9,17 +10,50 @@
   <h2>Nœud Boîtes</h2>
   <div class="grid">
     <label>Nom d'hôte de messagerie<input name="hostname" value="{{ cfg.hostname }}" placeholder="boites.exemple.fr" maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-    <label>Passerelle antispam (nom ou IPv4)<input name="gateway" value="{{ cfg.gateway }}" placeholder="10.0.0.2" maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    {% if not link %}<label>Passerelle antispam (nom ou IPv4)<input name="gateway" value="{{ cfg.gateway }}" placeholder="10.0.0.2" maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false"></label>{% endif %}
   </div>
   <p class="muted small">Le nom d'hôte est celui que les ordinateurs et les mobiles utilisent pour se connecter.
     Tout le courrier entre et sort par la passerelle : tant qu'elle n'est pas renseignée, le port 25 reste fermé et le
-    courrier sortant attend.</p>
+    courrier sortant attend.{% if not link %} L'appairage ci-dessous la renseigne pour vous.{% endif %}</p>
   <div class="actions"><button type="submit" class="primary">Appliquer</button></div>
 </form>
 
+{% if link %}
+<section class="card">
+  <h2>Passerelle appairée <span class="pill {{ {'ok': 'ok', 'refused': 'error'}.get(link.state, 'warn') }}">{{ {'ok': 'Liaison active', 'refused': 'Appairage rompu', 'late': 'Sans nouvelles'}.get(link.state, 'Ne répond pas') }}</span></h2>
+  {% if link.state == 'refused' %}<div class="banner error" role="alert"><strong>La passerelle ne reconnaît plus ce nœud.</strong> Elle refuse son courrier sortant. Rompez l'appairage ici aussi, puis appairez de nouveau avec un nouveau code.</div>
+  {% elif link.state != 'ok' and link.message %}<div class="banner warning" role="status">{{ link.message }}. Nouvel essai dans quelques minutes.</div>{% endif %}
+  {% if link.waiting %}<div class="banner warning" role="status"><strong>À accorder sur la passerelle :</strong> {{ link.waiting|join(', ') }}. Dans sa console, ouvrez la page « Nœuds Boîtes ». D'ici là, le courrier de ces domaines n'entre ni ne sort.</div>{% endif %}
+  <dl class="facts">
+    <dt>Passerelle</dt><dd>{{ link.gateway }}</dd>
+    <dt>Domaines accordés</dt><dd>{{ link.approved|join(', ') or 'aucun' }}</dd>
+    <dt>Adresses transmises</dt><dd>{{ link.recipients }}</dd>
+    <dt>Dernier échange réussi</dt><dd>{{ link.ok_at|timestamp if link.ok_at else 'jamais' }}</dd>
+    {% if link.paired_at %}<dt>Appairé le</dt><dd>{{ link.paired_at|timestamp }}</dd>{% endif %}
+  </dl>
+  <p class="muted small">Ce nœud transmet à la passerelle ses domaines, les adresses qui reçoivent du courrier et son état (services, file d'attente, disques, sauvegarde,
+    certificats, version). Aucun message, aucun mot de passe, aucun nom de personne n'est transmis.</p>
+  {% if can('config.write') %}<form method="post" action="{{ url_for('boites.link_unpair') }}" class="revoke"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="check"><input type="checkbox" name="confirm" required> Ce nœud ne pourra plus envoyer de courrier par cette passerelle</label>
+    <button type="submit" class="danger">{{ icon('ban') }}Rompre l'appairage</button></form>{% endif %}
+</section>
+{% else %}
+{% if can('config.write') %}
+<form method="post" action="{{ url_for('boites.link_pair') }}" class="card form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <h2>Appairer avec la passerelle</h2>
+  <p>Dans la console de la passerelle, ouvrez la page « Nœuds Boîtes » et générez un code. Les deux machines se règlent alors toutes seules : domaines, destinataires valides, courrier sortant.</p>
+  <div class="grid">
+    <label>Passerelle (nom ou IPv4)<input name="gateway" value="{{ cfg.gateway }}" placeholder="10.0.0.2" maxlength="253" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    <label>Code d'appairage<input name="code" class="mono" maxlength="60" required autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+  </div>
+  <p class="muted small">Le port 8446 doit être ouvert de ce nœud vers la passerelle. L'opération dure jusqu'à une minute.</p>
+  <div class="actions"><button type="submit" class="primary">{{ icon('key') }}Appairer</button></div>
+</form>
+{% endif %}
 {% set ip = node or 'IP-DU-NŒUD' %}
 <section class="card">
-  <h2>À configurer sur la passerelle</h2>
+  <h2>Sans appairage : à configurer sur la passerelle</h2>
   <p>Dans la console de la passerelle, complétez deux champs de la page « Messagerie », sans retirer ce qui s'y trouve déjà, puis créez une clé de signature par domaine.</p>
   <h3>1. Domaines protégés (courrier entrant)</h3>
   {% if cfg.domains %}<pre class="preview">{% for d in cfg.domains %}{{ d }} {{ ip }}:25
@@ -35,4 +69,5 @@
     signe alors ce que ce nœud lui remet, parce que son adresse est dans les réseaux de confiance. L'onglet « Contrôle DNS » vérifie ensuite le
     SPF, le nom inverse, le port 25 et les listes noires.</p>
 </section>
+{% endif %}
 {% endblock %}

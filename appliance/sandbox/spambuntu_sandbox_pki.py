@@ -6,6 +6,8 @@ lisible que par root et par le compte du service. Le droit d'un worker tient à 
 
 Le code d'appairage contient un secret (60 bits, à usage unique) et le début de l'empreinte de l'autorité (100 bits) : le
 worker vérifie qu'il parle à la bonne passerelle avant de lui envoyer quoi que ce soit.
+
+La liaison avec un nœud Boîtes (mail/spambuntu_nodes.py) reprend ces fonctions avec sa propre autorité et ses propres noms.
 """
 from __future__ import annotations
 
@@ -50,7 +52,7 @@ def new_key(path: Path, mode: int = 0o600) -> None:
     os.chmod(path, mode)
 
 
-def init(directory: Path = DIRECTORY, group: str = "spambuntu-sandbox-gw") -> bool:
+def init(directory: Path = DIRECTORY, group: str = "spambuntu-sandbox-gw", server_name: str = SERVER_NAME, label: str = "Sandbox Spambuntu") -> bool:
     """Crée l'autorité et le certificat de la passerelle s'ils n'existent pas. Renvoie True s'ils viennent d'être créés."""
     if all((directory / n).is_file() for n in ("ca.crt", "ca.key", "passerelle.crt", "passerelle.key")):
         return False
@@ -58,11 +60,11 @@ def init(directory: Path = DIRECTORY, group: str = "spambuntu-sandbox-gw") -> bo
     os.chmod(directory, 0o750)
     if not (directory / "ca.crt").is_file():
         new_key(directory / "ca.key", 0o640)
-        _openssl("req", "-x509", "-new", "-key", str(directory / "ca.key"), "-days", DAYS, "-subj", "/O=Spambuntu/CN=Sandbox Spambuntu " + secrets.token_hex(4),
+        _openssl("req", "-x509", "-new", "-key", str(directory / "ca.key"), "-days", DAYS, "-subj", f"/O=Spambuntu/CN={label} " + secrets.token_hex(4),
                  "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-out", str(directory / "ca.crt"))
     new_key(directory / "passerelle.key", 0o640)
     public = _openssl("pkey", "-in", str(directory / "passerelle.key"), "-pubout")
-    (directory / "passerelle.crt").write_bytes(sign(public, "/O=Spambuntu/CN=passerelle", f"subjectAltName=DNS:{SERVER_NAME}\nextendedKeyUsage=serverAuth", directory))
+    (directory / "passerelle.crt").write_bytes(sign(public, "/O=Spambuntu/CN=passerelle", f"subjectAltName=DNS:{server_name}\nextendedKeyUsage=serverAuth", directory))
     with contextlib.suppress(KeyError, PermissionError, ImportError):
         import grp
         gid = grp.getgrnam(group).gr_gid
@@ -90,15 +92,15 @@ def sign(public_key: bytes, subject: str, extensions: str, directory: Path = DIR
                         "-set_serial", "0x" + secrets.token_hex(16).lstrip("0"), "-days", DAYS, "-extfile", f"{tmp}/ext")
 
 
-def sign_request(csr: bytes, directory: Path = DIRECTORY) -> bytes:
-    """Certificat client d'un worker à partir de sa demande (seule sa clé publique est reprise, après contrôle de sa signature)."""
+def sign_request(csr: bytes, directory: Path = DIRECTORY, prefix: str = "worker") -> bytes:
+    """Certificat client d'un worker (ou d'un nœud Boîtes) à partir de sa demande (seule sa clé publique est reprise, après contrôle de sa signature)."""
     if len(csr) > 4096 or not re.fullmatch(rb"\s*-----BEGIN CERTIFICATE REQUEST-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE REQUEST-----\s*", csr):
         raise PkiError("Demande de certificat invalide")
     public = _openssl("req", "-verify", "-noout", "-pubkey", stdin=csr)
     text = _openssl("pkey", "-pubin", "-noout", "-text", stdin=public)
     if b"prime256v1" not in text:
         raise PkiError("Type de clé refusé")
-    return sign(public, "/O=Spambuntu/CN=worker-" + secrets.token_hex(4), "extendedKeyUsage=clientAuth", directory)
+    return sign(public, f"/O=Spambuntu/CN={prefix}-" + secrets.token_hex(4), "extendedKeyUsage=clientAuth", directory)
 
 
 def new_request(key: Path) -> bytes:

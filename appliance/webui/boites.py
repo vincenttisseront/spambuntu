@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 from flask import Blueprint, abort, current_app, make_response, redirect, render_template, request, url_for
 
+import boites_liaison
 import boites_migration
 import listing
 import mobiles
@@ -215,7 +216,7 @@ def dashboard(check: dict):
                            ready=all(done for _, done, _ in steps), quota_total=sum(a["quota_mb"] for a in cfg["accounts"]),
                            services=[(label, states.get(unit, "unknown")) for states in (current_app.config["SERVICE_STATES"](),)
                                      for unit, label in SERVICES],
-                           disk=disk_usage(), backup=backup_state(), apply=apply_state())
+                           disk=disk_usage(), backup=backup_state(), apply=apply_state(), link=boites_liaison.link_state())
 
 
 def register(app, kit) -> None:
@@ -491,7 +492,8 @@ def create_blueprint(kit) -> Blueprint:
     def domain_add():
         name = (request.form.get("name") or "").strip()
         attempt(lambda cfg: cfg["domains"].append(name),
-                f"Domaine {name.lower()} ajouté : déclarez-le aussi sur la passerelle (voir Réglages).")
+                f"Domaine {name.lower()} ajouté : " + ("accordez-le aussi sur la passerelle, page « Nœuds Boîtes »." if boites_liaison.link_state()
+                                                       else "déclarez-le aussi sur la passerelle (voir Réglages)."))
         return redirect(url_for("boites.domains_page"))
 
     @bp.post("/domaines/<name>/supprimer")
@@ -513,14 +515,17 @@ def create_blueprint(kit) -> Blueprint:
     def settings_page():
         cfg = boxcfg.public_view(working_config())
         return render_template("boites_reglages.html", active="settings", cfg=cfg,
-                               node=current_app.config["NODE_ADDRESS"](cfg["gateway"]), apply=apply_state())
+                               node=current_app.config["NODE_ADDRESS"](cfg["gateway"]), apply=apply_state(), link=boites_liaison.link_state())
 
     @bp.post("/reglages")
     @kit.require("config.write")
     def settings_save():
-        values = {name: (request.form.get(name) or "").strip() for name in ("hostname", "gateway")}
+        # Appairé : la passerelle est celle de l'appairage, elle ne se change qu'en le rompant.
+        names = ("hostname",) if boites_liaison.link_state() else ("hostname", "gateway")
+        values = {name: (request.form.get(name) or "").strip() for name in names}
         attempt(lambda cfg: cfg.update(values), "Réglages envoyés : application en cours…")
         return redirect(url_for("boites.settings_page"))
 
     boites_migration.routes(bp, kit)
+    boites_liaison.routes(bp, kit)
     return bp

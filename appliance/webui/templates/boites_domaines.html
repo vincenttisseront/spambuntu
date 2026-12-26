@@ -30,7 +30,7 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <h2>Ajouter un domaine</h2>
   <label>Nom de domaine<input name="name" placeholder="exemple.fr" maxlength="253" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-  <p class="muted small">Le domaine doit aussi être déclaré sur la passerelle : voir <a href="{{ url_for('boites.settings_page') }}">Réglages</a>.</p>
+  <p class="muted small">Le domaine doit aussi être accepté par la passerelle : voir <a href="{{ url_for('boites.settings_page') }}">Réglages</a>.</p>
   <div class="actions"><button type="submit" class="primary">Ajouter</button></div>
 </form>
 {% endblock %}
