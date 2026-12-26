@@ -723,9 +723,24 @@ def test_console_from_the_command_line(scene, capsys, monkeypatch):
 def test_firewall_follows_the_console_state(tmp_path, state, opened):
     path = tmp_path / "link.json"
     if state:
-        path.write_text("{" if state == "abîmé" else json.dumps({"console": state}))
+        path.write_text("{" if state == "abîmé" else json.dumps({"console": state, "gateway": "10.0.0.2", "port": 8446, "paired_at": 1}))
     rules = firewall.build(tmp_path / "boxes.json", tmp_path / "env", tmp_path / "saved", link=path)
     assert ("8443" in rules) is opened and "tcp dport { 22, 80, 443" in rules and 'iifname "lo" accept' in rules
+
+
+@pytest.mark.parametrize("damage", [{"port": "x"}, {"port": None}, {"gateway": "pas valide !"}, {"gateway": 5}, {"paired_at": None}])
+def test_a_damaged_link_never_locks_the_console(scene, damage):
+    """L'agent ne lit plus la liaison : aucun ordre n'arrivera, et « console open » ne peut plus rien écrire."""
+    path = scene.box.link / "link.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "console": "closed"}))
+    assert firewall.console_closed(path)
+    path.write_text(json.dumps({**json.loads(path.read_text()), **damage}))
+    assert not firewall.console_closed(path)
+    if "gateway" in damage:                                     # contrôle de l'adresse remplacé dans ces essais (« localhost »)
+        return
+    with pytest.raises(link.LinkError, match="illisible"):
+        link.set_console("open")
+    assert scene.reloads == ["closed"]                          # pare-feu rechargé, d'après un fichier qu'il lit comme « ouverte »
 
 
 def test_firewall_failure_is_said():

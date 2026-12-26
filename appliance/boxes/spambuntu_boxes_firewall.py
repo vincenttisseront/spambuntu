@@ -65,8 +65,11 @@ def read_console_port(env: Path = WEBUI_ENV) -> int:
 
 
 def console_closed(link: Path = LINK_CONF) -> bool:
+    """Fermée seulement si la liaison est entière : illisible pour l'agent (spambuntu_boxes_link.read_link), aucun ordre ne pourrait la rouvrir."""
     try:
-        return json.loads(link.read_text(encoding="utf-8"))["console"] == "closed"
+        data = json.loads(link.read_text(encoding="utf-8"))
+        int(data["port"]), int(data["paired_at"])
+        return data["console"] == "closed" and bool(HOST_RE.fullmatch(data["gateway"]))          # un nom ou une IPv4
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
