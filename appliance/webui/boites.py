@@ -21,13 +21,13 @@ from flask import Blueprint, abort, current_app, g, make_response, redirect, ren
 
 import boites_liaison
 import boites_migration
-import boites_noeud as noeud
 import listing
 import mobiles
 import qrsvg
 import spambuntu_boxes as boxcfg
 import spambuntu_boxes_edit as edits
 import spambuntu_update as upd
+import boites_noeud as noeud
 from boites_noeud import UNIT, apply_state, request_age, working_config
 
 SERVICES = (("dovecot", "Lecture du courrier (Dovecot)"), ("postfix", "Transport du courrier (Postfix)"),
@@ -190,6 +190,36 @@ def register_gateway(app, kit) -> None:
                                version=upd.version_label(kit.version)), 404 if reason == "gone" else 200
 
     app.register_blueprint(bp, url_prefix="/boites/<node>")
+
+
+def local_routes(bp, kit) -> None:
+    """Ce qui n'existe que sur le nœud : relancer une application restée en attente, servir le profil d'un téléphone."""
+
+    @bp.post("/application/relancer")
+    @kit.require("config.write")
+    def retry():
+        if request_age() is None:
+            kit.flash("info", "Aucune demande en attente")
+        else:
+            ok, message = current_app.config["UNIT_STARTER"](UNIT)
+            kit.flash("info" if ok else "error", "Application relancée" if ok else f"Application impossible : {message}")
+        return redirect(url_for("index"))
+
+    @bp.get("/mobile/<token>")
+    def mobile_profile(token):
+        """Page publique. Tous les refus se ressemblent : rien n'indique si un compte existe ou est désactivé."""
+        account = None
+        address = mobiles.read_token(current_app.config["SECRET_KEY"], token)
+        if address is not None:
+            with contextlib.suppress(boxcfg.BoxesError):
+                cfg = working_config()
+                account = mobiles.allowed_account(cfg, address)
+        if account is None:
+            return render_template("boites_mobile_refus.html"), 403
+        response = make_response(mobiles.profile(cfg["hostname"], account["address"], account["name"]))
+        response.headers["Content-Type"] = mobiles.PROFILE_TYPE
+        response.headers["Content-Disposition"] = 'attachment; filename="messagerie.mobileconfig"'
+        return response
 
 
 def create_blueprint(kit, remote: bool = False) -> Blueprint:
@@ -465,33 +495,3 @@ def create_blueprint(kit, remote: bool = False) -> Blueprint:
         boites_liaison.routes(bp, kit)
     boites_migration.routes(bp, kit)
     return bp
-
-
-def local_routes(bp, kit) -> None:
-    """Ce qui n'existe que sur le nœud : relancer une application restée en attente, servir le profil d'un téléphone."""
-
-    @bp.post("/application/relancer")
-    @kit.require("config.write")
-    def retry():
-        if request_age() is None:
-            kit.flash("info", "Aucune demande en attente")
-        else:
-            ok, message = current_app.config["UNIT_STARTER"](UNIT)
-            kit.flash("info" if ok else "error", "Application relancée" if ok else f"Application impossible : {message}")
-        return redirect(url_for("index"))
-
-    @bp.get("/mobile/<token>")
-    def mobile_profile(token):
-        """Page publique. Tous les refus se ressemblent : rien n'indique si un compte existe ou est désactivé."""
-        account = None
-        address = mobiles.read_token(current_app.config["SECRET_KEY"], token)
-        if address is not None:
-            with contextlib.suppress(boxcfg.BoxesError):
-                cfg = working_config()
-                account = mobiles.allowed_account(cfg, address)
-        if account is None:
-            return render_template("boites_mobile_refus.html"), 403
-        response = make_response(mobiles.profile(cfg["hostname"], account["address"], account["name"]))
-        response.headers["Content-Type"] = mobiles.PROFILE_TYPE
-        response.headers["Content-Disposition"] = 'attachment; filename="messagerie.mobileconfig"'
-        return response
