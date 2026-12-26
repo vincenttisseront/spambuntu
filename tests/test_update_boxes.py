@@ -235,8 +235,8 @@ def test_the_copy_exists_without_the_sandbox_and_its_key_is_made_once(tmp_path, 
     pubs = tuple(tmp_path / name / "relay.pub" for name in ("sandbox", "noeuds"))
     monkeypatch.setattr(upd, "RELAY_PUBS", pubs)
     pubs[1].parent.mkdir()                                                                                            # pas de sandbox sur cette passerelle
-    real = upd._openssl
-    monkeypatch.setattr(upd, "_openssl", lambda *a: (time.sleep(0.1), real(*a))[1])
+    real = pki._openssl
+    monkeypatch.setattr(pki, "_openssl", lambda *a: (time.sleep(0.1), real(*a))[1])
     both = [threading.Thread(target=upd.publish_relay, args=(cfg,)) for _ in range(2)]                                 # les deux services démarrent ensemble
     [t.start() for t in both], [t.join() for t in both]
     public = subprocess.run(["openssl", "pkey", "-in", str(cfg.config_dir / upd.RELAY_KEY), "-pubout"], capture_output=True, check=True).stdout

@@ -411,7 +411,8 @@ class Boxes(Node):
     qui choisit le moment."""
     ME, FOLDER, CONF = "ce nœud", "link", "link.json"
     CERT, KEY, SERVER = "node.crt", "node.key", "passerelle.boites.spambuntu.internal"
-    UNITS = ("dovecot.service", "postfix.service", "sogo.service", "nginx.service", "postgresql.service", "spambuntu-boxes-cache.service", "spambuntu-webui.service")
+    UNITS = ("dovecot.service", "postfix.service", "sogo.service", "nginx.service", "postgresql.service", "spambuntu-boxes-cache.service", "spambuntu-webui.service",
+             "spambuntu-boxes-agent.service")
     ANNOUNCE = "spambuntu-boxes-link.service"
     NEEDS = (SELF, "systemd/spambuntu-boxes-update.service", "boxes/spambuntu_boxes_link.py")
     FRESH = 400
