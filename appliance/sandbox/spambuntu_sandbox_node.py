@@ -400,7 +400,7 @@ def pair(gateway: str, code: str, name: str = "", ssh_from=(), allow=(), paths: 
         _write(paths.conf_dir / "worker.crt", cert, 0o644)
         _write(paths.conf_dir / "gateway-ca.crt", ca, 0o644)
         _write(paths.worker_conf, json.dumps({"gateway": host, "address": address, "port": port, "name": label, "worker": answer.get("worker")}, ensure_ascii=False).encode(), 0o640)
-    except (NodeError, worker.WorkerError, ssl.SSLError) as exc:
+    except (NodeError, worker.WorkerError, pki.PkiError, ssl.SSLError) as exc:
         if previous:
             apply_firewall(previous, paths)
         hint = " L'horloge de ce nœud est décalée : réglez-la." if isinstance(exc, worker.WorkerError) and "not yet valid" in str(exc) else ""

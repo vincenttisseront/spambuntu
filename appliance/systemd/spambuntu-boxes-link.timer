@@ -1,0 +1,10 @@
+[Unit]
+Description=Signe de vie du nœud Boîtes à sa passerelle, toutes les cinq minutes
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*:0/5
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

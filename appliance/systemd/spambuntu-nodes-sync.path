@@ -1,0 +1,8 @@
+[Unit]
+Description=Spambuntu - réagit aux annonces des nœuds Boîtes
+
+[Path]
+PathChanged=/var/lib/spambuntu/nodes/changed
+
+[Install]
+WantedBy=paths.target

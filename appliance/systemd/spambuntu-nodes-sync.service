@@ -1,0 +1,11 @@
+[Unit]
+Description=Spambuntu - prise en compte des annonces des nœuds Boîtes
+After=network.target
+ConditionPathExists=/opt/spambuntu/current/mail/spambuntu_nodes.py
+# Relancée à chaque annonce : le service limite déjà leur rythme.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-nodes sync
+TimeoutStartSec=10min

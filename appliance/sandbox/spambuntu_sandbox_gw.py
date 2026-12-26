@@ -84,15 +84,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def body(self, limit: int) -> dict:
+    def raw_body(self, limit: int) -> bytes:
         try:
             length = int(self.headers.get("Content-Length", ""))
         except ValueError:
             raise storage.StoreError("Longueur manquante") from None
         if not 0 <= length <= limit:
             raise storage.StoreError("Demande trop grosse")
+        return self.rfile.read(length) or b"{}"
+
+    def body(self, limit: int) -> dict:
+        raw = self.raw_body(limit)
         try:
-            data = json.loads(self.rfile.read(length) or b"{}")
+            data = json.loads(raw)
         except (ValueError, RecursionError):
             raise storage.StoreError("Demande illisible") from None
         if not isinstance(data, dict):
@@ -220,6 +224,7 @@ def _integer(value) -> int:
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    handler = Handler                                              # remplacé par le service des nœuds Boîtes (mail/spambuntu_nodes_gw.py)
 
     def __init__(self, bind=BIND, store: storage.Store | None = None, directory: Path = pki.DIRECTORY):
         self.store, self.pki, self.stopping = store or storage.Store(), Path(directory), threading.Event()
@@ -230,7 +235,7 @@ class Server(http.server.ThreadingHTTPServer):
         self.context.load_cert_chain(self.pki / "passerelle.crt", self.pki / "passerelle.key")
         self.context.load_verify_locations(self.pki / "ca.crt")
         self.context.verify_mode = ssl.CERT_OPTIONAL            # exigé et comparé à la liste des workers requête par requête (sauf appairage)
-        super().__init__(bind, Handler)
+        super().__init__(bind, self.handler)
         self.socket.settimeout(10)                                 # l'attente d'une connexion ne fige jamais la boucle (arrêt, réglages)
 
     def get_request(self):
@@ -261,17 +266,21 @@ def wanted(cfg: dict) -> bool:
 
 
 def main(bind=BIND, store: storage.Store | None = None, directory: Path = pki.DIRECTORY, stop: threading.Event | None = None, pause: float = 2) -> int:
-    """Ouvre ou ferme le port selon les réglages (relus toutes les deux secondes)."""
     os.umask(0o007)
+    return listen(lambda: wanted(sb.load_config()), lambda: Server(bind, store, directory), "détonation désactivée", stop, pause)
+
+
+def listen(needed, start, closed: str, stop: threading.Event | None = None, pause: float = 2) -> int:
+    """Ouvre ou ferme le port selon les réglages (relus toutes les deux secondes)."""
     stop = stop or threading.Event()
     with contextlib.suppress(ValueError):                       # hors du fil principal (tests)
         signal.signal(signal.SIGTERM, lambda *_: stop.set())
     server, said = None, ""
     while not stop.is_set():
         try:
-            if wanted(sb.load_config()):
+            if needed():
                 if server is None:
-                    server = Server(bind, store, directory)
+                    server = start()
                     threading.Thread(target=server.serve_forever, daemon=True).start()
                     print(f"en écoute sur le port {server.server_address[1]}", flush=True)
             elif server is not None:
@@ -279,7 +288,7 @@ def main(bind=BIND, store: storage.Store | None = None, directory: Path = pki.DI
                 server.shutdown()
                 server.server_close()
                 server = None
-                print("détonation désactivée : port fermé", flush=True)
+                print(f"{closed} : port fermé", flush=True)
             said = ""
         except (OSError, ssl.SSLError) as exc:
             if str(exc) != said:

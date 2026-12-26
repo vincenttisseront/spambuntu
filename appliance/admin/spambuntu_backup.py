@@ -693,6 +693,8 @@ def after(items: list, changed: list, run) -> None:
         units.append("spambuntu-ai.service")
     if "sandbox" in items:
         units += ["spambuntu-sandboxd.service", "spambuntu-sandbox-gw.service"]          # le second a chargé l'autorité au démarrage
+    if any(n.startswith("/etc/spambuntu-nodes/") for n in changed):
+        units.append("spambuntu-nodes.service")             # même raison
     for unit in units:
         run(["systemctl", "try-restart", unit], timeout=60)
     if any(n in ("/etc/spambuntu/webui.json", "/etc/spambuntu/webui.env") or n.startswith("/etc/spambuntu/tls/console") for n in changed):

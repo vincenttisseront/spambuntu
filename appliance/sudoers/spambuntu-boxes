@@ -1,6 +1,6 @@
 # Installé par install.sh dans /etc/sudoers.d/spambuntu-boxes (rôle « boxes »)
-# La console web (utilisateur « spambuntu ») ne peut lancer QUE cinq unités systemd et les programmes de ses propres comptes et de
-# son journal d'audit, sans aucun argument libre : ils valident eux-mêmes la demande reçue sur l'entrée standard.
+# La console web (utilisateur « spambuntu ») ne peut lancer QUE cinq unités systemd et les programmes de ses propres comptes, de
+# son journal d'audit et de l'appairage avec la passerelle, sans aucun argument libre : ils valident eux-mêmes la demande reçue sur l'entrée standard.
 Cmnd_Alias SPAMBUNTU_UPDATE = \
     /usr/bin/systemctl start --no-block spambuntu-update-apply.service, \
     /usr/bin/systemctl start --no-block spambuntu-update-rollback.service
@@ -16,4 +16,7 @@ Cmnd_Alias SPAMBUNTU_ACCOUNTS = \
     /usr/local/sbin/spambuntu-audit append, \
     /usr/local/sbin/spambuntu-audit list, \
     /usr/local/sbin/spambuntu-audit verify
-spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_UPDATE, SPAMBUNTU_BOXES, SPAMBUNTU_ACCOUNTS
+Cmnd_Alias SPAMBUNTU_LINK = \
+    /usr/local/sbin/spambuntu-boxes-link pair, \
+    /usr/local/sbin/spambuntu-boxes-link unpair
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_UPDATE, SPAMBUNTU_BOXES, SPAMBUNTU_ACCOUNTS, SPAMBUNTU_LINK
