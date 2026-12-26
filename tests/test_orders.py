@@ -613,6 +613,31 @@ def test_a_failed_application_restores_everything(scene):
     assert [e[2].get("error") for e in scene.gateway.events() if e[0] == "node.order_failed"] == ["Configuration Postfix refusée : ligne 3"]
 
 
+@pytest.mark.parametrize("accepted", [True, False])
+def test_a_change_cut_by_a_power_loss_is_finished(scene, accepted):
+    """La console afficherait un compte désactivé que Dovecot ou le webmail accepte encore."""
+    agent, before = scene.agent(), scene.box.config()
+    after = {**before, "accounts": [{**a, "enabled": False} for a in before["accounts"]]}
+    child = os.fork()
+    if child == 0:
+        boxes.install(after, SimpleNamespace(group=lambda name: None, apply=lambda cfg: os._exit(9)), boxes.CONF_PATH)
+    assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 9 and scene.box.config() == after and boxes.unfinished(boxes.CONF_PATH).stat().st_mode & 0o777 == 0o600
+
+    def apply(cfg):
+        if cfg == after and not accepted:
+            raise boxes.BoxesError("Configuration Postfix refusée")
+        scene.applied.append(cfg)
+    agent.applier.apply = apply
+    with open(boxes.STATE_DIR / "apply.lock", "w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        agent.repair()                                          # une application en cours n'est pas une application coupée
+        assert not scene.applied
+    agent.repair()
+    assert scene.applied == [after if accepted else before] and scene.box.config() == scene.applied[0] and not boxes.unfinished(boxes.CONF_PATH).exists()
+    agent.repair()
+    assert len(scene.applied) == 1
+
+
 def test_a_pending_local_change_is_kept(scene, monkeypatch):
     """La console du nœud dépose la configuration entière : elle est appliquée d'abord, sinon elle effacerait l'ordre."""
     user = boxes.STATE_DIR / "user"

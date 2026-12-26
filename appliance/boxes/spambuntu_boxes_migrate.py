@@ -680,17 +680,7 @@ class Migration:
             new, _ = plan_config(current, manifest, sizes)
             if new == current and self.conf.is_file():
                 return
-            previous = self.conf.read_text(encoding="utf-8") if self.conf.is_file() else None
-            group = self.applier.group("spambuntu")
-            boxes.write_atomic(self.conf, boxes.dump_config(new), 0o640, group)
-            try:
-                self.applier.apply(new)
-            except BaseException:
-                if previous is None:
-                    self.conf.unlink(missing_ok=True)
-                else:
-                    boxes.write_atomic(self.conf, previous, 0o640, group)
-                raise
+            boxes.install(new, self.applier, self.conf)
 
     # import
 

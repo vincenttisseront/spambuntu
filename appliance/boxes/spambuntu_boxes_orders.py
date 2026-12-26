@@ -325,6 +325,13 @@ class Agent:
             time.sleep(pause)
         print("réponse perdue : passerelle injoignable", file=sys.stderr, flush=True)
 
+    def repair(self) -> None:
+        """Termine une application coupée net, d'où qu'elle vienne : cet agent est le seul programme du nœud qui repart toujours."""
+        if boxes.unfinished(boxes.CONF_PATH).is_file():
+            with contextlib.suppress(Refusal), _held(boxes.STATE_DIR / "apply.lock", time.monotonic(), ""):         # verrou pris : elle est en cours, pas coupée
+                if boxes.repair(self.applier, boxes.CONF_PATH):
+                    print("application coupée en route : terminée", flush=True)
+
     def turn(self) -> bool:
         """Une attente, et l'ordre s'il en vient un. Faux si le nœud n'est pas appairé. LinkError si la passerelle ne répond pas ou refuse."""
         paired = link.read_link()
@@ -367,8 +374,9 @@ class Agent:
         pause, said = 0, ""
         while not self.stopping:
             try:
+                self.repair()
                 pause, said = (0 if self.turn() else UNPAIRED), ""
-            except (link.LinkError, pki.PkiError, OSError, ValueError, subprocess.SubprocessError) as exc:          # de 1 à 30 secondes : la passerelle redémarre, ou l'appairage est rompu
+            except (link.LinkError, boxes.BoxesError, pki.PkiError, OSError, ValueError, subprocess.SubprocessError) as exc:          # de 1 à 30 secondes : la passerelle redémarre, ou l'appairage est rompu
                 pause = min(SLOW, max(1, 2 * pause))
                 if str(exc) != said:
                     said = str(exc)

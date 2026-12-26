@@ -523,18 +523,46 @@ def _lock(state_dir: Path):
         yield
 
 
+def _put_back(previous: str | None, conf: Path, group: str | None) -> None:
+    if previous is None:
+        conf.unlink(missing_ok=True)
+    else:
+        write_atomic(conf, previous, 0o640, group)
+
+
+def unfinished(conf: Path = CONF_PATH) -> Path:
+    """Présent pendant une application ; contient la configuration d'avant. S'il reste, l'application a été coupée net."""
+    return conf.with_name(f".{conf.name}.en-cours")
+
+
 def install(cfg: dict, applier: Applier, conf: Path) -> None:
     """Écrit une configuration validée et l'applique ; en cas d'échec la précédente est remise. À appeler sous le verrou."""
-    previous, group = conf.read_text(encoding="utf-8") if conf.is_file() else None, applier.group("spambuntu")
+    previous, group, mark = conf.read_text(encoding="utf-8") if conf.is_file() else None, applier.group("spambuntu"), unfinished(conf)
+    write_atomic(mark, json.dumps(previous), 0o600)
     write_atomic(conf, dump_config(cfg), 0o640, group)
     try:
         applier.apply(cfg)
     except BaseException:
-        if previous is None:
-            conf.unlink(missing_ok=True)
-        else:
-            write_atomic(conf, previous, 0o640, group)
+        _put_back(previous, conf, group)
+        mark.unlink(missing_ok=True)
         raise
+    mark.unlink(missing_ok=True)
+
+
+def repair(applier: Applier, conf: Path) -> bool:
+    """Après une coupure de courant ou un arrêt net en pleine application : la configuration dit une chose (compte désactivé), Dovecot, Postfix ou le
+    webmail peut-être encore une autre. Elle est appliquée de nouveau, ou celle d'avant si elle ne passe pas. À appeler sous le verrou."""
+    mark = unfinished(conf)
+    if not mark.is_file():
+        return False
+    try:
+        applier.apply(load_config(conf))
+    except BoxesError:
+        with contextlib.suppress(ValueError):               # marque illisible : il n'y a pas d'autre configuration à remettre
+            _put_back(json.loads(mark.read_text(encoding="utf-8")), conf, applier.group("spambuntu"))
+        applier.apply(load_config(conf))
+    mark.unlink(missing_ok=True)
+    return True
 
 
 def _apply_request(applier: Applier, conf: Path, request: Path) -> None:
