@@ -17,6 +17,10 @@ console web de l'appliance au moment de proposer la mise à jour.
 - **Supervision du nœud dans la passerelle** : services, file d'attente, disques, sauvegarde, certificats, version, avec les alertes existantes.
   Aucune donnée de messagerie n'est transmise.
 
+### Sécurité
+- **Appairage d'un nœud sandbox** : une machine placée entre le nœud et la passerelle pouvait se faire passer pour elle en joignant sa propre autorité à
+  la vraie. Le nœud n'accepte plus qu'un seul certificat, celui dont le code contient l'empreinte. Les nœuds déjà appairés ne sont pas à réappairer si leur réseau était sûr.
+
 ## [0.4.0] - 2026-12-25
 
 Cette version transforme le filtre en passerelle complète : neuf moteurs, un sandbox sur machine dédiée, un portail pour les
