@@ -384,7 +384,7 @@ def test_console_page(admin):  # noqa: F811
     assert "&lt;b&gt;x" in page and "<b>x" not in page and "style=" not in page
     assert ("boxes.backup", {"action": "browse", "backup": name, "account": ACCOUNT}) in entries
     admin.post(f"/sauvegardes/{name}/restaurer", account=ACCOUNT, what="messages", message=["0" * 16], apart="on")
-    assert asked[-1] == {"action": "extract", "backup": name, "account": ACCOUNT, "apart": True, "recreate": False, "replace": False,
+    assert asked[-1] == {"action": "extract", "backup": name, "account": ACCOUNT, "apart": True, "recreate": False, "other_holder": False, "replace": False,
                          "accept_clear": False, "messages": ["0" * 16]}
     before = len(asked)
     assert admin.post(f"/sauvegardes/{name}/restaurer", account=ACCOUNT, what="messages").status_code == 302 and len(asked) == before

@@ -194,7 +194,7 @@ def directory_known(path: Path | None = None) -> set:
         raise BoxesError(f"Comptes de l'annuaire illisibles ({type(exc).__name__})") from None
 
 
-def _aliases(value, domains: set, accounts: set) -> list:
+def _aliases(value, domains: set, accounts: set, directory: Path | None = None) -> list:
     if not isinstance(value, list):
         raise BoxesError("Liste d'alias invalide")
     graph = {}
@@ -213,9 +213,13 @@ def _aliases(value, domains: set, accounts: set) -> list:
         if len(set(clean)) != len(clean):
             raise BoxesError(f"Destination en double dans l'alias {address}")
         graph[address] = clean
+    known = None                                        # lu seulement si un alias vise autre chose qu'un compte ou un alias de la console
     for address, targets in graph.items():
         for target in targets:
-            if target not in graph and target not in accounts and target not in directory_known():
+            if target in graph or target in accounts:
+                continue
+            known = directory_known(directory) if known is None else known
+            if target not in known:
                 raise BoxesError(f"L'alias {address} pointe vers {target}, qui n'existe pas")
     # Un alias peut pointer vers un autre alias, jamais en boucle. Le tri topologique (non récursif) donne les
     # destinations avant les alias qui les utilisent : la taille du développement se calcule au passage.
@@ -233,8 +237,9 @@ def _aliases(value, domains: set, accounts: set) -> list:
     return [{"address": a, "targets": t} for a, t in graph.items()]
 
 
-def validate(raw) -> dict:
-    """Valide et normalise une configuration. Lève BoxesError ; ne renvoie que des valeurs sûres."""
+def validate(raw, directory: Path | None = None) -> dict:
+    """Valide et normalise une configuration. Lève BoxesError ; ne renvoie que des valeurs sûres. `directory` : comptes de l'annuaire qui vont avec
+    elle (ceux de cette machine par défaut)."""
     if not isinstance(raw, dict):
         raise BoxesError("Configuration illisible")
     unknown = set(raw) - set(DEFAULTS)
@@ -247,7 +252,7 @@ def validate(raw) -> dict:
         raise BoxesError("La passerelle ne peut pas être le nœud Boîtes lui-même (boucle de messagerie)")
     domains = _domains(raw["domains"])
     accounts = _accounts(raw["accounts"], set(domains))
-    aliases = _aliases(raw["aliases"], set(domains), {a["address"] for a in accounts})
+    aliases = _aliases(raw["aliases"], set(domains), {a["address"] for a in accounts}, directory)
     return {"hostname": hostname, "gateway": gateway, "domains": domains, "accounts": accounts, "aliases": aliases}
 
 
@@ -358,7 +363,7 @@ def dump_config(cfg: dict) -> str:
 
 def load_config(conf: Path = CONF_PATH) -> dict:
     """Configuration installée. Un fichier présent mais illisible est une ERREUR : le traiter comme vide
-    supprimerait tous les comptes à l'application suivante."""
+    supprimerait tous les comptes à l'application suivante. Les comptes de l'annuaire sont lus à côté d'elle : ceux d'une sauvegarde vont avec elle."""
     try:
         raw = json.loads(conf.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -367,7 +372,7 @@ def load_config(conf: Path = CONF_PATH) -> dict:
         raise BoxesError(f"Configuration illisible ({conf}) : {exc.strerror}") from None
     except (ValueError, RecursionError):
         raise BoxesError(f"Configuration illisible ({conf}) : JSON invalide") from None
-    return validate(raw)
+    return validate(raw, conf.with_name(DIRECTORY_PATH.name))
 
 
 def read_request(request: Path) -> tuple:
@@ -455,7 +460,10 @@ class Applier:
         if str(HERE) not in sys.path:                   # « python3 -I » n'ajoute pas le dossier du script
             sys.path.insert(0, str(HERE))
         import spambuntu_boxes_identity as identity     # ici seulement : ce module importe celui-ci
+        import spambuntu_boxes_holders as holders
+        local = cfg
         cfg, extra = identity.plan(cfg, self.p)
+        extra[holders.PATH] = (holders.plan(local, cfg, self.p), 0o640, "spambuntu")     # refuse avant tout changement
         plan = render(cfg, system if HOSTNAME_RE.fullmatch(system) else "localhost.localdomain")
         if not self.root:
             plan["postconf"].update(self._internal(cfg))

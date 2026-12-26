@@ -393,7 +393,7 @@ def show() -> dict:
     link, cfg, status = read_link(), boxes.load_config(), {}
     with contextlib.suppress(OSError, ValueError):
         status = json.loads((boxes.STATE_DIR / STATUS_NAME).read_text(encoding="utf-8"))
-    return {"ok": True, "link": link, "status": status, "report": collect_report(cfg), "recipients": len(recipients(cfg, status.get("approved", [])))}
+    return {"ok": True, "link": link, "status": status, "report": collect_report(cfg), "recipients": len(recipients(in_service(cfg), status.get("approved", [])))}
 
 
 def main(argv=None) -> int:

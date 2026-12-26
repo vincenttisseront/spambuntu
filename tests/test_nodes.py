@@ -140,7 +140,7 @@ def join(gateway, server, box, code, **kw):
 def pair(gateway, server, box, monkeypatch):
     monkeypatch.setattr(boxes, "_gateway", lambda value: value)                # « localhost » est refusé en vrai
     real = boxes.validate
-    monkeypatch.setattr(boxes, "validate", lambda raw: {**real({**raw, "gateway": ""}), "gateway": raw.get("gateway", "")})
+    monkeypatch.setattr(boxes, "validate", lambda raw, *more: {**real({**raw, "gateway": ""}, *more), "gateway": raw.get("gateway", "")})
     return lambda *domains, **kw: join(gateway, server, box, gateway.code(*domains), **kw)
 
 

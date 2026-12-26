@@ -268,6 +268,7 @@ def test_restore_after_total_loss(site):
     site.restore(saved)
     after = tree(site.root)
     assert after.pop("etc/spambuntu/update-pubkey.pem")[0] == b"cle de cette version"
+    assert set(json.loads(after.pop("etc/spambuntu/holders.json")[0])["accounts"]) == {"a@exemple.fr"}      # reconstitué
     aside = {k: after.pop(k) for k in list(after) if "avant-restauration" in k}
     assert [v[0] for v in aside.values()] == [b"apres la sauvegarde"]        # rien n'est détruit
     before.pop("etc/spambuntu/update-pubkey.pem")

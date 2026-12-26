@@ -11,6 +11,7 @@ import contextlib
 import copy
 import fcntl
 import ipaddress
+import json
 import os
 import re
 import shutil
@@ -33,6 +34,7 @@ import listing
 import mobiles
 import qrsvg
 import spambuntu_boxes as boxcfg
+import spambuntu_boxes_holders as holders
 import spambuntu_update as upd
 from kit import changed_fields
 
@@ -117,6 +119,13 @@ def new_password(form) -> str:
     if password != (form.get("password2") or ""):
         raise boxcfg.BoxesError("Les deux mots de passe ne sont pas identiques")
     return current_app.config["PASSWORD_HASHER"](password)
+
+
+def used_before(address: str) -> bool:
+    """Cette adresse a-t-elle eu un autre compte, dont le courrier est resté sur le nœud ? Un compte de l'annuaire en service compte aussi."""
+    register = Path(current_app.config["BOXES_CONF"]).with_name(holders.PATH.name)
+    entry = (holders.load(lambda _: register) or {}).get(address)
+    return bool(entry) and (entry["gone"] > 0 or not entry["local"])
 
 
 def users_of(cfg: dict, address: str) -> list:
@@ -312,8 +321,8 @@ def create_blueprint(kit) -> Blueprint:
         return render_template("boites_comptes.html", active="accounts", accounts=accounts, pager=pager, q=q,
                                total=len(cfg["accounts"]), has_domains=bool(cfg["domains"]), apply=apply_state())
 
-    def account_form(cfg: dict, account: dict, existing: bool, error: str | None = None):
-        page = render_template("boites_compte.html", active="accounts", account=account, existing=existing, error=error,
+    def account_form(cfg: dict, account: dict, existing: bool, error: str | None = None, reused: bool = False):
+        page = render_template("boites_compte.html", active="accounts", account=account, existing=existing, error=error, reused=reused,
                                domains=cfg["domains"], used_by=users_of(cfg, account["address"]) if existing else [],
                                min_password=boxcfg.MIN_PASSWORD_CHARS, max_quota=boxcfg.MAX_QUOTA_MB,
                                max_name=boxcfg.MAX_NAME, apply=apply_state())
@@ -335,13 +344,26 @@ def create_blueprint(kit) -> Blueprint:
         form = request.form
         local, domain = (form.get("local") or "").strip(), (form.get("domain") or "").strip()
         account = {"address": f"{local}@{domain}", "name": (form.get("name") or "").strip(), "enabled": form.get("enabled") == "on"}
+        address, reused = account["address"].lower(), False
         try:
             account["quota_mb"] = parse_quota(form.get("quota_mb"))
             account["password_hash"] = new_password(form)
+            cfg = working_config()
+            boxcfg.validate({**cfg, "accounts": [*cfg["accounts"], account]})           # avant de toucher à l'ancien courrier
+            if any(a["address"] == address for a in boxcfg.load_config(Path(current_app.config["BOXES_CONF"]))["accounts"]):
+                raise boxcfg.BoxesError("la suppression de l'ancien compte est en cours : réessayez dans quelques secondes")
+            reused = used_before(address)
+            if reused:
+                if form.get("holder") not in (holders.SAME, holders.OTHER):
+                    raise boxcfg.BoxesError("cette adresse a déjà servi. Dites à qui elle va, puis saisissez de nouveau le mot de passe")
+                done = kit.tool("spambuntu-boxes-holder", ["decide"], 300, stdin=json.dumps(
+                    {"address": address, "choice": form["holder"], "actor": kit.actor(), "ip": request.remote_addr or ""}))
+                if not done.get("ok"):
+                    raise boxcfg.BoxesError(str(done.get("error") or "ancien courrier : échec"))
             change(lambda cfg: cfg["accounts"].append(account))
         except boxcfg.BoxesError as exc:
             shown = {**account, "local": local, "domain": domain, "quota_mb": form.get("quota_mb") or ""}
-            return account_form(working_config(), shown, existing=False, error=str(exc))
+            return account_form(working_config(), shown, existing=False, error=str(exc), reused=reused)
         flash("success", f"Compte {account['address'].lower()} créé : application en cours…")
         return redirect(url_for("boites.accounts_page"))
 
@@ -555,5 +577,5 @@ def create_blueprint(kit) -> Blueprint:
     boites_liaison.routes(bp, kit)
     boites_sauvegarde.routes(bp, kit)
     boites_outlook.routes(bp, kit, working_config, apply_state, service_config)
-    boites_protection.routes(bp, kit, working_config)
+    boites_protection.routes(bp, kit, service_config)
     return bp

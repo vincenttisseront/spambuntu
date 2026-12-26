@@ -47,6 +47,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))        # « python3 -I 
 import spambuntu_boxes as boxes  # noqa: E402
 import spambuntu_boxes_agenda as agenda  # noqa: E402
 import spambuntu_boxes_extract as extract  # noqa: E402
+import spambuntu_boxes_identity as identity  # noqa: E402
 import spambuntu_boxes_migrate as migrate  # noqa: E402
 import spambuntu_boxes_sogo as sogo  # noqa: E402
 from spambuntu_boxes_migrate import MigrationError  # noqa: E402
@@ -846,6 +847,10 @@ class Job:
 
     # comptes
 
+    def in_service(self) -> dict:
+        """Comptes en service, ceux de l'annuaire compris."""
+        return {a["address"]: a for a in identity.load_effective(cfg=boxes.load_config(self.conf))["accounts"]}
+
     def survey(self, cfg: dict, secrets: dict, account: dict, token) -> tuple:
         """(source ouverte, dossiers décrits et nommés, notes)."""
         source = Source(cfg, secrets, account["user"], token)
@@ -914,7 +919,7 @@ class Job:
                 wanted = self.account_config(cfg, secrets, account)
                 job = migrate.Migration(state_dir=self.state_dir, conf=self.conf, vmail=self.vmail, applier=self.applier)
                 job.apply_accounts({"domains": [address.partition("@")[2]], "accounts": [wanted], "aliases": []}, {address: size})
-                known.update({a["address"]: a for a in boxes.load_config(self.conf)["accounts"]})
+                known.update(self.in_service())
                 if address not in known:
                     raise MigrationError("Compte impossible à créer : un alias porte peut-être cette adresse")
                 result["created"] = True
@@ -967,7 +972,7 @@ class Job:
                 raise MigrationError("Identifiants absents ou effacés : saisissez-les à nouveau")
             secrets = self.vault.load(cfg)
             token = Token(cfg["tenant"], cfg["client_id"], secrets["client_secret"]) if cfg["mode"] == "m365" else None
-            known = {a["address"]: a for a in boxes.load_config(self.conf)["accounts"]}
+            known = self.in_service()
             errors = 0
             for rank, account in enumerate(accounts, 1):
                 try:
@@ -1000,7 +1005,7 @@ class Job:
 
     def files(self, address: str, contents: list, dry: bool = False) -> dict:
         """Importe des fichiers ICS ou VCF dans l'agenda et le carnet personnels d'un compte actif."""
-        account = next((a for a in boxes.load_config(self.conf)["accounts"] if a["address"] == address), None)
+        account = self.in_service().get(address)
         if account is None or not account["enabled"]:
             raise MigrationError("Choisissez un compte actif de ce nœud")
         parsed, report = [agenda.parse(data) for data in contents], {"address": address, "events": 0, "contacts": 0, "refused": 0}

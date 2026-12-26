@@ -64,6 +64,8 @@ console web de l'appliance au moment de proposer la mise à jour.
   s'importent par fichiers ICS et VCF. Exchange et Microsoft 365 n'ont pas encore été essayés en réel (voir `docs/migration-imap.md`).
 - **Restauration fine** : remettez une boîte, un dossier, un message, des agendas ou des contacts depuis la console ou la ligne de commande, sans arrêter la
   messagerie ni toucher au reste. Un compte supprimé peut être recréé avec son mot de passe.
+- **Adresse qui change de titulaire** : recréer un compte supprimé demande maintenant si c'est la même personne. Sinon, l'ancien courrier est mis de côté avant que le
+  suivant n'arrive ; il lui était rendu jusqu'ici. Restaurer une sauvegarde faite du temps de l'ancien titulaire exige votre accord.
 - **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
   repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les
   contacts. L'analyse préalable ne modifie rien ; l'import se relance sans écraser ce qui a changé sur le nœud.

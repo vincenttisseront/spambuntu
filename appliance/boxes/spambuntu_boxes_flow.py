@@ -268,7 +268,8 @@ def save(payload: dict, run=None, group: str | None = "spambuntu") -> dict:
     if isinstance(raw.get("guard"), dict):
         raw["guard"] = {**before["guard"], **raw["guard"]}
     new = validate({**before, **raw})
-    accounts = {a["address"] for a in cfg["accounts"]}
+    import spambuntu_boxes_identity as identity
+    accounts = {a["address"] for a in identity.load_effective(cfg=cfg)["accounts"]}
     for address, what in ((new["notify"], "Compte à prévenir"), *((a["account"], "Envoi autorisé") for a in new["guard"]["allow"] if a not in before["guard"]["allow"])):
         if address and address not in accounts:
             raise FlowError(f"{what} : {address} n'est pas un compte de ce nœud")

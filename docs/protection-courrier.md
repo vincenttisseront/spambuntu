@@ -85,3 +85,8 @@ Nœud : `boxes/spambuntu_boxes_flow.py` (réglages `/etc/spambuntu/courrier.json
 (surveillance), `spambuntu_boxes_sieve.py` (lecture des filtres), `webui/boites_protection.py`. Unité `spambuntu-boxes-watch.{service,timer}`, chaque minute.
 Passerelle : `mail/rspamd/internal_lib.lua` (reconnaît le courrier interne), `spambuntu_trace.lua` (repère et registre `/var/log/spambuntu/relais/messages.jsonl`), `mail/spambuntu_recall.py`, section `recall`,
 `webui/retraits.py`. Liaison : `/v1/status` renvoie aussi `filter` (domaines rendus au nœud), `/v1/recalls` échange demandes et résultats. Un nœud et une passerelle de versions différentes restent compatibles.
+
+## Comptes de l'annuaire
+Ils sont protégés comme ceux de la console : filtrage interne, surveillance, mise en attente des envois, retraits et compte à prévenir. Mettre en attente les envois d'un compte ne
+l'empêche pas de se connecter : pour le bloquer, désactivez-le dans l'annuaire, puis « Synchroniser maintenant ». Un message retiré n'est pas remis si l'adresse a changé de titulaire
+entre-temps.

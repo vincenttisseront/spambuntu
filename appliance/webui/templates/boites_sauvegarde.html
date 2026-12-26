@@ -4,6 +4,7 @@
 {% block title %}{{ name }} · Spambuntu{% endblock %}
 {% macro where() %}
     {{ f.check('apart', 'Ranger les messages dans un dossier à part, « Restauration » suivi de la date', False) }}
+    {{ f.check('other_holder', "Si l'adresse a changé de titulaire depuis la sauvegarde : remettre quand même ce courrier à la personne qui l'a aujourd'hui", False) }}
     {% if not data.encrypted %}{{ f.check('accept_clear', "Cette sauvegarde est en clair : je suis sûr de l'endroit où elle était gardée", False) }}{% endif %}
 {% endmacro %}
 {% block content %}

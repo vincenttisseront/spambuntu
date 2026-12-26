@@ -90,7 +90,17 @@ Reprise d'un serveur existant : [grommunio](migration-grommunio.md) ; [IMAP, Exc
 - Nombre de processus : `PREFORK=` dans `/etc/default/sogo` (10 par défaut ; une requête à la fois par processus).
 - Limites connues : une invitation adressée à un collègue qui n'a encore jamais ouvert son agenda n'y est pas inscrite ; pas de
   partage de dossiers de messagerie, de rappels par courriel ni de changement de mot de passe dans le webmail ; supprimer un
-  compte ne supprime ni ses messages ni ses agendas (`sogo-tool remove <adresse>`) : réutiliser l'adresse les rend au suivant.
+  compte ne supprime ni ses messages ni ses agendas (voir « Adresse réutilisée »).
+
+## Adresse réutilisée
+- Supprimer un compte laisse son courrier et ses agendas sur le nœud. Recréer l'adresse est refusé tant que l'administrateur n'a pas dit à qui elle va : dans le
+  formulaire du compte, ou par `spambuntu-boxes-holder decide ADRESSE --same | --other` (à faire aussi avant un import qui recréerait le compte).
+- `--same` : la personne retrouve tout ; la décision vaut une heure. `--other` : messages, filtres et retraits passent dans
+  `/var/vmail/.comptes-supprimes/<domaine>-<nom>-<date>/boite`, avec une copie des agendas et contacts (`agendas-contacts.json`) ; l'agenda, le profil et les partages reçus
+  sont ôtés du webmail. Ce dossier (root seul) n'est **pas** dans les sauvegardes et n'est jamais effacé tout seul : à vous de le supprimer.
+- `/etc/spambuntu/holders.json` (`boxes/spambuntu_boxes_holders.py`, écrit par `spambuntu-boxes apply`, sauvegardé) donne un identifiant à chaque titulaire : tiré au hasard
+  pour un compte de la console, celui de l'entrée pour un compte de l'annuaire, dont la réattribution garde ses propres règles ([annuaire](boites-annuaire.md)).
+- Limite : ce qui s'est passé avant l'installation de ce registre n'est pas connu. Les comptes déjà là sont réputés n'avoir jamais changé de mains.
 
 ## Sauvegarde et restauration (lot 6)
 - `spambuntu-boxes-backup create | list | verify [SAUVEGARDE] | restore SAUVEGARDE [--yes]` (root ; `boxes/spambuntu_boxes_backup.py`).
@@ -139,6 +149,9 @@ Reprise d'un serveur existant : [grommunio](migration-grommunio.md) ; [IMAP, Exc
 - Rien de ce qui existe n'est remplacé ni supprimé. Un message encore présent n'est pas ajouté deux fois ; s'il a été déplacé, il reste où il est (sauf dans
   Trash ou Junk, ou s'il est demandé par son repère). `--apart` range tout dans « Restauration JJ-MM-AAAA ». Relancer n'ajoute rien.
 - Agendas et contacts : ce qui manque est remis ; ce qui a changé depuis reste tel quel, sauf `--replace`.
+- **Adresse qui a changé de titulaire** depuis la sauvegarde (compte de l'annuaire ou de la console) : la restauration est refusée, car ce courrier est celui de quelqu'un
+  d'autre. `--other-holder`, ou la case de la console, donne votre accord ; il est inscrit au journal d'audit. Une sauvegarde plus ancienne que le registre des titulaires est
+  acceptée si le compte y figurait et que rien n'indique un changement depuis.
 - Compte supprimé : `--recreate` le recrée avec son mot de passe, son nom et son quota d'alors. Ses alias sont à refaire. Dans la console, il faut en plus le droit
   « Modifier les réglages ».
 - La base sauvegardée est ouverte à part, sous un rôle PostgreSQL provisoire sans aucun droit ailleurs : une copie fabriquée ne peut rien exécuter sur le nœud.

@@ -45,6 +45,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))        # « python3 -I » n'ajoute pas le dossier du script
 import spambuntu_boxes as boxes  # noqa: E402
 import spambuntu_boxes_extract as extract  # noqa: E402
+import spambuntu_boxes_holders as holders  # noqa: E402
+import spambuntu_boxes_identity as identity  # noqa: E402
 import spambuntu_boxes_key as keys  # noqa: E402
 
 CONF_PATH = Path("/etc/spambuntu/backup.conf")
@@ -822,7 +824,13 @@ class Backup:
     def check_config(self, etc: Path) -> None:
         if (etc / "role").read_text(encoding="utf-8").strip() != "boxes":
             raise BackupError("cette sauvegarde ne vient pas d'un nœud Boîtes")
-        boxes.load_config(etc / "boxes.json")
+        cfg = boxes.load_config(etc / "boxes.json")
+        register = etc / holders.PATH.name
+        if register.is_file():
+            holders.parse(register.read_text(encoding="utf-8"))
+        else:                                   # sauvegarde d'avant ce registre : sans lui, ses comptes passeraient pour des adresses reprises par d'autres
+            users, mine = identity.load_source(lambda path: etc / Path(path).name)["users"], {a["address"] for a in cfg["accounts"]}
+            boxes.write_atomic(register, holders.dump(holders.seed(mine | set(users), mine, users)), 0o640, None if self.root else "spambuntu")
         # Restent ceux de cette machine : la clé qui valide les mises à jour, et celle qui scelle le journal d'audit (il n'est pas
         # sauvegardé : avec la clé d'une autre machine, sa chaîne paraîtrait falsifiée).
         for name, mode in (("update-pubkey.pem", 0o644), ("secrets/audit.key", 0o600)):
@@ -1032,7 +1040,7 @@ def cmd_browse(b: Backup, args) -> int:
 def cmd_extract(b: Backup, args) -> int:
     folder = b.find(args.backup)
     ask_key(b, folder)
-    choice = extract.Choice(args.account, args.only or extract.SCOPES, args.folder, args.message, args.apart, args.recreate, args.replace)
+    choice = extract.Choice(args.account, args.only or extract.SCOPES, args.folder, args.message, args.apart, args.recreate, args.other_holder, args.replace)
     with b.lock():
         report = extract.extract(b, folder, choice)
     print("\n".join(extract.describe(report)))
@@ -1143,7 +1151,7 @@ def console(b: Backup, data: dict) -> dict:
 
 def choice_from(data: dict) -> extract.Choice:
     return extract.Choice(_field(data, "account"), _field(data, "scopes", list, list(extract.SCOPES)), _field(data, "folder") or None,
-                          _field(data, "messages", list, []), *(_field(data, k, bool, False) for k in ("apart", "recreate", "replace")))
+                          _field(data, "messages", list, []), *(_field(data, k, bool, False) for k in ("apart", "recreate", "other_holder", "replace")))
 
 
 def restore_status(b: Backup, **fields) -> None:
@@ -1257,6 +1265,7 @@ def main(argv=None) -> int:
     x.add_argument("--message", action="append", default=[], metavar="REPÈRE", help="ce message (repère donné par « browse », répétable)")
     x.add_argument("--apart", action="store_true", help="ranger les messages dans un dossier « Restauration <date> »")
     x.add_argument("--recreate", action="store_true", help="recréer le compte s'il a été supprimé")
+    x.add_argument("--other-holder", action="store_true", help="accepter de tout remettre au titulaire actuel de l'adresse, même si c'était celle de quelqu'un d'autre")
     x.add_argument("--replace", action="store_true", help="agendas et contacts : reprendre la version sauvegardée de ce qui a changé depuis")
     for p in (v, r, w, x):
         p.add_argument("--key-file", type=Path, help="fichier qui contient la clé de secours, si ce nœud ne l'a pas")

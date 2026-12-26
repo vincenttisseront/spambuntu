@@ -90,7 +90,7 @@ def routes(bp, kit) -> None:
     def backup_restore(name):
         form = request.form
         account, what = (form.get("account") or "")[:320], form.get("what")
-        payload = {"account": account, **{k: form_bool(form, k) for k in ("apart", "recreate", "replace", "accept_clear")}}
+        payload = {"account": account, **{k: form_bool(form, k) for k in ("apart", "recreate", "other_holder", "replace", "accept_clear")}}
         if what == "messages":
             payload["messages"] = form.getlist("message")[:1000]
         elif what == "folder":
@@ -106,7 +106,7 @@ def routes(bp, kit) -> None:
             kit.flash("error", "Recréer un compte supprimé demande aussi le droit « Modifier les réglages »")
             return redirect(url_for("boites.backup_browse", name=name, compte=account))
         result = ask("extract", backup=name, **payload)
-        kit.audit("boxes.backup", action="extract", backup=name[:40], account=account, what=what, count=len(payload.get("messages", ())),
+        kit.audit("boxes.backup", action="extract", backup=name[:40], account=account, what=what, count=len(payload.get("messages", ())), other_holder=payload["other_holder"],
                   ok=bool(result.get("ok")))
         report(result, "Restauration lancée")
         return home()

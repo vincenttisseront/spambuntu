@@ -1,0 +1,353 @@
+"""Adresse qui change de titulaire, et comptes d'annuaire dans les sauvegardes, les retraits et la surveillance."""
+import json
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_boxes import config, fake_hash  # noqa: E402
+from test_boxes_backup import VMAIL_USER, bk, put, site  # noqa: E402,F401
+from test_boxes_identity import DIRECTORY, LOCAL, source, tree, user  # noqa: E402,F401
+from test_boxes_migration import Doveadm  # noqa: E402
+from test_boxes_restore import mailbox  # noqa: E402,F401
+from test_webui import web  # noqa: E402,F401
+from test_webui_boxes import admin, node  # noqa: E402,F401
+
+import spambuntu_boxes as boxes  # noqa: E402
+import spambuntu_boxes_flow as flow  # noqa: E402
+import spambuntu_boxes_guard as guard  # noqa: E402
+import spambuntu_boxes_holders as holders  # noqa: E402
+import spambuntu_boxes_identity as identity  # noqa: E402
+import spambuntu_boxes_recall as recall  # noqa: E402
+
+extract = bk.extract
+A, MARIE, OLD, NEW = "a@exemple.fr", "marie@exemple.fr", "guid:" + "a" * 32, "guid:" + "b" * 32
+
+
+# ------------------------------------------------------------------ registre
+
+def paths(tree):
+    return lambda path: path if str(path).startswith(str(tree.p("/"))) else tree.p(path)
+
+
+def apply(tree, *accounts, char="b"):
+    cfg = boxes.validate({**LOCAL, "aliases": [], "accounts": [{"address": a, "password_hash": fake_hash(char)} for a in accounts]})
+    previous = boxes.CONF_PATH.read_text()
+    boxes.CONF_PATH.write_text(boxes.dump_config(cfg))
+    try:
+        boxes.Applier().apply(cfg)
+    except BaseException:
+        boxes.CONF_PATH.write_text(previous)
+        raise
+    return holders.load(paths(tree))
+
+
+class Sogo:
+    """Webmail simulé : ce que contient la base, et les commandes reçues."""
+    def __init__(self, content='{"/Users/a": {"name": "Personnel", "items": {"1.ics": "RDV"}}}'):
+        self.content, self.sql, self.commands, self.left = content, [], [], "0"
+
+    def psql(self, sql, *_):
+        self.sql.append(sql)
+        return self.left if "count(*)" in sql else self.content if "json_object_agg" in sql else ""
+
+    def run(self, cmd, **kw):
+        self.commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+
+def decide(tree, address, choice, web=None):
+    web = web or Sogo()
+    return holders.decide(address, choice, paths(tree), web.run, web.psql, None)
+
+
+def test_a_deleted_then_recreated_account_waits_for_a_decision(tree):
+    first = apply(tree, A)
+    box = tree.p("/var/vmail/exemple.fr/a/Maildir/cur")
+    box.mkdir(parents=True)
+    (box / "1").write_text("ancien")
+    gone = apply(tree)
+    assert gone[A]["gone"] and gone[A]["id"] == first[A]["id"]
+    users = tree.read(boxes.USERS_PATH)
+    with pytest.raises(boxes.BoxesError, match="a déjà servi.*--other"):
+        apply(tree, A, char="c")
+    assert tree.read(boxes.USERS_PATH) == users and holders.load(paths(tree)) == gone         # rien n'a bougé
+    decide(tree, A, "same")
+    assert apply(tree, A)[A]["id"] == first[A]["id"] and (box / "1").is_file()
+
+    with pytest.raises(boxes.BoxesError, match="en service"):
+        decide(tree, A, "other")
+    apply(tree)
+    web = Sogo()
+    message = decide(tree, A, "other", web)["message"]
+    aside = tree.p(message.split("gardé dans ")[1].split(" : ")[0])
+    assert (aside / "boite/Maildir/cur/1").read_text() == "ancien" and "RDV" in (aside / "agendas-contacts.json").read_text()
+    assert aside.stat().st_mode & 0o777 == 0o700 and aside.parent.stat().st_mode & 0o777 == 0o700
+    assert not tree.p("/var/vmail/exemple.fr/a").exists() and web.commands == [["runuser", "-u", "sogo", "--", "sogo-tool", "remove", A]]
+    assert any("sogo_acl WHERE c_uid" in q for q in web.sql)
+    assert apply(tree, A)[A]["id"] != first[A]["id"]
+
+
+def test_a_decision_does_not_last(tree, monkeypatch):
+    apply(tree, A)
+    apply(tree)
+    decide(tree, A, "same")
+    later = time.time() + holders.DECISION + 60
+    monkeypatch.setattr(holders.time, "time", lambda: later)
+    with pytest.raises(boxes.BoxesError, match="déjà servi"):
+        apply(tree, A)
+
+
+def test_failures_before_anything_moves(tree):
+    apply(tree, A)
+    box = tree.p("/var/vmail/exemple.fr/a")
+    box.mkdir(parents=True)
+    apply(tree)
+
+    class Down(Sogo):
+        def psql(self, sql, *_):
+            raise OSError("arrêté")
+    with pytest.raises(boxes.BoxesError, match="rien n'a été déplacé"):
+        decide(tree, A, "other", Down())
+    assert box.is_dir()
+    stuck = Sogo()
+    stuck.left = "2"
+    with pytest.raises(boxes.BoxesError, match="retirés du webmail"):
+        decide(tree, A, "other", stuck)
+    assert holders.load(paths(tree))[A]["gone"]             # toujours à décider
+    for bad in ("inconnu@exemple.fr", "../x@exemple.fr", "a'@exemple.fr", "", None, 3):
+        with pytest.raises(boxes.BoxesError):
+            decide(tree, bad, "other")
+    with pytest.raises(boxes.BoxesError):
+        decide(tree, A, "oui")
+
+
+def test_a_link_in_vmail_is_not_followed(tree, tmp_path):
+    apply(tree, A)
+    apply(tree)
+    outside = tmp_path / "ailleurs"
+    (outside / "a").mkdir(parents=True)
+    tree.p("/var/vmail").mkdir(parents=True)
+    tree.p("/var/vmail/exemple.fr").symlink_to(outside)
+    with pytest.raises(boxes.BoxesError, match="mis de côté"):
+        decide(tree, A, "other")
+    assert (outside / "a").is_dir()
+
+
+def test_first_application_on_a_node_already_in_service(tree):
+    """Mise à jour : les comptes en place ne demandent rien ; un reste d'ancien compte est repéré."""
+    for name in ("jean", "parti"):
+        tree.p(f"/var/vmail/exemple.fr/{name}/Maildir").mkdir(parents=True)
+    tree.p(boxes.USERS_PATH).parent.mkdir(parents=True)
+    tree.p(boxes.USERS_PATH).write_text("jean@exemple.fr:x::::::\n")
+    known = apply(tree, "jean@exemple.fr")
+    assert known["jean@exemple.fr"]["since"] == 0 and known["parti@exemple.fr"]["gone"]
+    with pytest.raises(boxes.BoxesError, match="parti@exemple.fr"):
+        apply(tree, "jean@exemple.fr", "parti@exemple.fr")
+
+
+def test_an_account_created_by_an_older_version_does_not_block(tree):
+    apply(tree, A)
+    apply(tree)
+    with open(tree.p(boxes.USERS_PATH), "a") as fh:         # retour à la version précédente, compte recréé, puis nouvelle mise à jour
+        fh.write(f"{A}:x::::::\n")
+    assert apply(tree, A)[A]["since"] > 0
+
+
+def with_directory(tree, users, owners=None):
+    boxes.CONF_PATH.parent.mkdir(parents=True, exist_ok=True)
+    identity.SETTINGS_PATH.write_text(json.dumps(identity.validate({"directory": DIRECTORY})))
+    identity.SECRETS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    identity.SECRETS_PATH.write_text(json.dumps({"relay_secret": "a" * 64, "bind_password": "x"}))
+    identity.SOURCE_PATH.write_text(json.dumps(source(users, owners)))
+
+
+def test_directory_holders_follow_the_entry(tree):
+    with_directory(tree, {MARIE: user(OLD)})
+    known = apply(tree)
+    assert known[MARIE]["id"] == OLD and not known[MARIE]["local"]
+    with pytest.raises(boxes.BoxesError, match="marie"):    # la console prendrait la boîte de Marie
+        apply(tree, MARIE)
+    with_directory(tree, {})
+    assert apply(tree)[MARIE]["gone"]
+    with_directory(tree, {MARIE: user(OLD)})
+    assert apply(tree)[MARIE] == {**known[MARIE], "gone": 0}
+    with_directory(tree, {MARIE: user(NEW)})
+    assert apply(tree)[MARIE]["id"] == NEW
+
+
+# ------------------------------------------------------------------ restauration d'une partie
+
+def write(site, name, data):  # noqa: F811
+    put(site.root, f"etc/spambuntu/{name}", json.dumps(data).encode(), 0o640)
+
+
+def directory_on(site, ident):  # noqa: F811
+    write(site, "identity.json", identity.validate({"directory": DIRECTORY}))
+    write(site, "directory-accounts.json", source({MARIE: user(ident)}))
+
+
+def restore(site, saved, account, **choice):  # noqa: F811
+    return extract.extract(site, saved, extract.Choice(account, ("mail",), **choice), run=Doveadm(site.root / "var/vmail"))
+
+
+@pytest.fixture
+def marie(site):  # noqa: F811
+    directory_on(site, OLD)
+    put(site.root, "var/vmail/exemple.fr/marie/Maildir/cur/1.M1.boites:2,", b"Subject: prive\r\n\r\n")
+    site.saved = site.destination / site.create()["name"]
+    shutil.rmtree(site.root / "var/vmail/exemple.fr/marie")
+    return site
+
+
+def test_directory_account_is_found(marie):
+    report = restore(marie, marie.saved, MARIE)
+    assert report["mail"]["added"] == 1 and not report["recreated"] and not report["other_holder"]
+
+
+def test_mail_of_the_former_holder_needs_consent(marie):
+    directory_on(marie, NEW)
+    with pytest.raises(bk.BackupError, match="changé de titulaire"):
+        restore(marie, marie.saved, MARIE)
+    assert not (marie.root / "var/vmail/exemple.fr/marie").exists()
+    report = restore(marie, marie.saved, MARIE, other_holder=True)
+    assert report["mail"]["added"] == 1 and "changé de titulaire" in extract.describe(report)[0]
+
+
+def test_local_account_deleted_then_recreated(mailbox):  # noqa: F811
+    data = config()
+    shutil.rmtree(mailbox.root / VMAIL_USER)
+    created = int(time.time()) - 1000
+    register = {A: holders.entry("local:x", created)}
+    put(mailbox.root, "etc/spambuntu/holders.json", holders.dump(register).encode())
+    mailbox.saved = mailbox.destination / "boites-20300101T000000Z"
+    put(mailbox.root, f"{VMAIL_USER}/Maildir/cur/7.M7.boites:2,", b"Subject: a\r\n\r\n")
+    time.sleep(1.1)
+    mailbox.saved = mailbox.destination / mailbox.create()["name"]
+    shutil.rmtree(mailbox.root / VMAIL_USER)
+    assert mailbox.go()["mail"]["added"] == 1               # même titulaire
+    put(mailbox.root, "etc/spambuntu/holders.json", holders.dump({A: holders.entry("local:y", created + 900)}).encode())
+    with pytest.raises(bk.BackupError, match="changé de titulaire"):
+        mailbox.go()
+    assert mailbox.go(other_holder=True)["other_holder"]
+    # Compte supprimé, dont l'adresse a servi entre-temps à quelqu'un d'autre : le recréer lui donnerait aussi le courrier resté là.
+    put(mailbox.root, "etc/spambuntu/holders.json", holders.dump({A: holders.entry("local:y", created + 900, gone=created + 950)}).encode())
+    write(mailbox, "boxes.json", {**data, "accounts": []})
+    with pytest.raises(bk.BackupError, match="mettez-le d'abord de côté"):
+        mailbox.go(recreate=True, other_holder=True)
+
+
+def test_backup_from_before_the_register(mailbox):  # noqa: F811
+    assert mailbox.go()["mail"]["present"] == 5             # rien n'indique un changement
+    created = json.loads((mailbox.saved / "manifest.json").read_text())["created"]
+    put(mailbox.root, "etc/spambuntu/holders.json", holders.dump({A: holders.entry(since=created + 5)}).encode())
+    with pytest.raises(bk.BackupError, match="changé de titulaire"):
+        mailbox.go()
+
+
+def test_recreated_account_keeps_its_holder(site):  # noqa: F811
+    put(site.root, "etc/spambuntu/holders.json", holders.dump({A: holders.entry("local:x", 5)}).encode())
+    saved = site.destination / site.create()["name"]
+    write(site, "boxes.json", {**config(), "accounts": []})
+    put(site.root, "etc/spambuntu/holders.json", holders.dump({}).encode())
+    shutil.rmtree(site.root / VMAIL_USER)
+
+    class Applier:
+        def apply(self, cfg):
+            self.register = holders.parse(holders.plan(cfg, cfg, site.p))
+
+        def group(self, name):
+            return None
+    applier = Applier()
+    report = extract.extract(site, saved, extract.Choice(A, ("mail",), recreate=True), run=Doveadm(site.root / "var/vmail"), applier=applier)
+    assert report["recreated"] and applier.register[A]["id"] == "local:x" and not applier.register[A]["gone"]
+
+
+# ------------------------------------------------------------------ restauration complète
+
+def test_new_machine_with_an_alias_to_a_directory_account(site):  # noqa: F811
+    directory_on(site, OLD)
+    write(site, "boxes.json", {**config(), "aliases": [{"address": "contact@exemple.fr", "targets": [MARIE]}]})
+    saved = site.destination / site.create()["name"]
+    for name in ("directory-accounts.json", "identity.json"):
+        (site.root / "etc/spambuntu" / name).unlink()
+    write(site, "boxes.json", {})
+    site.restore(saved)
+    assert boxes.load_config(site.p(boxes.CONF_PATH))["aliases"][0]["targets"] == [MARIE]
+    known = holders.load(site.p)                            # sauvegarde d'avant le registre : reconstitué
+    assert known[MARIE]["id"] == OLD and known[A]["since"] == 0 and not known[A]["gone"]
+
+
+# ------------------------------------------------------------------ courrier, retraits, surveillance
+
+@pytest.fixture
+def served(tree):
+    with_directory(tree, {MARIE: user(OLD, aliases=["m.durand@exemple.fr"])})
+    apply(tree, "jean@exemple.fr")
+    return tree
+
+
+def test_flow_accepts_a_directory_account(served, monkeypatch):
+    monkeypatch.setattr(flow, "CONF_PATH", served.p("/etc/spambuntu/courrier.json"))
+    monkeypatch.setattr(flow, "audit", lambda *a, **k: None)
+    done = flow.save({"notify": MARIE, "guard": {"allow": [{"account": MARIE}]}}, group=None)
+    assert done["ok"] and flow.load(flow.CONF_PATH)["notify"] == MARIE
+    with pytest.raises(flow.FlowError):
+        flow.save({"notify": "absent@exemple.fr"}, group=None)
+
+
+def test_guard_watches_and_holds_a_directory_account(served, monkeypatch):
+    monkeypatch.setattr(flow, "CONF_PATH", served.p("/etc/spambuntu/courrier.json"))
+    monkeypatch.setattr(flow, "audit", lambda *a, **k: None)
+    monkeypatch.setattr(boxes, "POSTFIX_DIR", served.p(boxes.POSTFIX_DIR))
+    flow.store({**flow.DEFAULTS, "guard": {**flow.GUARD, "enabled": True, "hold": True}}, None)
+    now = int(time.time())
+    lines = []
+    for n in range(12):
+        qid = f"4XyZabc{n:03d}"
+        lines += [(("postfix/submission/smtpd", f"{qid}: client=x[1.2.3.4], sasl_method=PLAIN, sasl_username={MARIE}"), now - 60, f"c{n}a"),
+                  (("postfix/qmgr", f"{qid}: from=<{MARIE}>, size=10, nrcpt=30 (queue active)"), now - 60, f"c{n}b")]
+    guard.scan(guard.Book(), now, lines, send=lambda *a: True)
+    assert f"{MARIE} HOLD" in (boxes.POSTFIX_DIR / "held").read_text()
+    assert guard.decide({"action": "release", "account": MARIE}, lines=[])["ok"]
+    assert guard.decide({"action": "hold", "account": MARIE}, lines=[])["ok"]
+
+
+def test_recall_reaches_directory_accounts_and_not_the_next_holder(served, monkeypatch):
+    cfg = identity.load_effective()
+    assert recall.accounts_of(cfg, ["m.durand@exemple.fr", MARIE]) == [MARIE]
+    monkeypatch.setattr(recall, "STATE", served.p("/etc/spambuntu/retraits"))
+    monkeypatch.setattr(flow, "audit", lambda *a, **k: None)
+    monkeypatch.setattr(holders, "PATH", served.p(holders.PATH))
+    put_back = []
+    monkeypatch.setattr(recall, "put_back", lambda address, entry, items, run: put_back.append(address))
+    item = {"account": MARIE, "mailbox": "INBOX", "guid": "g", "file": "f", "size": 1, "sha256": "", "received": 1, "flags": [], "read": False, "moved": True, "holder": OLD}
+    entry = {"id": "0" * 16, "token": "0" * 32, "recipients": [MARIE], "relayed": 1, "first": 1, "tries": 0, "next": 0, "state": "done", "items": [dict(item)]}
+    assert recall.holder_of(MARIE) == OLD
+    with_directory(served, {MARIE: user(NEW)})
+    apply(served, "jean@exemple.fr")
+    done = recall.give_back(json.loads(json.dumps(entry)), {}, time.time())
+    assert done["state"] == "failed" and "changé de titulaire" in done["error"] and not put_back
+    entry["items"][0]["holder"] = NEW
+    assert recall.give_back(entry, {}, time.time())["state"] == "restored" and put_back == [MARIE]
+
+
+# ------------------------------------------------------------------ console
+
+def test_console_asks_who_gets_the_address(admin):  # noqa: F811
+    asked = []
+    conf = Path(admin.app.config["BOXES_CONF"])
+    admin.app.config["TOOL_RUNNER"] = lambda program, args, timeout, stdin=None: asked.append((program, args, json.loads(stdin))) or {"ok": True}
+    domain = boxes.load_config(conf)["domains"][0]
+    conf.with_name("holders.json").write_text(holders.dump({f"parti@{domain}": holders.entry(gone=5)}))
+    form = {"local": "Parti", "domain": domain, "quota_mb": "100", "password": "motdepasse-long", "password2": "motdepasse-long", "enabled": "on"}
+    refused = admin.post("/comptes/nouveau", **form)
+    text = refused.get_data(as_text=True)
+    assert refused.status_code == 422 and "a déjà servi" in text and 'name="holder"' in text and "motdepasse-long" not in text and not asked
+    assert admin.post("/comptes/nouveau", **form, holder="other").status_code == 302
+    assert asked[0][:2] == ("spambuntu-boxes-holder", ["decide"]) and asked[0][2]["address"] == f"parti@{domain}" and asked[0][2]["choice"] == "other"
+    assert 'name="holder"' not in admin.get("/comptes/nouveau")

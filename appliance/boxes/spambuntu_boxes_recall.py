@@ -33,6 +33,8 @@ sys.path[:0] = [str(HERE), *(str(HERE.parent / d) for d in ("admin", "common"))]
 import spambuntu_boxes as boxes  # noqa: E402
 import spambuntu_boxes_firewall as firewall  # noqa: E402
 import spambuntu_boxes_flow as flow  # noqa: E402
+import spambuntu_boxes_holders as holders  # noqa: E402
+import spambuntu_boxes_identity as identity  # noqa: E402
 import spambuntu_boxes_link as link  # noqa: E402
 import spambuntu_boxes_sieve as sieve  # noqa: E402
 
@@ -249,7 +251,8 @@ def withdraw(entry: dict, cfg: dict, gateway, now: float, run=doveadm) -> None:
                         entry["foreign"] = entry.get("foreign", 0) + 1
                         continue
                     item = {"account": address, "mailbox": m["mailbox"], "guid": m["guid"], "file": f"{entry['id']}-{len(entry['items'])}.eml", "size": len(raw),
-                            "sha256": hashlib.sha256(raw).hexdigest(), "received": m["received"], "flags": m["flags"], "read": "\\Seen" in m["flags"], "at": int(now), "moved": False}
+                            "sha256": hashlib.sha256(raw).hexdigest(), "received": m["received"], "flags": m["flags"], "read": "\\Seen" in m["flags"], "at": int(now), "moved": False,
+                            "holder": holder_of(address)}
                     put(address, item["file"], raw)
                     entry["items"].append(item)
                     save(entry)
@@ -257,7 +260,7 @@ def withdraw(entry: dict, cfg: dict, gateway, now: float, run=doveadm) -> None:
                     raise RecallError(f"Dovecot n'a pas pu ôter le message de la boîte de {address}")
                 item["moved"] = True
                 save(entry)
-        except (RecallError, OSError, subprocess.SubprocessError) as exc:
+        except (RecallError, boxes.BoxesError, OSError, subprocess.SubprocessError) as exc:
             trouble = True
             print(f"Retrait {entry['id']} : {exc}", file=sys.stderr)
     entry["trouble"] = trouble
@@ -344,6 +347,11 @@ def put_back(address: str, entry: dict, items: list, run=doveadm) -> None:
         shutil.rmtree(base, ignore_errors=True)
 
 
+def holder_of(address: str) -> str:
+    """Titulaire de l'adresse d'après le registre installé ; vide s'il n'existe pas encore."""
+    return ((holders.load() or {}).get(address) or {}).get("id", "")
+
+
 def give_back(entry: dict, payload: dict, now: float, run=doveadm) -> dict:
     """Remet tout ce que ce retrait a déplacé. La copie n'est supprimée qu'une fois le message revenu dans la boîte."""
     errors, count = [], 0
@@ -352,8 +360,10 @@ def give_back(entry: dict, payload: dict, now: float, run=doveadm) -> dict:
         if not items:
             continue
         try:
+            if any(i.get("holder") and i["holder"] != holder_of(address) for i in items):
+                raise RecallError(f"{address} a changé de titulaire depuis le retrait : le message de l'ancien n'est pas remis au nouveau")
             put_back(address, entry, items, run)
-        except (RecallError, OSError, subprocess.SubprocessError) as exc:
+        except (RecallError, boxes.BoxesError, OSError, subprocess.SubprocessError) as exc:
             errors.append(str(exc))
             continue
         for item in items:
@@ -375,7 +385,7 @@ def poll(now: float | None = None, run=doveadm) -> dict:
     now, paired = now or time.time(), link.read_link()
     if paired is None:
         return {"ok": True, "message": "Ce nœud n'est pas appairé"}
-    client, cfg, settings = link.client_of(paired), boxes.load_config(), flow.load()
+    client, cfg, settings = link.client_of(paired), identity.load_effective(cfg=boxes.load_config()), flow.load()
     recent = [result(e) for e in entries() if e["state"] == "restored" and max((i.get("restored", 0) for i in e["items"]), default=0) > now - 2 * 86400][:50]
     code, answer = client.call("POST", "/v1/recalls", {"results": recent})
     if code == 404:

@@ -35,6 +35,7 @@ HERE = Path(os.path.abspath(__file__)).parent
 sys.path[:0] = [str(HERE), *(str(HERE.parent / d) for d in ("admin", "common"))]     # exécuté avec python3 -I
 import spambuntu_boxes as boxes  # noqa: E402
 import spambuntu_boxes_flow as flow  # noqa: E402
+import spambuntu_boxes_identity as identity  # noqa: E402
 import spambuntu_boxes_sieve as sieve  # noqa: E402
 
 VMAIL = Path("/var/vmail")
@@ -350,7 +351,7 @@ def catch_up(book: Book, accounts, lines=None) -> None:
 # --------------------------------------------------------------------------- passage
 
 def scan(book: Book | None = None, now: float | None = None, lines=None, run=None, send=None) -> dict:
-    now, settings, cfg = int(now or time.time()), flow.load()["guard"], boxes.load_config()
+    now, settings, cfg = int(now or time.time()), flow.load()["guard"], identity.load_effective(cfg=boxes.load_config())
     book = book or Book()
     write_table(book, run)                                  # après une restauration ou un retour arrière, la table suit la base
     accounts = {a["address"] for a in cfg["accounts"]}
@@ -432,7 +433,7 @@ def decide(payload: dict, book: Book | None = None, now: float | None = None, ru
             message = "Alerte traitée"
     else:
         account = payload.get("account")
-        accounts = {a["address"] for a in boxes.load_config()["accounts"]} | {r["account"] for r in book.all("SELECT account FROM holds")}
+        accounts = {a["address"] for a in identity.load_effective(cfg=boxes.load_config())["accounts"]} | {r["account"] for r in book.all("SELECT account FROM holds")}
         if not isinstance(account, str) or account not in accounts:
             raise GuardError("Compte inconnu")
         with contextlib.suppress(GuardError, OSError):      # envois de la dernière minute : sans eux, ils resteraient dans « hold » pour toujours

@@ -17,6 +17,12 @@
     <label>Domaine<select name="domain">{% for d in domains %}<option value="{{ d }}" {% if d == account.domain %}selected{% endif %}>@{{ d }}</option>{% endfor %}</select></label>
   </div>
   {% endif %}
+  {% if reused %}
+  <fieldset class="field"><legend>Cette adresse a déjà servi, et son ancien courrier est encore sur le nœud</legend>
+    <label class="check"><input type="radio" name="holder" value="other" required> Elle va à quelqu'un d'autre : mettre de côté l'ancien courrier, les agendas et les contacts</label>
+    <label class="check"><input type="radio" name="holder" value="same"> C'est la même personne : elle retrouve son courrier</label>
+  </fieldset>
+  {% endif %}
   <div class="grid">
     <label>Nom affiché<input name="name" value="{{ account.name }}" placeholder="Prénom Nom" maxlength="{{ max_name }}" autocomplete="off"></label>
     <label>Quota (Mo)<input name="quota_mb" type="number" min="1" max="{{ max_quota }}" value="{{ account.quota_mb }}" required></label>
@@ -42,7 +48,7 @@
     {% for a in used_by %}<a href="{{ url_for('boites.alias_edit', address=a) }}">{{ a }}</a>{{ ', ' if not loop.last }}{% endfor %}.
     Retirez-le de ces alias avant de le supprimer.</p>
   {% else %}
-  <p class="muted small">Le courrier déjà reçu reste sur le disque : recréer un compte à la même adresse y redonne accès.</p>
+  <p class="muted small">Le courrier déjà reçu reste sur le nœud. Si vous recréez cette adresse un jour, la console vous demandera si c'est pour la même personne.</p>
   <label class="check"><input type="checkbox" name="confirm" required> Je confirme la suppression de {{ account.address }}</label>
   <div class="actions"><button type="submit" class="danger">{{ icon('trash') }}Supprimer</button></div>
   {% endif %}

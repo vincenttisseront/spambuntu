@@ -31,6 +31,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import spambuntu_boxes as boxes  # noqa: E402
+import spambuntu_boxes_holders as holders  # noqa: E402
+import spambuntu_boxes_identity as identity  # noqa: E402
 import spambuntu_boxes_migrate as migrate  # noqa: E402
 import spambuntu_boxes_sogo as sogo  # noqa: E402
 from spambuntu_boxes_key import BackupError  # noqa: E402
@@ -38,6 +40,7 @@ from spambuntu_boxes_key import BackupError  # noqa: E402
 INDEX_DIR = boxes.STATE_DIR / "restore"
 STATUS_NAME = "restore-status.json"             # dans STATE_DIR : écrit par root, lu par la console ; ni objet ni expéditeur
 VMAIL, BOXES_JSON = "var/vmail", "etc/spambuntu/boxes.json"
+DIRECTORY_JSON, HOLDERS_JSON = "etc/spambuntu/directory-accounts.json", "etc/spambuntu/holders.json"     # à qui étaient les adresses
 SCRATCH_DB = "spambuntu_restauration"
 SCOPES = ("mail", "calendars", "contacts")
 PAGE = 50
@@ -240,6 +243,7 @@ class Choice:
     messages: tuple = ()                    # repères affichés par « browse »
     apart: bool = False                     # dans un dossier à part, au lieu de l'emplacement d'origine
     recreate: bool = False                  # recréer le compte supprimé, avec son mot de passe d'alors
+    other_holder: bool = False              # l'adresse a changé de titulaire depuis : l'administrateur accepte de tout donner à l'actuel
     replace: bool = False                   # agendas et contacts : reprendre la version sauvegardée de ce qui a changé depuis
 
     def __post_init__(self):
@@ -282,17 +286,17 @@ class Picker:
     stage: int                                              # descripteur du dossier réservé (open_stage)
     room: int                                               # place à ne pas dépasser
     messages: list = field(default_factory=list)
-    config: bytes = b""
+    config: dict = field(default_factory=dict)              # fichiers de configuration d'alors, par nom
     known: bool = False                                     # le compte figure dans la sauvegarde
     size: int = 0
 
     def add(self, root: str, rel: str, ti, src) -> None:
         if src is None:
             return
-        if ti.name == BOXES_JSON:
+        if ti.name in (BOXES_JSON, DIRECTORY_JSON, HOLDERS_JSON):
             if ti.size > boxes.REQUEST_MAX_BYTES:
                 raise BackupError("configuration trop grande dans la sauvegarde")
-            self.config = src.read()
+            self.config[ti.name] = src.read()
             return
         found = split_message(ti.name)
         if not found or found[0] != self.choice.account:
@@ -341,13 +345,23 @@ def open_stage(path: Path):
 
 # --------------------------------------------------------------------------- compte
 
-def ensure_account(b, choice: Choice, saved: bytes, size: int, applier=None) -> tuple:
-    """(compte actuel, vrai s'il vient d'être recréé)."""
+def ensure_account(b, choice: Choice, config: dict, created: int, size: int, applier=None) -> tuple:
+    """(compte actuel, vrai s'il vient d'être recréé, vrai si son titulaire a changé et que l'administrateur l'accepte). Le courrier d'une personne
+    n'est jamais remis à celle qui a repris son adresse sans cet accord."""
     def current():
-        return next((a for a in boxes.load_config(b.p(boxes.CONF_PATH))["accounts"] if a["address"] == choice.account), None)
-    account = current()
+        return next((a for a in identity.load_effective(b.p)["accounts"] if a["address"] == choice.account), None)
+    saved = config.get(BOXES_JSON, b"")
+    account, holder = current(), holders.current(choice.account, b.p)
+    ident, known = holders.saved(choice.account, saved, config.get(DIRECTORY_JSON, b""), config.get(HOLDERS_JSON, b""))
+    changed = holders.changed(holder, ident, known, created)
     if account:
-        return account, False
+        if changed and not choice.other_holder:
+            raise BackupError(f"l'adresse {choice.account} a changé de titulaire depuis cette sauvegarde, ou rien ne prouve le contraire : ce courrier est peut-être "
+                              "celui de quelqu'un d'autre. Pour le remettre quand même au titulaire actuel, donnez votre accord (--other-holder)")
+        return account, False, changed
+    if holder and changed:                      # recréer le compte ouvrirait aussi ce que son dernier titulaire a laissé sur le nœud
+        raise BackupError(f"le courrier resté sur le nœud à l'adresse {choice.account} est celui d'un autre titulaire que dans cette sauvegarde : mettez-le "
+                          f"d'abord de côté (spambuntu-boxes-holder decide {choice.account} --other), puis relancez")
     if not choice.recreate:
         raise BackupError(f"le compte {choice.account} n'existe plus sur ce nœud : créez-le, ou demandez à le recréer (--recreate)")
     try:
@@ -355,6 +369,7 @@ def ensure_account(b, choice: Choice, saved: bytes, size: int, applier=None) -> 
         old = next(a for a in boxes.validate(data)["accounts"] if a["address"] == choice.account)
     except (ValueError, TypeError, RecursionError, StopIteration, boxes.BoxesError):
         raise BackupError(f"le compte {choice.account} ne figure pas dans la configuration sauvegardée") from None
+    holders.adopt(choice.account, ident, created, b.p, None if b.root else "spambuntu")
     job = migrate.Migration(state_dir=b.p(boxes.STATE_DIR), conf=b.p(boxes.CONF_PATH), applier=applier)
     try:
         job.apply_accounts({"domains": [choice.account.partition("@")[2]], "aliases": [], "accounts": [
@@ -365,7 +380,7 @@ def ensure_account(b, choice: Choice, saved: bytes, size: int, applier=None) -> 
     account = current()
     if not account:
         raise BackupError(f"le compte {choice.account} n'a pas pu être recréé (un alias porte peut-être cette adresse)")
-    return account, True
+    return account, True, False
 
 
 # --------------------------------------------------------------------------- messages
@@ -534,7 +549,7 @@ def extract(b, folder: Path, choice: Choice, run=migrate._run, psql=sogo.psql, r
             raise BackupError("un des messages demandés ne se trouve pas dans cette sauvegarde")
         if choice.folder is not None and not picker.messages:
             raise BackupError(f"aucun message dans le dossier « {choice.folder[:100]} » de cette sauvegarde")
-        account, report["recreated"] = ensure_account(b, choice, picker.config, picker.size, applier)
+        account, report["recreated"], report["other_holder"] = ensure_account(b, choice, picker.config, manifest["created"], picker.size, applier)
         if "mail" in choice.scopes:
             report["mail"] = put_messages(b, choice, picker, account["quota_mb"], time.strftime("%d-%m-%Y"), run)
         kinds = [k for scope, k in (("calendars", "Calendar"), ("contacts", "Contacts")) if scope in choice.scopes]
@@ -551,6 +566,8 @@ def extract(b, folder: Path, choice: Choice, run=migrate._run, psql=sogo.psql, r
 
 def describe(report: dict) -> list:
     lines = [f"Compte {report['account']} recréé avec son mot de passe d'alors"] if report.get("recreated") else []
+    if report.get("other_holder"):
+        lines.append(f"{report['account']} a changé de titulaire depuis la sauvegarde : remis au titulaire actuel, avec votre accord")
     if c := report.get("mail"):
         lines.append(f"Messages remis : {c['added']} ; déjà présents : {c['present']}"
                      + (f" ; toujours là, dans un autre dossier : {c['elsewhere']}" if c["elsewhere"] else ""))
