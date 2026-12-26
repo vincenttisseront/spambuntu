@@ -7,6 +7,7 @@ Before=dovecot.service
 ListenStream=/run/spambuntu-boxes-revoke.sock
 SocketUser=dovecot
 SocketMode=0600
+RemoveOnStop=yes
 
 [Install]
 WantedBy=sockets.target

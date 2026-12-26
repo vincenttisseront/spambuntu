@@ -348,8 +348,13 @@ def test_shared_box_is_known_to_the_webmail_but_cannot_log_in():
 
 
 def test_withdraw_removes_every_kind_of_share(tmp_path, monkeypatch):
-    monkeypatch.setattr(sharing, "SHARE_DIR", tmp_path)
-    (tmp_path / "partages.db").write_text("shared/shared-boxes/user/bob@ex.fr/alice@ex.fr\n1\nshared/shared-boxes/user/bob@ex.fr/carol@ex.fr\n1\n")
+    monkeypatch.setattr(sharing, "VMAIL", tmp_path)
+    for owner, folder in (("alice", ".Clients"), ("carol", ".")):
+        (tmp_path / "ex.fr" / owner / "Maildir" / folder).mkdir(parents=True)
+        (tmp_path / "ex.fr" / owner / "Maildir" / folder / "dovecot-acl").write_text('anyone l\nuser=bob@ex.fr lr\n"user=x y" l\ngroup=bob@ex.fr l\n')
+    (tmp_path / "ex.fr" / "carol" / "Maildir" / ".Lien").mkdir()
+    (tmp_path / "ex.fr" / "carol" / "Maildir" / ".Lien" / "dovecot-acl").symlink_to("/etc/passwd")
+    assert sharing.folder_shares() == {("alice@ex.fr", "bob@ex.fr"), ("carol@ex.fr", "bob@ex.fr")}
     base = Base([["/alice@ex.fr/Calendar/personal", "bob@ex.fr"]], users={"alice@ex.fr": '{"Mail": {"DelegateTo": ["bob@ex.fr", "x@ex.fr"]}}', "bob@ex.fr": '{"Mail": {"DelegateFrom": ["alice@ex.fr"]}}'})
     calls, flushed = [], []
 

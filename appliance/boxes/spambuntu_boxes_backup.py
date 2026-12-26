@@ -715,6 +715,9 @@ class Backup:
         if restore_dump:
             self.pg_restore(restore_dump)
         (self.p(boxes.STATE_DIR) / "user" / boxes.REQUEST_NAME).unlink(missing_ok=True)     # demande d'avant
+        index = self.p(f"{VMAIL}/.partage")                                  # partages de dossiers : refait par « apply » d'après les droits restaurés
+        if index.is_dir() and not index.is_symlink():
+            (index / "partages.db").unlink(missing_ok=True)
         # Régénère les fichiers de Dovecot et de Postfix, démarre les deux, remplace les comptes du webmail.
         self.check([sys.executable, "-I", str(Path(boxes.__file__).resolve()), "apply"], "Application de la configuration impossible")
 

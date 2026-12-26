@@ -7,7 +7,7 @@
 <h1>{{ box.address or 'Nouvelle boîte partagée' }}</h1>
 {{ f.form_error(error) }}
 <form method="post" action="{{ url_for('boites.shared_update', address=box.address) if existing else url_for('boites.shared_create') }}" class="card form">{{ f.csrf() }}
-  <h2>Boîte</h2>
+  <h2>{{ box.address if existing else 'Boîte' }}</h2>
   {% if not existing %}
   {{ f.select('create', 'Adresse', (('new', 'Créer une nouvelle boîte'), ('convert', 'Partager un compte existant')), create) }}
   <div class="grid" data-show-if="create=new">

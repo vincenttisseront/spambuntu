@@ -7,7 +7,7 @@
 <h1>{{ item.address if existing else 'Nouvelle liste' }}</h1>
 {{ f.form_error(error) }}
 <form method="post" action="{{ url_for('boites.list_update', address=item.address) if existing else url_for('boites.list_create') }}" class="card form">{{ f.csrf() }}
-  <h2>Liste</h2>
+  <h2>{{ item.address if existing else 'Liste' }}</h2>
   {% if not existing %}
   <div class="grid">
     <label>Identifiant<input name="local" value="{{ item.local }}" placeholder="equipe" maxlength="64" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>

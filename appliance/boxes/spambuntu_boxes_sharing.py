@@ -586,19 +586,34 @@ def settle(before: str, after: str, run) -> None:
         _clear_folders(address, run)
         run(["doveadm", "acl", "recalc", "-u", address])
     follow(before, after, shared, previous, run)
+    if settings["enabled"] and not (SHARE_DIR / "partages.db").exists():       # index absent d'une sauvegarde : refait d'après les droits
+        for owner in sorted({owner for owner, _ in folder_shares()}):
+            run(["doveadm", "acl", "recalc", "-u", owner])
     if set(shared) != set(previous):
         boxes.write_atomic(STATE_PATH, json.dumps({"shared": shared}) + "\n", 0o600)
 
 
 # --------------------------------------------------------------------------- partages accordés par les utilisateurs
 
-def user_shares(psql, share_dir: Path | None = None) -> dict:
-    """Ce que les utilisateurs ont eux-mêmes accordé : courrier (index de Dovecot), agendas et carnets, envoi en leur nom."""
-    try:
-        text = (Path(share_dir or SHARE_DIR) / "partages.db").read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        text = ""
-    mail = {(m.group(2), m.group(1)) for m in re.finditer(r"^shared/shared-boxes/user/([^/\n]+)/([^/\n]+)$", text, re.MULTILINE)}
+def folder_shares(vmail: Path | None = None) -> set:
+    """{(titulaire, personne)} des dossiers de courrier partagés, lus dans les droits eux-mêmes : l'index de Dovecot (partages.db) peut en oublier, après
+    une restauration par exemple, et un partage oublié ne serait pas retiré."""
+    found = set()
+    for home in Path(vmail or VMAIL).glob("[!.]*/*/Maildir"):
+        for path in (home / "dovecot-acl", *home.glob(".*/dovecot-acl")):
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except OSError:
+                continue
+            with os.fdopen(fd, encoding="utf-8", errors="replace") as fh:
+                text = fh.read(MAX_STDIN)
+            found.update((f"{home.parent.name}@{home.parent.parent.name}", user.lower()) for user in re.findall(r'^"?user=([^\s"@]+@[^\s"@]+)"? \S', text, re.MULTILINE))
+    return found
+
+
+def user_shares(psql) -> dict:
+    """Ce que les utilisateurs ont eux-mêmes accordé : dossiers de courrier, agendas et carnets, envoi en leur nom."""
+    mail = folder_shares()
     data = json.loads(psql("SELECT json_build_object('acl', (SELECT coalesce(json_agg(DISTINCT jsonb_build_array(c_object, c_uid)), '[]') FROM sogo_acl),"
                            " 'names', (SELECT coalesce(json_object_agg(c_path, c_foldername), '{}') FROM sogo_folder_info),"
                            " 'settings', (SELECT coalesce(json_object_agg(c_uid, c_settings), '{}') FROM sogo_user_profile WHERE strpos(c_settings, 'DelegateTo') > 0));"))

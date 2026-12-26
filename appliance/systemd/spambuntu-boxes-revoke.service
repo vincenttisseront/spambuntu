@@ -1,7 +1,9 @@
 [Unit]
 Description=Spambuntu - ferme les sessions de ceux à qui un partage vient d'être retiré
 # Lancé par son socket au premier événement ; s'arrête après une minute sans rien.
-After=dovecot.service
+# Arrêté avec son socket : encore en marche, il empêcherait systemd de le rouvrir.
+Requires=spambuntu-boxes-revoke.socket
+After=spambuntu-boxes-revoke.socket dovecot.service
 
 [Service]
 ExecStart=/usr/local/sbin/spambuntu-boxes-sharing listen
