@@ -5,6 +5,8 @@ Description=Spambuntu - transmet à la passerelle les comptes ajoutés ou suppri
 PathChanged=/etc/spambuntu/boxes.json
 # Comptes venus de l'annuaire : synchronisés sans toucher à boxes.json
 PathChanged=/etc/spambuntu/directory-accounts.json
+# Listes de diffusion
+PathChanged=/etc/spambuntu/sharing.json
 
 [Install]
 WantedBy=paths.target

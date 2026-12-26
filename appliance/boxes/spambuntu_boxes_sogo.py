@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))        # « python3 -I » n'ajoute pas le dossier du script
 import spambuntu_boxes as boxes  # noqa: E402
 import spambuntu_boxes_identity as identity  # noqa: E402
+import spambuntu_boxes_sharing as sharing  # noqa: E402
 
 DB = "sogo"
 USERS_TABLE = "spambuntu_users"
@@ -39,7 +40,7 @@ SOGO_TABLES = ("sogo_user_profile", "sogo_folder_info", "sogo_store", "sogo_acl"
 OPENID_TABLE = "sogo_openid"                                    # créée seulement avec le service de connexion
 
 
-class SogoError(Exception):
+class SogoError(boxes.BoxesError):
     """Opération impossible (message destiné à l'administrateur)."""
 
 
@@ -77,7 +78,8 @@ def users_sql(cfg: dict, passwords: dict | None = None) -> str:
     rows = "".join(
         "\t".join(_copy(v) for v in (a["address"], a["address"], passwords.get(a["address"], a["password_hash"]), a["name"] or a["address"],
                                      a["address"], " ".join(aliases.get(a["address"], [])))) + "\n"
-        for a in cfg["accounts"] if a["enabled"])
+        # Une boîte partagée y figure, avec une empreinte impossible à satisfaire : SOGo lui connaît ainsi un agenda, un carnet et un nom.
+        for a in cfg["accounts"] if a["enabled"] or a.get("shared"))
     return ("BEGIN;\n"
             f"DELETE FROM {USERS_TABLE};\n"         # et non TRUNCATE : SOGo continue de lire l'ancien contenu
             f"COPY {USERS_TABLE} (c_uid, c_name, c_password, c_cn, mail, aliases) FROM stdin;\n"
@@ -97,6 +99,13 @@ def flush_cache(path: str = CACHE_SOCKET) -> bool:
         return True             # cache arrêté : il repartira vide
     except OSError:
         return False
+
+
+def share(flush=flush_cache) -> None:
+    """Droits et identités des boîtes partagées dans le webmail."""
+    sharing.settle_webmail(psql)
+    if not flush():
+        raise SogoError("le cache du webmail n'a pas pu être vidé")
 
 
 def sync(cfg: dict, run=subprocess.run, flush=flush_cache, passwords: dict | None = None) -> None:
@@ -160,6 +169,19 @@ SCHEMA_SQL = (f"GRANT USAGE, CREATE ON SCHEMA public TO {DB};\n"
               f"GRANT SELECT ON {USERS_TABLE} TO {DB};\n")
 
 
+# Personnes à qui `owner` a accordé l'envoi en son nom, dans le webmail. Seule chose que voit le compte du contrôle des envois
+# (spambuntu_boxes_policy.py). La fonction appartient à « sogo », comme la table qu'elle lit : elle ne donne pas les droits de « postgres ».
+DELEGATES_SQL = (f"SELECT 'CREATE ROLE \"{sharing.ACCOUNT}\" LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{sharing.ACCOUNT}') \\gexec\n"
+                 "CREATE OR REPLACE FUNCTION public.spambuntu_delegates(owner text) RETURNS SETOF text LANGUAGE sql STABLE SECURITY DEFINER"
+                 " SET search_path = pg_catalog, pg_temp AS $$ SELECT jsonb_array_elements_text(d.list) FROM (SELECT c_settings::jsonb #> '{Mail,DelegateTo}' AS list"
+                 " FROM public.sogo_user_profile WHERE c_uid = owner AND c_settings <> '') d WHERE jsonb_typeof(d.list) = 'array' $$;\n"
+                 f"ALTER FUNCTION public.spambuntu_delegates(text) OWNER TO {DB};\n"
+                 "REVOKE ALL ON FUNCTION public.spambuntu_delegates(text) FROM PUBLIC;\n"
+                 f"GRANT CONNECT ON DATABASE {DB} TO \"{sharing.ACCOUNT}\";\n"
+                 f"GRANT USAGE ON SCHEMA public TO \"{sharing.ACCOUNT}\";\n"
+                 f"GRANT EXECUTE ON FUNCTION public.spambuntu_delegates(text) TO \"{sharing.ACCOUNT}\";\n")
+
+
 def missing_tables(run=subprocess.run) -> list:
     present = set(psql("SELECT tablename FROM pg_tables WHERE schemaname = 'public';\n", run=run).split())
     return [t for t in (*SOGO_TABLES, *([OPENID_TABLE] if read_identity() else [])) if t not in present]
@@ -210,6 +232,7 @@ def init() -> None:
     psql(setup_sql(password), "postgres")
     psql(SCHEMA_SQL)
     create_tables()
+    psql(DELEGATES_SQL)
     sync(identity.load_effective(), passwords=identity.sogo_passwords())
 
 
@@ -223,8 +246,13 @@ def main(argv=None) -> int:
     try:
         if args.action == "init":
             init()
+            try:
+                share()
+            except (SogoError, boxes.BoxesError, OSError, ValueError, subprocess.SubprocessError) as exc:       # le webmail démarre quand même
+                print(f"Boîtes partagées du webmail : {exc}", file=sys.stderr)
         else:
             sync(identity.load_effective(), passwords=identity.sogo_passwords())
+            share()
     except (SogoError, boxes.BoxesError, OSError, subprocess.SubprocessError) as exc:
         print(f"Webmail : {exc}", file=sys.stderr)
         return 1

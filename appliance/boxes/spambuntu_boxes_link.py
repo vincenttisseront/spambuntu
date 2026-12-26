@@ -133,6 +133,18 @@ def read_link() -> dict | None:
         raise LinkError("La liaison enregistrée est illisible : rompez l'appairage, puis recommencez") from None
 
 
+SHARING_PATH = Path("/etc/spambuntu/sharing.json")      # listes de diffusion
+
+
+def sharing_units() -> tuple:
+    """Contrôle des envois : sans lui, plus aucun compte n'envoie. Seulement quand il sert."""
+    import spambuntu_boxes_sharing as sharing
+    try:
+        return ("spambuntu-boxes-policy.service",) if sharing.active(sharing.load()) else ()
+    except boxes.BoxesError:
+        return ()
+
+
 def collect_report(cfg: dict) -> dict:
     """État du nœud. Des nombres et des mots connus : aucun message d'erreur, qui pourrait citer une adresse ou un chemin."""
     import spambuntu_health as health
@@ -145,7 +157,7 @@ def collect_report(cfg: dict) -> dict:
     version = HERE.parent / "VERSION"
     return {
         "version": version.read_text(encoding="utf-8").strip() if version.is_file() else "", "domains": cfg["domains"],
-        "services": [{"unit": u, "state": health.show(u).get("ActiveState", "")} for u in UNITS],
+        "services": [{"unit": u, "state": health.show(u).get("ActiveState", "")} for u in (*UNITS, *sharing_units())],
         "queue": {k: queue[k] for k in ("waiting", "deferred", "oldest")},
         "disks": [{"path": d["path"], "percent": round(max(d["percent"], d["inodes"])), "free": d["free"], "total": d["total"]} for d in health.disks(DISKS)],
         "backup": {"state": state, "at": last.get("at", 0)},
@@ -165,8 +177,10 @@ def courrier(cfg: dict) -> dict:
 
 
 def recipients(cfg: dict, approved: list) -> list:
-    """Adresses qui reçoivent du courrier : comptes (même désactivés, leur courrier est gardé) et alias, des seuls domaines accordés."""
-    return sorted({item["address"] for kind in ("accounts", "aliases") for item in cfg[kind] if item["address"].rsplit("@", 1)[1] in set(approved)})
+    """Adresses qui reçoivent du courrier : comptes (même désactivés, leur courrier est gardé) et alias, des seuls domaines accordés. Une liste réservée
+    à ses membres ou au domaine n'en est pas : la passerelle refuse alors le message d'un inconnu pendant la session, sans envoyer d'avis après coup."""
+    lists = [item for item in cfg.get("lists", []) if item["senders"] == "all"]
+    return sorted({item["address"] for item in [*cfg["accounts"], *cfg["aliases"], *lists] if item["address"].rsplit("@", 1)[1] in set(approved)})
 
 
 # --------------------------------------------------------------------------- annonce
@@ -238,7 +252,7 @@ def report() -> dict:
         return {"ok": True, "message": "Ce nœud n'est pas appairé"}
     changed = None
     for _ in range(3):                                      # comptes modifiés pendant l'envoi : systemd ne relancerait pas l'unité
-        before = _stamp(boxes.CONF_PATH)
+        before = (_stamp(boxes.CONF_PATH), _stamp(SHARING_PATH))
         if before == changed:
             break
         changed = before

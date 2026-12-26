@@ -1006,7 +1006,7 @@ class Job:
     def files(self, address: str, contents: list, dry: bool = False) -> dict:
         """Importe des fichiers ICS ou VCF dans l'agenda et le carnet personnels d'un compte actif."""
         account = self.in_service().get(address)
-        if account is None or not account["enabled"]:
+        if account is None or not (account["enabled"] or account.get("shared")):
             raise MigrationError("Choisissez un compte actif de ce nœud")
         parsed, report = [agenda.parse(data) for data in contents], {"address": address, "events": 0, "contacts": 0, "refused": 0}
         for kind, objects, refused in parsed:

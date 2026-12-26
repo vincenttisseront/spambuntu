@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% import "_partage.html" as p with context %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import pagination %}
+{% block title %}Boîtes partagées · Spambuntu{% endblock %}
+{% block content %}
+{{ p.head(tab, state) }}
+{% if settings.enabled %}
+{% if not settings.shared %}
+<section class="card empty">
+  <p>Une boîte partagée, comme contact@, s'ouvre à plusieurs personnes avec leur propre mot de passe, dans le webmail et dans Outlook.</p>
+  <a class="btn primary" href="{{ url_for('boites.shared_new') }}">{{ icon('plus') }}Nouvelle boîte partagée</a>
+</section>
+{% else %}
+<div class="toolbar-row">
+  <form method="get" class="filters toolbar-search" role="search"><label class="search">{{ icon('search') }}<input type="search" name="q" value="{{ q }}" placeholder="Adresse ou nom" aria-label="Rechercher une boîte partagée"></label></form>
+  <span class="spacer"></span>
+  <a class="btn primary" href="{{ url_for('boites.shared_new') }}">{{ icon('plus') }}Nouvelle boîte partagée</a>
+</div>
+{% if items %}
+<div class="card tablecard scroll">
+  <table class="list">
+    <thead><tr><th>Boîte</th><th class="col-to">Nom affiché</th><th>Membres en service</th><th>Peuvent envoyer</th></tr></thead>
+    <tbody>
+    {% for b in items %}{% set rights = state.rights.shared.get(b.address, {}) %}
+      <tr>
+        <td class="addr"><a href="{{ url_for('boites.shared_edit', address=b.address) }}">{{ b.address }}</a></td>
+        <td class="col-to">{{ state.boxes.get(b.address, {}).name or '—' }}</td>
+        <td class="num">{{ rights|length }}</td>
+        <td class="num">{{ rights.values()|selectattr('send')|list|length }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{{ pagination(pager, url_for('boites.shared_page', q=q or None, page=pager.page - 1), url_for('boites.shared_page', q=q or None, page=pager.page + 1)) }}
+{% else %}<div class="card empty">Aucune boîte ne correspond à « {{ q }} ». <a href="{{ url_for('boites.shared_page') }}">Tout afficher</a></div>{% endif %}
+{% endif %}
+{% endif %}
+
+<form method="post" action="{{ url_for('boites.sharing_settings') }}" class="card form">{{ f.csrf() }}
+  <h2>Réglages</h2>
+  {{ f.toggle('enabled', 'Permettre le partage', settings.enabled, 'Boîtes partagées, et partage de dossiers de courrier par les utilisateurs eux-mêmes (webmail, menu du dossier, Partage). Les agendas et les carnets se partagent déjà.') }}
+  {{ f.toggle('delegation', 'Permettre d\'envoyer au nom d\'une autre personne', settings.delegation, 'Seulement avec son accord : elle l\'accorde et le retire elle-même dans le webmail (menu de son compte de courrier, Délégation). Le message indique qui l\'a réellement envoyé.') }}
+  {{ f.save() }}
+</form>
+{% endblock %}

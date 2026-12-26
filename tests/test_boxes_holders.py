@@ -25,6 +25,7 @@ import spambuntu_boxes_watch as guard  # noqa: E402
 import spambuntu_boxes_holders as holders  # noqa: E402
 import spambuntu_boxes_identity as identity  # noqa: E402
 import spambuntu_boxes_recall as recall  # noqa: E402
+import spambuntu_boxes_sharing as sharing  # noqa: E402
 import spambuntu_boxes_sogo as sogo  # noqa: E402
 import spambuntu_boxes_twofactor as twofactor  # noqa: E402
 
@@ -54,9 +55,14 @@ class Sogo:
     """Webmail simulé : ce que contient la base, et les commandes reçues."""
     def __init__(self, content='{"/Users/a": {"name": "Personnel", "items": {"1.ics": "RDV"}}}'):
         self.content, self.sql, self.commands, self.left = content, [], [], "0"
+        self.shares = '{"acl": [], "names": {}, "settings": {}}'
 
     def psql(self, sql, *_):
         self.sql.append(sql)
+        if "json_build_object('acl'" in sql:            # partages accordés par les utilisateurs
+            return self.shares
+        if "c_uid, c_settings" in sql:
+            return "{}"
         return self.left if "count(*)" in sql else self.content if "json_object_agg" in sql else ""
 
     def run(self, cmd, **kw):
@@ -91,9 +97,63 @@ def test_a_deleted_then_recreated_account_waits_for_a_decision(tree):
     aside = tree.p(message.split("gardé dans ")[1].split(" : ")[0])
     assert (aside / "boite/Maildir/cur/1").read_text() == "ancien" and "RDV" in (aside / "agendas-contacts.json").read_text()
     assert aside.stat().st_mode & 0o777 == 0o700 and aside.parent.stat().st_mode & 0o777 == 0o700
-    assert not tree.p("/var/vmail/exemple.fr/a").exists() and web.commands == [["runuser", "-u", "sogo", "--", "sogo-tool", "remove", A]]
+    assert not tree.p("/var/vmail/exemple.fr/a").exists() and ["runuser", "-u", "sogo", "--", "sogo-tool", "remove", A] in web.commands
     assert any("sogo_acl WHERE c_uid" in q for q in web.sql)
     assert apply(tree, A)[A]["id"] != first[A]["id"]
+
+
+def share(tree, **changes):
+    sharing.SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    sharing.SETTINGS_PATH.write_text(sharing.dump(sharing.validate({"enabled": True, **changes})))
+
+
+def test_becoming_a_shared_box_changes_the_key_not_the_holder(tree):
+    B = "b@exemple.fr"
+    share(tree)
+    first = apply(tree, A, B)
+    share(tree, shared=[{"address": A, "members": [{"who": B}]}])
+    shared = apply(tree, A, B)
+    assert shared[A]["shared"] and shared[A]["id"] == first[A]["id"] and holders.key(shared[A]) != holders.key(first[A])
+    assert holders.key(shared[B]) == holders.key(first[B]) and apply(tree, A, B) == shared            # stable ensuite
+    share(tree)
+    alone = apply(tree, A, B)
+    assert not alone[A]["shared"] and len({holders.key(r[A]) for r in (first, shared, alone)}) == 3
+    old = {k: v for k, v in alone[A].items() if k != "shared"}                                      # registre d'avant le partage
+    assert holders.parse(json.dumps({"accounts": {A: old}}))[A] == alone[A]
+
+
+def test_a_deleted_shared_box_waits_for_a_decision_too(tree):
+    B = "b@exemple.fr"
+    share(tree, shared=[{"address": A, "members": [{"who": B}]}])
+    before = apply(tree, A, B)
+    gone = apply(tree, B)
+    assert gone[A]["gone"]
+    with pytest.raises(boxes.BoxesError, match="a déjà servi"):
+        apply(tree, A, B)
+    share(tree)
+    decide(tree, A, "same")
+    assert holders.key(apply(tree, A, B)[A]) != holders.key(before[A])
+
+
+def test_the_next_holder_inherits_no_share(tree, monkeypatch):
+    B, C = "b@exemple.fr", "c@exemple.fr"
+    share(tree, shared=[{"address": B, "members": [{"who": A}, {"who": C}]}],
+          lists=[{"address": "l@exemple.fr", "members": [A, C], "senders": "chosen", "allowed": [A]}])
+    apply(tree, A, B, C)
+    tree.p("/var/vmail/exemple.fr/a").mkdir(parents=True)
+    apply(tree, B, C)
+    web = Sogo()
+    web.shares = json.dumps({"acl": [], "names": {}, "settings": {C: json.dumps({"Mail": {"DelegateTo": [A]}})}})
+    monkeypatch.setattr(sharing, "still_open", lambda user, owner=None: [C])
+    with pytest.raises(boxes.BoxesError, match="encore accès.*c@exemple.fr"):
+        decide(tree, A, "other", web)
+    assert not any("sogo-tool" in c for c in web.commands) and holders.load(paths(tree))[A]["gone"]          # rien n'a été déplacé
+    monkeypatch.setattr(sharing, "still_open", lambda user, owner=None: [])
+    decide(tree, A, "other", web)
+    left = sharing.load(paths(tree))
+    assert left["shared"][0]["members"] == [{"who": C, "write": True, "send": True}]
+    assert left["lists"][0]["members"] == [C] and left["lists"][0]["senders"] == "members"              # refermée, pas ouverte
+    assert any("DELETE FROM sogo_acl WHERE c_uid = 'a@exemple.fr' AND split_part" in q for q in web.sql)
 
 
 def test_a_decision_does_not_last(tree, monkeypatch):
@@ -370,6 +430,20 @@ def test_unrelated_change_keeps_factors(real_factors):
     assert "application" in still() and "facteur" in still()
 
 
+def test_no_personal_key_opens_a_shared_box(real_factors):
+    B = "b@exemple.fr"
+    share(real_factors)
+    apply(real_factors, A, B)
+    still = real_factors.enrol(A)
+    assert len(still()) == 4
+    share(real_factors, shared=[{"address": A, "members": [{"who": B}]}])
+    apply(real_factors, A, B)
+    assert not still()
+    share(real_factors)                                             # le compte redevenu personnel ne les retrouve pas
+    apply(real_factors, A, B)
+    assert not still()
+
+
 def test_deleted_address_is_not_born_locked(real_factors):
     apply(real_factors, A)
     real_factors.enrol(A)
@@ -379,7 +453,9 @@ def test_deleted_address_is_not_born_locked(real_factors):
 
 
 @pytest.mark.parametrize("path", ["released", "aside", "gone", "console"])
-def test_directory_address_changes_hands(real_factors, path):
+def test_directory_address_changes_hands(real_factors, path, monkeypatch):
+    monkeypatch.setattr(sogo, "psql", Sogo().psql)
+    monkeypatch.setattr(sogo, "flush_cache", lambda: True)
     with_directory(real_factors, {MARIE: user(OLD)})
     apply(real_factors)
     still = real_factors.enrol(MARIE)

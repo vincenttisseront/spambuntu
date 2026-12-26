@@ -48,6 +48,12 @@ def test_rules_use_numbers_and_ignore_missing_accounts():
     assert "flush ruleset" not in text and 'oifname "lo"' in text and "policy accept" in text
 
 
+def test_boxes_node_keeps_its_unauthenticated_smtp_for_postfix():
+    """Le webmail et nginx n'ont pas de compte « spambuntu » : ils sont exclus en ne nommant que ceux qui ont le droit."""
+    wanted = local.declared(APPLIANCE, "boxes")
+    assert wanted["ports"][(25, "tcp")] == ["postfix"] and (25, "tcp") not in local.declared(APPLIANCE)["ports"]
+
+
 def test_nobody_known_still_gives_valid_rules():
     text = local.render(local.declared(APPLIANCE), lambda name: None)
     assert "{ }" not in text and "{  }" not in text and "dport 6379 meta skuid != { 0 } reject" in text

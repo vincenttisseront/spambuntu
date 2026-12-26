@@ -65,11 +65,13 @@ def test_boxes_role_installs_only_its_parts(boxes):
                      "spambuntu-boxes-guard-mail.path", "spambuntu-boxes-guard-mail.timer",
                      "spambuntu-boxes-access.service", "spambuntu-boxes-access.path", "spambuntu-boxes-access.timer",
                      "spambuntu-boxes-restore.service", "spambuntu-boxes-imap.service", "spambuntu-boxes-imap-plan.service",
-                     "spambuntu-boxes-imap-forget.service", "spambuntu-boxes-imap-forget.timer"}
+                     "spambuntu-boxes-imap-forget.service", "spambuntu-boxes-imap-forget.timer",
+                     "spambuntu-boxes-policy.service", "spambuntu-boxes-policy.socket", "spambuntu-boxes-revoke.service", "spambuntu-boxes-revoke.socket"}
     wrappers = {p.name for p in (dest / "usr/local/sbin").iterdir()}
     assert wrappers == {"spambuntu-update", "spambuntu-passwd", "spambuntu-boxes", "spambuntu-boxes-firewall",
                         "spambuntu-boxes-backup", "spambuntu-boxes-migrate", "spambuntu-boxes-imap", "spambuntu-boxes-holder", "spambuntu-boxes-link", "spambuntu-boxes-clients",
                         "spambuntu-boxes-identity", "spambuntu-boxes-flow", "spambuntu-boxes-recall", "spambuntu-boxes-watch", "spambuntu-boxes-access",
+                        "spambuntu-boxes-sharing", "spambuntu-list", "spambuntu-sieve-send",
                         "spambuntu-accounts", "spambuntu-audit", "spambuntu-local"}
     assert (dest / "etc/spambuntu/webui.json").is_file()
     assert _mode(dest / "var/vmail") == "0o750"
@@ -93,8 +95,8 @@ def test_boxes_sudoers_only_start_known_units(boxes):
         "boxes-link pair", "boxes-link unpair", "boxes-identity apply", "boxes-identity test", "boxes-identity accept",
         "boxes-flow set", "boxes-recall list", "boxes-recall restore", "boxes-watch list", "boxes-watch decide",
         "boxes-backup console", "boxes-imap console", "boxes-holder decide",
-        "boxes-access apply", "boxes-access read", "boxes-access act")]
-    assert len(re.findall(r"^\s+/", text, re.M)) == 30 and "*" not in text
+        "boxes-access apply", "boxes-access read", "boxes-access act", "boxes-sharing show", "boxes-sharing change")]
+    assert len(re.findall(r"^\s+/", text, re.M)) == 32 and "*" not in text
     if shutil.which("visudo"):
         run(["visudo", "-cf", str(ROOT / "appliance/sudoers/spambuntu-boxes")])
 
@@ -181,7 +183,8 @@ def test_local_ports_are_closed_to_the_console_but_not_to_sieve():
     """Le port 25 local est de confiance : la console n'y a pas accès, les réponses d'absence de Dovecot (vmail) si."""
     local = _load("spambuntu_local", ROOT / "appliance/admin/spambuntu_local.py")
     wanted = local.declared(ROOT / "appliance", "boxes")
-    assert wanted["confined"] == ["spambuntu", "spambuntu-sso", "spambuntu-guard"] and wanted["accounts"] == ["spambuntu", "vmail", "spambuntu-sso", "spambuntu-guard"]
+    assert wanted["confined"] == ["spambuntu", "spambuntu-sso", "spambuntu-guard", "spambuntu-partage"]
+    assert wanted["accounts"] == ["spambuntu", "vmail", "spambuntu-sso", "spambuntu-guard", "spambuntu-partage"]
     rules = local.render(wanted, {"spambuntu": 900, "vmail": 5000}.get)
     assert "tcp dport { 25, 465, 587 } meta skuid { 900 } reject" in rules and "meta skuid 900 tcp dport != { 53 } reject" in rules
     assert "5000" not in rules

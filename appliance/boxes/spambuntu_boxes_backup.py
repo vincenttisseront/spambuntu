@@ -898,6 +898,9 @@ class Backup:
             access.import_factors(self.p)
         except (boxes.BoxesError, OSError, ValueError, subprocess.SubprocessError) as exc:
             raise BackupError(f"Seconds facteurs non restaurés ({exc})") from None
+        index = self.p(f"{VMAIL}/.partage")                                  # partages de dossiers : refait par « apply » d'après les droits restaurés
+        if index.is_dir() and not index.is_symlink():
+            (index / "partages.db").unlink(missing_ok=True)
         # Régénère les fichiers de Dovecot et de Postfix, démarre les deux, remplace les comptes du webmail.
         self.check([sys.executable, "-I", str(Path(boxes.__file__).resolve()), "apply"], "Application de la configuration impossible")
 

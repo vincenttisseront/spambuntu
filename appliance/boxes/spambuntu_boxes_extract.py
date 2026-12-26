@@ -553,7 +553,7 @@ def extract(b, folder: Path, choice: Choice, run=migrate._run, psql=sogo.psql, r
         if "mail" in choice.scopes:
             report["mail"] = put_messages(b, choice, picker, account["quota_mb"], time.strftime("%d-%m-%Y"), run)
         kinds = [k for scope, k in (("calendars", "Calendar"), ("contacts", "Contacts")) if scope in choice.scopes]
-        if kinds and not account["enabled"]:
+        if kinds and not (account["enabled"] or account.get("shared")):
             report["notes"].append("compte désactivé : agendas et contacts non remis (activez-le puis relancez)")
         elif kinds:
             b.fetch_dump(folder, manifest, dump)

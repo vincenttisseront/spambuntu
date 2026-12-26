@@ -11,7 +11,8 @@ hasard pour un compte de la console, celui de l'entrée pour un compte de l'annu
     d'atteinte (/var/vmail/.comptes-supprimes) et l'agenda retiré du webmail, avant que le suivant n'arrive ;
   - une sauvegarde ou un retrait fait du temps de l'ancien titulaire n'est pas remis au nouveau sans accord ;
   - second facteur, mots de passe d'application et sessions ne valent que pour la « clé » du titulaire (key), qui change aussi quand un compte
-    supprimé revient : même si leur effacement a échoué, rien de l'ancien compte n'ouvre le suivant.
+    supprimé revient, ou qu'un compte devient une boîte partagée ou cesse de l'être : même si leur effacement a échoué, rien de l'ancien compte n'ouvre
+    le suivant.
 """
 from __future__ import annotations
 
@@ -46,10 +47,12 @@ class HolderError(boxes.BoxesError):
 # --------------------------------------------------------------------------- registre
 
 def parse(text: str) -> dict:
-    """{adresse: {"id", "since", "back", "gone", "local", "next"}}. since 0 : titulaire présent avant ce registre ; back : dernier retour d'un compte supprimé."""
+    """{adresse: {"id", "since", "back", "gone", "local", "next", "shared"}}. since 0 : titulaire présent avant ce registre ; back : dernier retour d'un compte supprimé,
+    ou dernier passage entre compte et boîte partagée."""
     try:
         accounts = json.loads(text)["accounts"]
-        return {a: {"id": str(e["id"]), "since": int(e["since"]), "gone": int(e["gone"]), "local": bool(e["local"]), "next": int(e.get("next", 0)), "back": int(e.get("back", 0))}
+        return {a: {"id": str(e["id"]), "since": int(e["since"]), "gone": int(e["gone"]), "local": bool(e["local"]), "next": int(e.get("next", 0)), "back": int(e.get("back", 0)),
+                    "shared": bool(e.get("shared", False))}
                 for a, e in accounts.items()}
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise HolderError("Registre des titulaires illisible") from None
@@ -70,7 +73,7 @@ def dump(entries: dict) -> str:
 
 
 def entry(ident: str | None = None, since: int = 0, gone: int = 0, local: bool = True) -> dict:
-    return {"id": ident or f"local:{secrets.token_hex(16)}", "since": since, "gone": gone, "local": local, "next": 0, "back": 0}
+    return {"id": ident or f"local:{secrets.token_hex(16)}", "since": since, "gone": gone, "local": local, "next": 0, "back": 0, "shared": False}
 
 
 def key(e: dict | None) -> str:
@@ -78,9 +81,14 @@ def key(e: dict | None) -> str:
     return f"{e['id']}#{e['back'] or e['since']}" if e else ""
 
 
+def later(old: dict, now: int) -> int:
+    """Nouvelle valeur de « back », donc nouvelle clé : avance toujours, même dans la même seconde ou après un recul de l'horloge."""
+    return max(now, old["back"] + 1, old["since"] + 1)
+
+
 def returned(old: dict, now: int, **changes) -> dict:
-    """Titulaire de nouveau en service. « back » avance toujours, même dans la même seconde ou après un recul de l'horloge."""
-    return {**old, "gone": 0, "next": 0, "back": max(now, old["back"] + 1, old["since"] + 1) if old["gone"] else old["back"], **changes}
+    """Titulaire de nouveau en service."""
+    return {**old, "gone": 0, "next": 0, "back": later(old, now) if old["gone"] else old["back"], **changes}
 
 
 def on_disk(p=Path) -> set:
@@ -151,6 +159,10 @@ def plan(local: dict, served: dict, p=Path, now: float | None = None) -> str:
             asked.append(address)
         else:
             out[address] = entry(since=now)
+    for account in served["accounts"]:                  # mots de passe d'application et sessions d'une personne n'ouvrent pas la boîte partagée, ni l'inverse
+        address, shared = account["address"], bool(account.get("shared"))
+        if address in out and out[address]["shared"] != shared:
+            out[address] = {**out[address], "shared": shared, "back": later(out[address], now)}
     if asked:
         shown = ", ".join(sorted(asked)[:5]) + (f" et {len(asked) - 5} autre(s)" if len(asked) > 5 else "")
         raise HolderError(f"{shown} : cette adresse a déjà servi et son courrier est encore là. Dites d'abord à qui elle va : {COMMAND}")
@@ -282,6 +294,24 @@ def put_aside(address: str, tag: str, p=Path, run=None, psql=None) -> str:
     return f"{VMAIL / ASIDE / name}{note}"
 
 
+def forget_sharing(address: str, p=Path, run=None, psql=None, group: str | None = "spambuntu") -> None:
+    """Partages, délégations, boîtes et listes : le suivant n'hérite de rien. Déjà fait à la suppression d'un compte de la console ; pas pour un compte
+    disparu de l'annuaire, ni si le webmail était arrêté."""
+    import spambuntu_boxes_sharing as sharing
+    import spambuntu_boxes_sogo as sogo
+    try:
+        settings = sharing.load(p)
+        new = sharing.validate(sharing.forget_member(settings, address))
+        if new != settings:                             # l'adresse n'est pas en service : les règles déjà appliquées ne la citent pas
+            boxes.write_atomic(p(sharing.SETTINGS_PATH), sharing.dump(new), 0o640, group)
+        sharing.forget_shares(address, psql or sogo.psql, run or boxes._run, sogo.flush_cache if psql is None else lambda: None)
+        left = sharing.still_open(address)
+    except (sogo.SogoError, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        raise HolderError(f"Les partages de l'ancien titulaire de {address} n'ont pas pu être retirés, rien n'a été déplacé : {exc}") from None
+    if left:
+        raise HolderError(f"{address} a encore accès à des dossiers de {', '.join(left[:5])} : rien n'a été déplacé, réessayez")
+
+
 def decide(address, choice, p=Path, run=None, psql=None, group: str | None = "spambuntu") -> dict:
     import spambuntu_boxes_identity as identity
     if choice not in (SAME, OTHER) or not isinstance(address, str):
@@ -302,6 +332,7 @@ def decide(address, choice, p=Path, run=None, psql=None, group: str | None = "sp
             # Écrit d'abord : si la suite échoue une fois les messages déplacés, l'adresse reste « à décider » au lieu de passer pour neuve.
             entries.setdefault(address, entry(gone=now))
             boxes.write_atomic(p(PATH), dump(entries), 0o640, group)
+            forget_sharing(address, p, run, psql, group)
             where = put_aside(address, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now)), p, run, psql)
             entries.pop(address, None)
             source = identity.load_source(p)

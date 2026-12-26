@@ -23,7 +23,7 @@ rm export-grommunio.tar</pre>
 
 <section class="card">
   <h2>3. Analyser puis importer</h2>
-  <p>L'analyse ne modifie rien. L'import crée les domaines, comptes et alias manquants, puis copie courrier, agendas, tâches et contacts.
+  <p>L'analyse ne modifie rien. L'import crée les domaines, comptes, alias, boîtes partagées et listes manquants, puis copie courrier, agendas, tâches, contacts et partages.
     Relancez l'export puis l'import pour reprendre ce qui a changé : ce qui a été modifié sur ce nœud n'est jamais écrasé.</p>
   <div class="actions">
     <form method="post" action="{{ url_for('boites.migration_start', action='plan') }}">
@@ -57,6 +57,7 @@ rm export-grommunio.tar</pre>
     <li>{{ summary.event }} événement(s), {{ summary.task }} tâche(s), {{ summary.contact }} contact(s)</li>
     <li>Domaines à ajouter : {{ summary.domains | join(', ') or 'aucun' }}</li>
     <li>Comptes à créer : {{ summary.created | length }} ; déjà présents : {{ summary.existing | length }} ; alias à créer : {{ summary.aliases | length }}</li>
+    {% if summary.shared or summary.lists or summary.shares or summary.delegates %}<li>Boîtes partagées : {{ summary.shared | join(', ') or 'aucune' }} ; listes de diffusion : {{ summary.lists | join(', ') or 'aucune' }} ; partages entre utilisateurs : {{ summary.shares }} ; envois au nom d'un autre : {{ summary.delegates }}. L'import active le <a href="{{ url_for('boites.shared_page') }}">partage</a> s'il en a besoin.</li>{% endif %}
     {% if summary.locked %}<li>Sans mot de passe, à définir dans <a href="{{ url_for('boites.accounts_page') }}">Comptes</a> : {{ summary.locked | join(', ') }}</li>{% endif %}
   </ul>
 </section>

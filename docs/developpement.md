@@ -82,7 +82,8 @@ au moindre refus, tout est restauré.
   refusé par nftables (`admin/spambuntu_local.py`). Un nouveau client d'un port s'y ajoute, sinon il reçoit « connexion refusée ».
   Ports pris : 11332 à 11334 (Rspamd), 11340 (IA), 11341 (sandbox), 11342 (fichiers : YARA, politique), 11343 (liens et
   réécriture), 11344 à 11346 (réputation et contrôles SMTP), 8443 (console), 8444 (worker sandbox → passerelle), 8445 (portail),
-  8446 (nœuds Boîtes → passerelle), 11347 (archivage). Nœud Boîtes : 11350 (service de connexion), 11351 (surveillance des connexions), 20000 et 20001 (SOGo).
+  8446 (nœuds Boîtes → passerelle), 11347 (archivage). Nœud Boîtes : 11350 (service de connexion), 11351 (surveillance des connexions), 20000 et 20001 (SOGo) ; le contrôle des envois
+  n'a pas de port (sockets `spambuntu-partage*` de Postfix).
 * **Événements** : `common/spambuntu_events.py`, `emit("moteur", "genre", qid=…, verdict=…, threat=…)`, dans
   `/var/log/spambuntu/<moteur>/events.jsonl` (répertoire déclaré dans le manifeste : `install.sh` en tire aussi la rotation, faite avec le compte
   propriétaire). Jamais de contenu ni de secret. La console et le portail masquent les jetons de leurs journaux (`common/spambuntu_weblog.py`) : une

@@ -18,6 +18,8 @@ Appairage avec la passerelle et supervision du nœud : [nœuds Boîtes](noeuds-b
 Comptes d'Active Directory ou d'OpenLDAP, connexion unique : [annuaire](boites-annuaire.md). Force brute, journal des connexions, double authentification : [protection des accès](boites-acces.md).
 Courrier interne filtré, comptes surveillés, messages retirés après livraison : [protection du courrier](protection-courrier.md).
 
+Boîtes partagées, partages entre utilisateurs, listes de diffusion : [partage](boites-partage.md).
+
 Reprise d'un serveur existant : [grommunio](migration-grommunio.md) ; [IMAP, Exchange, Microsoft 365, fichiers ICS et VCF](migration-imap.md). Outlook et Thunderbird : [logiciels de messagerie](outlook.md).
 
 ## Lots
@@ -57,9 +59,13 @@ Reprise d'un serveur existant : [grommunio](migration-grommunio.md) ; [IMAP, Exc
 - Pare-feu : `spambuntu-boxes-firewall render|apply`, relancé à chaque changement de `boxes.json`. Port 25 fermé tant que
   `gateway` est vide.
 - Cloisonnement local (`spambuntu-local`, comme sur la passerelle) : le compte de la console n'ouvre rien en local que le DNS. Le port 25
-  local est de confiance : sans cela, une console détournée enverrait au nom de n'importe qui et la passerelle signerait. `vmail` y a droit
-  (réponses d'absence et redirections Sieve).
-- 465/587 : un compte n'envoie que depuis son adresse ou un alias (table `virtual`) dont il est destinataire.
+  local est de confiance : sans cela, une console détournée enverrait au nom de n'importe qui et la passerelle signerait. Il n'est ouvert qu'à root
+  et à Postfix ; `/usr/sbin/sendmail` qu'à root, `vmail` et `spambuntu-partage` (`authorized_submit_users`). Un autre programme du nœud qui
+  doit envoyer un avis passe par root, ou par 465/587 avec un compte.
+- Réponses d'absence et redirections Sieve : Dovecot les confie à `spambuntu-sieve-send` (`sendmail_path`), qui écarte une réponse dont l'en-tête From n'est pas une
+  adresse du compte (journal : `journalctl -t spambuntu-sieve`).
+- 465/587 : un compte n'envoie que depuis son adresse ou un alias (table `virtual`) dont il est destinataire ; avec le partage, aussi depuis les boîtes partagées et les
+  adresses qu'on lui a déléguées, et l'en-tête From est contrôlé.
 
 - Dovecot 2.4 : syntaxe incompatible avec 2.3 (`%{user | domain}`, `quota_storage_size`, `sieve_script`...). Un quota de
   compte est le champ `userdb_quota_storage_size` ; une livraison peut le dépasser une fois de 10 Mo (`quota_storage_grace`).
@@ -88,9 +94,9 @@ Reprise d'un serveur existant : [grommunio](migration-grommunio.md) ; [IMAP, Exc
   répond 501 et reste blanche.
 - Sessions inactives fermées après 12 heures ; 10 échecs de connexion bloquent le compte 5 minutes dans le webmail.
 - Nombre de processus : `PREFORK=` dans `/etc/default/sogo` (10 par défaut ; une requête à la fois par processus).
-- Limites connues : une invitation adressée à un collègue qui n'a encore jamais ouvert son agenda n'y est pas inscrite ; pas de
-  partage de dossiers de messagerie, de rappels par courriel ni de changement de mot de passe dans le webmail ; supprimer un
-  compte ne supprime ni ses messages ni ses agendas (voir « Adresse réutilisée »).
+- Limites connues : une invitation adressée à un collègue qui n'a encore jamais ouvert son agenda n'y est pas inscrite ; pas
+  de rappels par courriel ni de changement de mot de passe dans le webmail ; supprimer un
+  compte ne supprime ni ses messages ni ses agendas, mais efface les partages donnés et reçus (voir « Adresse réutilisée »).
 
 ## Adresse réutilisée
 - Supprimer un compte laisse son courrier et ses agendas sur le nœud. Recréer l'adresse est refusé tant que l'administrateur n'a pas dit à qui elle va : dans le

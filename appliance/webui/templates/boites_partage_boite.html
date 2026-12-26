@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ box.address or 'Nouvelle boîte partagée' }} · Spambuntu{% endblock %}
+{% block content %}
+<p class="back"><a class="btn" href="{{ url_for('boites.shared_page') }}">{{ icon('arrow-left') }}Boîtes partagées</a></p>
+<h1>{{ box.address or 'Nouvelle boîte partagée' }}</h1>
+{{ f.form_error(error) }}
+<form method="post" action="{{ url_for('boites.shared_update', address=box.address) if existing else url_for('boites.shared_create') }}" class="card form">{{ f.csrf() }}
+  <h2>{{ box.address if existing else 'Boîte' }}</h2>
+  {% if not existing %}
+  {{ f.select('create', 'Adresse', (('new', 'Créer une nouvelle boîte'), ('convert', 'Partager un compte existant')), create) }}
+  <div class="grid" data-show-if="create=new">
+    <label>Identifiant<input name="local" value="{{ typed.get('local', '') if typed }}" placeholder="contact" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    <label>Domaine<select name="domain">{% for d in domains %}<option value="{{ d }}"{% if typed and typed.get('domain', '') == d %} selected{% endif %}>@{{ d }}</option>{% endfor %}</select></label>
+  </div>
+  {% if reused %}
+  <div data-show-if="create=new">
+    <label class="check"><input type="radio" name="holder" value="other"> Commencer avec une boîte vide : mettre de côté l'ancien courrier, les agendas et les contacts</label>
+    <label class="check"><input type="radio" name="holder" value="same"> Reprendre l'ancien courrier : les membres de la boîte partagée le verront</label>
+  </div>
+  {% endif %}
+  <div data-show-if="create=convert">
+    {{ f.text('existing', 'Adresse du compte', typed.get('existing', '') if typed else '', 'Ses messages sont gardés. Plus personne ne se connecte avec son mot de passe, et les partages que son titulaire avait accordés sont retirés.', placeholder='contact@' ~ (domains[0] if domains else 'exemple.fr')) }}
+  </div>
+  {% endif %}
+  <div class="grid"{% if not existing %} data-show-if="create=new"{% endif %}>
+    <label>Nom affiché<input name="name" value="{{ typed.get('name', '') if typed else box.name }}" maxlength="{{ max_name }}" autocomplete="off" placeholder="Service clients"></label>
+    <label>Quota (Mo)<input name="quota_mb" type="number" min="1" max="{{ max_quota }}" value="{{ typed.get('quota_mb', '') if typed else box.quota_mb }}"></label>
+  </div>
+
+  <h2>Membres</h2>
+  {% if box.members %}
+  <div class="scroll"><table class="list">
+    <thead><tr><th>Personne ou groupe</th><th>Accès</th></tr></thead>
+    <tbody>
+    {% for m in box.members %}
+      <tr>
+        <td class="addr">{{ m.who }}{% if not m.who.startswith('groupe:') and m.who not in rights %} <span class="pill cat-tagged">Sans compte</span>{% endif %}<input type="hidden" name="member-who" value="{{ m.who }}"></td>
+        <td><select name="member-access" aria-label="Accès de {{ m.who }}">{% for key, label in access %}<option value="{{ key }}"{% if key == chosen.get(m.who, access_of(m)) %} selected{% endif %}>{{ label }}</option>{% endfor %}<option value="remove"{% if chosen.get(m.who) == 'remove' %} selected{% endif %}>Retirer</option></select></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <p class="hint-text">Une personne retirée est coupée tout de suite : ses sessions de courrier sont fermées et ses envois refusés.</p>
+  {% endif %}
+  <div class="grid">
+    {{ f.lines('add', 'Ajouter des membres', typed.get('add', '') if typed else '', 'Une adresse par ligne. Groupe de l\'annuaire : « groupe: » suivi de l\'adresse du groupe ; ses membres suivent l\'annuaire à chaque synchronisation.', 4, 'prenom.nom@' ~ (domains[0] if domains else 'exemple.fr')) }}
+    {{ f.select('add_access', 'Accès des membres ajoutés', access, typed.get('add_access', '') if typed else 'write-send', '« Envoyer » : au nom de la boîte.') }}
+  </div>
+  {{ f.save('Enregistrer' if existing else 'Créer la boîte') }}
+</form>
+
+{% if existing %}
+{% if rights %}
+<section class="card">
+  <h2>Accès en vigueur</h2>
+  <p class="muted small">Groupes dépliés : {{ rights|length }} personne(s).</p>
+  <div class="scroll"><table class="list"><thead><tr><th>Personne</th><th>Accès</th></tr></thead><tbody>
+  {% for who, r in (rights|dictsort)[:200] %}<tr><td class="addr">{{ who }}</td><td>{{ dict(access)[access_of(r)] }}</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endif %}
+<form method="post" action="{{ url_for('boites.shared_remove', address=box.address) }}" class="card form">{{ f.csrf() }}
+  <h2>Ne plus partager</h2>
+  <p class="muted small">Tous les membres perdent leur accès. La boîte et ses messages restent dans un compte désactivé, qui continue de recevoir ; vous pourrez le réactiver ou le supprimer dans Comptes.</p>
+  {{ f.check('confirm', 'Je confirme le retrait du partage de ' ~ box.address, False) }}
+  <div class="actions"><button type="submit" class="danger">Ne plus partager</button></div>
+</form>
+{% endif %}
+{% endblock %}

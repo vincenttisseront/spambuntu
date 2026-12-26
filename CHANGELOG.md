@@ -79,8 +79,20 @@ console web de l'appliance au moment de proposer la mise à jour.
 - **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
   repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les
   contacts. L'analyse préalable ne modifie rien ; l'import se relance sans écraser ce qui a changé sur le nœud.
-- Non repris, listé dans le rapport : règles, transferts, réponses d'absence, partages et dossiers publics
+- La reprise comprend les boîtes partagées et leurs membres, les partages de dossiers, d'agendas et de carnets, l'envoi « de la part de » et les listes de diffusion avec
+  leurs expéditeurs autorisés. Personne n'obtient plus de droits qu'avant ; ce qui n'a pas d'équivalent est nommé dans le rapport.
+- Non repris, listé dans le rapport : règles, transferts, réponses d'absence et dossiers publics
   (voir `docs/migration-grommunio.md`).
+- **Boîtes partagées** : contact@ s'ouvre à plusieurs personnes avec leur propre mot de passe, dans le webmail et en IMAP, avec son agenda et son carnet. Seuls les membres
+  choisis envoient en son nom. Membres ou groupes de l'annuaire se gèrent dans la page « Partage et listes » ; un membre retiré est coupé tout de suite
+  (voir `docs/boites-partage.md`). Désactivé par défaut.
+- **Partage entre utilisateurs** : chacun partage ses dossiers de courrier dans le webmail, et peut permettre à un collègue d'envoyer en son nom ; le message dit qui l'a écrit.
+- **Listes de diffusion** : vous choisissez qui peut y écrire (membres, domaine, personnes choisies, tout le monde). Une adresse usurpée ne suffit pas, et une liste n'envoie
+  jamais d'avis de non-remise.
+- Une fois le partage ou une liste en service, un compte ne peut plus afficher comme expéditeur l'adresse d'un collègue qui ne l'a pas permis.
+- Supprimer un compte efface les partages qu'il avait donnés et reçus.
+- Sécurité : une réponse d'absence ne part plus qu'au nom de son titulaire. Un filtre modifié pouvait la faire partir au nom d'un collègue.
+- Sécurité : sur le nœud, seuls root, les filtres et les listes déposent un message sans mot de passe (`sendmail`, port 25 local). La console, le webmail et nginx ne le peuvent plus.
 - **Appairage avec la passerelle** en une étape : un code à usage unique règle les deux machines (domaines, destination, destinataires valides,
   courrier sortant). Les comptes créés ou supprimés sont transmis en quelques secondes. Le nœud n'obtient que les domaines accordés sur la passerelle et
   n'envoie qu'au nom de ces domaines (voir `docs/noeuds-boites.md`).

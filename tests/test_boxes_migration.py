@@ -29,12 +29,12 @@ def test_sha512_crypt_hashes_are_accepted_with_a_bounded_cost():
 
 # ------------------------------------------------------------------ paquet
 
-def write_package(root: Path, accounts: list, mailboxes: dict, domains=("exemple.fr",), aliases=(), notes=()):
+def write_package(root: Path, accounts: list, mailboxes: dict, domains=("exemple.fr",), aliases=(), notes=(), lists=()):
     """`mailboxes` : adresse -> (dossiers, éléments) ; chaque élément porte son contenu dans « data »."""
     root.mkdir(parents=True, exist_ok=True)
     (root / "manifest.json").write_text(json.dumps({"format": "spambuntu-migration", "version": 1, "source": "mail.exemple.fr",
                                                      "created": "2026-12-26T00:00:00Z", "domains": list(domains),
-                                                     "accounts": accounts, "aliases": list(aliases), "notes": list(notes)}))
+                                                     "accounts": accounts, "aliases": list(aliases), "notes": list(notes), "lists": list(lists)}))
     for address, (folders, items) in mailboxes.items():
         base = root / "accounts" / address
         entries = []
@@ -295,6 +295,9 @@ def node(tmp_path, monkeypatch):
         def group(self, name):
             return None
 
+        def p(self, path):
+            return tmp_path / str(path).lstrip("/")
+
     write_package(tmp_path / "pkg", [account(), account("compta@exemple.fr", password_hash=None, status="shared")],
                   {"jean@exemple.fr": (FOLDERS, [mail(1), event(2), contact(3)]), "compta@exemple.fr": (FOLDERS, [mail(7)])},
                   aliases=[{"address": "j@exemple.fr", "targets": ["jean@exemple.fr"]}], notes=["règle à recréer"])
@@ -417,8 +420,8 @@ def test_export_reads_accounts_lists_and_keeps_passwords(tmp_path):
     jean, ldap = data["accounts"]
     assert jean["name"] == "Jean Dûr" and jean["password_hash"] == CRYPT and jean["quota_kb"] == 2048
     assert ldap["password_hash"] is None and ldap["status"] == "suspended"
-    assert data["aliases"] == [{"address": "j@exemple.fr", "targets": ["jean@exemple.fr"]},
-                               {"address": "equipe@exemple.fr", "targets": ["jean@exemple.fr"]}]
+    assert data["aliases"] == [{"address": "j@exemple.fr", "targets": ["jean@exemple.fr"]}]
+    assert data["lists"] == [{"address": "equipe@exemple.fr", "members": ["jean@exemple.fr"], "senders": "all", "allowed": []}]
     notes = "\n".join(data["notes"])
     assert "dehors@ailleurs.test" in notes and "redirection" in notes and "LDAP" in notes
     with pytest.raises(export.ExportError, match="Domaine inconnu"):

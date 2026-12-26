@@ -29,6 +29,7 @@ import boites_liaison
 import boites_identite
 import boites_migration
 import boites_outlook
+import boites_partage
 import boites_protection
 import boites_sauvegarde
 import listing
@@ -42,6 +43,7 @@ from kit import changed_fields
 UNIT = "spambuntu-boxes-apply.service"
 SERVICES = (("dovecot", "Lecture du courrier (Dovecot)"), ("postfix", "Transport du courrier (Postfix)"),
             ("sogo", "Webmail, agendas et contacts (SOGo)"), ("nginx", "Accès web sécurisé (nginx)"))
+SHARING = ("spambuntu-boxes-policy", "Contrôle des envois partagés")     # affiché quand le partage sert : sans lui, plus aucun compte n'envoie
 MAIL_DIR = "/var/vmail"
 BACKUP_LATE = 48 * 3600     # sauvegarde quotidienne : au-delà, la dernière réussie est trop ancienne
 STUCK_AFTER = 20        # secondes : une application dure bien moins ; au-delà, proposer de la relancer
@@ -52,7 +54,7 @@ STUCK_AFTER = 20        # secondes : une application dure bien moins ; au-delà,
 def service_states() -> dict:
     """État des services (lecture seule, sans privilège). Un état inconnu n'est jamais présenté comme une panne."""
     states = {}
-    for unit, _ in SERVICES:
+    for unit, _ in (*SERVICES, SHARING):
         try:
             res = subprocess.run(["/usr/bin/systemctl", "is-active", unit], capture_output=True, text=True, timeout=5, check=False)
             states[unit] = res.stdout.strip() or "unknown"
@@ -129,6 +131,15 @@ def used_before(address: str) -> bool:
     return bool(entry) and (entry["gone"] > 0 or not entry["local"])
 
 
+def hand_over(kit, address: str, choice, question: str) -> None:
+    """À qui va une adresse qui a déjà servi : `question` si l'administrateur ne l'a pas dit."""
+    if choice not in (holders.SAME, holders.OTHER):
+        raise boxcfg.BoxesError(question)
+    done = kit.tool("spambuntu-boxes-holder", ["decide"], 300, stdin=json.dumps({"address": address, "choice": choice, "actor": kit.actor(), "ip": request.remote_addr or ""}))
+    if not done.get("ok"):
+        raise boxcfg.BoxesError(str(done.get("error") or "ancien courrier : échec"))
+
+
 def users_of(cfg: dict, address: str) -> list:
     """Alias qui distribuent directement vers cette adresse."""
     return [a["address"] for a in cfg["aliases"] if address in a["targets"]]
@@ -183,7 +194,7 @@ def service_config() -> dict:
     local = working_config()
     cfg, managed, _ = boites_identite.effective(local)
     own = {a["address"] for a in local["accounts"]}
-    cfg = boxcfg.public_view(cfg)
+    cfg = boites_partage.marked(boxcfg.public_view(cfg))
     return {**cfg, "accounts": [{**a, "directory": a["address"] in managed, "editable": a["address"] in own} for a in cfg["accounts"]],
             "aliases": [{**a, "editable": any(b["address"] == a["address"] for b in local["aliases"])} for a in cfg["aliases"]]}
 
@@ -241,7 +252,7 @@ def dashboard(check: dict):
     return render_template("boites_index.html", active="index", check=check, cfg=cfg, active_count=active, steps=steps,
                            ready=all(done for _, done, _ in steps), quota_total=sum(a["quota_mb"] for a in cfg["accounts"]),
                            services=[(label, states.get(unit, "unknown")) for states in (current_app.config["SERVICE_STATES"](),)
-                                     for unit, label in SERVICES],
+                                     for unit, label in (*SERVICES, *([SHARING] if boites_partage.in_use() else []))],
                            disk=disk_usage(), backup=backup_state(), apply=apply_state(), link=boites_liaison.link_state(),
                            warnings=boites_protection.warnings(boites_protection.settings()[0], cfg["domains"]))
 
@@ -253,6 +264,7 @@ def register(app, kit) -> None:
     kit.nav("", "index", "Tableau de bord", "dashboard", "index", order=0, permission="dashboard.read")
     kit.nav("Courrier", "accounts", "Comptes", "users", "boites.accounts_page", order=10)
     kit.nav("Courrier", "aliases", "Alias", "link", "boites.aliases_page", order=20)
+    kit.nav("Courrier", "sharing", "Partage et listes", "users", "boites.shared_page", order=25)
     kit.nav("Courrier", "domains", "Domaines", "globe", "boites.domains_page", order=30)
     kit.nav("Configuration", "settings", "Réglages", "settings", "boites.settings_page", order=10)
     kit.nav("Configuration", "directory", "Annuaire", "database", "boites.directory_page", order=15)
@@ -356,12 +368,7 @@ def create_blueprint(kit) -> Blueprint:
                 raise boxcfg.BoxesError("la suppression de l'ancien compte est en cours : réessayez dans quelques secondes")
             reused = used_before(address)
             if reused:
-                if form.get("holder") not in (holders.SAME, holders.OTHER):
-                    raise boxcfg.BoxesError("cette adresse a déjà servi. Dites à qui elle va, puis saisissez de nouveau le mot de passe")
-                done = kit.tool("spambuntu-boxes-holder", ["decide"], 300, stdin=json.dumps(
-                    {"address": address, "choice": form["holder"], "actor": kit.actor(), "ip": request.remote_addr or ""}))
-                if not done.get("ok"):
-                    raise boxcfg.BoxesError(str(done.get("error") or "ancien courrier : échec"))
+                hand_over(kit, address, form.get("holder"), "cette adresse a déjà servi. Dites à qui elle va, puis saisissez de nouveau le mot de passe")
             change(lambda cfg: cfg["accounts"].append(account))
         except boxcfg.BoxesError as exc:
             shown = {**account, "local": local, "domain": domain, "quota_mb": form.get("quota_mb") or ""}
@@ -575,6 +582,7 @@ def create_blueprint(kit) -> Blueprint:
 
     boites_identite.routes(bp, kit, working_config)
     boites_acces.routes(bp, kit, service_config)
+    boites_partage.routes(bp, kit)
     boites_migration.routes(bp, kit)
     boites_imap.routes(bp, kit)
     boites_liaison.routes(bp, kit)

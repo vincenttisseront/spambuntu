@@ -313,7 +313,7 @@ def render_users(cfg: dict) -> str:
     """
     return "".join(
         f"{a['address']}:{a['password_hash'] if a['enabled'] else LOCKED_HASH}"
-        f"::::::userdb_quota_storage_size={a['quota_mb']}M\n" for a in cfg["accounts"])
+        f"::::::userdb_quota_storage_size={a['quota_mb']}M{a.get('fields', '')}\n" for a in cfg["accounts"])
 
 
 def render(cfg: dict, system_hostname: str = "localhost.localdomain") -> dict:
@@ -322,7 +322,7 @@ def render(cfg: dict, system_hostname: str = "localhost.localdomain") -> dict:
         "users": render_users(cfg),
         "vmailbox_domains": "".join(f"{d} OK\n" for d in cfg["domains"]),
         # La valeur est indicative (la distribution passe par LMTP) : seule la présence de la clé compte.
-        "vmailbox": "".join("{0} {2}/{1}/\n".format(a["address"], *a["address"].split("@")) for a in cfg["accounts"]),
+        "vmailbox": "".join("{0} {2}/{1}/\n".format(a["address"], *a["address"].split("@")) for a in [*cfg["accounts"], *cfg.get("lists", [])]),
         "virtual": "".join(f"{a['address']} {', '.join(a['targets'])}\n" for a in cfg["aliases"]),
     }
     postconf = {
@@ -459,12 +459,17 @@ class Applier:
         system = etc_hostname.read_text(encoding="utf-8").strip() if etc_hostname.is_file() else ""
         if str(HERE) not in sys.path:                   # « python3 -I » n'ajoute pas le dossier du script
             sys.path.insert(0, str(HERE))
-        import spambuntu_boxes_identity as identity     # ici seulement : ce module importe celui-ci
+        import spambuntu_boxes_identity as identity     # ici seulement : ces modules importent celui-ci
         import spambuntu_boxes_holders as holders
+        import spambuntu_boxes_sharing as sharing
+        sharing.check_names(cfg, sharing.load(self.p))
         register = holders.plan(cfg, identity.load_effective(self.p, cfg), self.p)       # refuse avant tout changement
         cfg, extra = identity.plan(cfg, self.p, holders.parse(register))
         extra[holders.PATH] = (register, 0o640, "spambuntu")
+        cfg, more, postconf = sharing.plan(cfg, self.p)
+        extra = {**extra, **more}
         plan = render(cfg, system if HOSTNAME_RE.fullmatch(system) else "localhost.localdomain")
+        plan["postconf"].update(postconf)
         if not self.root:
             plan["postconf"].update(self._internal(cfg))
         targets = {name: self.p(USERS_PATH if name == "users" else POSTFIX_DIR / name) for name in plan["files"]}
@@ -487,7 +492,10 @@ class Applier:
             if self.reload:
                 reloading = True
                 identity.reload_services(changed, self._check, self.p)
+                sharing.reload_services(changed, self.run, self._check, self.p)
                 self._reload()
+                # Sans attendre le webmail : un accès partagé retiré se ferme tout de suite.
+                close_sessions(sharing.lost(before["users"] or "", plan["files"]["users"]), self.run)
                 # En dernier : la copie est une transaction, elle n'a donc pas besoin de retour arrière.
                 self._check([sys.executable, "-I", str(WEBMAIL_SYNC), "sync"], "Mise à jour du webmail impossible")
         except BaseException as exc:
@@ -502,6 +510,8 @@ class Applier:
             raise
         if self.reload:
             self._kick(before["users"] or "", plan["files"]["users"])
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                sharing.settle(before["users"] or "", plan["files"]["users"], self.run)
             identity.access.after_apply()
 
     @staticmethod
@@ -529,16 +539,35 @@ class Applier:
         return failed
 
     def _kick(self, old: str, new: str) -> None:
-        """Ferme les sessions ouvertes des comptes supprimés, désactivés ou dont le mot de passe a changé. Sans cela,
+        """Ferme les sessions ouvertes des comptes supprimés, désactivés, ou dont le mot de passe a changé. Sans cela,
         un client IMAP déjà connecté le resterait. Sans effet sur le résultat : doveadm échoue s'il n'y a pas de session."""
         def secrets(text):
             return dict(line.split(":", 2)[:2] for line in text.splitlines() if line.count(":") >= 2)
         current = secrets(new)
-        for address, digest in secrets(old).items():
-            # Un ancien fichier modifié à la main n'est pas digne de confiance : « * » fermerait toutes les sessions.
-            if current.get(address) != digest and re.fullmatch(r"[a-z0-9_][a-z0-9_.-]*@[a-z0-9.-]+", address):
-                with contextlib.suppress(OSError, subprocess.SubprocessError):
-                    self.run(["doveadm", "kick", address])
+        close_sessions({address for address, digest in secrets(old).items() if current.get(address) != digest}, self.run)
+
+
+def close_sessions(addresses: set, run) -> None:
+    """Ferme les sessions IMAP de ces comptes. « doveadm kick » ne suffit pas : Dovecot 2.4.2 l'annonce réussi mais n'en fait rien quand la session a
+    ouvert le dossier partagé d'un autre utilisateur (constaté sur banc : le processus se croit alors au nom de cet autre). Le processus de la session
+    est donc arrêté lui-même s'il est encore là."""
+    # Un ancien fichier modifié à la main n'est pas digne de confiance : « * » fermerait toutes les sessions.
+    names = sorted(a for a in addresses if re.fullmatch(r"[a-z0-9_][a-z0-9_.-]*@[a-z0-9.-]+", a))
+
+    def attempt(cmd):
+        try:
+            return run(cmd).stdout or ""
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    for address in names:
+        attempt(["doveadm", "kick", address])
+    for signal in ("-TERM", "-KILL") if names else ():
+        rows = [line.split("\t") for line in attempt(["doveadm", "-f", "tab", "who", "-1"]).splitlines()]
+        pids = [r[2] for r in rows if len(r) > 2 and r[0] in names and r[1] in ("imap", "managesieve") and re.fullmatch(r"[1-9]\d{1,9}", r[2])]
+        if not pids:
+            return
+        attempt(["kill", signal, *pids])
+        time.sleep(0.5)
 
 
 def write_status(state_dir: Path, ok: bool, message: str) -> None:

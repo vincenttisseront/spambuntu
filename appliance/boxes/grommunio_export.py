@@ -60,6 +60,10 @@ SKIPPED_FIDS = {0xc: "Boîte d'envoi", 0x10: "Journal", 0x14: "", 0x15: "", 0x16
                 0x1d: "", 0x1f: "Historique des conversations", 0x20: ""}
 MID_RE = re.compile(r"[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)?")
 CRYPT_PREFIX = "$6$"
+# Droits sur un dossier (gromox, mapidefs.h) ; « propriétaire » sur la racine visible vaut accès à toute la boîte.
+RIGHT_READ, RIGHT_OWNER, RIGHT_BUSY = 0x1, 0x100, 0x1800
+# mlists.list_privilege -> qui peut écrire à la liste
+LIST_SENDERS = {0: "all", 1: "members", 2: "domain", 3: "chosen", 4: "all"}
 
 
 class ExportError(Exception):
@@ -197,6 +201,10 @@ def directory(db, only_domains, only_users):
     if "associations" in tables:
         for row in db.rows("associations", ("list_id", "username")):
             associations.setdefault(int(row["list_id"]), []).append(row["username"].lower())
+    chosen = {}
+    if "specifieds" in tables:
+        for row in db.rows("specifieds", ("list_id", "username")):
+            chosen.setdefault(int(row["list_id"]), []).append((row.get("username") or "").lower())
     distribution = []
     for row in lists:
         if int(row.get("domain_id") or 0) not in keep:
@@ -210,14 +218,23 @@ def directory(db, only_domains, only_users):
         else:
             notes.append("Liste {} (groupe ou classe) non reprise : recréez-la sur le nœud Boîtes".format(name))
             continue
-        outside = sorted(m for m in members if m not in by_address)
+        reachable = set(by_address) | list_names
+        outside = sorted(m for m in members if m not in reachable)
         if outside:
             notes.append("Liste {} : membres non repris (externes ou non exportés) : {}".format(name, ", ".join(outside)))
-        if int(row.get("list_privilege") or 0):
-            notes.append("Liste {} : la restriction des expéditeurs n'est pas reprise".format(name))
-        inside = sorted({m for m in members if m in by_address})
+        senders, allowed = LIST_SENDERS.get(int(row.get("list_privilege") or 0), "members"), []
+        if senders == "chosen":
+            named = sorted(set(chosen.get(int(row["id"]), [])))
+            allowed = [w for w in named if w in reachable]
+            refused = [w for w in named if w not in reachable]
+            if refused:
+                notes.append("Liste {} : expéditeurs autorisés non repris (domaine entier, ou adresse extérieure que rien ne prouve) : {}".format(name, ", ".join(refused)))
+            if not allowed:
+                senders = "members"
+                notes.append("Liste {} : aucun expéditeur autorisé repris, seuls ses membres pourront y écrire".format(name))
+        inside = sorted({m for m in members if m in reachable and m != name})
         if inside:
-            distribution.append({"address": name, "targets": inside})
+            distribution.append({"address": name, "members": inside, "senders": senders, "allowed": allowed})
 
     if "forwards" in tables:
         for row in db.rows("forwards", ("username", "forward_type", "destination")):
@@ -226,14 +243,15 @@ def directory(db, only_domains, only_users):
                 notes.append("{} : transfert ({}) vers {} non repris : les transferts automatiques sont désactivés sur le nœud Boîtes".format(
                     row["username"].lower(), kind, row.get("destination")))
     for account in accounts:
-        if account["password_hash"] is None:
-            why = ("boîte partagée" if account["status"] == "shared"
-                   else "authentification externe (LDAP)" if account["external_auth"] else "empreinte non reprise")
+        if account["password_hash"] is None and account["status"] != "shared":          # une boîte partagée s'ouvre par ses membres
+            why = ("authentification externe (LDAP)" if account["external_auth"] else "empreinte non reprise")
             notes.append("{} : mot de passe à définir sur le nœud Boîtes ({})".format(account["address"], why))
     return {
         "domains": sorted(local),
         "accounts": accounts,
-        "aliases": [{"address": a, "targets": t} for a, t in sorted(aliases.items())] + distribution,
+        "aliases": [{"address": a, "targets": t} for a, t in sorted(aliases.items())],
+        "lists": distribution,
+        "groups": {(r["listname"] or "").lower(): associations.get(int(r["id"]), []) for r in lists},
         "notes": notes,
     }
 
@@ -318,12 +336,12 @@ def read_mailbox(maildir):
                     "SELECT message_id, proptag, propval FROM message_properties WHERE proptag IN ({})".format(marks), MESSAGE_TAGS):
                 mprops.setdefault(mid, {})[tag] = value
             extras = {}
-            for label, sql in (("rules", "SELECT count(*) FROM rules"),
-                               ("permissions", "SELECT count(*) FROM permissions WHERE username NOT IN ('', 'default', 'anonymous')")):
+            for label, sql in (("rules", "SELECT count(*) FROM rules"), ("permissions", "SELECT folder_id, username, permission FROM permissions ORDER BY folder_id, username")):
                 try:
-                    extras[label] = db.execute(sql).fetchone()[0]
+                    rows = db.execute(sql).fetchall()
                 except sqlite3.Error:
-                    extras[label] = 0
+                    rows = []
+                extras[label] = rows if label == "permissions" else (rows[0][0] if rows else 0)
             db.execute("COMMIT")
         finally:
             db.close()
@@ -485,8 +503,49 @@ def autoreply_enabled(maildir):
         return False
 
 
-def export_mailbox(account, out, jobs):
-    """Écrit la boîte d'un compte dans out/accounts/<adresse>/. Retourne (compteurs, remarques)."""
+def named_people(maildir, name):
+    """Adresses de config/delegates.txt (envoi de la part de, accordé par le titulaire) ou config/sendas.txt (envoi en tant que)."""
+    try:
+        with open(os.path.join(maildir, "config", name), encoding="utf-8", errors="replace") as fh:
+            return sorted({line.strip().lower() for line in fh.read(1024 * 1024).splitlines() if "@" in line})
+    except OSError:
+        return []
+
+
+def read_shares(address, maildir, selected, permissions, groups):
+    """Partages d'une boîte : {"folders": [...], "delegates": [...], "sendas": [...]}, et remarques. Un groupe est déplié : ses membres d'aujourd'hui."""
+    by_fid = {f["fid"]: f for f in selected}
+    notes, rights = [], {}
+
+    def people(name):
+        if name in groups:
+            notes.append("{} : partage accordé au groupe {}, repris pour ses membres actuels".format(address, name))
+            return [m for m in groups[name] if m not in groups]
+        return [name]
+
+    for fid, user, value in permissions:
+        user, value = (user or "").lower(), int(value or 0)
+        folder = {"key": "store", "name": "toute la boîte", "kind": "store"} if fid == FID_IPM_SUBTREE else by_fid.get(fid)
+        if folder is None or user in ("", "anonymous", address):
+            continue
+        if user == "default":
+            if value & RIGHT_READ and folder["key"] != "store":
+                notes.append("{} : le dossier « {} » était ouvert à tout le monde, à partager avec des personnes nommées".format(address, folder["name"]))
+            continue
+        if folder["key"] == "store" and not value & RIGHT_OWNER:
+            continue                        # la racine seule ne contient rien
+        if not value & (RIGHT_READ | RIGHT_BUSY | RIGHT_OWNER):
+            continue
+        for person in people(user):
+            if "@" in person and person != address:
+                rights[(folder["key"], person)] = rights.get((folder["key"], person), 0) | value
+    folders = [{"folder": key, "user": user, "rights": value} for (key, user), value in sorted(rights.items())]
+    delegates, sendas = [sorted({p for name in named_people(maildir, f) for p in people(name) if p != address}) for f in ("delegates.txt", "sendas.txt")]
+    return {"folders": folders, "delegates": delegates, "sendas": sendas}, sorted(set(notes))
+
+
+def export_mailbox(account, out, jobs, groups=None):
+    """Écrit la boîte d'un compte dans out/accounts/<adresse>/. Retourne (compteurs, remarques). Ses partages sont mis dans account["shares"]."""
     address, maildir = account["address"], account["maildir"]
     folders, fprops, messages, mprops, midb, extras = read_mailbox(maildir)
     selected, skipped = select_folders(folders, fprops)
@@ -551,8 +610,8 @@ def export_mailbox(account, out, jobs):
         notes.append("{} : {} élément(s) d'un type non repris (listes de contacts Outlook, par exemple)".format(address, ignored))
     if extras["rules"]:
         notes.append("{} : {} règle(s) de boîte à recréer (webmail, Préférences, Courrier, Filtres)".format(address, extras["rules"]))
-    if extras["permissions"]:
-        notes.append("{} : {} partage(s) de dossier à recréer".format(address, extras["permissions"]))
+    account["shares"], more = read_shares(address, maildir, selected, extras["permissions"], groups or {})
+    notes.extend(more)
     if autoreply_enabled(maildir):
         notes.append("{} : réponse d'absence active, à recréer dans le webmail".format(address))
     index = {"address": address,
@@ -605,7 +664,7 @@ def export(args, db):
             data["notes"].append("{} : boîte introuvable sur ce serveur, compte exporté sans message".format(account["address"]))
             continue
         try:
-            counts, notes = export_mailbox(account, out, args.jobs)
+            counts, notes = export_mailbox(account, out, args.jobs, data["groups"])
         except (OSError, sqlite3.Error) as exc:
             failures += 1
             data["notes"].append("{} : boîte non exportée ({})".format(account["address"], exc))
@@ -622,7 +681,7 @@ def export(args, db):
         account["exported"] = os.path.isfile(os.path.join(out, "accounts", account["address"], "index.json"))
     manifest = {"format": FORMAT, "version": VERSION, "source": socket.getfqdn(),
                 "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "domains": data["domains"], "accounts": accounts, "aliases": data["aliases"], "notes": data["notes"]}
+                "domains": data["domains"], "accounts": accounts, "aliases": data["aliases"], "lists": data["lists"], "notes": data["notes"]}
     write_file(os.path.join(out, "manifest.json"), json.dumps(manifest, ensure_ascii=False, indent=1).encode("utf-8"))
     print("\nPaquet prêt : {}".format(out))
     if data["notes"]:
