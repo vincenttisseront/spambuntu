@@ -23,7 +23,7 @@ BASE="${BENCH_BASE:-/srv/bench}"
 ROOTFS="$BASE/base"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 EXTRA="clamav-daemon clamav-freshclam clamdscan yara python3-yara 7zip zbar-tools poppler-utils python3-dnspython python3-dkim
- python3-cryptography python3-ldap3 python3-defusedxml python3-pytest python3-yaml python3-lxml lua5.1 rsyslog nftables strace less curl
+ python3-cryptography python3-argon2 python3-ldap3 python3-defusedxml python3-pytest python3-yaml python3-lxml lua5.1 rsyslog nftables strace less curl
  iproute2 procps netcat-openbsd ca-certificates systemd"
 die() { echo "Erreur : $*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "à lancer en root"
