@@ -266,7 +266,7 @@
       if (block.tagName === 'FIELDSET' && !block.dataset.review) {
         const chosen = fields.filter((field) => field.checked).map((field) => nameOf(form, field));
         const left = fields.filter((field) => !field.checked).map((field) => nameOf(form, field));
-        const short = chosen.length <= 8 ? chosen.join(', ') || 'Aucun choix' : `${chosen.length} sur ${fields.length}${left.length && left.length <= 3 ? `, sauf : ${left.join(', ')}` : ''}`;
+        const short = chosen.length <= 2 || chosen.join(', ').length <= 260 ? chosen.join(', ') || 'Aucun choix' : `${chosen.length} sur ${fields.length}${left.length && left.length <= 3 ? `, sauf : ${left.join(', ')}` : ''}`;
         return { name: textOf(block.querySelector('legend')), value: short, changed };
       }
       if (block.tagName === 'TABLE' || block.dataset.review === 'rows') {

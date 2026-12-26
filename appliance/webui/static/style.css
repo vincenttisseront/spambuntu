@@ -1390,7 +1390,7 @@ table.list td.addr a:hover { text-decoration: underline; }
 /* ---------------------------------------------------------------- assistants pas à pas (static/wizard.js) */
 .form fieldset[data-step] { border: 0; padding: 0; margin: 0; min-width: 0; }
 .form fieldset[data-step] > legend { float: left; width: 100%; padding: 0; margin: 1.25rem 0 .5rem; font-size: 1.05rem; font-weight: 600; }
-.form fieldset[data-step] > legend + * { clear: both; }
+.form fieldset[data-step] > legend ~ * { clear: both; }
 .form.wizard-on fieldset[data-step] > legend { margin-top: 0; }
 .wizard-intro { margin: 0 0 .5rem; max-width: 70ch; }
 .wizard-steps { display: flex; gap: .35rem; list-style: none; margin: -1.1rem -1.25rem 1.1rem; padding: .6rem 1.25rem; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: thin; }
@@ -1427,7 +1427,7 @@ table.list td.addr a:hover { text-decoration: underline; }
   .review dl { grid-template-columns: 1fr; gap: 0; }
   .review dd { margin-bottom: .5rem; }
 }
-.wizard-steps { scroll-margin-top: 4.5rem; }
+.wizard-steps { position: relative; scroll-margin-top: 4.5rem; }
 .form.wizard-on .form-actions > a.btn { order: -1; } .form.wizard-on .form-actions > .primary[type=submit] { order: 1; }
 .form.wizard-on fieldset[data-step] > h2 { margin-top: 1.25rem; }
 .form.wizard-on fieldset[data-step] > h2:first-of-type, .form.wizard-on fieldset[data-step] h2.plain-title { margin-top: 1.25rem; }

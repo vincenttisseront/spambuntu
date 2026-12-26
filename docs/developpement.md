@@ -155,7 +155,10 @@ def register(app, kit):
   data-wizard="create|edit">`, une étape par `{% call f.step('Nom court', 'Titre', 'Explication') %}`, puis `f.save()`. `create` : première
   saisie, étape par étape ; `edit` : réglage existant, on va droit à l'étape voulue. Les noms des champs ne changent pas et la page
   reste utilisable sans JavaScript. Une liste (une ligne par élément dans une zone de texte) se déclare `list='route|person|domain|network'`
-  (ou un nouveau genre dans `wizard.js`) ; `above='champ'` impose un nombre supérieur à un autre. Boutons d'action, recherche, filtres,
+  (ou un nouveau genre dans `wizard.js`) ; `above='champ'` impose un nombre supérieur à un autre. Genres : `route`, `person`, `domain`,
+  `network`, `address`, `party` (adresse ou domaine), `ip`, `origin`, `entry` (valeur et commentaire), `extension`, `filename`, `hash`, `zone`, `server`, `url`,
+  `word`, `header`, `value` ; au-delà de 300 lignes, la zone de texte reste. Un formulaire d'ajout se replie : `{% call f.adder('Ajouter…', open=error) %}`.
+  Tableau à lignes répétées : `<table data-more="Ajouter…">`. Récapitulatif : attributs `data-review` décrits en tête de `wizard.js`. Boutons d'action, recherche, filtres,
   ajout d'un seul champ et connexion restent des formulaires simples.
 * CSP stricte : aucun script ni style en ligne (`style=`, `onclick=` interdits). Graphiques : SVG générés côté serveur.
   Affichage conditionnel : `data-show-if="champ=valeur"`.
