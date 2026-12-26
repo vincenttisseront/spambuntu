@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import re
+import socket
 import subprocess
 import threading
 import time
@@ -115,6 +116,7 @@ def test_view_then_edit(scene):
     assert "ARGON" not in json.dumps(scene.gateway.events()) and all(e[0] in auditlog.LABELS for e in events)
     # Rien ne reste : ni ordre, ni réponse.
     assert not list(orders.ORDERS.glob("*.json")) and not list(scene.gateway.spool.glob("result-*"))
+    assert nodes.view()["nodes"][0]["listening"] is True and nodes.view(time.time() + 90)["nodes"][0]["listening"] is False
 
 
 def test_an_order_is_immediate(scene):
@@ -398,7 +400,6 @@ class FakeNode:
 
     def post(self, ident, raw):
         import http.client
-        import socket
         with self.client.context.wrap_socket(socket.create_connection((self.client.host, self.client.port), 5), server_hostname=link.SERVER_NAME) as sock:
             conn = http.client.HTTPConnection("x")
             conn.sock = sock
@@ -463,6 +464,19 @@ def test_a_huge_answer_is_not_read(scene, monkeypatch):
     order = {"command": "edit", "args": ZOE, "actor": "chef", "ip": ""}
     result = scene.agent().execute(order)
     assert result["reason"] == "node" and "La modification est faite" in result["error"] and scene.applied
+
+
+def test_an_answer_cut_on_the_way_can_be_sent_again(scene):
+    held = signed(scene)
+    orders.deposit(orders.ORDERS / f"{scene.ident}.json", held)
+    good = client(scene.server, scene.box)
+    with good.context.wrap_socket(socket.create_connection((good.host, good.port), 5), server_hostname=link.SERVER_NAME) as sock:
+        sock.sendall(f"POST /v1/result?id={held['id']} HTTP/1.1\r\nContent-Length: 5000\r\n\r\n{{\"ok\": true".encode())
+    limit = time.time() + 5
+    while scene.server.answering and time.time() < limit:
+        time.sleep(0.02)
+    assert not list(scene.gateway.spool.glob("result-*"))
+    assert good.call("POST", f"/v1/result?id={held['id']}", {"ok": True})[0] == 204
 
 
 def test_a_node_sees_only_its_own_orders(scene, tmp_path):

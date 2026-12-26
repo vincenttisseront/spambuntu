@@ -52,7 +52,7 @@ Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md).
 - Certificat de messagerie : `/etc/spambuntu/tls/mail.crt` et `mail.key` (root, 0600), jamais écrasés.
 - IMAP 143 et ManageSieve 4190 n'écoutent que sur 127.0.0.1 (pour SOGo) ; `X-Spam: Yes` classe dans `Junk`.
 - Pare-feu : `spambuntu-boxes-firewall render|apply`, relancé à chaque changement de `boxes.json`. Port 25 fermé tant que
-  `gateway` est vide.
+  `gateway` est vide. Le port 8443 se ferme quand la passerelle administre le nœud (`link/link.json`, voir [console unique](noeuds.md)).
 - Cloisonnement local (`spambuntu-local`, comme sur la passerelle) : le compte de la console n'ouvre rien en local que le DNS. Le port 25
   local est de confiance : sans cela, une console détournée enverrait au nom de n'importe qui et la passerelle signerait. `vmail` y a droit
   (réponses d'absence et redirections Sieve).
@@ -120,6 +120,7 @@ Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md).
   Les autres pages de la passerelle n'y sont pas chargées. Une nouvelle page du nœud va dans ce blueprint, avec `kit.require`.
 - Connexion par annuaire LDAP, jetons d'API, alertes et export SIEM n'existent pas sur ce nœud ; son état est transmis à la passerelle s'il est appairé.
 - Chaque modification est inscrite au journal d'audit : adresse du compte, de l'alias ou nom du domaine, jamais de mot de passe ni d'empreinte.
+- Un ordre de la passerelle prend les deux mêmes verrous (`user/console.lock`, puis `apply.lock`) et fait d'abord appliquer une demande de cette console restée en attente.
 - Toute modification passe par `change(edit)` : verrou, demande en attente ou configuration installée, validation, dépôt en
   0600, démarrage de l'unité. Une configuration illisible bloque les modifications (elle n'est jamais prise pour vide).
 - systemd ignore un démarrage demandé pendant que l'unité tourne : `apply --from-request` recommence donc tant qu'une
@@ -128,14 +129,15 @@ Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md).
 
 ## Mobiles (lot 5)
 - `webui/mobiles.py` ; page `/comptes/<adresse>/mobile` (session exigée) : QR code, lien et réglages Android.
-- `/mobile/<jeton>` est la SEULE page du nœud servie sans session (hors connexion et sonde). Jeton signé avec la clé de la
+- `/mobile/<jeton>` est la SEULE page du nœud servie sans session (hors connexion et sonde), et la seule que nginx transmet à la console : le lien utilise
+  le port 443, même quand le 8443 est fermé. Ni en-tête, ni paramètre, ni corps ne passent ; une demande par seconde et par adresse. Jeton signé avec la clé de la
   console, valable 15 minutes, qui ne porte que l'adresse. Compte supprimé ou désactivé, nom d'hôte vide, configuration
   illisible, jeton faux ou expiré : même réponse 403. Le lien peut être ouvert plusieurs fois ; le journal
   d'accès de la console le masque. Il ne donne que l'adresse, le nom affiché, le nom du serveur et les ports.
 - Le profil suppose IMAP 993, envoi 465 et SOGo sur `https://<nom d'hôte>/SOGo/dav/<adresse>/` (port 443, lot 3). Il n'est pas
   signé (iOS affiche « Non signé ») et ne contient ni mot de passe ni certificat.
 - Certificat : l'auto-signé de l'installation (10 ans, sans usage « serverAuth ») ne remplit pas les exigences d'iOS
-  (825 jours au plus), même approuvé à la main. La page avertit tant que `mail.crt` ou `console.crt` n'est pas reconnu par
+  (825 jours au plus), même approuvé à la main. La page avertit tant que `mail.crt` n'est pas reconnu par
   les autorités de la machine pour ce nom d'hôte. Une autorité privée ajoutée à la machine doit aussi l'être au téléphone.
-- Le téléphone doit joindre la console (port 8443) pour télécharger le profil, puis 993, 465 et 443.
+- Le téléphone doit joindre les ports 443 (profil, agendas, contacts), 993 et 465.
 - QR code : `webui/qrsvg.py`, comme la double authentification (paquet `python3-qrcode`), SVG sans style ni script.

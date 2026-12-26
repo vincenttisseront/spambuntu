@@ -185,6 +185,7 @@ heure sans KVM. Autres scénarios d'un banc : `parcours.py` (résumé et portail
 `cloisonnement.py`.
 
 Deux machines : `tools/bench/scenario_noeuds.sh PASSERELLE BOITES` installe une passerelle et un nœud Boîtes (Ubuntu 26.04, `bench.sh base boxes` une fois), les relie et les appaire.
+`tools/bench/scenario_ordres.py PASSERELLE BOITES --durci` y joue ensuite les ordres de la console unique : compte créé puis connecté en IMAP, rejeu, refus, console locale, profil par le port 443, nœud arrêté.
 
 Mises à jour : `tools/bench/github.py monbanc --branche feat/x` donne au banc un GitHub simulé rempli depuis le dépôt local, puis
 `scenario_maj.py suivre installer` change la source et installe par la console. `panne` attend un commit qui empêche la console de démarrer, et

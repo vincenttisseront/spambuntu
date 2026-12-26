@@ -649,6 +649,7 @@ def view(now: float | None = None) -> dict:
     """Tout ce qu'affiche la page « Nœuds Boîtes ». Ni empreinte de code, ni adresse de destinataire."""
     import spambuntu_config as config
     import spambuntu_dkim as dkimkeys
+    import spambuntu_nodes_orders as orders
     now, state, mail = now or time.time(), load_state(), mailcfg.load_config()
     try:
         limits = config.load("alerts")
@@ -660,7 +661,7 @@ def view(now: float | None = None) -> dict:
         domains, info = served(node, mail), live[node["id"]]
         addresses, fresh = recipients_of(node, domains, now)
         signed = dkimkeys.active_keys(domains) if domains else {}
-        out.append({**info, "domains": [{"name": d, "recipients": sum(a.endswith("@" + d) for a in addresses), "signed": d in signed} for d in domains],
+        out.append({**info, "listening": now - _int(spool_dict(f"waiting-{node['id']}.json").get("at")) <= orders.PRESENT, "domains": [{"name": d, "recipients": sum(a.endswith("@" + d) for a in addresses), "signed": d in signed} for d in domains],
                     "waiting": [{"name": d, "relay": relays.get(d, "")} for d in info["domains"] if d not in domains],
                     "absent": [d for d in node["approved"] if d not in domains and d not in info["domains"]], "fresh": fresh,
                     "moved": info["online"] and info["address_seen"] not in ("", node["address"]),
