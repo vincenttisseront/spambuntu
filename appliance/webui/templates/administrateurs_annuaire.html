@@ -11,14 +11,18 @@
   <h2>Groupes admis</h2>
   <p>Les membres de ces groupes ouvrent la console avec leur mot de passe habituel. Leur compte est créé à la première connexion. Un compte local de même nom passe toujours avant : gardez-en au moins un pour les jours où l'annuaire ne répond pas.</p>
   {% if not live.available %}<div class="banner warning">{{ live.reason or live.error }}</div>{% endif %}
-  <form method="post" action="{{ url_for('login_directory_save') }}" class="form">{{ f.csrf() }}
+  <form method="post" action="{{ url_for('login_directory_save') }}" class="form" data-wizard="edit">{{ f.csrf() }}
+    {% call f.step('Connexion', 'Ouvrir la console aux comptes de l\'annuaire ?') %}
     {{ f.toggle('enabled', 'Autoriser la connexion par annuaire', d.enabled, ('Serveur : ' ~ live.servers|join(', ') ~ '. Enregistrer vaut confirmation de ce serveur.') if live.available else '') }}
     {{ f.text('attribute', 'Attribut de l\'identifiant', d.attribute, 'sAMAccountName pour Active Directory, uid pour OpenLDAP.') }}
-    <fieldset class="field"><legend>Correspondance entre groupes et rôles</legend>
-      {% for s in slots %}<div class="map-row"><input name="group" value="{{ s.group }}" maxlength="300" aria-label="Groupe {{ loop.index }}" placeholder="{{ 'Administrateurs messagerie' if loop.first else '' }}">
+    {% endcall %}
+    {% call f.step('Groupes', 'Quel rôle donner à chaque groupe ?') %}
+    <fieldset class="field" data-lines data-grow="Ajouter un groupe" data-max="30" data-review="Groupes et rôles"><legend>Correspondance entre groupes et rôles</legend>
+      {% for s in slots %}<div class="map-row" data-line><input name="group" value="{{ s.group }}" maxlength="300" aria-label="Groupe {{ loop.index }}" placeholder="{{ 'Administrateurs messagerie' if loop.first else '' }}">
         <select name="role" aria-label="Rôle du groupe {{ loop.index }}">{% for id, r in roles.items() %}<option value="{{ id }}" {% if s.role == id or (not s.role and id == 'reader') %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select></div>{% endfor %}
-      <p class="hint-text">Nom court du groupe ou nom complet (CN=…,OU=…). Si une personne est dans plusieurs groupes, la première ligne qui correspond décide. Les groupes imbriqués d'Active Directory sont pris en compte.</p>
     </fieldset>
+    <p class="hint-text">Nom court du groupe ou nom complet (CN=…,OU=…). Si une personne est dans plusieurs groupes, la première ligne qui correspond décide. Les groupes imbriqués d'Active Directory sont pris en compte.</p>
+    {% endcall %}
     {{ f.save('Enregistrer') }}
   </form>
 </section>

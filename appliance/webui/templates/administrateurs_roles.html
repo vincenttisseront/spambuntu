@@ -16,21 +16,24 @@
   </tbody>
   <tfoot><tr><th scope="row"><span class="sr-only">Actions</span></th>{% for id, r in roles.items() %}<td><a class="btn small-btn" href="{{ url_for('roles_page', role=id) }}#role">{{ 'Copier' if r.builtin else 'Modifier' }}</a></td>{% endfor %}</tr></tfoot>
 </table></div></section>
-<section class="card" id="role">
-  <h2>{% if edit and edit.id %}Modifier « {{ roles[edit.id].name if edit.id in roles else edit.name }} »{% else %}Créer un rôle{% endif %}</h2>
+<details class="card fold" id="role"{% if edit or error %} open{% endif %}><summary>{% if edit and edit.id %}Modifier « {{ roles[edit.id].name if edit.id in roles else edit.name }} »{% else %}Créer un rôle{% endif %}</summary>
   {{ f.form_error(error) }}
-  <form method="post" action="{{ url_for('role_save') }}" class="form">{{ f.csrf() }}
+  <form method="post" action="{{ url_for('role_save') }}" class="form" data-wizard="{{ 'edit' if edit and (edit.id or error) else 'create' }}">{{ f.csrf() }}
     <input type="hidden" name="role" value="{{ edit.id if edit else '' }}">
+    {% call f.step('Nom', 'À qui ce rôle est-il destiné ?') %}
     {{ f.text('name', 'Nom', edit.name if edit else '', placeholder='Astreinte', required=True) }}
-    {{ f.text('description', 'Description', edit.description if edit else '', 'À qui ce rôle est destiné.') }}
-    <fieldset class="field"><legend>Droits</legend>
+    {{ f.text('description', 'Description', edit.description if edit else '', 'Par exemple : équipe de nuit, sans accès aux réglages.') }}
+    {% endcall %}
+    {% call f.step('Droits', 'Que permet-il de faire ?') %}
+    <fieldset class="field" data-one="Choisissez au moins un droit"><legend>Droits</legend>
       {% for key, label in rights %}{{ f.check('permissions', label, edit and key in edit.permissions, key) }}{% endfor %}
       <p class="hint-text">Un droit d'action entraîne le droit de lecture correspondant.</p>
     </fieldset>
+    {% endcall %}
     {{ f.save('Enregistrer le rôle') }}
   </form>
   {% if edit and edit.id %}
   <form method="post" action="{{ url_for('role_delete') }}">{{ f.csrf() }}<input type="hidden" name="role" value="{{ edit.id }}"><div class="actions"><button type="submit" class="danger">Supprimer ce rôle</button><a class="btn" href="{{ url_for('roles_page') }}">Annuler</a></div></form>
   {% endif %}
-</section>
+</details>
 {% endblock %}
