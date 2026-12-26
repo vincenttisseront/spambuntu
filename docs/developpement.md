@@ -161,13 +161,15 @@ def register(app, kit):
   reste utilisable sans JavaScript. Une liste (une ligne par élément dans une zone de texte) se déclare `list='route|person|domain|network'`
   (ou un nouveau genre dans `wizard.js`). Genres : `route`, `person`, `people`, `domain`, `network` (adresse IP ou réseau), `email`,
   `party` (adresse ou domaine), `exempt` et `origin` (adresse, domaine ou réseau), `target` (avec les groupes), `host`, `server`, `resolver`, `zone`,
-  `entry` (valeur et commentaire), `extension`, `filename`, `hash`, `url`, `word`, `header`, `value`, `redirect`, `language` ; au-delà de
+  `entry` (valeur et commentaire), `extension`, `filename`, `hash`, `url`, `word`, `header`, `value`, `redirect`, `language`, `member` (adresse ou groupe de l'annuaire), `folder`, `source` (compte à reprendre) ; au-delà de
   300 lignes, la zone de texte reste, avec sa syntaxe `raw='…'`. Contrôles : `required`, `needed='case'` (obligatoire quand la case est cochée),
-  `check='domain|email|host|network'`, `above='champ'`, `data-same`, `data-either`, `data-one="message"` (au moins une case). Champs répétés :
+  `check='domain|email|host|local|network'`, `above='champ'`, `data-same`, `data-either`, `data-one="message"` (au moins une case). Champs répétés :
   `data-grow="Ajouter…"` sur un tableau ou un bloc de `data-line`. Récapitulatif : `data-review` (`row`, `rows`, `off`),
   `data-review-name` et `data-secret`, décrits en tête de `wizard.js` ; `data-review="off"` sur un formulaire court ou à mots de passe le retire.
   Un formulaire d'ajout se replie : `{% call f.adder('Ajouter…', open=error) %}`. Boutons d'action, recherche, filtres,
-  ajout d'un seul champ et connexion restent des formulaires simples.
+  ajout d'un seul champ et connexion restent des formulaires simples. Accord demandé après un premier envoi : `f.confirm_step('Je confirme…')`.
+  `tests/test_assistants_regle.py` lit tous les modèles et refuse un formulaire d'au moins deux champs qui n'est pas un assistant ; une exception
+  s'y ajoute avec sa raison.
 * CSP stricte : aucun script ni style en ligne (`style=`, `onclick=` interdits). Graphiques : SVG générés côté serveur.
   Affichage conditionnel : `data-show-if="champ=valeur"`.
 * Classes CSS propres à une page : préfixe de deux lettres (`mn-`, `rg-`, `li-`, `dg-`, `sm-`, `ad-`, `pj-`, `sb-`, `au-`, `nd-`). Une classe sans
