@@ -141,9 +141,10 @@ Seul un administrateur change la source, et le programme root vérifie sa sessio
 
 ### Appliance déjà installée (0.4.0 ou plus ancienne)
 
-Passez à la dernière version publiée dans la console, page **Mises à jour** : la passerelle d'abord, puis le nœud Boîtes depuis la sienne. Rien d'autre à faire.
+Vers une version publiée : page **Mises à jour** de sa console, « Installer ». Commencez par la passerelle, puis le nœud Boîtes depuis sa propre console, puis les workers du
+sandbox, une fois à la main ([sandbox](docs/sandbox.md)). Ensuite, tout part de la passerelle.
 
-Pour suivre une branche avant qu'une version soit publiée, lancez une fois sur la machine (passerelle ou nœud Boîtes) :
+Ces versions ne connaissent que les releases signées. Pour suivre une branche sans refaire d'ISO, lancez une fois sur la machine (passerelle ou nœud Boîtes) :
 
 ```bash
 cd "$(mktemp -d)"
@@ -187,7 +188,8 @@ Décrivez les changements dans `CHANGELOG.md`, section `## [Non publié]` : la c
 La clé de signature reste sur votre poste (`~/.spambuntu-signing`). La release n'est visible qu'une fois ses fichiers envoyés et
 vérifiés. Derrière un proxy qui inspecte le HTTPS, ajoutez `-CaCert C:\chemin\proxy.pem`.
 
-**Avec GitHub Actions** (secret `UPDATE_SIGNING_KEY`) : `tools/release.sh 0.6.0`, puis `git push origin main --follow-tags`.
+**Avec GitHub Actions** (secret `UPDATE_SIGNING_KEY`) : renommez la section `## [Non publié]` en `## [0.6.0] - AAAA-MM-JJ` et committez, puis `tools/release.sh 0.6.0` et
+`git push origin main --follow-tags`. Le tag lance les tests, puis la publication. Choisissez l'une des deux méthodes : après `publier.ps1`, ce workflow échoue, sans effet sur la version publiée.
 
 Une préversion (`0.6.0-rc.1`) n'est proposée qu'aux appliances où « Proposer aussi les préversions » est coché (`channel = beta`).
 Pour obliger les appliances à passer par une version intermédiaire (migration lourde), mettez-la dans `MIN_FROM_VERSION` avant de publier.
@@ -211,6 +213,9 @@ Pour obliger les appliances à passer par une version intermédiaire (migration 
 Le retour à la version précédente remet son code, ses fichiers système (Postfix, Rspamd, services) et relance ses unités.
 Vos réglages actuels sont conservés si l'ancienne version les accepte ; sinon, ceux d'avant la mise à jour reviennent, et les
 vôtres restent dans `/var/lib/spambuntu/backups/`. Les migrations de données ne sont pas défaites.
+
+Vers la 0.4.0, qui ne connaît pas l'appairage : rompez d'abord celui des nœuds Boîtes, sur la passerelle ([pourquoi](docs/noeuds-boites.md#rompre)). Ne ramenez pas un nœud Boîtes à la
+0.4.0 après une [migration grommunio](docs/migration-grommunio.md) : ses comptes repris disparaîtraient.
 
 ## Développement
 

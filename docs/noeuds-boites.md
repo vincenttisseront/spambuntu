@@ -20,6 +20,10 @@ traduction d'adresses entre les deux (la passerelle livre à l'adresse d'où vie
 | Passerelle | adresse du nœud dans les réseaux de confiance, avec une restriction : il n'envoie qu'au nom de ces domaines |
 | Nœud | passerelle déclarée : port 25 ouvert pour elle seule, courrier sortant remis à elle |
 
+**Nœud déjà relié à la main** (0.4.0 : domaine dirigé vers son adresse, adresse dans les réseaux de confiance) : il continue de marcher sans appairage. Pour l'appairer,
+indiquez **tous** ses domaines en générant le code. Le courrier reçu n'est jamais interrompu, mais dès l'appairage le courrier sortant d'un domaine qui n'est pas accordé est
+refusé (550) : l'expéditeur reçoit un avis de non-remise.
+
 Un compte ajouté ou supprimé est transmis en quelques secondes, au plus tard à l'annonce suivante (cinq minutes). Un domaine ajouté sur le nœud attend votre accord dans la page
 « Nœuds », puis le nœud, sauf si vous l'aviez accordé d'avance.
 

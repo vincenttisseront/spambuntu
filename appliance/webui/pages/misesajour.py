@@ -26,7 +26,7 @@ def register(app, kit):
     @kit.require("system.read")
     def update_page():
         c = cfg()
-        return render_template("update.html", active="update", tabs=tabs(), tab="installer", source=c)
+        return render_template("update.html", active="update", tabs=tabs(), tab="installer", source=c, role=kit.role)
 
     # ------------------------------------------------------------------ source des mises à jour
 

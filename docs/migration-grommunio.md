@@ -84,6 +84,13 @@ Ce que les utilisateurs ont modifié sur le nœud n'est jamais écrasé : un mes
 modifié ou effacé restent tels quels. `--mirror` retire en plus ce qui a disparu de grommunio, et seulement ce que l'import
 avait créé et que personne n'a touché depuis.
 
+## Après l'import, ne revenez pas à la 0.4.0
+
+La 0.4.0 refuse les empreintes reprises de grommunio (SHA512-CRYPT). Un retour arrière du nœud remettrait donc ses comptes d'avant la mise à jour : les
+comptes repris disparaîtraient de la configuration, et leur courrier serait refusé (550). Les messages restent dans `/var/vmail` et la configuration
+quittée dans `/var/lib/spambuntu/backups/avant-retour-*.tar.gz` : réinstaller la 0.5.0 et remettre son `boxes.json` rétablit tout. Si tous ces
+mots de passe ont été changés depuis l'import, le retour arrière garde la configuration.
+
 ## Sécurité
 
 - Le paquet contient tout le courrier et les empreintes des mots de passe. Supprimez-le des deux machines une fois la migration
