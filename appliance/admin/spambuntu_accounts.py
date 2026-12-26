@@ -317,7 +317,7 @@ class Store:
 
     @contextlib.contextmanager
     def open(self):
-        """Données sous verrou ; réécrites (avec la vue publique) si elles ont changé."""
+        """Données sous verrou ; réécrites (avec la vue publique) si elles ont changé, ou si cette vue ne leur correspond plus."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.path.parent / ".accounts.lock", "a", encoding="ascii") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -327,8 +327,15 @@ class Store:
             try:
                 yield data
             finally:
-                if json.dumps(data, sort_keys=True) != before or not self.public_path.exists():
+                if json.dumps(data, sort_keys=True) != before or self._outdated(data):
                     self._save(data)
+
+    def _outdated(self, data: dict) -> bool:
+        """La vue publique manque, ou elle a été écrite par une version dont les rôles n'avaient pas les mêmes droits."""
+        try:
+            return json.loads(self.public_path.read_text(encoding="utf-8")) != json.loads(json.dumps(self.public(data)))
+        except (OSError, ValueError):
+            return True
 
     def _load(self) -> dict:
         try:
