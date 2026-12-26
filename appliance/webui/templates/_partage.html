@@ -1,0 +1,8 @@
+{# Onglets et remarques communs aux pages de partage. #}
+{% import "_forms.html" as f with context %}
+{% macro head(tab, state) -%}
+<h1>Partage et listes</h1>
+{{ f.tabs([('shared', 'Boîtes partagées', url_for('boites.shared_page')), ('lists', 'Listes de diffusion', url_for('boites.lists_page')), ('shares', 'Partages entre utilisateurs', url_for('boites.shares_page'))], tab) }}
+{% if state.error %}<div class="banner warning" role="status">{{ state.error }}</div>{% endif %}
+{% if state.rights.notes %}<div class="banner warning" role="status"><strong>À vérifier</strong><ul class="small">{% for n in state.rights.notes[:20] %}<li>{{ n }}</li>{% endfor %}</ul></div>{% endif %}
+{%- endmacro %}

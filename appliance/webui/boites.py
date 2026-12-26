@@ -26,6 +26,7 @@ import boites_liaison
 import boites_identite
 import boites_migration
 import boites_outlook
+import boites_partage
 import listing
 import mobiles
 import qrsvg
@@ -170,7 +171,7 @@ def service_config() -> dict:
     local = working_config()
     cfg, managed, _ = boites_identite.effective(local)
     own = {a["address"] for a in local["accounts"]}
-    cfg = boxcfg.public_view(cfg)
+    cfg = boites_partage.marked(boxcfg.public_view(cfg))
     return {**cfg, "accounts": [{**a, "directory": a["address"] in managed, "editable": a["address"] in own} for a in cfg["accounts"]],
             "aliases": [{**a, "editable": any(b["address"] == a["address"] for b in local["aliases"])} for a in cfg["aliases"]]}
 
@@ -239,6 +240,7 @@ def register(app, kit) -> None:
     kit.nav("", "index", "Tableau de bord", "dashboard", "index", order=0, permission="dashboard.read")
     kit.nav("Courrier", "accounts", "Comptes", "users", "boites.accounts_page", order=10)
     kit.nav("Courrier", "aliases", "Alias", "link", "boites.aliases_page", order=20)
+    kit.nav("Courrier", "sharing", "Partage et listes", "users", "boites.shared_page", order=25)
     kit.nav("Courrier", "domains", "Domaines", "globe", "boites.domains_page", order=30)
     kit.nav("Configuration", "settings", "Réglages", "settings", "boites.settings_page", order=10)
     kit.nav("Configuration", "directory", "Annuaire", "database", "boites.directory_page", order=15)
@@ -544,6 +546,7 @@ def create_blueprint(kit) -> Blueprint:
         return redirect(url_for("boites.settings_page"))
 
     boites_identite.routes(bp, kit, working_config)
+    boites_partage.routes(bp, kit)
     boites_migration.routes(bp, kit)
     boites_liaison.routes(bp, kit)
     boites_outlook.routes(bp, kit, working_config, apply_state, service_config)

@@ -733,6 +733,11 @@ def cmd_accept() -> dict:
 
 def cmd_release(address: str, everything: bool = False) -> dict:
     address = address.strip().lower()
+    source = load_source()
+    if not everything and address in set(source["owners"]) | leftovers(source["owners"], boxes.load_config()):
+        # Avant d'ouvrir la boîte à quelqu'un d'autre. Tout l'annuaire remplacé (--all) : ce sont les mêmes personnes, elles gardent leurs partages.
+        import spambuntu_boxes_sharing as sharing
+        sharing.cmd_forget(address)
     with boxes._lock(boxes.STATE_DIR):
         source = load_source()
         available = set(source["owners"]) | leftovers(source["owners"], boxes.load_config())

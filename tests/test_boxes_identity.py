@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "appliance" / d) for d in ("boxes", "mail", "config", "common")]
 import spambuntu_boxes as boxes  # noqa: E402
 import spambuntu_boxes_identity as identity  # noqa: E402
+import spambuntu_boxes_sharing as sharing  # noqa: E402
 import spambuntu_boxes_sogo as sogo  # noqa: E402
 
 HASH = "{ARGON2ID}$argon2id$v=19$m=65536,t=3,p=1$" + "b" * 22 + "$" + "c" * 43
@@ -325,7 +326,9 @@ def test_release(tree):
     assert identity.cmd_sync(rebuilt)["accounts"] == 1 and identity.load_source()["owners"] == {"marie@exemple.fr": "guid:" + "ff" * 16}
 
 
-def test_mail_of_a_deleted_local_account_waits_for_a_decision(tree):
+def test_mail_of_a_deleted_local_account_waits_for_a_decision(tree, monkeypatch):
+    forgotten = []
+    monkeypatch.setattr(sharing, "cmd_forget", lambda address: forgotten.append(address))       # partages du précédent titulaire : effacés d'abord
     """Un compte supprimé dans la console laisse ses messages : un homonyme de l'annuaire ne doit pas les recevoir tout seul."""
     configure(tree)
     for name in ("paul", "jean"):                   # Jean a toujours son compte local
@@ -335,6 +338,7 @@ def test_mail_of_a_deleted_local_account_waits_for_a_decision(tree):
     assert "paul@exemple.fr" not in tree.read(boxes.USERS_PATH) and "paul@exemple.fr" not in identity.load_source()["owners"]
     (identity.VMAIL / "exemple.fr" / "marie" / "Maildir").mkdir(parents=True)      # première livraison : la boîte est déjà la sienne
     identity.cmd_release("paul@exemple.fr")
+    assert forgotten == ["paul@exemple.fr"]
     assert identity.cmd_sync(found(["marie@exemple.fr", "paul@exemple.fr", "jean@exemple.fr"]))["accounts"] == 2
     assert "paul@exemple.fr" in tree.read(boxes.USERS_PATH)
 

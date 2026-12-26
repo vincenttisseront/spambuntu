@@ -3,7 +3,8 @@
 
   spambuntu-boxes-sharing show              réglages, membres réels, partages et délégations accordés par les utilisateurs (root)
   spambuntu-boxes-sharing change            applique une opération reçue sur l'entrée standard : {"op": …, "args": {…}} (root ; voir OPERATIONS)
-  spambuntu-boxes-sharing forget ADRESSE    retire tous les droits donnés à cette adresse : à faire avant de la réattribuer (root)
+  spambuntu-boxes-sharing forget ADRESSE    retire tous les droits donnés à cette adresse et par elle, avant de la réattribuer (root) ; fait
+                                            de lui-même quand un compte est supprimé dans la console
   spambuntu-boxes-sharing listen            ferme les sessions de ceux à qui un partage vient d'être retiré (spambuntu-boxes-revoke.service)
 
 /etc/spambuntu/sharing.json (0640 root:spambuntu) ne contient que des droits. Une boîte partagée est un compte ordinaire (boxes.json ou annuaire) dont
@@ -532,6 +533,14 @@ def _create_folders(box: str, folders: dict) -> None:
         raise SharingError(f"Agenda et carnet de {box} impossibles à créer : {exc}") from None
 
 
+def _clear_folders(owner: str, run) -> None:
+    """Retire tous les partages de dossiers accordés par ce titulaire, avec les droits de « vmail »."""
+    local, _, domain = owner.partition("@")
+    home = VMAIL / domain / local / "Maildir"
+    if home.is_dir():
+        run(["runuser", "-u", "vmail", "--", "find", str(home), "-maxdepth", "2", "-type", "f", "-name", "dovecot-acl", "-delete"])
+
+
 def previous_boxes() -> list:
     try:
         return [a for a in json.loads(STATE_PATH.read_text(encoding="utf-8")).get("shared", []) if isinstance(a, str)]
@@ -550,15 +559,31 @@ def settle_webmail(psql) -> None:
     sync_webmail(rights["shared"], previous, {a["address"]: a["name"] for a in served["accounts"] if a.get("shared")}, psql, _create_folders)
 
 
+def _names_of(users: str) -> set:
+    return {line.partition(":")[0] for line in users.splitlines() if re.fullmatch(r"[a-z0-9_][a-z0-9_.-]*@[a-z0-9.-]+", line.partition(":")[0])}
+
+
 def settle(before: str, after: str, run) -> None:
     """Après une application réussie : dossiers proposés aux nouveaux membres, traces d'un ancien partage effacées. Sans effet sur le résultat."""
     settings, previous = load(), previous_boxes()
+    # Comptes supprimés par l'administrateur. Ceux de l'annuaire gardent leurs droits : une boîte n'y change de titulaire que sur demande (« release »).
+    gone = _names_of(before) - _names_of(after)
+    gone = gone - boxes.directory_known() if gone else gone
+    if gone:
+        for address in sorted(gone):
+            settings = forget_member(settings, address)
+        if settings != load():
+            boxes.write_atomic(SETTINGS_PATH, dump(validate(settings)), 0o640, "spambuntu")
+        try:
+            import spambuntu_boxes_sogo as sogo
+            for address in sorted(gone):
+                forget_shares(address, sogo.psql, run, sogo.flush_cache)
+        except (sogo.SogoError, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            print(f"Partages de {', '.join(sorted(gone))} non effacés ({exc}) : lancez « spambuntu-boxes-sharing forget » avant de réutiliser l'adresse", file=sys.stderr)
     shared = [b["address"] for b in settings["shared"]]
     for address in sorted(set(shared) - set(previous)):
         # Compte devenu boîte partagée : les partages accordés par son ancien titulaire ne valent plus.
-        local, _, domain = address.partition("@")
-        home = VMAIL / domain / local / "Maildir"
-        run(["runuser", "-u", "vmail", "--", "find", str(home), "-maxdepth", "2", "-type", "f", "-name", "dovecot-acl", "-delete"])
+        _clear_folders(address, run)
         run(["doveadm", "acl", "recalc", "-u", address])
     follow(before, after, shared, previous, run)
     if set(shared) != set(previous):
@@ -612,6 +637,20 @@ def withdraw(user: str, owner: str | None, psql, run, flush) -> int:
     flush()
     boxes.close_sessions({user}, run)
     return len(owners)
+
+
+def forget_shares(address: str, psql, run, flush) -> int:
+    """Partages donnés à cette adresse et par elle : le prochain titulaire n'hérite d'aucun."""
+    count = withdraw(address, None, psql, run, flush)
+    _clear_folders(address, run)
+    settings = _json(json.loads(psql(f"SELECT coalesce(json_object_agg(c_uid, c_settings), '{{}}') FROM sogo_user_profile WHERE c_uid = {sql_text(address)};")).get(address))
+    sql = [f"DELETE FROM sogo_acl WHERE split_part(c_object, '/', 2) = {sql_text(address)};"]
+    if isinstance(settings.get("Mail"), dict):
+        settings["Mail"] = {**settings["Mail"], "DelegateTo": [], "DelegateFrom": []}
+        sql.append(f"UPDATE sogo_user_profile SET c_settings = {sql_text(json.dumps(settings, ensure_ascii=False))} WHERE c_uid = {sql_text(address)};")
+    psql("BEGIN;\n" + "\n".join(sql) + "\nCOMMIT;\n")
+    flush()
+    return count
 
 
 # --------------------------------------------------------------------------- opérations
@@ -783,7 +822,7 @@ def cmd_forget(address: str) -> dict:
         new = validate(forget_member(settings, address))
         if new != settings:
             install(boxes.load_config(), new)
-    count = withdraw(address, None, sogo.psql, boxes._run, sogo.flush_cache)
+    count = forget_shares(address, sogo.psql, boxes._run, sogo.flush_cache)
     return {"ok": True, "message": f"{address} : droits retirés ({count} partage(s) accordé(s) par d'autres personnes)"}
 
 

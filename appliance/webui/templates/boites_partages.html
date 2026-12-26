@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% import "_partage.html" as p with context %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import pagination %}
+{% block title %}Partages entre utilisateurs · Spambuntu{% endblock %}
+{% block content %}
+{{ p.head(tab, state) }}
+{% if not total %}
+<section class="card empty"><p>Personne n'a partagé de dossier, d'agenda ni de carnet pour le moment. Chacun le fait dans le webmail.</p></section>
+{% else %}
+<p class="muted small">Ce que les utilisateurs se sont accordé dans le webmail. Le retirer ici coupe l'accès tout de suite ; son auteur peut l'accorder de nouveau.</p>
+<div class="toolbar-row"><form method="get" class="filters toolbar-search" role="search"><label class="search">{{ icon('search') }}<input type="search" name="q" value="{{ q }}" placeholder="Adresse" aria-label="Rechercher une personne"></label></form></div>
+{% if items %}
+<div class="card tablecard scroll">
+  <table class="list">
+    <thead><tr><th>Accordé par</th><th>À</th><th>Partage</th><th class="act"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+    {% for s in items %}
+      <tr>
+        <td class="addr">{{ s.owner }}</td>
+        <td class="addr">{{ 'Toute personne connectée' if s.user == '<default>' else s.user }}</td>
+        <td>{{ s.what|join(', ') }}</td>
+        <td class="act">{% if '@' in s.user %}<form method="post" action="{{ url_for('boites.share_revoke') }}" class="inline">{{ f.csrf() }}<input type="hidden" name="owner" value="{{ s.owner }}"><input type="hidden" name="user" value="{{ s.user }}"><button type="submit" class="danger small-btn" aria-label="Retirer à {{ s.user }} les partages de {{ s.owner }}">Retirer</button></form>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{{ pagination(pager, url_for('boites.shares_page', q=q or None, page=pager.page - 1), url_for('boites.shares_page', q=q or None, page=pager.page + 1)) }}
+{% else %}<div class="card empty">Aucun partage ne correspond à « {{ q }} ». <a href="{{ url_for('boites.shares_page') }}">Tout afficher</a></div>{% endif %}
+{% endif %}
+{% endblock %}

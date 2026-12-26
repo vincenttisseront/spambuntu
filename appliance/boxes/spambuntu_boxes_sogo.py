@@ -40,7 +40,7 @@ SOGO_TABLES = ("sogo_user_profile", "sogo_folder_info", "sogo_store", "sogo_acl"
 OPENID_TABLE = "sogo_openid"                                    # créée seulement avec le service de connexion
 
 
-class SogoError(Exception):
+class SogoError(boxes.BoxesError):
     """Opération impossible (message destiné à l'administrateur)."""
 
 
