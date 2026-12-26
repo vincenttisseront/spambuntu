@@ -19,7 +19,7 @@ HINTS = {
     "rdns_missing": "L'adresse IP n'a pas de nom inverse. Les grands opérateurs refusent déjà ces serveurs.",
     "rdns_mismatch": "Le nom inverse ne mène pas à cette adresse. Courant chez des serveurs légitimes : observez d'abord.",
     "sender_domain": "Le domaine de l'expéditeur n'a ni serveur de messagerie ni adresse : on ne pourrait pas lui répondre.",
-    "blocked_ip": "Adresses de la liste ci-dessous.",
+    "blocked_ip": "Adresses à saisir à l'étape suivante.",
 }
 
 
@@ -176,7 +176,7 @@ def register(app, kit):
                                 422, blockers=blockers)
             kit.submit("smtp", raw)
         except config.ConfigError as exc:
-            return page("routage", {**current, "relay": {**relay, "port": relay["port"]}}, str(exc), 422)
+            return page("routage", {**current, "relay": {**relay, "port": relay["port"]}}, str(exc), 422, relay_error=True)
         return redirect(url_for("smtp_tab", tab="routage"))
 
     @app.post("/connexion-smtp/routage/essai")

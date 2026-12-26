@@ -11,36 +11,48 @@
 {% if not domains %}
 <section class="card empty">{{ icon('server') }}<p>Aucun domaine protégé pour l'instant.</p><p><a class="btn primary" href="{{ url_for('mail_page') }}">Déclarer un domaine</a></p></section>
 {% else %}
-<form method="post" action="{{ url_for('smtp_routes_save') }}" class="card form">
-  <h2>Serveurs de destination</h2>{{ f.csrf() }}
-
+<form method="post" action="{{ url_for('smtp_routes_save') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  <h2>Serveurs de destination</h2>
+  {% call f.step('Serveurs', 'Vers quels serveurs livrer chaque domaine ?') %}
   <p class="muted">Le serveur principal vient de la page <a href="{{ url_for('mail_page') }}">Messagerie</a>. Ajoutez ici les autres serveurs du domaine : le courrier passe au suivant dès que l'un ne répond plus.</p>
   {% for d in domains %}
   <fieldset class="route"><legend>{{ d.name }}</legend>
     <p class="small">Serveur principal <code>{{ d.relay }}</code></p>
     <div class="grid">
-      <div class="field"><label for="servers-{{ d.name }}">Autres serveurs</label><textarea id="servers-{{ d.name }}" name="servers-{{ d.name }}" rows="2" spellcheck="false" placeholder="mail2.{{ d.name }}:25">{{ d.route.servers|join('\n') }}</textarea></div>
-      <div class="field"><label for="mode-{{ d.name }}">Utilisation</label><select id="mode-{{ d.name }}" name="mode-{{ d.name }}"><option value="failover"{% if d.route.mode == 'failover' %} selected{% endif %}>Secours : dans l'ordre</option><option value="balance"{% if d.route.mode == 'balance' %} selected{% endif %}>Répartition : au hasard, avec secours</option></select></div>
-      <div class="field"><label for="tls-{{ d.name }}">Chiffrement</label><select id="tls-{{ d.name }}" name="tls-{{ d.name }}">{% for key, text in smtp.ROUTE_TLS.items() %}<option value="{{ key }}"{% if key == d.route.tls %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="servers-{{ d.name }}">Autres serveurs</label><textarea data-list="server" data-review="{{ d.name }}, autres serveurs" id="servers-{{ d.name }}" name="servers-{{ d.name }}" rows="2" spellcheck="false" placeholder="mail2.{{ d.name }}:25">{{ d.route.servers|join('\n') }}</textarea></div>
+      <div class="field"><label for="mode-{{ d.name }}">Utilisation</label><select id="mode-{{ d.name }}" data-review="{{ d.name }}, utilisation" name="mode-{{ d.name }}"><option value="failover"{% if d.route.mode == 'failover' %} selected{% endif %}>Secours : dans l'ordre</option><option value="balance"{% if d.route.mode == 'balance' %} selected{% endif %}>Répartition : au hasard, avec secours</option></select></div>
     </div>
   </fieldset>
   {% endfor %}
-  <p class="hint-text">Un serveur par ligne, port 25 sauf indication contraire. « Certificat vérifié » demande un nom d'hôte couvert par le certificat ; pour une autorité privée, importez-la dans l'onglet TLS.</p>
+  {% endcall %}
+
+  {% call f.step('Chiffrement', 'Comment chiffrer la livraison ?') %}
+  <div class="grid">
+  {% for d in domains %}
+      <div class="field"><label for="tls-{{ d.name }}">{{ d.name }}</label><select id="tls-{{ d.name }}" name="tls-{{ d.name }}">{% for key, text in smtp.ROUTE_TLS.items() %}<option value="{{ key }}"{% if key == d.route.tls %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></div>
+  {% endfor %}
+  </div>
+  <p class="hint-text">« Certificat vérifié » demande un nom d'hôte couvert par le certificat ; pour une autorité privée, importez-la dans l'onglet TLS.</p>
+  {% endcall %}
   {{ f.save() }}
 </form>
 
-<form method="post" action="{{ url_for('smtp_relay_test') }}#essai" class="card form" id="essai">
-  <h2>Tester la connexion</h2>{{ f.csrf() }}
-
-  <p class="muted">Dialogue avec le serveur jusqu'au destinataire, sans envoyer de message. Un destinataire inventé vérifie que le serveur refuse bien les adresses inconnues.</p>
+<details class="card fold" id="essai"{% if trial %} open{% endif %}><summary>Tester la connexion à un serveur</summary>
+<form method="post" action="{{ url_for('smtp_relay_test') }}#essai" class="form" data-wizard="{{ 'edit' if trial else 'create' }}" data-review="off">{{ f.csrf() }}
   {% set t = trial or {} %}
+  {% call f.step('Serveur', 'Quel serveur essayer ?', 'L\'essai dialogue avec le serveur jusqu\'au destinataire, sans envoyer de message.') %}
   <div class="grid">
-    {{ f.text('server', 'Serveur', t.server or domains[0].relay, mono=True, required=True) }}
-    {{ f.select('domain', 'Domaine', domains|map(attribute='name')|map('tuple_pair')|list, t.domain or domains[0].name) }}
-    {{ f.text('recipient', 'Destinataire de contrôle (facultatif)', t.recipient or '', placeholder='marie@' ~ domains[0].name) }}
+    {{ f.text('server', 'Serveur et port', t.server or domains[0].relay, mono=True, required=True) }}
     {{ f.select('level', 'Chiffrement', smtp.ROUTE_TLS.items(), t.level or 'may') }}
   </div>
-  <div class="actions"><button type="submit">{{ icon('plug') }}Tester la connexion</button></div>
+  {% endcall %}
+  {% call f.step('Destinataire', 'Avec quel destinataire ?', 'Un destinataire inventé vérifie que le serveur refuse bien les adresses inconnues.') %}
+  <div class="grid">
+    {{ f.select('domain', 'Domaine', domains|map(attribute='name')|map('tuple_pair')|list, t.domain or domains[0].name) }}
+    {{ f.text('recipient', 'Destinataire de contrôle (facultatif)', t.recipient or '', placeholder='marie@' ~ domains[0].name, check='email') }}
+  </div>
+  {% endcall %}
+  <div class="actions form-actions"><button type="submit" class="primary">{{ icon('plug') }}Tester la connexion</button></div>
   {% if t.result %}
   <div class="trial" role="status">
     {% if not t.result.ok %}<p class="banner error">{{ t.result.error }}</p>{% else %}
@@ -49,24 +61,29 @@
   </div>
   {% endif %}
 </form>
+</details>
 {% endif %}
 
-<form method="post" action="{{ url_for('smtp_relay_save') }}" class="card form">
-  <h2>Relais sortant</h2>{{ f.csrf() }}
-
-  <p class="muted">Par défaut, la passerelle remet elle-même le courrier sortant (envois de vos serveurs internes, digest, avis de non-remise). Indiquez un relais si votre opérateur ou un service d'envoi l'exige.</p>
+<details class="card fold"{% if blockers or relay_error or not domains %} open{% endif %}><summary>Relais sortant : {{ cfg.relay.host or 'aucun, remise directe' }}</summary>
+<form method="post" action="{{ url_for('smtp_relay_save') }}" class="form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('Serveur', 'Par quel serveur envoyer le courrier sortant ?', 'Par défaut, la passerelle remet elle-même le courrier sortant (envois de vos serveurs internes, digest, avis de non-remise). Indiquez un relais si votre opérateur ou un service d\'envoi l\'exige.') %}
   <div class="grid">
-    {{ f.text('relay_host', 'Serveur', cfg.relay.host, 'Laisser vide pour une remise directe : retirer un relais lance d\'abord le contrôle du port 25, du nom inverse, des listes noires, du SPF et de DKIM.', placeholder='smtp.operateur.fr', mono=True) }}
+    {{ f.text('relay_host', 'Serveur', cfg.relay.host, 'Laisser vide pour une remise directe : retirer un relais lance d\'abord le contrôle du port 25, du nom inverse, des listes noires, du SPF et de DKIM.', placeholder='smtp.operateur.fr', mono=True, check='host') }}
     {{ f.number('relay_port', 'Port', cfg.relay.port, 1, 65535) }}
     {{ f.select('relay_tls', 'Chiffrement', smtp.ROUTE_TLS.items(), cfg.relay.tls) }}
   </div>
+  {% endcall %}
+  {% call f.step('Compte', 'Le relais demande-t-il un compte ?', 'Un compte demande un chiffrement obligatoire ou vérifié : sinon le mot de passe circulerait en clair.') %}
   <div class="grid">
     {{ f.text('relay_user', 'Compte', cfg.relay.user, 'Laisser vide si le relais n\'en demande pas.') }}
     {{ f.secret('relay_password', 'Mot de passe', 'relay_password' in state.secrets) }}
   </div>
-  {% if blockers %}<div class="banner warning"><p>À corriger avant de retirer le relais (détails et enregistrements à publier : <a href="{{ url_for('auth_dns') }}">Contrôle DNS</a>) :</p>
+  {% endcall %}
+  {% if blockers %}{% call f.step('Contrôles', 'Retirer le relais ?') %}
+  <div class="banner warning"><p>À corriger avant de retirer le relais (détails et enregistrements à publier : <a href="{{ url_for('auth_dns') }}">Contrôle DNS</a>) :</p>
   <ul>{% for b in blockers %}<li>{{ b }}</li>{% endfor %}</ul></div>
-  {{ f.check('force', 'Retirer le relais malgré ces points', False) }}{% endif %}
+  {{ f.check('force', 'Retirer le relais malgré ces points', False) }}{% endcall %}{% endif %}
   {{ f.save() }}
 </form>
+</details>
 {% endblock %}

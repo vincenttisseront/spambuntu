@@ -20,10 +20,9 @@
   {% if profile %}<p class="banner info" role="status">Profil « {{ smtp.PROFILES[profile] }} » chargé dans le formulaire, pas encore appliqué.</p>{% endif %}
 </section>
 
-<form method="post" action="{{ url_for('smtp_save', tab='controles') }}" class="card form">
-  <h2>Filtre d'entrée</h2>{{ f.csrf() }}
+<form method="post" action="{{ url_for('smtp_save', tab='controles') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
   {% if profile %}<input type="hidden" name="profile" value="{{ profile }}">{% endif %}
-
+  {% call f.step('Filtre d\'entrée', 'Écarter les robots avant la conversation', 'La passerelle peut faire patienter chaque nouvelle adresse et consulter des listes publiques. Ce filtre ne sait qu\'observer ou refuser : il agit avant que le message existe.') %}
   {{ f.toggle('screen_enabled', 'Filtrer les robots avant d\'ouvrir la session', cfg.screen_enabled, 'Chaque nouvelle adresse attend la bannière quelques secondes ; les robots n\'ont pas cette patience. Une adresse qui réussit n\'attend plus pendant un jour.') }}
   <div data-show-if="screen_enabled=on">
     <div class="grid">
@@ -32,19 +31,25 @@
       {{ f.select('screen_dnsbl', 'Adresse présente dans des listes DNS', smtp.SCREEN_MODES.items(), cfg.screen_dnsbl) }}
       {{ f.number('screen_threshold', 'Seuil des listes', cfg.screen_threshold, 1, 100, 1, 'points') }}
     </div>
-    <p class="hint-text">Ce filtre ne sait qu'observer ou refuser : il agit avant que le message existe.</p>
-    <h3 id="sites">Listes DNS consultées à la connexion</h3>
-    <p class="muted small">Le poids des listes où figure l'adresse est additionné ; un poids négatif protège une adresse de confiance. Le filtre de réponse évite de prendre un refus de la liste (127.255.255.x) pour une condamnation.</p>
-    <table class="edit-table" aria-labelledby="sites"><thead><tr><th>Zone</th><th>Réponses retenues</th><th class="n">Poids</th></tr></thead><tbody>
-    {% for site in cfg.screen_sites %}<tr><td data-label="Zone">{{ s.cell_input('site-zone', 'Zone', site.zone) }}</td><td data-label="Réponses retenues">{{ s.cell_input('site-codes', 'Réponses retenues', site.codes) }}</td><td class="n" data-label="Poids">{{ s.cell_input('site-weight', 'Poids', site.weight, 'number', min=-100, max=100) }}</td></tr>{% endfor %}
-    {% for n in range(2) %}<tr><td data-label="Zone">{{ s.cell_input('site-zone', 'Nouvelle zone', placeholder='bl.exemple.net') }}</td><td data-label="Réponses retenues">{{ s.cell_input('site-codes', 'Réponses retenues', placeholder='127.0.0.[2..11]') }}</td><td class="n" data-label="Poids">{{ s.cell_input('site-weight', 'Poids', '1', 'number', min=-100, max=100) }}</td></tr>{% endfor %}
-    </tbody></table>
-    <p class="hint-text">Videz une zone pour la retirer.</p>
     {{ f.toggle('screen_deep', 'Contrôles approfondis du protocole', cfg.screen_deep, 'Repère les robots qui enchaînent les commandes ou parlent un autre protocole. Contrepartie : une nouvelle adresse doit se représenter une fois, son premier message est retardé.') }}
   </div>
+  {% endcall %}
 
-  <h2>Contrôles du serveur d'envoi</h2>
-  <p class="muted small">Observer : le contrôle apparaît dans l'analyse du message, sans effet. Ajouter des points : il compte dans le score de spam. Différer : refus temporaire, un vrai serveur réessaie. Refuser : l'expéditeur est prévenu tout de suite. Les réseaux de confiance échappent à ces contrôles.</p>
+  {% call f.step('Listes DNS', 'Quelles listes de mauvaises adresses consulter ?') %}
+  <p class="muted" data-show-if="screen_enabled=off">Le filtre d'entrée est désactivé : aucune liste n'est consultée à la connexion.</p>
+  <div data-show-if="screen_enabled=on">
+    <h3 id="sites">Listes DNS consultées à la connexion</h3>
+    <p class="muted small">Le poids des listes où figure l'adresse est additionné ; un poids négatif protège une adresse de confiance. Le filtre de réponse évite de prendre un refus de la liste (127.255.255.x) pour une condamnation.</p>
+    <table class="edit-table" aria-labelledby="sites" data-grow="Ajouter une liste"><thead><tr><th>Zone</th><th>Réponses retenues</th><th class="n">Poids</th></tr></thead><tbody>
+    {% for site in cfg.screen_sites %}<tr><td data-label="Zone">{{ s.cell_input('site-zone', 'Zone', site.zone) }}</td><td data-label="Réponses retenues">{{ s.cell_input('site-codes', 'Réponses retenues', site.codes) }}</td><td class="n" data-label="Poids">{{ s.cell_input('site-weight', 'Poids', site.weight, 'number', min=-100, max=100) }}</td></tr>{% endfor %}
+    {% for n in range(2) %}<tr><td data-label="Zone">{{ s.cell_input('site-zone', 'Zone', placeholder='bl.exemple.net') }}</td><td data-label="Réponses retenues">{{ s.cell_input('site-codes', 'Réponses retenues', placeholder='127.0.0.[2..11]') }}</td><td class="n" data-label="Poids">{{ s.cell_input('site-weight', 'Poids', '1', 'number', min=-100, max=100) }}</td></tr>{% endfor %}
+    </tbody></table>
+    <p class="hint-text" data-raw>Videz une zone pour la retirer.</p>
+  </div>
+  {% endcall %}
+
+  {% call f.step('Serveur d\'envoi', 'Que faire d\'un serveur mal réglé ?', 'Les réseaux de confiance échappent à ces contrôles.') %}
+  <p class="muted small">Observer : le contrôle apparaît dans l'analyse du message, sans effet. Ajouter des points : il compte dans le score de spam. Différer : refus temporaire, un vrai serveur réessaie. Refuser : l'expéditeur est prévenu tout de suite.</p>
   <div class="sm-check-list">
   {% for name, (label, modes, symbol) in smtp.CHECKS.items() %}{% set c = cfg.checks[name] %}
     <div class="sm-check-row">
@@ -54,16 +59,20 @@
     </div>
   {% endfor %}
   </div>
+  {% endcall %}
 
-  <h2>Adresses IP</h2>
+  {% call f.step('Adresses IP', 'Des adresses à toujours accepter, ou à bloquer ?', 'Laissez vide si vous n\'en avez pas.') %}
   <div class="grid wide">
-    {{ f.lines('allow', 'Toujours acceptées à la connexion', cfg.allow, 'Une adresse ou un réseau par ligne. Elles échappent aux contrôles de cette page, aux limites et au greylisting ; leur contenu reste analysé.', 5, '192.0.2.10') }}
-    {{ f.lines('block', 'Bloquées', cfg.block, 'Une adresse ou un réseau par ligne. L\'effet est celui de « Adresse IP bloquée » ci-dessus.', 5, '198.51.100.0/24') }}
+    {{ f.lines('allow', 'Toujours acceptées à la connexion', cfg.allow, 'Elles échappent aux contrôles de cette page, aux limites et au greylisting ; leur contenu reste analysé.', 5, '192.0.2.10', list='network') }}
+    {{ f.lines('block', 'Bloquées', cfg.block, 'L\'effet est celui choisi pour « ' ~ smtp.CHECKS.blocked_ip[0] ~ ' » à l\'étape précédente.', 5, '198.51.100.0/24', list='network') }}
   </div>
 
-  <h2>Fins de ligne non conformes</h2>
+  {% endcall %}
+
+  {% call f.step('Fins de ligne', 'Que faire des fins de ligne non conformes ?') %}
   {% if cfg.smuggling == 'off' %}<p class="banner warning">Un expéditeur peut aujourd'hui cacher un second message dans le premier et l'envoyer au nom de l'un de vos domaines. Choisissez « Normaliser ».</p>{% endif %}
   {{ f.select('smuggling', 'Contrebande SMTP', smtp.SMUGGLING.items(), cfg.smuggling, 'Une fin de message non conforme permet de cacher un second message, à l\'expéditeur usurpé, dans le premier. « Normaliser » le neutralise sans gêner les serveurs corrects : c\'est le réglage conseillé.') }}
+  {% endcall %}
   {{ f.save() }}
 </form>
 {% endblock %}
