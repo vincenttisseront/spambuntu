@@ -14,6 +14,7 @@ la machine elle-même la joint toujours, et SSH reste ouvert : c'est le secours.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import ipaddress
 import json
 import os
@@ -158,19 +159,27 @@ def apply(text: str, target: Path = NFT_CONF, run=subprocess.run) -> None:
     os.replace(tmp, target)
 
 
+def reload(target: Path = NFT_CONF, run=subprocess.run, **sources) -> None:
+    """Relit la configuration et charge les règles, une demande à la fois : l'agent, l'unité .path et l'installation peuvent se croiser. Lire sous le
+    verrou évite aussi que la plus lente remette un état dépassé (console refermée juste après avoir été ouverte)."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with open(target.with_suffix(".lock"), "w", encoding="ascii") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        apply(build(saved=target, **sources), target, run)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="spambuntu-boxes-firewall", description=__doc__.split("\n\n")[0])
     ap.add_argument("action", choices=["render", "apply"])
     args = ap.parse_args(argv)
-    text = build()
     if args.action == "render":
-        print(text, end="")
+        print(build(), end="")
         return 0
     if os.geteuid() != 0:
         print("Erreur : cette commande doit être exécutée en root.", file=sys.stderr)
         return 1
     try:
-        apply(text)
+        reload()
     except (FirewallError, OSError) as exc:
         print(f"Erreur : {exc}", file=sys.stderr)
         return 1

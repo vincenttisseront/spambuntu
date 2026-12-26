@@ -743,6 +743,31 @@ def test_a_damaged_link_never_locks_the_console(scene, damage):
     assert scene.reloads == ["closed"]                          # pare-feu rechargé, d'après un fichier qu'il lit comme « ouverte »
 
 
+def test_two_firewall_reloads_at_once(tmp_path):
+    """L'agent le recharge pendant que l'unité .path le fait aussi : ni échec, ni règles d'un état dépassé."""
+    state, target, loaded, failed = tmp_path / "link.json", tmp_path / "regles.conf", [], []
+
+    def nft(cmd, **kw):
+        time.sleep(0.02)
+        loaded.append(open(cmd[2], encoding="utf-8").read())
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def reload():
+        try:
+            firewall.reload(target, nft, conf=tmp_path / "boxes.json", env=tmp_path / "env", link=state)
+        except (OSError, firewall.FirewallError) as exc:
+            failed.append(exc)
+    threads = []
+    for turn in range(10):
+        boxes.write_atomic(state, json.dumps({"console": "closed" if turn % 2 else "open", "gateway": "10.0.0.2", "port": 8446, "paired_at": 1}))
+        threads += [threading.Thread(target=reload) for _ in range(2)]
+        for t in threads[-2:]:
+            t.start()
+    for t in threads:
+        t.join()
+    assert not failed and len(loaded) == 20 and "8443" not in loaded[-1] and target.read_text(encoding="utf-8") == loaded[-1]
+
+
 def test_firewall_failure_is_said():
     with pytest.raises(link.LinkError, match="reste comme elle était"):
         link.firewall(lambda cmd: subprocess.CompletedProcess(cmd, 1, "", "refus"))
