@@ -20,7 +20,8 @@ Le serveur grommunio n'est pas modifié et continue de fonctionner pendant la mi
 
 Le rapport d'import liste, compte par compte, ce qui est à refaire à la main :
 
-- règles de boîte, transferts et réponses d'absence ;
+- règles de boîte et réponses d'absence, à recréer dans le webmail ;
+- transferts automatiques : le nœud Boîtes les désactive volontairement (une adresse collectrice se fait avec un alias) ;
 - partages de dossiers, délégations et dossiers publics ;
 - listes de contacts Outlook, journal ;
 - listes de diffusion par groupe ou classe, membres externes, restrictions d'envoi ;

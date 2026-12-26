@@ -223,7 +223,7 @@ def directory(db, only_domains, only_users):
         for row in db.rows("forwards", ("username", "forward_type", "destination")):
             if row["username"].lower() in by_address:
                 kind = "redirection" if int(row.get("forward_type") or 0) else "copie"
-                notes.append("{} : transfert ({}) vers {} à recréer (webmail, Préférences, Courrier)".format(
+                notes.append("{} : transfert ({}) vers {} non repris : les transferts automatiques sont désactivés sur le nœud Boîtes".format(
                     row["username"].lower(), kind, row.get("destination")))
     for account in accounts:
         if account["password_hash"] is None:
