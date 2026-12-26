@@ -57,11 +57,12 @@ ID_RE = re.compile(r"[0-9a-f]{12}")
 # Adresses que peut porter un compte ou un alias du nœud (boxes/spambuntu_boxes.py) : ni espace, ni caractère actif dans une table Postfix.
 ADDRESS_RE = re.compile(r"[a-z0-9_][a-z0-9_.-]{0,63}@([a-z0-9.-]{1,253})")
 POSTFIX = str(mailcfg.POSTFIX_DIR)
-RECIPIENTS, DOMAINS, STRIP, CLIENTS = (f"{POSTFIX}/{n}" for n in ("node_recipients", "node_domains", "node_address.regexp", "node_clients.cidr"))
+RECIPIENTS, DOMAINS, STRIP, CLIENTS = (f"{POSTFIX}/{n}" for n in ("node_recipients", "node_domains.regexp", "node_address.regexp", "node_clients.cidr"))
 HEAD = "# Géré par Spambuntu : ne pas modifier\n"
 UNITS = {"dovecot.service": "Lecture du courrier (Dovecot)", "postfix.service": "Transport du courrier (Postfix)", "sogo.service": "Webmail et agendas (SOGo)",
          "nginx.service": "Accès web (nginx)", "postgresql.service": "Base de données (PostgreSQL)", "spambuntu-boxes-cache.service": "Cache du webmail",
          "spambuntu-webui.service": "Console du nœud"}
+DISKS = ("/", "/var", "/var/vmail", "/var/spool/postfix")            # ceux que le nœud annonce (boxes/spambuntu_boxes_link.py)
 UNIT_STATES = ("active", "activating", "reloading", "deactivating", "inactive", "failed")
 CERTIFICATES = {"mail": "messagerie et webmail", "console": "console"}
 
@@ -179,7 +180,7 @@ def clean_report(raw) -> dict:
                      if isinstance(s.get("unit"), str) and s["unit"] in UNITS and isinstance(s.get("state"), str) and s["state"] in UNIT_STATES],
         "queue": {k: _int(queue.get(k)) for k in ("waiting", "deferred", "oldest")},
         "disks": [{"path": d["path"], "percent": min(_int(d.get("percent")), 100), "free": _int(d.get("free")), "total": _int(d.get("total"))}
-                  for d in entries("disks", 8) if pick(d.get("path"), r"/[A-Za-z0-9/._-]{0,60}")],
+                  for d in entries("disks", len(DISKS)) if d.get("path") in DISKS],
         "backup": {"state": backup.get("state") if backup.get("state") in ("ok", "failed", "never") else "", "at": _int(backup.get("at"))},
         "certificates": [{"name": c["name"], "expires": _int(c.get("expires"))} for c in entries("certificates", 4) if isinstance(c.get("name"), str) and c["name"] in CERTIFICATES],
     }
@@ -197,6 +198,11 @@ def clean_addresses(value, domains) -> list:
 
 # --------------------------------------------------------------------------- annonces du service (répertoire qui ne nous appartient pas)
 
+def simple(raw: bytes) -> bool:
+    """Une annonce honnête contient peu d'objets. Seize mégaoctets de listes vides en coûteraient des centaines une fois lus."""
+    return raw.count(b"[") + raw.count(b"{") <= 100 and raw.count(b",") <= MAX_RECIPIENTS + 1000
+
+
 def spool_read(name: str, limit: int = 1 << 20):
     """JSON déposé par le service, ou None. Fichier ordinaire, jamais un lien ni un tube, taille bornée."""
     try:
@@ -205,7 +211,7 @@ def spool_read(name: str, limit: int = 1 << 20):
             if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
                 return None
             data = fh.read(limit + 1)
-        return json.loads(data) if len(data) <= limit else None
+        return json.loads(data) if len(data) <= limit and simple(data) else None
     except (OSError, ValueError, RecursionError):
         return None
 
@@ -265,13 +271,19 @@ def tables(mail: dict, state: dict, now: float | None = None) -> dict:
         known += [f"{a} OK\n" for a in addresses]
         covered = {a.rsplit("@", 1)[1] for a in addresses}
         # Un domaine sans aucune adresse garde la vérification générale : mieux vaut cela que refuser tout son courrier.
-        closed += [f"{d} 550 5.1.1 User unknown\n" for d in domains if fresh and d in covered]
+        closed += [f"{_exactly(d)} 550 5.1.1 User unknown\n" for d in domains if fresh and d in covered]
         clients.append(f"{node['address']}/32 {sender_class(node)}\n")
-        out[senders_path(node["slot"])] = HEAD + "".join(f"{d} OK\n" for d in domains) + "<> OK\n"
+        out[senders_path(node["slot"])] = HEAD + "".join(f"{_exactly(d)} OK\n" for d in domains) + "/^<>$/ OK\n"
     # « jean+factures@ » : le nœud retire l'extension, la passerelle doit chercher l'adresse sans elle.
     out |= {RECIPIENTS: HEAD + "".join(known), DOMAINS: HEAD + "".join(closed), CLIENTS: HEAD + "".join(clients),
             STRIP: HEAD + "/^([^+@]+)(\\+[^@]*)?@([^@]+)$/ ${1}@${3}\n"}
     return out
+
+
+def _exactly(domain: str) -> str:
+    """Motif des adresses de ce domaine. Pas de table « domaine » : Postfix l'appliquerait aussi à ses sous-domaines (smtpd_access_maps), qui
+    peuvent appartenir à un autre serveur."""
+    return "/@" + domain.replace(".", "\\.") + "$/"
 
 
 def sender_class(node: dict) -> str:
@@ -279,14 +291,14 @@ def sender_class(node: dict) -> str:
 
 
 def senders_path(slot: int) -> str:
-    return f"{POSTFIX}/node_senders_{slot}"
+    return f"{POSTFIX}/node_senders_{slot}.regexp"
 
 
 def class_settings(state: dict) -> dict:
     """Classes de restriction : un nœud n'envoie qu'au nom des domaines accordés (et les avis sans expéditeur)."""
     out = {"smtpd_restriction_classes": ", ".join(sender_class(n) for n in state["nodes"])}
     for n in state["nodes"]:
-        out[sender_class(n)] = f"check_sender_access texthash:{senders_path(n['slot'])}, check_sender_access static:{{550 5.7.1 Sender domain not granted to this node}}"
+        out[sender_class(n)] = f"check_sender_access regexp:{senders_path(n['slot'])}, check_sender_access static:{{550 5.7.1 Sender domain not granted to this node}}"
     return out
 
 
@@ -448,6 +460,7 @@ def revoke(payload: dict, apply=None) -> dict:
     state, mail = load_state(), mailcfg.load_config()
     node = find(state, payload.get("id"))
     kept, wider = served(node, mail), remove(state, node, mail)
+    state["error"] = ""
     commit(state, mail, apply)
     purge(state)
     audit("node.revoke", payload, node=node["name"], address=node["address"], domains=kept)
@@ -498,10 +511,17 @@ def sync(now: float | None = None, apply=None, run=mailcfg._run) -> dict:
         state, mail = load_state(), mailcfg.load_config()
         node = next((n for n in state["nodes"] if name == f"leave-{n['id']}.json"), None)
         if node:
-            remove(state, node, mail)
-            commit(state, mail, apply)
-            audit("node.left", None, node=node["name"], address=node["address"])
-            done.append(f"{node['name']} a rompu l'appairage")
+            kept, wider = {**node}, remove(state, node, mail)
+            if wider:
+                # Sans cela, un nœud compromis se libérerait lui-même de sa restriction : ce réseau de confiance lui permettrait d'envoyer au nom de
+                # n'importe qui. Il reste donc connu, sans aucun domaine, jusqu'à ce que l'administrateur rompe l'appairage ou l'appaire de nouveau.
+                state["nodes"].append({**kept, "approved": [], "routed": [], "failed": []})
+                state["error"] = (f"{node['name']} a rompu l'appairage, mais son adresse {node['address']} fait aussi partie du réseau de confiance {wider}. Son courrier "
+                                  "sortant reste refusé : rompez l'appairage ici aussi pour lever ce blocage.")
+            if not wider or node["approved"] or f"{node['address']}/32" in mailcfg.load_config()["trusted_networks"]:       # sinon déjà fait : rien à réappliquer
+                commit(state, mail, apply)
+                audit("node.left", None, node=node["name"], address=node["address"], **({"restricted": True} if wider else {}))
+                done.append(f"{node['name']} a rompu l'appairage")
         spool_drop(name)
     for name in spool_names("join"):
         state, mail = load_state(), mailcfg.load_config()

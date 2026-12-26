@@ -359,7 +359,7 @@ def render(cfg: dict, ctx) -> Plan:
     if harvest["mode"] != "off":
         recipient.append(policy % (POLICY_PORT, "before"))
     if linked:                                           # inconnu d'un domaine dont la liste est à jour : refusé, et compté comme un essai
-        recipient.append(f"check_recipient_access texthash:{nodes.DOMAINS}")
+        recipient.append(f"check_recipient_access regexp:{nodes.DOMAINS}")
     if wanted in ("server", "both"):
         recipient.append("reject_unverified_recipient")
     if harvest["mode"] != "off":
