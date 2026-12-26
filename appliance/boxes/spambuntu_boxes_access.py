@@ -262,11 +262,18 @@ def ask_factors(command: str, data: dict | None = None, run=None) -> dict:
     return answer
 
 
-def holders() -> dict:
-    """{adresse: titulaire} des comptes en service."""
+def in_service() -> list:
     import spambuntu_boxes_identity as identity
-    cfg, managed, _ = identity.effective(boxes.load_config(), identity.load(), identity.load_source())
-    return {a["address"]: managed[a["address"]]["id"] if a["address"] in managed else "local" for a in cfg["accounts"]}
+    return [a["address"] for a in identity.load_effective(cfg=boxes.load_config())["accounts"]]
+
+
+def holder_keys() -> dict:
+    """{adresse: clé du titulaire} des comptes en service, d'après le registre écrit par la dernière application."""
+    import spambuntu_boxes_holders as holders
+    register = holders.load()
+    if register is None:                                                # ne rien effacer ni donner sans savoir à qui sont les boîtes
+        raise AccessError("Registre des titulaires absent : lancez « spambuntu-boxes apply »")
+    return {a: holders.key(e) for a, e in register.items() if not e["gone"]}
 
 
 def after_apply() -> None:
@@ -275,7 +282,7 @@ def after_apply() -> None:
     if not load()["two_factor"]["enabled"] and not FACTORS_DB.exists():
         return
     try:
-        ask_factors("purge", {"holders": holders()})
+        ask_factors("purge", {"holders": holder_keys()})
     except (AccessError, OSError, subprocess.SubprocessError) as exc:
         print(f"ATTENTION : {exc}. Nouvel essai dans cinq minutes.", file=sys.stderr)
 
@@ -305,11 +312,13 @@ def _converge() -> dict:
     changed, cuts_path = False, boxes.STATE_DIR / CUTS_NAME
     for _ in range(5):
         with boxes._lock(boxes.STATE_DIR):
-            known = holders()
+            known = holder_keys()
             state = ask_factors("purge", {"holders": known})
             now = frozenset(a for a in state["enrolled"] if a in known)
             before = load_enrolled()
             if now == before & set(known):
+                if now != before:           # comptes supprimés : recréée, leur adresse ne doit pas naître verrouillée
+                    boxes.write_atomic(ENROLLED_PATH, json.dumps(sorted(now)) + "\n", 0o640, "spambuntu")
                 break
             previous = ENROLLED_PATH.read_text(encoding="utf-8") if ENROLLED_PATH.is_file() else None
             boxes.write_atomic(ENROLLED_PATH, json.dumps(sorted(now)) + "\n", 0o640, "spambuntu")
@@ -343,7 +352,7 @@ def cmd_apply(payload: dict) -> dict:
     with boxes._lock(boxes.STATE_DIR):
         if settings["two_factor"]["enabled"] and payload.get("confirm") is not True:
             before, enrolled = load(), load_enrolled()
-            newly = sum(1 for a in holders() if protected(settings, a, enrolled) and not protected(before, a, enrolled))
+            newly = sum(1 for a in in_service() if protected(settings, a, enrolled) and not protected(before, a, enrolled))
             if newly:
                 raise AccessError(f"{newly} compte(s) ne pourront plus utiliser leur mot de passe dans Outlook, un téléphone ou un agenda, jusqu'à ce que la personne crée un mot de passe "
                                   "d'application : cochez la confirmation si c'est voulu")
@@ -383,9 +392,9 @@ def cmd_act(payload: dict) -> dict:
         done = ask_guard("POST", "/deblocage", {"network": target})
         return {"ok": bool(done.get("ok")), "message": f"{target} débloquée", **({"error": f"{target} n'est pas bloquée"} if not done.get("ok") else {})}
     address = str(payload.get("address") or "").strip().lower()
-    known = holders()
     if not load()["two_factor"]["enabled"]:
         raise AccessError("La double authentification n'est pas activée")
+    known = holder_keys()
     if address not in known:
         raise AccessError("Ce compte n'existe pas")
     data = {"address": address, "holder": known[address]}
@@ -422,6 +431,7 @@ def cmd_status() -> dict:
 
 def export_factors(p=Path) -> bool:
     """Sauvegarde : copie des seconds facteurs parmi les secrets de root. L'appelant la retire ensuite."""
+    p(EXPORT_PATH).unlink(missing_ok=True)      # reste d'une sauvegarde arrêtée net : il n'entre pas dans celle-ci
     if not load(p)["two_factor"]["enabled"]:
         return False
     boxes.write_atomic(p(EXPORT_PATH), json.dumps(ask_factors("export")["data"]) + "\n", 0o600)

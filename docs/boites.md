@@ -100,6 +100,9 @@ Reprise d'un serveur existant : [grommunio](migration-grommunio.md) ; [IMAP, Exc
   sont ôtés du webmail. Ce dossier (root seul) n'est **pas** dans les sauvegardes et n'est jamais effacé tout seul : à vous de le supprimer.
 - `/etc/spambuntu/holders.json` (`boxes/spambuntu_boxes_holders.py`, écrit par `spambuntu-boxes apply`, sauvegardé) donne un identifiant à chaque titulaire : tiré au hasard
   pour un compte de la console, celui de l'entrée pour un compte de l'annuaire, dont la réattribution garde ses propres règles ([annuaire](boites-annuaire.md)).
+- Mise à l'écart : les messages sont renommés (jamais copiés ni écrasés) dans `/var/vmail/.comptes-supprimes`, écrits sur le disque avant que l'agenda ne soit retiré. Interrompue, l'adresse reste « à décider » :
+  relancez la même commande. `/var/vmail` appartient à `vmail` : aucun lien n'y est suivi, et un lien à la place d'une boîte est signalé. Un programme qui agirait déjà sous ce compte ne lit pas ce dossier, mais pourrait
+  le renommer ; l'opération suivante refuserait un dossier qui n'est pas à root.
 - Limite : ce qui s'est passé avant l'installation de ce registre n'est pas connu. Les comptes déjà là sont réputés n'avoir jamais changé de mains.
 
 ## Sauvegarde et restauration (lot 6)

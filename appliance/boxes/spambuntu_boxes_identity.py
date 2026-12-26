@@ -311,9 +311,11 @@ def clean_name(value: str) -> str:
 
 
 def leftovers(owners: dict, local: dict) -> set:
-    """Boîtes déjà sur le disque sans compte de la console ni entrée de l'annuaire connue : messages d'un compte supprimé."""
+    """Boîtes d'un compte supprimé de la console, sans entrée de l'annuaire connue : messages sur le disque, ou compte inscrit au registre (ses agendas
+    sont peut-être encore là, même s'il n'a jamais reçu de message ou si leur mise à l'écart s'est arrêtée en route)."""
+    import spambuntu_boxes_holders as holders
     known = {a["address"] for a in local["accounts"]} | set(owners)
-    return {address for path in VMAIL.glob("[!.]*/*") if (address := f"{path.name}@{path.parent.name}") not in known}
+    return (holders.on_disk(lambda _: VMAIL) | {a for a, e in (holders.load() or {}).items() if e["gone"]}) - known
 
 
 def hand_over(address: str) -> str:
@@ -449,18 +451,21 @@ def load_effective(p=Path, cfg: dict | None = None) -> dict:
 
 # --------------------------------------------------------------------------- rendu
 
-def _stamp(account: dict) -> str:
-    return hashlib.sha256(account["password_hash"].encode()).hexdigest()[:32]
+def _stamp(account: dict, holder: str = "") -> str:
+    return hashlib.sha256("|".join(filter(None, (account["password_hash"], holder))).encode()).hexdigest()[:32]
 
 
-def sso_accounts(cfg: dict, managed: dict, protection: dict | None = None, enrolled=frozenset()) -> dict:
-    """Ce que le service de connexion sait des comptes : jamais une empreinte. « stamp » change avec le mot de passe ou l'état du compte."""
-    out = {}
+def sso_accounts(cfg: dict, managed: dict, protection: dict | None = None, enrolled=frozenset(), register: dict | None = None) -> dict:
+    """Ce que le service de connexion sait des comptes : jamais une empreinte. « stamp » change avec le mot de passe, l'état du compte
+    ou son titulaire : les sessions du précédent ne valent rien pour le suivant."""
+    import spambuntu_boxes_holders as holders
+    out, register = {}, register or {}
     # Seulement les alias en service : une adresse secondaire écartée (la console l'a donnée à quelqu'un d'autre) ne désigne pas cette personne.
     served = {a["address"]: a["targets"] for a in cfg["aliases"]}
     for account in cfg["accounts"]:
-        user = managed.get(account["address"])
-        out[account["address"]] = {"enabled": account["enabled"], "stamp": _stamp(account), "directory": user is not None,
+        user, entry = managed.get(account["address"]), register.get(account["address"])
+        holder = holders.key(entry)
+        out[account["address"]] = {"enabled": account["enabled"], "stamp": _stamp(account, holder), "holder": holder, "since": entry["back"] or entry["since"] if entry else 0, "directory": user is not None,
                                    **({"protected": True} if protection and access.protected(protection, account["address"], enrolled) else {}),
                                    **({"required": True} if protection and access.required(protection, account["address"]) else {}),
                                    **({"id": user["id"], "dn": user["dn"], "logins": user["logins"],
@@ -478,16 +483,18 @@ def dav_secret(relay_secret: str, address: str, stamp: str) -> str:
 
 def sogo_passwords(p=Path) -> dict:
     """{adresse: empreinte pour la table des comptes de SOGo} des comptes actifs vérifiés par l'annuaire ou protégés par un second facteur. SHA-512 suffit : 256 bits aléatoires."""
+    import spambuntu_boxes_holders as holders
     settings = load(p)
     if not needed(settings, p):
         return {}
+    register = holders.load(p) or {}
     cfg, managed, _ = effective(boxes.load_config(p(boxes.CONF_PATH)), settings, load_source(p))
     relay, out = load_secrets(p)["relay_secret"], {}
     protection, enrolled = access.load(p), access.load_enrolled(p)
     for account in cfg["accounts"]:
         if account["enabled"] and (account["address"] in managed or access.protected(protection, account["address"], enrolled)):
             salt = random.token_bytes(8)
-            value = hashlib.sha512(dav_secret(relay, account["address"], _stamp(account)).encode() + salt).digest() + salt
+            value = hashlib.sha512(dav_secret(relay, account["address"], _stamp(account, holders.key(register.get(account["address"])))).encode() + salt).digest() + salt
             out[account["address"]] = "{SSHA512.b64}" + base64.b64encode(value).decode()
     return out
 
@@ -526,8 +533,11 @@ passdb oauth2 {
 """
 
 
-def plan(cfg: dict, p=Path) -> tuple:
-    """(configuration complète, {chemin: (contenu, droits, groupe) ou None}) pour « spambuntu-boxes apply »."""
+def plan(cfg: dict, p=Path, register: dict | None = None) -> tuple:
+    """(configuration complète, {chemin: (contenu, droits, groupe) ou None}) pour « spambuntu-boxes apply ».
+    `register` : titulaires tels que cette application les écrit."""
+    import spambuntu_boxes_holders as holders
+    register = register or {}
     settings, protection = load(p), access.load(p)
     cfg, managed, _ = effective(cfg, settings, load_source(p))
     names = (DOVECOT_CONF, NGINX_CONF, SOGO_EXTRA, SSO_DIR / "config.json", SSO_DIR / "comptes.json", access.WEBMAIL_USERS)
@@ -550,14 +560,14 @@ def plan(cfg: dict, p=Path) -> tuple:
               "directory": {**{k: directory[k] for k in CONNECTION}, "verify": True, "bind_password": stored.get("bind_password", "")} if directory["enabled"] else None,
               "guard": access.sso_config(protection, stored["relay_secret"]), "two_factor": protection["two_factor"]["enabled"]}
     enrolled = access.load_enrolled(p)
-    accounts = sso_accounts(cfg, managed, protection, enrolled)
+    accounts = sso_accounts(cfg, managed, protection, enrolled, register)
     webmail, locked = [], []
     for account in cfg["accounts"]:
         if account["enabled"] and access.protected(protection, account["address"], enrolled):
             if account["address"] not in managed:
                 webmail.append(f"{account['address']}:{account['password_hash']}::::::\n")
             # IMAP, envoi : plus aucun mot de passe principal. L'empreinte change, y compris pour un compte de l'annuaire : les connexions déjà ouvertes sont fermées.
-            account = {**account, "password_hash": marker(hashlib.sha256(f"protégé|{_stamp(account)}".encode()).hexdigest()[:32])}
+            account = {**account, "password_hash": marker(hashlib.sha256(f"protégé|{_stamp(account, holders.key(register.get(account['address'])))}".encode()).hexdigest()[:32])}
         locked.append(account)
     cfg = {**cfg, "accounts": locked}
     dovecot = DOVECOT_TEMPLATE.replace("@INTROSPECTION@", textwrap.indent(INTROSPECTION, "  "))

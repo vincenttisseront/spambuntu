@@ -1050,7 +1050,7 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR, data_
         return page("compte.html", browser(), status, address=address, error=error, notice=notice, available=service.factors is not None,
                     since=factor["depuis"] if factor else 0, codes_left=len(json.loads(factor["secours"])) if factor else 0,
                     protected=service.protected(address), required=bool(account.get("required")), method=row["method"],
-                    apps=service.factors.apps(address, holder) if service.factors else [], recent=service.sentinel.recent(address)[:15], hostname=service.config["hostname"],
+                    apps=service.factors.apps(address, holder) if service.factors else [], recent=[r for r in service.sentinel.recent(address) if r.get("debut", 0) >= account.get("since", 0)][:15], hostname=service.config["hostname"],
                     services=SERVICES, when=lambda at: time.strftime("%d/%m/%Y à %H:%M", time.localtime(at)), **shown)
 
     def proven(row) -> str:

@@ -21,8 +21,9 @@ import spambuntu_boxes_twofactor as tf  # noqa: E402
 BASE = "https://boites.exemple.fr"
 JEAN, MARIE = "jean@exemple.fr", "marie@exemple.fr"
 MAIN = {JEAN: "motdepasse-de-jean", MARIE: "motdepasse-de-marie"}
-ACCOUNTS = {JEAN: {"enabled": True, "stamp": "s1", "directory": False},
-            MARIE: {"enabled": True, "stamp": "s2", "directory": True, "id": "guid:" + "ab" * 16, "dn": "CN=M", "logins": ["marie"], "aliases": []}}
+HJ, HM = "local:" + "1" * 32 + "#0", "guid:" + "ab" * 16 + "#5"             # clés du registre des titulaires
+ACCOUNTS = {JEAN: {"enabled": True, "stamp": "s1", "directory": False, "holder": HJ},
+            MARIE: {"enabled": True, "stamp": "s2", "directory": True, "holder": HM, "id": "guid:" + "ab" * 16, "dn": "CN=M", "logins": ["marie"], "aliases": []}}
 
 
 def now_code(secret, shift=0):
@@ -116,7 +117,7 @@ def test_voluntary_enrolment(node):
     assert b.go("POST", "/sso/compte/activer", preuve="faux").status == 403                # une session ouverte ne suffit pas
     b.go("POST", "/sso/compte/activer", preuve=MAIN[JEAN])
     assert "<svg" in b.html and "style=" not in b.html and "<script" not in b.html
-    assert b.go("POST", "/sso/enrolement", code="000000").status == 403 and not node.factors.factor(JEAN, "local")
+    assert b.go("POST", "/sso/enrolement", code="000000").status == 403 and not node.factors.factor(JEAN, HJ)
     b.enrol()
     assert len(b.codes) == 10 and "activation" in node.told and (node.folder / "sso/changement").exists()
     assert "Active depuis" in b.go("GET", "/sso/compte").html                              # cette session continue
@@ -152,7 +153,7 @@ def test_required_account_must_enrol_before_anything(node):
     b.login().enrol()
     assert b.go("POST", "/sso/continuer").status == 303 and len(node.opened) == 1
     b.go("GET", "/sso/compte")
-    assert b.go("POST", "/sso/compte/arreter", preuve=now_code(b.key)).status == 403 and node.factors.factor(JEAN, "local")
+    assert b.go("POST", "/sso/compte/arreter", preuve=now_code(b.key)).status == 403 and node.factors.factor(JEAN, HJ)
 
 
 def test_nobody_replaces_an_existing_factor(node):
@@ -160,7 +161,7 @@ def test_nobody_replaces_an_existing_factor(node):
     first, second = node.browser().login(), node.browser("203.0.113.9").login()             # deux enrôlements commencés
     first.enrol()
     assert second.go("POST", "/sso/enrolement", code=now_code(second.secret())).status == 409
-    assert node.factors.factor(JEAN, "local")["secret"] == first.key
+    assert node.factors.factor(JEAN, HJ)["secret"] == first.key
 
 
 # ------------------------------------------------------------------ contournements
@@ -211,7 +212,7 @@ def test_forms_need_their_token_and_a_session(node):
     for action in ("creer", "arreter", "codes", "retirer", "fermer", "activer"):
         assert b.go("POST", f"/sso/compte/{action}", csrf="0" * 64, preuve=now_code(b.key), nom="x").status == 400
         assert node.browser().go("POST", f"/sso/compte/{action}", preuve="x").status == 400
-    assert node.factors.factor(JEAN, "local") and not node.factors.apps(JEAN, "local")
+    assert node.factors.factor(JEAN, HJ) and not node.factors.apps(JEAN, HJ)
 
 
 def test_open_session_alone_cannot_create_a_password(node):
@@ -219,7 +220,7 @@ def test_open_session_alone_cannot_create_a_password(node):
     b.go("GET", "/sso/compte")
     for proof in ("", "000000", MAIN[JEAN]):
         assert b.go("POST", "/sso/compte/creer", nom="Outlook", preuve=proof).status == 403
-    assert not node.factors.apps(JEAN, "local")
+    assert not node.factors.apps(JEAN, HJ)
     b.go("POST", "/sso/compte/creer", nom="Outlook <b>", preuve=now_code(b.key))
     password = re.search(r'class="secret">([a-z2-7-]{24})<', b.html)[1]
     assert node.grant(JEAN, password) and "Outlook &lt;b&gt;" in b.html and "application" in node.told
@@ -259,7 +260,7 @@ def test_simultaneous_codes_are_all_counted(node, monkeypatch):
 def test_same_code_twice_at_once(node):
     b = node.enrolled()
     good, results = now_code(b.key), []
-    threads = [threading.Thread(target=lambda: results.append(node.factors.verify(JEAN, "local", good))) for _ in range(8)]
+    threads = [threading.Thread(target=lambda: results.append(node.factors.verify(JEAN, HJ, good))) for _ in range(8)]
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert sorted(results) == [""] * 7 + ["code"]
@@ -312,7 +313,7 @@ def test_moving_to_the_webmail_is_not_a_new_proof(node):
     b.go("GET", "/sso/compte")
     assert b.go("POST", "/sso/webmail").status == 303 and tuple(node.service.store.run("SELECT created, checked FROM sessions").fetchone()) == kept
     b.go("GET", "/sso/compte")
-    assert b.go("POST", "/sso/compte/creer", nom="Autre").status == 403 and not node.factors.apps(JEAN, "local")
+    assert b.go("POST", "/sso/compte/creer", nom="Autre").status == 403 and not node.factors.apps(JEAN, HJ)
 
 
 # ------------------------------------------------------------------ étapes gardées par un intrus
@@ -389,18 +390,20 @@ def test_former_holder_leaves_nothing(node):
     node.enrolled()
     node.enrolled(MARIE)
     mine, hers = node.app_password(), node.app_password(MARIE)
-    node.write(marie={"id": "guid:" + "cd" * 16})                                          # l'adresse passe à quelqu'un d'autre
+    other = "guid:" + "cd" * 16 + "#9"
+    node.write(marie={"holder": other})                                                     # l'adresse passe à quelqu'un d'autre
     assert not node.grant(MARIE, hers) and not node.service.enrolled(MARIE)
     node.write(jean={"directory": True, "id": "guid:" + "ee" * 16, "dn": "x", "logins": [], "aliases": []})     # compte local rattaché à l'annuaire : même personne
     assert node.grant(JEAN, mine)
-    assert node.factors.purge({JEAN: "guid:" + "ee" * 16, MARIE: "guid:" + "cd" * 16}) == 2 and node.grant(JEAN, mine)
+    assert node.factors.purge({JEAN: HJ, MARIE: other}) == 2 and node.grant(JEAN, mine)
+    assert set(node.factors.state()["cuts"]) == {MARIE} and not node.factors.run("SELECT 1 FROM lieux WHERE adresse = ?", MARIE)
     assert node.factors.purge({}) == 2 and node.factors.state() == {"enrolled": [], "cuts": {}} and not node.factors.summary()
 
 
 def test_revoked_password_and_limits(node):
     node.enrolled()
     password = node.app_password()
-    ident = node.factors.apps(JEAN, "local")[0]["id"]
+    ident = node.factors.apps(JEAN, HJ)[0]["id"]
     assert not node.factors.revoke_app(MARIE, ident) and node.factors.revoke_app(JEAN, ident) and not node.grant(JEAN, password)
     for i in range(tf.MAX_APPS):
         node.app_password(label=f"n{i}")
@@ -424,7 +427,7 @@ def test_export_and_import(node, tmp_path):
     node.factors.remove(JEAN, cut=True)
     assert node.factors.state()["cuts"][JEAN] and not node.grant(JEAN, password)
     node.factors.restore(saved)
-    assert node.grant(JEAN, password) and node.factors.verify(JEAN, "local", now_code(b.key)) == "code"
+    assert node.grant(JEAN, password) and node.factors.verify(JEAN, HJ, now_code(b.key)) == "code"
     for bad in ({}, {"format": 1, "facteurs": [[1]], "applications": []}, {"format": 1, "facteurs": "x", "applications": []}):
         with pytest.raises(tf.FactorError):
             node.factors.restore(bad)
@@ -435,7 +438,7 @@ def test_command_line_never_shows_a_secret(node, monkeypatch, capsys):
     b = node.enrolled()
     monkeypatch.setattr(tf, "DATA_DIR", node.folder / "sso")
     monkeypatch.setattr(tf.Factors.__init__, "__defaults__", (node.folder / "sso",))
-    for command, data in (("list", {}), ("purge", {"holders": {JEAN: "local"}}), ("app", {"address": JEAN, "holder": "local", "label": ""}), ("inconnue", {"address": JEAN, "holder": "local"}), ("reset", {})):
+    for command, data in (("list", {}), ("purge", {"holders": {JEAN: HJ}}), ("app", {"address": JEAN, "holder": HJ, "label": ""}), ("inconnue", {"address": JEAN, "holder": HJ}), ("reset", {})):
         monkeypatch.setattr(sys, "stdin", SimpleNamespace(read=lambda data=data: json.dumps(data)))
         tf.main([command])
     out = [json.loads(line) for line in capsys.readouterr().out.splitlines()]

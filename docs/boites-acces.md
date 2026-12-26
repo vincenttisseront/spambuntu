@@ -76,7 +76,12 @@ secours, mots de passe d'application, dernières connexions, fermeture de toutes
   suivante n'a besoin que du mot de passe. Toutes ses sessions sont fermées ; ses mots de passe d'application aussi sont retirés, sauf si vous décochez la case.
 - **Compte compromis** : changez le mot de passe **puis** réinitialisez. Les pages de code ou d'activation qu'un intrus aurait laissées ouvertes ne valent plus rien. Changer le mot de passe seul ne retire pas les mots de passe d'application.
 - Un mot de passe d'application ouvre le courrier, l'envoi, les agendas et les contacts, sans distinction. Un par appareil, 20 au plus.
-- Un compte supprimé, ou une adresse attribuée à une autre personne de l'annuaire, perd second facteur et mots de passe d'application.
+- Un compte supprimé, ou une adresse qui change de titulaire (console, annuaire, `release`, restauration), perd second facteur, codes de secours, mots de passe d'application et sessions. Ils ne valent
+  que pour la « clé » du titulaire dans `/etc/spambuntu/holders.json`, qui change aussi quand le compte revient : même si l'effacement échoue, ils n'ouvrent plus rien. La même personne qui revient les refait
+  donc, de même que tout le monde après `spambuntu-boxes-identity release --all` (annuaire remplacé). Rattacher un compte de la console à l'annuaire ne change rien.
+- Restaurer des messages ou recréer un compte depuis une sauvegarde ne remet jamais ces accès. La restauration complète remet ceux de la sauvegarde, avec les titulaires d'alors.
+- Le nouveau titulaire ne voit pas les connexions de l'ancien dans « Sécurité de mon compte ». L'administrateur, si : le journal les garde jusqu'à la fin de sa durée. Les réseaux de l'ancien y restent « déjà vus » :
+  une connexion depuis l'un d'eux ne déclenche pas l'avis « nouvel endroit ».
 - Si vous désactivez toute la fonction, chacun revient à son mot de passe habituel partout, et les mots de passe d'application cessent de fonctionner. Ils reviennent si vous la
   réactivez.
 

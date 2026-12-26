@@ -369,7 +369,7 @@ def ensure_account(b, choice: Choice, config: dict, created: int, size: int, app
         old = next(a for a in boxes.validate(data)["accounts"] if a["address"] == choice.account)
     except (ValueError, TypeError, RecursionError, StopIteration, boxes.BoxesError):
         raise BackupError(f"le compte {choice.account} ne figure pas dans la configuration sauvegardée") from None
-    holders.adopt(choice.account, ident, created, b.p, None if b.root else "spambuntu")
+    holders.adopt(choice.account, ident, created, b.p, None if b.root else "spambuntu", holder)
     job = migrate.Migration(state_dir=b.p(boxes.STATE_DIR), conf=b.p(boxes.CONF_PATH), applier=applier)
     try:
         job.apply_accounts({"domains": [choice.account.partition("@")[2]], "aliases": [], "accounts": [

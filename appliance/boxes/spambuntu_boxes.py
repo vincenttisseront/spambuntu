@@ -461,9 +461,9 @@ class Applier:
             sys.path.insert(0, str(HERE))
         import spambuntu_boxes_identity as identity     # ici seulement : ce module importe celui-ci
         import spambuntu_boxes_holders as holders
-        local = cfg
-        cfg, extra = identity.plan(cfg, self.p)
-        extra[holders.PATH] = (holders.plan(local, cfg, self.p), 0o640, "spambuntu")     # refuse avant tout changement
+        register = holders.plan(cfg, identity.load_effective(self.p, cfg), self.p)       # refuse avant tout changement
+        cfg, extra = identity.plan(cfg, self.p, holders.parse(register))
+        extra[holders.PATH] = (register, 0o640, "spambuntu")
         plan = render(cfg, system if HOSTNAME_RE.fullmatch(system) else "localhost.localdomain")
         if not self.root:
             plan["postconf"].update(self._internal(cfg))

@@ -1,5 +1,6 @@
 """Adresse qui change de titulaire, et comptes d'annuaire dans les sauvegardes, les retraits et la surveillance."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -18,11 +19,14 @@ from test_webui import web  # noqa: E402,F401
 from test_webui_boxes import admin, node  # noqa: E402,F401
 
 import spambuntu_boxes as boxes  # noqa: E402
+import spambuntu_boxes_access as access  # noqa: E402
 import spambuntu_boxes_flow as flow  # noqa: E402
 import spambuntu_boxes_watch as guard  # noqa: E402
 import spambuntu_boxes_holders as holders  # noqa: E402
 import spambuntu_boxes_identity as identity  # noqa: E402
 import spambuntu_boxes_recall as recall  # noqa: E402
+import spambuntu_boxes_sogo as sogo  # noqa: E402
+import spambuntu_boxes_twofactor as twofactor  # noqa: E402
 
 extract = bk.extract
 A, MARIE, OLD, NEW = "a@exemple.fr", "marie@exemple.fr", "guid:" + "a" * 32, "guid:" + "b" * 32
@@ -175,7 +179,7 @@ def test_directory_holders_follow_the_entry(tree):
     with_directory(tree, {})
     assert apply(tree)[MARIE]["gone"]
     with_directory(tree, {MARIE: user(OLD)})
-    assert apply(tree)[MARIE] == {**known[MARIE], "gone": 0}
+    assert apply(tree)[MARIE] == {**known[MARIE], "back": apply(tree)[MARIE]["back"]}
     with_directory(tree, {MARIE: user(NEW)})
     assert apply(tree)[MARIE]["id"] == NEW
 
@@ -194,6 +198,250 @@ def test_reassigned_directory_address_can_start_empty(tree):
     decide(tree, MARIE, "other")
     assert not box.exists() and boxes.directory_known() == {MARIE}          # les alias qui la visent restent valables
     assert identity.accept_users({MARIE: user(NEW)}, identity.load_source()["owners"])[0][MARIE]["id"] == NEW
+
+
+# ------------------------------------------------------------------ mise à l'écart : interruptions, liens, noms hostiles
+
+def test_interrupted_move_stays_undecided(tree):
+    """Messages laissés sans compte ni inscription au registre : une fois déplacés, plus rien sur le disque ne dirait que l'agenda de l'ancien est encore là."""
+    apply(tree)
+    box = tree.p("/var/vmail/exemple.fr/a/Maildir")
+    box.mkdir(parents=True)
+    assert A not in holders.load(paths(tree))
+    stuck = Sogo()
+    stuck.left = "1"
+    with pytest.raises(boxes.BoxesError, match="retirés du webmail"):
+        decide(tree, A, "other", stuck)
+    assert not box.exists()
+    with pytest.raises(boxes.BoxesError, match="déjà servi"):
+        apply(tree, A)
+    # L'annuaire non plus ne la donne pas à la première entrée venue.
+    left = identity.leftovers({}, boxes.load_config())
+    assert A in left and not identity.accept_users({A: user(NEW)}, {}, left)[0]
+    time.sleep(1.1)
+    again = decide(tree, A, "other")["message"]             # la reprise dit où sont les messages
+    first = next(p.parent.name for p in tree.p("/var/vmail/.comptes-supprimes").glob("*/boite"))
+    assert first in again
+    assert A not in identity.leftovers({}, boxes.load_config()) and apply(tree, A)[A]["local"]
+
+
+def test_agendas_alone_also_wait_for_a_decision(tree):
+    """Compte supprimé qui n'a jamais reçu de message : son agenda n'est pas pour l'entrée de l'annuaire qui prend l'adresse."""
+    apply(tree, A)
+    apply(tree)
+    assert identity.leftovers({}, boxes.load_config()) == {A} and not identity.leftovers({A: ""}, boxes.load_config())
+
+
+def test_everything_is_on_disk_before_the_agenda_goes(tree, monkeypatch):
+    apply(tree, A)
+    tree.p("/var/vmail/exemple.fr/a").mkdir(parents=True)
+    apply(tree)
+    web, seen, real = Sogo(), [], os.fsync
+    monkeypatch.setattr(holders.os, "fsync", lambda fd: seen.append((os.readlink(f"/proc/self/fd/{fd}"), len(web.commands))) or real(fd))
+    decide(tree, A, "other", web)
+    synced = {Path(path).name for path, commands in seen if not commands}
+    assert {"agendas-contacts.json", "vmail", ".comptes-supprimes", "exemple.fr"} <= synced and any(n.startswith("exemple.fr-a-") for n in synced)
+
+
+def test_link_in_place_of_a_mailbox(tree, tmp_path):
+    outside = tmp_path / "ailleurs"
+    outside.mkdir()
+    (outside / "secret").write_text("x")
+    apply(tree)
+    tree.p("/var/vmail/exemple.fr").mkdir(parents=True)
+    tree.p("/var/vmail/exemple.fr/a").symlink_to(outside)
+    with pytest.raises(boxes.BoxesError, match="déjà servi"):       # Dovecot suivrait le lien
+        apply(tree, A)
+    assert "ATTENTION" in decide(tree, A, "other")["message"]
+    assert (outside / "secret").is_file() and not os.path.lexists(tree.p("/var/vmail/exemple.fr/a"))
+
+
+def test_store_prepared_by_someone_else_is_refused(tree, tmp_path):
+    apply(tree, A)
+    apply(tree)
+    box, store = tree.p("/var/vmail/exemple.fr/a"), tree.p("/var/vmail/.comptes-supprimes")
+    box.mkdir(parents=True)
+    outside = tmp_path / "ailleurs"
+    outside.mkdir(mode=0o700)
+    store.symlink_to(outside)
+    with pytest.raises(boxes.BoxesError, match="mis de côté"):
+        decide(tree, A, "other")
+    store.unlink()
+    store.mkdir()
+    store.chmod(0o755)
+    with pytest.raises(boxes.BoxesError, match="n'appartient pas à root"):
+        decide(tree, A, "other")
+    assert box.is_dir() and not list(outside.iterdir())
+
+
+def test_names_chosen_by_vmail(tree, capsys):
+    base = os.fsencode(tree.p("/var/vmail/exemple.fr"))
+    os.makedirs(base)
+    for name in (b"\xff\xfe", b"a\nb", b"\x1b[2J", b"x'; DROP TABLE t", b".cache", b"a:b", b"bon"):
+        os.mkdir(base + b"/" + name)
+    os.makedirs(os.fsencode(tree.p("/var/vmail")) + b"/\xff.fr/x")
+    tree.p("/var/vmail/boucle.fr").symlink_to("boucle.fr")
+    with pytest.raises(boxes.BoxesError, match="illisible"):                     # ni « vide », ni erreur brute
+        holders.on_disk(paths(tree))
+    tree.p("/var/vmail/boucle.fr").unlink()
+    assert holders.on_disk(paths(tree)) == {"bon@exemple.fr"} and set(apply(tree)) == {"bon@exemple.fr"}
+    assert identity.cmd_release("", everything=True)["ok"]
+
+
+def test_return_does_not_overwrite_a_newer_register(tree):
+    known = apply(tree, A)
+    apply(tree)
+    with pytest.raises(boxes.BoxesError, match="vient de changer"):
+        holders.adopt(A, None, 1, paths(tree), None, known[A])
+
+
+# ------------------------------------------------------------------ second facteur, mots de passe d'application, sessions
+
+@pytest.fixture
+def real_factors(tree, monkeypatch):
+    """Vraie base des seconds facteurs, appelée sans changer de compte."""
+    access.FACTORS_DB.parent.mkdir(parents=True)
+    tree.p("/var/vmail").mkdir(parents=True)
+    tree.db, tree.down = twofactor.Factors(access.FACTORS_DB.parent), False
+
+    def ask(command, data=None, run=None):
+        if tree.down:
+            raise access.AccessError("arrêté")
+        return {"ok": True, **twofactor.command(tree.db, command, json.loads(json.dumps(data or {})))}
+    monkeypatch.setattr(access, "ask_factors", ask)
+    monkeypatch.setattr(sogo, "flush_cache", lambda *a: True)
+    identity.SECRETS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    identity.SECRETS_PATH.write_text(json.dumps({"relay_secret": "a" * 64, "bind_password": "x"}))
+    access.SETTINGS_PATH.write_text(json.dumps({"two_factor": {"enabled": True}}))
+
+    def account(address):
+        return json.loads(tree.read(identity.SSO_DIR / "comptes.json"))["accounts"][address]
+    tree.account = account
+
+    def enrol(address):
+        """Ce que le titulaire actuel enregistre ; renvoie une vérification : combien de ces choses ouvrent encore quelque chose."""
+        holder, stamp = twofactor.holder_of(account(address)), account(address)["stamp"]
+        password = tree.db.add_app(address, holder, "Outlook")
+        codes, hashes = twofactor.new_recovery_codes()
+        secret = twofactor.new_secret()
+        tree.db.run("INSERT INTO facteurs VALUES (?,?,?,?,?,?)", address, holder, secret, 0, 1, json.dumps(hashes))
+        tree.db.remember(address, "198.51.100.1/32")
+        access.cmd_converge()
+
+        def still():
+            now = twofactor.holder_of(account(address))
+            return [name for name, ok in (("application", tree.db.check_app(address, now, password)), ("secours", tree.db.verify(address, now, codes.pop())),
+                                          ("facteur", (tree.db.factor(address, now) or {"secret": ""})["secret"] == secret), ("session", account(address)["stamp"] == stamp)) if ok]
+        assert still() == ["application", "secours", "facteur", "session"]
+        return still
+    tree.enrol = enrol
+    return tree
+
+
+def nothing_left(tree, address):
+    dump = json.dumps(tree.db.export()) + json.dumps([list(r) for r in tree.db.run("SELECT * FROM lieux")])
+    access.cmd_converge()
+    return address not in dump and address not in access.load_enrolled()
+
+
+@pytest.mark.parametrize("down", [False, True])
+@pytest.mark.parametrize("choice", ["other", "same"])
+def test_console_account_recreated_starts_without_factors(real_factors, choice, down):
+    """Même empreinte de mot de passe, et même quand l'effacement échoue à chaque fois : rien de l'ancien compte n'ouvre le nouveau."""
+    apply(real_factors, A)
+    still = real_factors.enrol(A)
+    real_factors.down = down
+    apply(real_factors)
+    decide(real_factors, A, choice)
+    apply(real_factors, A)
+    assert still() == []
+    real_factors.down = False
+    access.after_apply()
+    assert nothing_left(real_factors, A)
+
+
+def test_unrelated_change_keeps_factors(real_factors):
+    apply(real_factors, A)
+    still = real_factors.enrol(A)
+    apply(real_factors, A, "b@exemple.fr")
+    assert len(still()) == 4 and access.load_enrolled() == {A}
+    with_directory(real_factors, {A: user(OLD)})                    # rattaché à l'annuaire : même personne, autre mot de passe
+    apply(real_factors, A, "b@exemple.fr")
+    assert "application" in still() and "facteur" in still()
+
+
+def test_deleted_address_is_not_born_locked(real_factors):
+    apply(real_factors, A)
+    real_factors.enrol(A)
+    apply(real_factors)
+    access.cmd_converge()
+    assert access.load_enrolled() == frozenset()
+
+
+@pytest.mark.parametrize("path", ["released", "aside", "gone", "console"])
+def test_directory_address_changes_hands(real_factors, path):
+    with_directory(real_factors, {MARIE: user(OLD)})
+    apply(real_factors)
+    still = real_factors.enrol(MARIE)
+
+    def sync(ident):
+        found = {"users": {MARIE: user(ident)} if ident else {}, "groups": {}, "synced_at": 2}
+        with boxes._lock(boxes.STATE_DIR):
+            return identity.install(found, identity.load_source())
+    sync(OLD)
+    assert len(still()) == 4
+    if path == "released":                                          # avec l'ancien courrier, mais jamais avec les clés
+        identity.cmd_release(MARIE)
+        assert len(still()) == 4                                    # rien ne change avant la synchronisation
+        sync(NEW)
+    elif path == "aside":
+        sync(NEW)                                                   # refusé : la boîte est à l'ancienne entrée
+        decide(real_factors, MARIE, "other")
+        sync(NEW)
+    elif path == "gone":                                            # disparue un moment, puis revenue
+        sync(None)
+        sync(OLD)
+    else:
+        sync(None)
+        decide(real_factors, MARIE, "other")
+        apply(real_factors, MARIE)
+    assert still() == [] and nothing_left(real_factors, MARIE)
+
+
+@pytest.mark.parametrize("with_copy", [True, False])
+def test_full_restore_brings_back_each_holder_with_its_own(real_factors, with_copy):
+    """Sauvegarde du temps de l'ancien titulaire, remise en entier alors que l'adresse est à un autre."""
+    apply(real_factors, A)
+    old = real_factors.enrol(A)
+    names = (boxes.CONF_PATH, holders.PATH, access.ENROLLED_PATH)
+    assert access.export_factors()
+    saved = {path: path.read_text() for path in (*names, *([access.EXPORT_PATH] if with_copy else []))}
+    access.EXPORT_PATH.unlink()
+    apply(real_factors)
+    decide(real_factors, A, "other")
+    apply(real_factors, A, char="c")
+    new = real_factors.enrol(A)
+    assert old() == [] and len(new()) == 4
+    for path, text in saved.items():
+        path.write_text(text)
+    assert access.import_factors() is with_copy
+    boxes.Applier().apply(boxes.load_config())
+    assert new() == [] and old() == (["application", "secours", "facteur", "session"] if with_copy else ["session"])
+
+
+def test_leftover_copy_does_not_enter_the_next_backup(real_factors):
+    access.EXPORT_PATH.write_text("reste")
+    access.SETTINGS_PATH.unlink()
+    assert not access.export_factors() and not access.EXPORT_PATH.exists()
+
+
+def test_actions_need_a_register(real_factors):
+    apply(real_factors, A)
+    holders.PATH.unlink()
+    with pytest.raises(access.AccessError, match="Registre"):
+        access.cmd_act({"action": "reset", "address": A})
+    with pytest.raises(KeyError):                                   # comptes.json sans titulaire : fermé
+        twofactor.holder_of({"holder": ""})
 
 
 # ------------------------------------------------------------------ restauration d'une partie
@@ -283,6 +531,37 @@ def test_recreated_account_keeps_its_holder(site):  # noqa: F811
     assert report["recreated"] and applier.register[A]["id"] == "local:x" and not applier.register[A]["gone"]
 
 
+def test_partial_restore_never_touches_factors(mailbox, monkeypatch):  # noqa: F811
+    """La sauvegarde contient les seconds facteurs de l'ancien titulaire : remettre un message, ou recréer le compte, ne les remet pas."""
+    copy = mailbox.root / "etc/spambuntu/secrets/access-factors.json"
+    monkeypatch.setattr(bk.access, "export_factors", lambda p: put(mailbox.root, "etc/spambuntu/secrets/access-factors.json", b'{"format": 1}'))
+    put(mailbox.root, "etc/spambuntu/holders.json", holders.dump({A: holders.entry("local:x", 5)}).encode())
+    mailbox.saved = mailbox.destination / "boites-20300101T000000Z"
+    time.sleep(1.1)
+    mailbox.saved = mailbox.destination / mailbox.create()["name"]
+    names = subprocess.run(["tar", "tzf", str(mailbox.saved / bk.FILES)], capture_output=True, text=True, check=True).stdout
+    assert "secrets/access-factors.json" in names and not copy.exists()
+
+    def forbidden(*a, **k):
+        raise AssertionError("seconds facteurs touchés")
+    for name in ("import_factors", "ask_factors"):
+        monkeypatch.setattr(access, name, forbidden)
+    put(mailbox.root, "etc/spambuntu/holders.json", holders.dump({A: holders.entry("local:y", 9)}).encode())
+    assert mailbox.go(other_holder=True)["mail"] and not copy.exists()
+    write(mailbox, "boxes.json", {**config(), "accounts": []})
+    put(mailbox.root, "etc/spambuntu/holders.json", holders.dump({A: holders.entry("local:x", 5, gone=9)}).encode())
+
+    class Applier:
+        def apply(self, cfg):
+            self.register = holders.parse(holders.plan(cfg, cfg, mailbox.p))
+
+        def group(self, name):
+            return None
+    applier = Applier()
+    extract.extract(mailbox, mailbox.saved, extract.Choice(A, ("mail",), recreate=True), run=Doveadm(mailbox.root / "var/vmail"), applier=applier)
+    assert holders.key(applier.register[A]) not in ("", "local:x#5") and not copy.exists()       # sa clé a changé : même ses propres anciens accès ne valent plus
+
+
 # ------------------------------------------------------------------ restauration complète
 
 def test_new_machine_with_an_alias_to_a_directory_account(site):  # noqa: F811
@@ -338,7 +617,6 @@ def test_recall_reaches_directory_accounts_and_not_the_next_holder(served, monke
     assert recall.accounts_of(cfg, ["m.durand@exemple.fr", MARIE]) == [MARIE]
     monkeypatch.setattr(recall, "STATE", served.p("/etc/spambuntu/retraits"))
     monkeypatch.setattr(flow, "audit", lambda *a, **k: None)
-    monkeypatch.setattr(holders, "PATH", served.p(holders.PATH))
     put_back = []
     monkeypatch.setattr(recall, "put_back", lambda address, entry, items, run: put_back.append(address))
     item = {"account": MARIE, "mailbox": "INBOX", "guid": "g", "file": "f", "size": 1, "sha256": "", "received": 1, "flags": [], "read": False, "moved": True, "holder": OLD}
@@ -350,6 +628,17 @@ def test_recall_reaches_directory_accounts_and_not_the_next_holder(served, monke
     assert done["state"] == "failed" and "changé de titulaire" in done["error"] and not put_back
     entry["items"][0]["holder"] = NEW
     assert recall.give_back(entry, {}, time.time())["state"] == "restored" and put_back == [MARIE]
+
+
+def test_message_withdrawn_before_the_register(served, monkeypatch):
+    monkeypatch.setattr(recall, "STATE", served.p("/etc/spambuntu/retraits"))
+    monkeypatch.setattr(flow, "audit", lambda *a, **k: None)
+    monkeypatch.setattr(recall, "put_back", lambda *a: None)
+    item = {"account": MARIE, "file": "f", "moved": True, "holder": "", "at": 1000}
+    entry = {"id": "0" * 16, "token": "0" * 32, "recipients": [MARIE], "state": "done", "items": [item]}
+    assert recall.since(MARIE) > 1000 and recall.give_back(json.loads(json.dumps(entry)), {}, time.time())["state"] == "failed"
+    item["at"] = int(time.time()) + 5
+    assert recall.give_back(entry, {}, time.time())["state"] == "restored"
 
 
 # ------------------------------------------------------------------ console

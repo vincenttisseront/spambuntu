@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "appliance" / d) for d in ("boxes", "mail", "config", "common")]
 import spambuntu_boxes as boxes  # noqa: E402
 import spambuntu_boxes_access as access  # noqa: E402
+import spambuntu_boxes_holders as holders  # noqa: E402
 import spambuntu_boxes_identity as identity  # noqa: E402
 import spambuntu_boxes_sogo as sogo  # noqa: E402
 
@@ -42,6 +43,7 @@ def tree(tmp_path, monkeypatch):
     for module, names in ((identity, ("SETTINGS_PATH", "SECRETS_PATH", "SOURCE_PATH", "STATE_DIR", "VMAIL")), (access, ("SETTINGS_PATH", "ENROLLED_PATH", "EXPORT_PATH", "FACTORS_DB", "FACTORS_SIGNAL")), (boxes, ("CONF_PATH", "DIRECTORY_PATH", "STATE_DIR"))):
         for name in names:
             monkeypatch.setattr(module, name, p(getattr(module, name)))
+    monkeypatch.setattr(holders, "PATH", p(holders.PATH))
     run = lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")      # noqa: E731
     monkeypatch.setattr(identity.subprocess, "run", run)
     monkeypatch.setattr(boxes, "_run", run)
@@ -464,7 +466,7 @@ def test_administrator_actions(factors):
         with pytest.raises(access.AccessError):
             access.cmd_act(bad)
     assert access.cmd_act({"action": "reset", "address": " Jean@exemple.fr"})["ok"]
-    assert ["factors", "reset", {"address": "jean@exemple.fr", "holder": "local", "apps": True}] in factors.calls
+    assert ["factors", "reset", {"address": "jean@exemple.fr", "holder": holders.key(holders.load()["jean@exemple.fr"]), "apps": True}] in factors.calls
 
 
 def test_factors_travel_with_the_backup(factors):

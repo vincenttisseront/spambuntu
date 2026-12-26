@@ -64,13 +64,11 @@ def app_hash(address: str, password: str) -> str:
 
 
 def holder_of(account: dict) -> str:
-    """À qui est la boîte : l'entrée de l'annuaire, ou le compte de la console."""
-    return account["id"] if account.get("directory") else "local"
-
-
-def same_holder(kept: str, now: str) -> bool:
-    """Un compte de la console rattaché à l'annuaire reste à la même personne. Le contraire, ou une autre entrée, non."""
-    return kept == now or kept == "local"
+    """À qui est la boîte : clé du registre des titulaires (spambuntu_boxes_holders.key). Un compte de la console rattaché à l'annuaire garde la sienne ;
+    une adresse supprimée puis recréée, ou donnée à quelqu'un d'autre, en change."""
+    if not account["holder"]:
+        raise KeyError("holder")                # titulaire inconnu : rien ne s'ouvre, rien ne s'enregistre
+    return account["holder"]
 
 
 class Factors:
@@ -119,7 +117,7 @@ class Factors:
 
     def factor(self, address: str, holder: str):
         rows = self.run("SELECT * FROM facteurs WHERE adresse = ?", address)
-        return rows[0] if rows and same_holder(rows[0]["titulaire"], holder) else None
+        return rows[0] if rows and rows[0]["titulaire"] == holder else None
 
     def enrol(self, address: str, holder: str, secret: str, code: str, now: float | None = None) -> list | None:
         """Codes de secours, ou None si le code est faux. Ne remplace jamais un second facteur en place."""
@@ -203,12 +201,12 @@ class Factors:
 
     def apps(self, address: str, holder: str) -> list:
         return [{"id": r["id"], "label": r["nom"], "created": r["cree"], "used": r["utilise"], "by": r["par"]}
-                for r in self.run("SELECT * FROM applications WHERE adresse = ? ORDER BY id", address) if same_holder(r["titulaire"], holder)]
+                for r in self.run("SELECT * FROM applications WHERE adresse = ? ORDER BY id", address) if r["titulaire"] == holder]
 
     def check_app(self, address: str, holder: str, password: str) -> bool:
         digest = app_hash(address, password)
         rows = self.run("SELECT id, utilise, titulaire FROM applications WHERE empreinte = ? AND adresse = ?", digest, address) if digest else []
-        if not rows or not same_holder(rows[0]["titulaire"], holder):
+        if not rows or rows[0]["titulaire"] != holder:
             return False
         now = int(time.time())
         if now - rows[0]["utilise"] > 600:
@@ -232,16 +230,17 @@ class Factors:
     def purge(self, holders: dict) -> int:
         """Retire ce qui appartenait à un compte supprimé ou à un ancien titulaire de l'adresse : recréée pour quelqu'un d'autre, une boîte ne doit pas
         s'ouvrir avec les mots de passe d'application du précédent."""
-        gone = 0
+        gone, taken = 0, set()
         with self.change():
             for table in ("facteurs", "applications"):
                 for row in self.run(f"SELECT DISTINCT adresse, titulaire FROM {table}"):
-                    now = holders.get(row["adresse"])
-                    if now is None or not same_holder(row["titulaire"], now):
+                    if holders.get(row["adresse"]) != row["titulaire"]:
                         self.run(f"DELETE FROM {table} WHERE adresse = ? AND titulaire = ?", row["adresse"], row["titulaire"])
                         gone += 1
-                    elif now != row["titulaire"]:
-                        self.run(f"UPDATE {table} SET titulaire = ? WHERE adresse = ? AND titulaire = ?", now, row["adresse"], row["titulaire"])
+                        taken.add(row["adresse"])
+            for address in taken & set(holders):            # adresse passée à quelqu'un d'autre : connexions et réseaux connus de l'ancien aussi
+                self.run("DELETE FROM lieux WHERE adresse = ?", address)
+                self._cut(address)
             for table in ("coupures", "lieux"):
                 for row in self.run(f"SELECT DISTINCT adresse FROM {table}"):
                     if row["adresse"].removeprefix("imap:") not in holders:

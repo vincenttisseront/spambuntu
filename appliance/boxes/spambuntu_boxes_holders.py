@@ -6,10 +6,12 @@
   spambuntu-boxes-holder decide < JSON                     même demande, envoyée par la console {"address", "choice", "actor", "ip"}
 
 Une adresse peut changer de personne. Le registre /etc/spambuntu/holders.json (repris par la sauvegarde) donne à chaque titulaire un identifiant : au
-hasard pour un compte de la console, celui de l'entrée pour un compte de l'annuaire. Il sert à deux choses :
+hasard pour un compte de la console, celui de l'entrée pour un compte de l'annuaire. Il sert à trois choses :
   - un compte supprimé laisse ses messages : recréer son adresse demande de dire si c'est la même personne. Sinon, l'ancien courrier est rangé hors
     d'atteinte (/var/vmail/.comptes-supprimes) et l'agenda retiré du webmail, avant que le suivant n'arrive ;
-  - une sauvegarde ou un retrait fait du temps de l'ancien titulaire n'est pas remis au nouveau sans accord.
+  - une sauvegarde ou un retrait fait du temps de l'ancien titulaire n'est pas remis au nouveau sans accord ;
+  - second facteur, mots de passe d'application et sessions ne valent que pour la « clé » du titulaire (key), qui change aussi quand un compte
+    supprimé revient : même si leur effacement a échoué, rien de l'ancien compte n'ouvre le suivant.
 """
 from __future__ import annotations
 
@@ -17,7 +19,9 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import secrets
+import stat
 import subprocess
 import sys
 import time
@@ -42,10 +46,10 @@ class HolderError(boxes.BoxesError):
 # --------------------------------------------------------------------------- registre
 
 def parse(text: str) -> dict:
-    """{adresse: {"id", "since", "gone", "local", "next"}}. since 0 : titulaire présent avant ce registre."""
+    """{adresse: {"id", "since", "back", "gone", "local", "next"}}. since 0 : titulaire présent avant ce registre ; back : dernier retour d'un compte supprimé."""
     try:
         accounts = json.loads(text)["accounts"]
-        return {a: {"id": str(e["id"]), "since": int(e["since"]), "gone": int(e["gone"]), "local": bool(e["local"]), "next": int(e.get("next", 0))}
+        return {a: {"id": str(e["id"]), "since": int(e["since"]), "gone": int(e["gone"]), "local": bool(e["local"]), "next": int(e.get("next", 0)), "back": int(e.get("back", 0))}
                 for a, e in accounts.items()}
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise HolderError("Registre des titulaires illisible") from None
@@ -66,11 +70,37 @@ def dump(entries: dict) -> str:
 
 
 def entry(ident: str | None = None, since: int = 0, gone: int = 0, local: bool = True) -> dict:
-    return {"id": ident or f"local:{secrets.token_hex(16)}", "since": since, "gone": gone, "local": local, "next": 0}
+    return {"id": ident or f"local:{secrets.token_hex(16)}", "since": since, "gone": gone, "local": local, "next": 0, "back": 0}
+
+
+def key(e: dict | None) -> str:
+    """Titulaire ET période de service : ce qui a été enregistré avant une suppression ne vaut plus après, même pour la même personne."""
+    return f"{e['id']}#{e['back'] or e['since']}" if e else ""
+
+
+def returned(old: dict, now: int, **changes) -> dict:
+    """Titulaire de nouveau en service. « back » avance toujours, même dans la même seconde ou après un recul de l'horloge."""
+    return {**old, "gone": 0, "next": 0, "back": max(now, old["back"] + 1, old["since"] + 1) if old["gone"] else old["back"], **changes}
 
 
 def on_disk(p=Path) -> set:
-    return {f"{path.name}@{path.parent.name}" for path in p(VMAIL).glob("[!.]*/[!.]*") if path.is_dir()}
+    """Adresses qui ont quelque chose dans /var/vmail. « vmail » choisit ces noms : seuls ceux qu'un compte peut porter comptent. Un lien à la place d'une
+    boîte compte aussi : Dovecot le suivrait, et le compte suivant ouvrirait le courrier qu'il désigne."""
+    out = set()
+    try:
+        domains = [name for name in os.listdir(p(VMAIL)) if boxes.DOMAIN_RE.fullmatch(name)]
+    except FileNotFoundError:
+        return out
+    except OSError as exc:
+        raise HolderError(f"{VMAIL} illisible ({exc.strerror})") from None
+    for domain in domains:
+        try:
+            out |= {f"{name}@{domain}" for name in os.listdir(p(VMAIL) / domain) if boxes.LOCAL_RE.fullmatch(name)}
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as exc:                          # « vide » ferait passer l'ancien courrier au compte suivant
+            raise HolderError(f"{VMAIL / domain} illisible ({exc.strerror})") from None
+    return out
 
 
 def seed(served: set, mine: set, users: dict) -> dict:
@@ -110,11 +140,11 @@ def plan(local: dict, served: dict, p=Path, now: float | None = None) -> str:
         old = known.get(address)
         if address not in mine:                         # l'annuaire a ses propres contrôles (identity.accept_users)
             ident = users[address]["id"]
-            out[address] = {**old, "gone": 0, "next": 0, "local": False} if old and old["id"] == ident else entry(ident, now, local=False)
+            out[address] = returned(old, now, local=False) if old and old["id"] == ident else entry(ident, now, local=False)
         elif old and not old["gone"] and (old["local"] or address not in before):      # inchangé, ou nœud remis en entier depuis une sauvegarde
             out[address] = {**old, "local": True, "next": 0}
-        elif old and now - old["next"] <= DECISION:     # « même personne »
-            out[address] = {**old, "gone": 0, "local": True, "next": 0}
+        elif old and abs(now - old["next"]) <= DECISION:        # « même personne »
+            out[address] = returned(old, now, local=True)
         elif address in before and (old is None or old["gone"]):        # créé sans ce registre, par une version plus ancienne
             out[address] = entry(since=now)
         elif old or address in disk:
@@ -134,12 +164,16 @@ def current(address: str, p=Path) -> dict | None:
     return register(p).get(address)
 
 
-def adopt(address: str, ident: str | None, since: int, p=Path, group: str | None = "spambuntu") -> None:
-    """Prépare le retour d'un titulaire connu (compte recréé depuis une sauvegarde)."""
-    entries, now = register(p), int(time.time())
-    old = entries.get(address)
-    entries[address] = {**(old or entry(ident, since, now)), "next": now}
-    boxes.write_atomic(p(PATH), dump(entries), 0o640, group)
+def adopt(address: str, ident: str | None, since: int, p=Path, group: str | None = "spambuntu", seen: dict | None = None) -> None:
+    """Prépare le retour d'un titulaire connu (compte recréé depuis une sauvegarde). `seen` : ce que le registre disait quand l'accord a été vérifié."""
+    with boxes._lock(p(boxes.STATE_DIR)):               # sinon, une application en cours serait effacée du registre
+        installed, now = load(p), int(time.time())
+        entries = register(p) if installed is None else installed
+        old = entries.get(address)
+        if installed is not None and old != seen:
+            raise HolderError(f"{address} vient de changer de titulaire : relancez")
+        entries[address] = {**(old or entry(ident, since, now)), "next": now}
+        boxes.write_atomic(p(PATH), dump(entries), 0o640, group)
 
 
 # --------------------------------------------------------------------------- titulaire dans une sauvegarde
@@ -182,9 +216,13 @@ FOLDERS = ("SELECT coalesce(json_object_agg(f.c_path, json_build_object('name', 
            " FROM sogo_folder_info f WHERE f.c_path2 = '{uid}';")
 
 
+TAG_RE = re.compile(r"[0-9]{8}T[0-9]{6}Z")
+
+
 def put_aside(address: str, tag: str, p=Path, run=None, psql=None) -> str:
     """Range les messages, puis une copie des agendas et des contacts, dans un dossier réservé à root ; retire ensuite l'agenda du webmail. Relancer
-    après un échec reprend où l'on en était. /var/vmail appartient à « vmail » : aucun lien n'y est suivi."""
+    après un échec reprend où l'on en était. /var/vmail appartient à « vmail » : aucun lien n'y est suivi, et les
+    noms ne sont résolus qu'à partir de dossiers déjà ouverts. Renvoie où et quoi, en une phrase."""
     import spambuntu_boxes_sogo as sogo
     run, psql = run or boxes._run, psql or sogo.psql
     local, _, domain = address.partition("@")
@@ -199,7 +237,7 @@ def put_aside(address: str, tag: str, p=Path, run=None, psql=None) -> str:
     def enter(name, parent=None):
         opened.append(os.open(name, flags, dir_fd=parent))
         return opened[-1]
-    name = f"{domain}-{local}-{tag}"
+    name, moved, note = f"{domain}-{local}-{tag}", False, ""
     try:
         top = enter(p(VMAIL))
         with contextlib.suppress(FileExistsError):
@@ -217,6 +255,14 @@ def put_aside(address: str, tag: str, p=Path, run=None, psql=None) -> str:
                 os.fsync(fh.fileno())
         with contextlib.suppress(FileNotFoundError):
             os.rename(local, "boite", src_dir_fd=enter(domain, top), dst_dir_fd=box)
+            moved = True
+        if moved and not stat.S_ISDIR(os.stat("boite", dir_fd=box, follow_symlinks=False).st_mode):
+            note = ". ATTENTION : à la place de la boîte se trouvait un lien ou un fichier, gardé tel quel. Le courrier qu'il désignait n'a pas été déplacé : cherchez pourquoi"
+        elif not moved:                                 # reprise : la boîte a été déplacée par un essai précédent
+            before = [n for n in sorted(os.listdir(store)) if n != name and n.startswith(f"{domain}-{local}-") and TAG_RE.fullmatch(n[len(domain) + len(local) + 2:])]
+            note = f" (messages rangés plus tôt : {', '.join(before[-3:])})" if before else ""
+        for fd in reversed(opened):                     # sur le disque avant que l'agenda ne soit retiré du webmail
+            os.fsync(fd)
     except OSError as exc:
         raise HolderError(f"L'ancien courrier de {address} n'a pas pu être mis de côté ({exc.strerror})") from None
     finally:
@@ -233,7 +279,7 @@ def put_aside(address: str, tag: str, p=Path, run=None, psql=None) -> str:
         raise HolderError(f"Les agendas de l'ancien titulaire de {address} n'ont pas pu être retirés du webmail : {(res.stderr or res.stdout or '').strip()[-200:] or 'sogo-tool a échoué'}")
     for folder in ("migration", "imap"):                # une reprise croirait ces messages déjà importés
         (p(boxes.STATE_DIR) / folder / f"{address}.json").unlink(missing_ok=True)
-    return str(VMAIL / ASIDE / name)
+    return f"{VMAIL / ASIDE / name}{note}"
 
 
 def decide(address, choice, p=Path, run=None, psql=None, group: str | None = "spambuntu") -> dict:
@@ -253,6 +299,9 @@ def decide(address, choice, p=Path, run=None, psql=None, group: str | None = "sp
             entries[address] = {**entries.get(address, entry(gone=now)), "next": now}
             message = f"{address} : le compte recréé dans l'heure retrouvera son courrier"
         else:
+            # Écrit d'abord : si la suite échoue une fois les messages déplacés, l'adresse reste « à décider » au lieu de passer pour neuve.
+            entries.setdefault(address, entry(gone=now))
+            boxes.write_atomic(p(PATH), dump(entries), 0o640, group)
             where = put_aside(address, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now)), p, run, psql)
             entries.pop(address, None)
             source = identity.load_source(p)

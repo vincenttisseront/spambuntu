@@ -352,6 +352,11 @@ def holder_of(address: str) -> str:
     return ((holders.load() or {}).get(address) or {}).get("id", "")
 
 
+def since(address: str) -> int:
+    """Depuis quand le titulaire actuel a l'adresse (message retiré avant que le registre n'existe)."""
+    return ((holders.load() or {}).get(address) or {}).get("since", 0)
+
+
 def give_back(entry: dict, payload: dict, now: float, run=doveadm) -> dict:
     """Remet tout ce que ce retrait a déplacé. La copie n'est supprimée qu'une fois le message revenu dans la boîte."""
     errors, count = [], 0
@@ -360,7 +365,7 @@ def give_back(entry: dict, payload: dict, now: float, run=doveadm) -> dict:
         if not items:
             continue
         try:
-            if any(i.get("holder") and i["holder"] != holder_of(address) for i in items):
+            if any(i["holder"] != holder_of(address) if i.get("holder") else since(address) > i.get("at", 0) for i in items):
                 raise RecallError(f"{address} a changé de titulaire depuis le retrait : le message de l'ancien n'est pas remis au nouveau")
             put_back(address, entry, items, run)
         except (RecallError, boxes.BoxesError, OSError, subprocess.SubprocessError) as exc:
