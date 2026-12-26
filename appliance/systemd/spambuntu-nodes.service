@@ -11,6 +11,9 @@ Group=spambuntu-nodes
 UMask=0077
 # Autorité interne des nœuds : créée une fois, en root, avant le premier démarrage.
 ExecStartPre=+/usr/local/sbin/spambuntu-nodes init
+# Copie signée de la version en service, pour les nœuds : refaite à chaque démarrage, donc après une mise à jour ou un retour arrière. L'unité
+# des workers fait de même, chacune pouvant servir seule ; la seconde ne change rien.
+ExecStartPre=+-/usr/local/sbin/spambuntu-update relay
 ExecStart=/usr/bin/python3 -I /opt/spambuntu/current/mail/spambuntu_nodes_gw.py
 Restart=always
 RestartSec=5

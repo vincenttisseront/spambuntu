@@ -1,0 +1,12 @@
+[Unit]
+Description=Spambuntu - nœud Boîtes : demande toutes les deux minutes la version de la passerelle
+
+[Timer]
+Unit=spambuntu-boxes-update-poll.service
+OnBootSec=1min
+OnUnitInactiveSec=2min
+RandomizedDelaySec=15s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

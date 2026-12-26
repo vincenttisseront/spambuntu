@@ -37,8 +37,14 @@ if [ -z "${DESTDIR:-}" ] && [ -f "$NEW/$pkgfile" ]; then
     fi
     if [ "${#missing[@]}" -gt 0 ]; then
         echo "Installation des paquets manquants : ${missing[*]}"
-        DEBIAN_FRONTEND=noninteractive apt-get update -q
-        DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${missing[@]}"
+        export DEBIAN_FRONTEND=noninteractive
+        said="$( (apt-get update -q && apt-get install -y -q --no-install-recommends "${missing[@]}") 2>&1)" || {
+            echo "$said"
+            echo "Erreur : Paquets Ubuntu impossibles à installer (${missing[*]}) : $(grep -m1 '^E: ' <<< "$said" | cut -c4-200)." \
+                 "Vérifiez l'accès de cette machine aux dépôts Ubuntu, puis réessayez ; la version en place n'a pas changé" >&2
+            exit 1
+        }
+        echo "$said"
     fi
     if [ "$pkgfile" = packages.txt ] && [ -f "$NEW/packages-optional.txt" ]; then
         while read -r pkg; do

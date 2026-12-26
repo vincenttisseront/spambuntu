@@ -451,6 +451,23 @@ def test_a_cut_installation_is_undone_even_if_the_gateway_cannot_help(scene, tro
     assert scene.run() == 1 and scene.current() == "1.0.0" and "interrompue" in scene.state()["message"]
 
 
+def test_a_late_rollback_cut_by_a_power_loss_is_finished(scene, monkeypatch):
+    """Retour décidé après coup (la passerelle est revenue et ne voit pas ce worker), coupé alors que le lien est déjà revenu."""
+    test_a_network_cut_is_not_the_fault_of_the_new_version(scene)
+    n = node.Node(scene.cfg, scene.client)
+    with monkeypatch.context() as cut:
+        cut.setattr(upd, "run_hook", lambda *a: (_ for _ in ()).throw(KeyboardInterrupt))
+        with pytest.raises(KeyboardInterrupt):
+            n.go_back("1.1.0", "Essai")
+    assert scene.current() == "1.0.0" and scene.state()["state"] == "updating"
+    status = scene.cfg.state_dir / "status.json"
+    status.write_text(json.dumps({**json.loads(status.read_text()), "pid": 1}))
+    hooks = scene.tmp / "hooks.log"
+    hooks.write_text("")
+    assert scene.run() == 1 and scene.current() == "1.0.0" and "interrompue" in scene.state()["message"]
+    assert hooks.read_text().splitlines() == ["post from= to=1.0.0 rollback=1"]
+
+
 def test_a_rollback_cut_by_a_power_loss_is_finished(scene):
     """Le lien est déjà revenu, pas les fichiers système (pare-feu compris) : la passerelle n'est peut-être plus joignable."""
     scene.put("1.1.0")
@@ -563,7 +580,7 @@ def test_units_and_manifests():
     units, manifests = ROOT / "appliance/systemd", ROOT / "appliance/manifest.d"
     gateway = (units / "spambuntu-sandbox-gw.service").read_text()
     assert gateway.index("sandboxctl init") < gateway.index("ExecStartPre=+-/usr/local/sbin/spambuntu-update relay") < gateway.index("ExecStart=/usr/bin/python3")
-    assert "dir 0750 root:spambuntu-sandbox-gw /var/lib/spambuntu/update/relay" in (manifests / "20-sandbox.conf").read_text()
+    assert "dir 0755 root:root /var/lib/spambuntu/update/relay" in (manifests / "20-noeuds.conf").read_text()                      # lue par les deux services exposés
     assert "enable spambuntu-sandbox-update.timer" in (manifests / "90-worker.conf").read_text() and "OnUnitInactiveSec=2min" in (units / "spambuntu-sandbox-update.timer").read_text()
     import importlib.util
     spec = importlib.util.spec_from_file_location("snap", ROOT / "appliance/updater/spambuntu_snapshot.py")

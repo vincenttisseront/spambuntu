@@ -102,11 +102,14 @@ def detonate(sample: bytes, task: dict, ask=vmm.ask) -> dict:
 # --------------------------------------------------------------------------- passerelle
 
 class Gateway:
-    """Client HTTPS de la passerelle. Certificat vérifié par la seule autorité reçue à l'appairage."""
+    """Client HTTPS de la passerelle. Certificat vérifié par la seule autorité reçue à l'appairage. `name` : nom porté par ce certificat (les
+    nœuds Boîtes s'en servent aussi, sur un autre port : updater/spambuntu_update_node.py)."""
+    name = SERVER_NAME
 
-    def __init__(self, host: str, port: int, ca: Path = CA, cert: Path | None = CERT, key: Path | None = KEY):
-        self.host, self.port = host, port
-        self.context = ssl.create_default_context(cafile=str(ca))
+    def __init__(self, host: str, port: int, ca: Path = CA, cert: Path | None = CERT, key: Path | None = KEY, name: str = SERVER_NAME):
+        self.host, self.port, self.name = host, port, name
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)          # vérifie le certificat et le nom ; aucune autre autorité que la nôtre
+        self.context.load_verify_locations(str(ca))
         self.context.minimum_version = ssl.TLSVersion.TLSv1_3
         if cert:
             self.context.load_cert_chain(str(cert), str(key))
@@ -116,7 +119,7 @@ class Gateway:
         """Réponse HTTP ouverte. Toute coupure, avant ou pendant la lecture, devient WorkerError."""
         try:
             raw = socket.create_connection((self.host, self.port), timeout=min(timeout, 15))
-            with self.context.wrap_socket(raw, server_hostname=SERVER_NAME) as sock:
+            with self.context.wrap_socket(raw, server_hostname=self.name) as sock:
                 sock.settimeout(timeout)
                 conn = http.client.HTTPConnection(self.host, self.port)
                 conn.sock = sock

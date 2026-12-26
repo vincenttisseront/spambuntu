@@ -51,7 +51,6 @@ MAX_CONNECTIONS, MAX_PER_HOST = 64, 24    # un worker en ouvre deux par analyse,
 ANONYMOUS, LONGEST = 30, 1800             # durée totale d'une connexion, sans et avec certificat, quel que soit son débit
 RELAY = Path("/var/lib/spambuntu/update/relay")                     # écrit par root, lu ici
 UPDATE_STATUS = RELAY.parent / "status.json"                          # mise à jour de la passerelle elle-même
-UPDATE_STATES = ("", "current", "pending", "updating", "failed")
 
 
 def clean_info(raw: dict) -> dict:
@@ -64,12 +63,7 @@ def clean_info(raw: dict) -> dict:
         value = raw.get(key, 0)
         return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= high else 0
     engine, told = text("engine", 20), raw.get("update")
-    update = {}
-    if isinstance(told, dict):
-        said = {k: told[k] if isinstance(told.get(k), str) else "" for k in ("state", "version", "message")}
-        at = told.get("at")
-        update = {"state": said["state"] if said["state"] in UPDATE_STATES else "", "version": re.sub(r"[^0-9A-Za-z.+-]", "", said["version"])[:60],
-                  "message": re.sub(r"[\x00-\x1f\x7f]", " ", said["message"])[:600], "at": at if type(at) is int and 0 <= at < 1 << 40 else 0}
+    update = storage.clean_update(told) if isinstance(told, dict) else {}
     return {"version": re.sub(r"[^0-9A-Za-z.+?-]", "", text("version", 60)), "update": update, "engine": engine if engine in reports.ENGINES else "", "image": text("image", 40),
             "slots": number("slots", 64), "memory_mb": number("memory_mb", 1 << 20), "error": text("error", 200)}
 
@@ -169,14 +163,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             worker = self.worker()
             if worker is None:
                 return None
-            query = urllib.parse.parse_qs(url.query)
             if url.path == "/v1/update":
                 return self.on_update(worker)
             if url.path == "/v1/update/bundle":
-                found = relay(self.server.relay)
-                if found is None or query.get("sha256", [""])[0] != found["sha256"]:
-                    raise storage.StoreError("Cette version n'est plus celle de la passerelle")
-                return self.send_file(self.server.relay / found["file"])
+                return self.send_version(url.query)
+            query = urllib.parse.parse_qs(url.query)
             return self.send_file(self.store.leased_sample(worker["id"], _integer(query.get("task", [""])[0]), query.get("lease", [""])[0]))
         except storage.StoreError as exc:
             return self.reply(409, {"error": str(exc)})
@@ -191,18 +182,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(size))
             self.send_header("Connection", "close")
             self.end_headers()
-            while chunk := fh.read(1 << 16):
+            while chunk := fh.read(1 << 14):                    # une minute par morceau : assez petit pour une liaison très lente
                 self.wfile.write(chunk)
 
-    def on_update(self, worker: dict):
-        """Version de la passerelle, et ce qu'elle voit de ce worker : c'est ce qui prouve, après une mise à jour, qu'il lui parle vraiment."""
-        found = relay(self.server.relay)
+    # Version de la passerelle, pour les workers et pour les nœuds Boîtes (mail/spambuntu_nodes_gw.py).
+
+    def send_offer(self, found: dict | None, seen: dict, install: bool = True, requested: int = 0) -> None:
+        """Déclaration signée par root. `seen` : ce que la passerelle voit de cette machine (version, moteur, analyses en cours, secondes depuis
+        son dernier contact) ; c'est ce qui lui prouve, après une mise à jour, qu'elle parle vraiment à la passerelle."""
         if found is None:
             return self.reply(204)
-        asked = self.store.requested_update(worker["id"], found["version"])
-        follow = sb.load_config()["workers_follow"]
-        return self.reply(200, {"statement": found["statement"], "signature": found["signature"], "install": bool(follow or asked) and not on_trial(self.server.trial),
-                                "requested": asked, "worker": self.store.worker_status(worker["id"])})
+        return self.reply(200, {"statement": found["statement"], "signature": found["signature"], "install": install and not on_trial(self.server.trial), "requested": requested,
+                                "worker": seen})
+
+    def send_version(self, query: str) -> None:
+        found = relay(self.server.relay)
+        if found is None or urllib.parse.parse_qs(query).get("sha256", [""])[0] != found["sha256"]:
+            raise storage.StoreError("Cette version n'est plus celle de la passerelle")
+        self.send_file(self.server.relay / found["file"])
+
+    def on_update(self, worker: dict):
+        found = relay(self.server.relay)
+        asked = self.store.requested_update(worker["id"], found["version"]) if found else 0
+        return self.send_offer(found, self.store.worker_status(worker["id"]), bool(asked or sb.load_config()["workers_follow"]), asked)
 
     def do_POST(self):
         try:

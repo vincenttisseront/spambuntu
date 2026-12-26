@@ -115,21 +115,27 @@ def register(app, kit):
     @app.get("/api/update/nodes")
     @kit.require("system.read")
     def api_nodes():
-        """Workers du sandbox. Ce qu'ils annoncent vient d'une autre machine : texte seulement, borné."""
+        """Workers du sandbox et nœuds Boîtes. Ce qu'ils annoncent vient d'une autre machine : texte seulement, borné."""
         current, out = upd.current_version(cfg()), []
         if kit.role != "gateway":
             return jsonify(nodes=out)
+
+        def add(role, ident, name, shown, state, online, message):
+            level, text = NODE_STATES[state] if online else ("off", "Ne répond pas")
+            out.append({"id": ident, "role": role, "name": str(name or "")[:60], "version": upd.version_label(shown) or "inconnue", "level": level, "state": text,
+                        "message": str(message or "")[:300]})
+        for n in kit.tool("spambuntu-nodes", ["list"], timeout=20).get("nodes") or []:
+            update = n.get("update") if isinstance(n.get("update"), dict) else {}
+            shown = str(n.get("version") or "")[:60]
+            state = update.get("state") if update.get("state") in NODE_STATES else ("current" if shown == current else "pending")
+            add("Nœud Boîtes", n.get("id"), n.get("name"), shown, state, n.get("online"), update.get("message"))
         for w in kit.tool("spambuntu-sandboxctl", ["workers"], timeout=20).get("workers") or []:
             if w.get("revoked"):
                 continue
             info = w.get("info") if isinstance(w.get("info"), dict) else {}
             shown = str(w.get("version") or info.get("version") or "")[:60]
             state = w.get("update") if w.get("update") in NODE_STATES else ("current" if shown == current else "pending")
-            level, text = NODE_STATES[state]
-            if not w.get("online"):
-                level, text = "off", "Ne répond pas"
-            out.append({"id": w.get("id"), "name": str(w.get("name") or "")[:60], "version": upd.version_label(shown) or "inconnue", "level": level, "state": text,
-                        "message": str(w.get("update_message") or "")[:300]})
+            add("Worker du sandbox", w.get("id"), w.get("name"), shown, state, w.get("online"), w.get("update_message"))
         return jsonify(nodes=out)
 
     @app.post("/api/update/check")

@@ -66,8 +66,22 @@ class StoreError(Exception):
     """Opération refusée (message affichable)."""
 
 
-def update_view(info: dict, version: str, now: float | None = None, follow: bool = True, asked: int = 0, busy: int = 0) -> dict:
-    """Où en est un worker par rapport à la version de la passerelle : « current », « pending », « updating » ou « failed ».
+UPDATE_STATES = ("", "current", "pending", "updating", "failed")
+
+
+def clean_update(told) -> dict:
+    """État de mise à jour annoncé par une autre machine (updater/spambuntu_update_node.py) : champs connus, bornés. Le message est un texte
+    libre : à échapper à l'affichage."""
+    told = told if isinstance(told, dict) else {}
+    said = {k: told[k] if isinstance(told.get(k), str) else "" for k in ("state", "version", "message")}
+    at = told.get("at")
+    return {"state": said["state"] if said["state"] in UPDATE_STATES else "", "version": re.sub(r"[^0-9A-Za-z.+-]", "", said["version"])[:60],
+            "message": re.sub(r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]", " ", said["message"])[:600],
+            "at": at if type(at) is int and 0 <= at < 1 << 40 else 0}
+
+
+def update_view(info: dict, version: str, now: float | None = None, follow: bool = True, asked: int = 0, busy: int = 0, who: str = "Ce worker") -> dict:
+    """Où en est un worker ou un nœud par rapport à la version de la passerelle : « current », « pending », « updating » ou « failed ».
     `asked` : heure de la dernière demande de la console pour cette version. `update_due` : il la prendra sans qu'on lui demande rien de plus."""
     now, mine = now or time.time(), info.get("version", "")
     told = info.get("update") or {}
@@ -76,19 +90,21 @@ def update_view(info: dict, version: str, now: float | None = None, follow: bool
     if about and told["state"] == "updating":
         if now - at < 3600:
             return {**out, "update": "updating"}
-        return {**out, "update": "failed", "update_message": "La mise à jour a été interrompue : ce worker réessaiera de lui-même"}
+        return {**out, "update": "failed", "update_message": f"La mise à jour a été interrompue : {who[0].lower()}{who[1:]} réessaiera de lui-même"}
     if mine == version:
         return {**out, "update": "current"}
     if about and told["state"] == "failed" and asked <= at:
         return {**out, "update": "failed"}
     if not mine:
-        out["update_message"] = "Ce worker ne s'est pas encore connecté"
+        out["update_message"] = f"{who} ne s'est pas encore connecté"
     elif not told.get("state"):
-        out["update_message"] = "Ce worker n'a encore jamais demandé de mise à jour à la passerelle"
+        out["update_message"] = f"{who} n'a encore jamais demandé de mise à jour à la passerelle"
+    elif about and told["state"] == "pending" and out["update_message"]:
+        pass                                                        # il a dit lui-même ce qu'il attend
     elif out["update_due"]:
-        out["update_message"] = "Ce worker finit son analyse avant de prendre cette version" if busy else "Ce worker prendra cette version dans les deux minutes"
+        out["update_message"] = f"{who} finit son analyse avant de prendre cette version" if busy else f"{who} prendra cette version dans les deux minutes"
     else:
-        out["update_message"] = "Ce worker attend votre demande"
+        out["update_message"] = f"{who} attend votre demande"
     return {**out, "update": "pending"}
 
 

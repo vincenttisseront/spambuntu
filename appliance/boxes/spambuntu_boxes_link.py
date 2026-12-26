@@ -10,7 +10,7 @@
 Le nœud appelle la passerelle (port 8446, TLS mutuel) ; elle n'ouvre aucune connexion vers lui en dehors du courrier. Le code contient
 l'empreinte de l'autorité de la passerelle : elle est vérifiée avant d'envoyer quoi que ce soit. La clé privée est créée ici et n'en sort pas.
 
-Transmis : version, état des services, longueur de la file, remplissage des disques, date et résultat de la dernière sauvegarde, échéance des
+Transmis : version, état de la mise à jour (et le motif d'un échec), état des services, longueur de la file, remplissage des disques, date et résultat de la dernière sauvegarde, échéance des
 certificats, noms des domaines, adresses des comptes et des alias des domaines accordés. Jamais : messages, objets, expéditeurs, mots de
 passe, empreintes, noms des personnes. La passerelle ne peut rien commander au nœud : elle répond seulement quels domaines elle accepte.
 """
@@ -39,6 +39,7 @@ import spambuntu_sandbox_pki as pki  # noqa: E402
 LINK_DIR = Path("/etc/spambuntu/link")
 STATUS_NAME = "link-status.json"                            # dans boxes.STATE_DIR (root) : la console ne fait que le lire
 TLS_DIR = Path("/etc/spambuntu/tls")
+UPDATE_STATE = Path("/var/lib/spambuntu/update/node.json")      # écrit par root (updater/spambuntu_update_node.py)
 SERVER_NAME = "passerelle.boites.spambuntu.internal"
 PORT = 8446
 UNITS = ("dovecot.service", "postfix.service", "sogo.service", "nginx.service", "postgresql.service", "spambuntu-boxes-cache.service", "spambuntu-webui.service")
@@ -131,8 +132,21 @@ def read_link() -> dict | None:
         raise LinkError("La liaison enregistrée est illisible : rompez l'appairage, puis recommencez") from None
 
 
+def update_state() -> dict:
+    """Où en est la mise à jour de ce nœud vers la version de la passerelle, et la suit-il de lui-même ?"""
+    def read(path: Path) -> dict:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+    told, choice = read(UPDATE_STATE), read(LINK_DIR / "update.json")
+    return {**{k: told.get(k, "") for k in ("state", "version", "message")}, "at": told.get("at", 0), "follow": choice.get("follow") is True}
+
+
 def collect_report(cfg: dict) -> dict:
-    """État du nœud. Des nombres et des mots connus : aucun message d'erreur, qui pourrait citer une adresse ou un chemin."""
+    """État du nœud. Des nombres et des mots connus : aucun message d'erreur, qui pourrait citer une adresse ou un chemin, sauf le motif d'une
+    mise à jour qui échoue, écrit par le programme de mise à jour."""
     import spambuntu_health as health
     backup, state = {}, "never"
     with contextlib.suppress(OSError, ValueError, AttributeError):
@@ -142,7 +156,7 @@ def collect_report(cfg: dict) -> dict:
     queue = health.queue_counts()
     version = HERE.parent / "VERSION"
     return {
-        "version": version.read_text(encoding="utf-8").strip() if version.is_file() else "", "domains": cfg["domains"],
+        "version": version.read_text(encoding="utf-8").strip() if version.is_file() else "", "update": update_state(), "domains": cfg["domains"],
         "services": [{"unit": u, "state": health.show(u).get("ActiveState", "")} for u in UNITS],
         "queue": {k: queue[k] for k in ("waiting", "deferred", "oldest")},
         "disks": [{"path": d["path"], "percent": round(max(d["percent"], d["inodes"])), "free": d["free"], "total": d["total"]} for d in health.disks(DISKS)],
@@ -200,8 +214,8 @@ def report() -> dict:
     if link is None:
         return {"ok": True, "message": "Ce nœud n'est pas appairé"}
     changed = None
-    for _ in range(3):                                      # comptes modifiés pendant l'envoi : systemd ne relancerait pas l'unité
-        before = _stamp(boxes.CONF_PATH)
+    for _ in range(3):                                      # comptes ou mise à jour modifiés pendant l'envoi : systemd ne relancerait pas l'unité
+        before = (_stamp(boxes.CONF_PATH), _stamp(UPDATE_STATE))
         if before == changed:
             break
         changed = before
@@ -319,7 +333,7 @@ def pair(payload: dict, port: int = PORT, applier=None, wait: float = WAIT, paus
 
 
 def forget() -> None:
-    for path in (*(LINK_DIR / n for n in ("link.json", "node.key", "node.crt", "gateway-ca.crt")), boxes.STATE_DIR / STATUS_NAME):
+    for path in (*(LINK_DIR / n for n in ("link.json", "node.key", "node.crt", "gateway-ca.crt", "relay.pub", "update.json")), boxes.STATE_DIR / STATUS_NAME):
         with contextlib.suppress(FileNotFoundError):
             path.unlink()
 

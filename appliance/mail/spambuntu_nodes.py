@@ -160,7 +160,8 @@ def _int(value, high: int = 1 << 53) -> int:
 
 
 def clean_report(raw) -> dict:
-    """Ce qu'un nœud dit de lui : des champs connus, des nombres et des mots choisis dans une liste. Aucun texte libre n'est gardé."""
+    """Ce qu'un nœud dit de lui : des champs connus, des nombres et des mots choisis dans une liste. Un seul texte libre, borné et sans caractère
+    de commande : le motif de sa mise à jour (`update.message`), à échapper à l'affichage."""
     raw = raw if isinstance(raw, dict) else {}
 
     def entries(key: str, limit: int) -> list:
@@ -173,9 +174,11 @@ def clean_report(raw) -> dict:
     for name in raw["domains"][:MAX_DOMAINS] if isinstance(raw.get("domains"), list) else []:
         with contextlib.suppress(NodesError):
             domains += [d for d in clean_domains([name]) if d not in domains]
-    queue, backup = (raw.get(k) if isinstance(raw.get(k), dict) else {} for k in ("queue", "backup"))
+    queue, backup, update = (raw.get(k) if isinstance(raw.get(k), dict) else {} for k in ("queue", "backup", "update"))
+    import spambuntu_sandbox_store as store
     return {
-        "version": pick(raw.get("version"), r"[0-9A-Za-z.+-]{1,30}"), "domains": domains,
+        "version": pick(raw.get("version"), r"[0-9A-Za-z.+-]{1,60}"), "domains": domains,
+        "update": {**store.clean_update(update), "follow": update.get("follow") is True},
         "services": [{"unit": s["unit"], "state": s["state"]} for s in entries("services", 20)
                      if isinstance(s.get("unit"), str) and s["unit"] in UNITS and isinstance(s.get("state"), str) and s["state"] in UNIT_STATES],
         "queue": {k: _int(queue.get(k)) for k in ("waiting", "deferred", "oldest")},
@@ -606,9 +609,12 @@ def connections(now: float | None = None) -> list:
     for n in supervision(now):
         minutes = int((now - (n["last_seen"] or n["created"])) // 60)
         waiting = not n["last_seen"] and minutes * 60 < SILENT
-        detail = "Actif" if n["online"] else "Vient d'être appairé" if waiting else f"Muet depuis {minutes} minutes"
+        update = update_of(n, now)
+        late = n["online"] and update["state"] == "failed"
+        detail = (f"Mise à jour en échec : {update['message'][:160]}" if late else "Actif" if n["online"] else "Vient d'être appairé" if waiting else
+                  f"Muet depuis {minutes} minutes")
         out.append({"key": f"node:{n['id']}", "name": "Nœud Boîtes", "target": f"{n['name']} ({n['address']})", "ms": 0, "at": int(now),
-                    "state": "ok" if n["online"] else "warn" if waiting else "error", "detail": detail})
+                    "state": "warn" if late or waiting and not n["online"] else "ok" if n["online"] else "error", "detail": detail})
     return out
 
 
@@ -640,6 +646,22 @@ def problems(node: dict, limits: dict, now: float) -> list:
     return out
 
 
+def installed_version() -> str:
+    try:
+        return (HERE.parent / "VERSION").read_text(encoding="utf-8").strip()[:60]
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def update_of(node: dict, now: float) -> dict:
+    """Où en est un nœud par rapport à la version de la passerelle : `state` (« current », « pending », « updating », « failed »), `version` visée,
+    `message`, `at`, `follow` (suit-il de lui-même ?)."""
+    import spambuntu_sandbox_store as store
+    mine, follow = installed_version(), node["update"]["follow"]
+    seen = store.update_view({"version": node["version"], "update": node["update"]}, mine, now, follow, who="Ce nœud")
+    return {"state": seen["update"], "version": mine, "message": seen["update_message"], "at": seen["updated_at"], "follow": follow}
+
+
 def view(now: float | None = None) -> dict:
     """Tout ce qu'affiche la page « Nœuds Boîtes ». Ni empreinte de code, ni adresse de destinataire."""
     import spambuntu_config as config
@@ -655,14 +677,14 @@ def view(now: float | None = None) -> dict:
         domains, info = served(node, mail), live[node["id"]]
         addresses, fresh = recipients_of(node, domains, now)
         signed = dkimkeys.active_keys(domains) if domains else {}
-        out.append({**info, "domains": [{"name": d, "recipients": sum(a.endswith("@" + d) for a in addresses), "signed": d in signed} for d in domains],
+        out.append({**info, "update": update_of(info, now), "domains": [{"name": d, "recipients": sum(a.endswith("@" + d) for a in addresses), "signed": d in signed} for d in domains],
                     "waiting": [{"name": d, "relay": relays.get(d, "")} for d in info["domains"] if d not in domains],
                     "absent": [d for d in node["approved"] if d not in domains and d not in info["domains"]], "fresh": fresh,
                     "moved": info["online"] and info["address_seen"] not in ("", node["address"]),
                     "trusted": f"{node['address']}/32" in mail["trusted_networks"],
                     "problems": [{"severity": p[2], "title": p[3], "detail": p[4]} for p in problems(info, limits, now)]})
     grant = state["grant"]
-    return {"ok": True, "nodes": out, "error": state["error"], "port": PORT, "max": MAX_NODES,
+    return {"ok": True, "nodes": out, "error": state["error"], "port": PORT, "max": MAX_NODES, "version": installed_version(),
             "grant": {k: grant[k] for k in ("expires", "domains", "address")} if grant and grant["expires"] > now else None}
 
 

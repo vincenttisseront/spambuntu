@@ -8,7 +8,7 @@ Commandes :
     recover    au démarrage : termine ou annule une opération coupée par un arrêt de la machine (root)
     source     affiche ou choisit la source : versions publiées, ou branche du dépôt (root)
     relay      prépare pour les autres machines une copie signée de la version en service (root, passerelle)
-    node       met ce worker à la version de sa passerelle (root, worker ; voir spambuntu_update_node.py)
+    node       met cette machine à la version de sa passerelle (root, worker ou nœud Boîtes ; voir spambuntu_update_node.py)
     status     affiche l'état courant
     version    affiche la version installée
 
@@ -70,7 +70,7 @@ MAX_CHECK_BYTES = 1024**2                   # check.json : cinquante modificatio
 SOURCES = ("releases", "branch")
 REQUIRED = ("install.sh", "updater/spambuntu_update.py", "hooks/pre-update.sh", "hooks/post-update.sh")
 RELAY_KEY = "secrets/relay.pem"             # sous config_dir, root seul : signe la version transmise aux autres machines
-RELAY_PUB = Path("/etc/spambuntu-sandbox/pki/relay.pub")
+RELAY_PUBS = (Path("/etc/spambuntu-sandbox/pki/relay.pub"), Path("/etc/spambuntu-nodes/pki/relay.pub"))      # pour les services qui parlent aux workers et aux nœuds Boîtes
 REQUEST_MAX_AGE = 600  # secondes : une demande plus ancienne n'est plus exécutée
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
@@ -230,7 +230,7 @@ class Config:
 
     @property
     def relay_dir(self) -> Path:
-        """Copie signée de la version en service, lue par le service des workers."""
+        """Copie signée de la version en service, lue par les services des workers et des nœuds Boîtes."""
         return self.state_dir / "relay"
 
     @classmethod
@@ -866,24 +866,27 @@ def restart_services(cfg: Config, p: Progress, strict: bool = True) -> None:
             p.log(f"AVERTISSEMENT : {message}")
 
 
+def console_error(url: str, version: str) -> str:
+    """Pourquoi la console locale ne répond pas dans cette version ; vide si elle répond."""
+    try:
+        with _opener_for(url).open(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=5) as resp:
+            data = json.load(resp)
+        return "" if data.get("status") == "ok" and data.get("version") == version else f"le service annonce la version {data.get('version')!r}"
+    except (OSError, http.client.HTTPException, ValueError, AttributeError) as exc:
+        return str(exc)
+
+
 def wait_healthy(cfg: Config, p: Progress, version: str) -> None:
     url = cfg.resolve_health_url()
     if not url:
         p.log("Contrôle de santé désactivé")
         return
-    opener = _opener_for(url)
     deadline = time.monotonic() + cfg.health_timeout
-    last = "aucune réponse"
     while True:
-        try:
-            with opener.open(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=5) as resp:
-                data = json.load(resp)
-            if data.get("status") == "ok" and data.get("version") == version:
-                p.log(f"Le service répond correctement en version {version}")
-                return
-            last = f"le service annonce la version {data.get('version')!r}"
-        except (OSError, ValueError) as exc:
-            last = str(exc)
+        last = console_error(url, version)
+        if not last:
+            p.log(f"Le service répond correctement en version {version}")
+            return
         if time.monotonic() >= deadline:
             raise UpdateError(f"Le service ne répond pas correctement après {cfg.health_timeout} s ({last})")
         time.sleep(1.0)
@@ -1140,6 +1143,15 @@ def manual_rollback(cfg: Config) -> int:
         lock.close()
 
 
+def node_module():
+    """updater/spambuntu_update_node.py, lié à ce module-ci même quand il est lancé comme programme."""
+    sys.modules.setdefault("spambuntu_update", sys.modules[__name__])
+    if str(Path(__file__).resolve().parent) not in sys.path:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import spambuntu_update_node
+    return spambuntu_update_node
+
+
 def recover(cfg: Config) -> int:
     """Au démarrage. Opération coupée après la bascule (courant, SIGKILL) : la version en service n'est pas entièrement installée. Une mise à
     jour est annulée, comme après tout autre échec ; un retour arrière est mené à son terme."""
@@ -1147,6 +1159,8 @@ def recover(cfg: Config) -> int:
     st = read_status(cfg) or {}
     if not st.get("incomplete"):
         return 0
+    if st.get("action") == "node" and (node := node_module()).paired(cfg):   # version reçue de la passerelle : même reprise que celle de la minuterie
+        return node.run(cfg)
     lock = acquire_lock(cfg)
     try:
         cur, prev, update = current_dir(cfg), previous_dir(cfg), st.get("action") == "update"
@@ -1271,20 +1285,28 @@ def _openssl(*args) -> bytes:
     return r.stdout
 
 
-def publish_relay(cfg: Config, pub: Path = RELAY_PUB) -> dict:
-    """Prépare la version en service pour les workers : archive et déclaration signée par une clé que seul root lit. Le service qui la
-    distribue ne peut donc ni la modifier, ni en fabriquer une autre. Sans effet si la copie est déjà à jour."""
+def publish_relay(cfg: Config, *pubs: Path) -> dict:
+    """Prépare la version en service pour les workers et les nœuds Boîtes : archive et déclaration signée par une clé que seul root lit. Les
+    services qui la distribuent ne peuvent donc ni la modifier, ni en fabriquer une autre. Sans effet si la copie est déjà à jour."""
+    cfg.relay_dir.mkdir(parents=True, exist_ok=True)
+    with open(cfg.state_dir / "relay.lock", "a") as lock:            # les deux services démarrent ensemble : une seule clé, un seul numéro d'ordre
+        os.fchmod(lock.fileno(), 0o600)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _publish_relay(cfg, pubs or tuple(p for p in RELAY_PUBS if p.parent.is_dir()))
+
+
+def _publish_relay(cfg: Config, pubs) -> dict:
     here, version = current_dir(cfg), current_version(cfg)
     if not here:
         raise UpdateError("Aucune version installée")
     key, folder = cfg.config_dir / RELAY_KEY, cfg.relay_dir
-    folder.mkdir(parents=True, exist_ok=True)
     if not key.is_file():
         key.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         write_bytes_atomic(key, _openssl("genpkey", "-algorithm", "ED25519"), 0o600)
     public = _openssl("pkey", "-in", key, "-pubout")
-    if not pub.is_file() or pub.read_bytes() != public:
-        write_bytes_atomic(pub, public)
+    for pub in pubs:
+        if not pub.is_file() or pub.read_bytes() != public:
+            write_bytes_atomic(pub, public)
     data = pack_release(here, version)
     digest = hashlib.sha256(data).hexdigest()
     facts, said = {"format": 1, "version": version, "commit": installed_commit(cfg), "sha256": digest, "size": len(data)}, {}
@@ -1327,9 +1349,9 @@ def main(argv=None) -> int:
     o.add_argument("--branch", help="branche à suivre (défaut : celle d'update.conf)")
     o.add_argument("--channel", choices=("stable", "beta"), help="versions finales, ou aussi les préversions")
     sub.add_parser("source-request", help=argparse.SUPPRESS)         # demande de la console, sur l'entrée standard
-    sub.add_parser("relay", help="préparer la version en service pour les workers (root, passerelle)")
-    n = sub.add_parser("node", help="mettre ce worker à la version de sa passerelle (root, worker)")
-    n.add_argument("--now", action="store_true", help="réessayer sans attendre une version qui vient d'échouer")
+    sub.add_parser("relay", help="préparer la version en service pour les workers et les nœuds Boîtes (root, passerelle)")
+    n = sub.add_parser("node", help="mettre cette machine à la version de sa passerelle (root, worker ou nœud Boîtes)")
+    n.add_argument("--now", action="store_true", help="tout de suite : même une version qui vient d'échouer ; nœud Boîtes : même sans suivi automatique")
     n.add_argument("--probe", action="store_true", help="vérifier seulement que cette version sait demander une mise à jour")
     s = sub.add_parser("status", help="afficher l'état")
     s.add_argument("--json", action="store_true")
@@ -1394,9 +1416,7 @@ def main(argv=None) -> int:
             print(json.dumps(publish_relay(cfg), ensure_ascii=False))
         elif args.cmd == "node":
             require_root(cfg)
-            sys.modules.setdefault("spambuntu_update", sys.modules[__name__])        # lancé comme programme : le module ci-dessous doit retrouver celui-ci
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
-            import spambuntu_update_node as node
+            node = node_module()
             return node.probe(cfg) if args.probe else node.run(cfg, now=args.now)
     except UpdateError as exc:
         print(f"Erreur : {exc}", file=sys.stderr)

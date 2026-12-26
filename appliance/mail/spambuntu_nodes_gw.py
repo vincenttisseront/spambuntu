@@ -8,6 +8,8 @@ l'apprendre. Les nœuds appellent la passerelle ; elle ne les joint que pour liv
                     POST /v1/pair        {code, csr, name, domains} -> {cert} : un code, un nœud, 15 minutes
   avec certificat   POST /v1/status      {report} -> {approved, waiting} : supervision et domaines hébergés
                     POST /v1/recipients  {hash} -> {need}, puis {addresses} : destinataires valides des domaines accordés
+                    GET  /v1/update      version de la passerelle, signée par root, et ce qu'elle voit de ce nœud
+                    GET  /v1/update/bundle ?sha256= : l'archive de cette version
                     POST /v1/leave       le nœud rompt l'appairage
 
 Ce service ne fait que déposer ces annonces dans son répertoire. Ce qu'elles changent est décidé par spambuntu-nodes, en root, d'après
@@ -22,6 +24,7 @@ import socket
 import sys
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 HERE = Path(os.path.abspath(__file__)).parent
@@ -113,9 +116,25 @@ class Handler(base.Handler):
         return data
 
     def do_GET(self):
-        if self.path != "/v1/ca":
+        url = urllib.parse.urlsplit(self.path)
+        if url.path == "/v1/ca":
+            return self.reply(200, {"ca": self.server.ca, "time": int(time.time())})
+        if url.path not in ("/v1/update", "/v1/update/bundle"):
             return self.reply(404, {"error": "Inconnu"})
-        return self.reply(200, {"ca": self.server.ca, "time": int(time.time())})
+        try:
+            node = self.node()
+            if node is None:
+                return None
+            if url.path == "/v1/update":
+                now = time.time()
+                seen, _, report = nodes.last_report(node, now)
+                return self.send_offer(base.relay(self.server.relay), {"version": report["version"], "engine": "", "busy": 0, "age": int(now) - seen if seen else -1})
+            self.request.spambuntu_timer.cancel()                   # liaison lente : le téléchargement a une demi-heure (base.LONGEST), pas trois minutes
+            return self.send_version(url.query)
+        except (StoreError, nodes.NodesError) as exc:
+            return self.reply(409, {"error": str(exc)})
+        except FileNotFoundError:                                   # la passerelle vient de changer de version
+            return self.reply(410, {"error": "Fichier absent"})
 
     def do_POST(self):
         try:
@@ -231,6 +250,7 @@ class Server(base.Server):
         # « socket.socket.shutdown » : coupe la connexion sans toucher à l'état TLS, dont l'autre fil se sert.
         timer = threading.Timer(request.spambuntu_limit, _cut, (request,))
         timer.daemon = True
+        request.spambuntu_timer = timer
         timer.start()
         try:
             super().process_request_thread(request, client_address)
