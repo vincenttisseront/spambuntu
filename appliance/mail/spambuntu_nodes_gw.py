@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Service qui parle aux nœuds Boîtes (port 8446, TLS mutuel, compte dédié sans privilège).
 
-Il n'écoute que si un nœud est appairé ou si un code attend. Les nœuds appellent la passerelle ; elle ne les joint que pour livrer le courrier.
+Il n'écoute qu'à partir du premier code d'appairage. Une fois un nœud connu, il reste ouvert : un nœud dont l'appairage est rompu doit
+l'apprendre. Les nœuds appellent la passerelle ; elle ne les joint que pour livrer le courrier.
 
   sans certificat   GET  /v1/ca          certificat de l'autorité (vérifié par le nœud grâce au code d'appairage)
                     POST /v1/pair        {code, csr, name, domains} -> {cert} : un code, un nœud, 15 minutes
@@ -177,12 +178,12 @@ def needed() -> bool:
         state = nodes.load_state()
     except nodes.NodesError as exc:
         raise OSError(str(exc)) from None                           # signalé une fois par la boucle commune
-    return bool(state["nodes"]) or bool(state["grant"] and state["grant"]["expires"] > time.time())
+    return state["used"] or bool(state["grant"] and state["grant"]["expires"] > time.time())
 
 
 def main(bind=BIND, stop: threading.Event | None = None, pause: float = 2) -> int:
     os.umask(0o077)
-    return base.listen(needed, lambda: Server(bind), "aucun nœud Boîtes appairé", stop, pause)
+    return base.listen(needed, lambda: Server(bind), "aucun appairage en attente", stop, pause)
 
 
 if __name__ == "__main__":

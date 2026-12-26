@@ -54,6 +54,10 @@ class Refused(LinkError):
     """La passerelle ne reconnaît plus ce nœud."""
 
 
+class NotListening(LinkError):
+    """Rien n'écoute sur ce port."""
+
+
 # --------------------------------------------------------------------------- client
 
 class Client:
@@ -85,7 +89,7 @@ class Client:
         except ssl.SSLCertVerificationError as exc:
             raise LinkError(f"Certificat de la passerelle refusé ({exc.verify_message}). L'heure des deux machines est-elle juste ?") from None
         except ConnectionRefusedError:
-            raise LinkError(f"La passerelle refuse la connexion sur le port {self.port} : un code d'appairage y est-il en attente ?") from None
+            raise NotListening(f"La passerelle refuse la connexion sur le port {self.port}") from None
         except (OSError, http.client.HTTPException) as exc:
             raise LinkError(f"Passerelle injoignable sur le port {self.port} ({type(exc).__name__})") from None
         try:
@@ -241,8 +245,15 @@ def set_gateway(gateway: str, applier=None) -> str:
     return previous
 
 
-def fetch_ca(host: str, port: int) -> bytes:
-    code, answer = Client(host, port).call("GET", "/v1/ca", timeout=15)
+def fetch_ca(host: str, port: int, pause=time.sleep) -> bytes:
+    for attempt in range(3):                                # la passerelle ouvre le port dans les deux secondes qui suivent la création du code
+        try:
+            code, answer = Client(host, port).call("GET", "/v1/ca", timeout=15)
+            break
+        except NotListening:
+            if attempt == 2:
+                raise LinkError(f"La passerelle refuse la connexion sur le port {port} : un code d'appairage y est-il en attente ?") from None
+            pause(2)
     ca = answer.get("ca")
     if code != 200 or not isinstance(ca, str) or not ca.isascii() or "BEGIN CERTIFICATE" not in ca or len(ca) > 16384:
         raise LinkError("Cette adresse ne répond pas comme une passerelle Spambuntu")
@@ -258,7 +269,7 @@ def pair(payload: dict, port: int = PORT, applier=None, wait: float = WAIT, paus
     boxes.validate({**cfg, "gateway": boxes._gateway(host)})        # même contrôle que la page Réglages, avant d'utiliser le code
     try:
         secret, mark = pki.read_code(str(payload.get("code") or "")[:200])
-        ca = fetch_ca(host, port)
+        ca = fetch_ca(host, port, pause)
         if pki.ca_mark(pki.fingerprint(ca)) != mark:
             raise LinkError("Cette passerelle n'est pas celle qui a donné le code : mauvaise adresse, code mal recopié ou connexion interceptée. Rien ne lui a été envoyé.")
         with tempfile.TemporaryDirectory() as tmp:

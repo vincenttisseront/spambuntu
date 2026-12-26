@@ -265,7 +265,7 @@ def tables(mail: dict, state: dict, now: float | None = None) -> dict:
         known += [f"{a} OK\n" for a in addresses]
         covered = {a.rsplit("@", 1)[1] for a in addresses}
         # Un domaine sans aucune adresse garde la vérification générale : mieux vaut cela que refuser tout son courrier.
-        closed += [f"{d} 550 5.1.1 Recipient address rejected: User unknown\n" for d in domains if fresh and d in covered]
+        closed += [f"{d} 550 5.1.1 User unknown\n" for d in domains if fresh and d in covered]
         clients.append(f"{node['address']}/32 {sender_class(node)}\n")
         out[senders_path(node["slot"])] = HEAD + "".join(f"{d} OK\n" for d in domains) + "<> OK\n"
     # « jean+factures@ » : le nœud retire l'extension, la passerelle doit chercher l'adresse sans elle.

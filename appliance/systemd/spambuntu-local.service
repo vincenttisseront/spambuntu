@@ -5,7 +5,7 @@ ConditionPathExists=/opt/spambuntu/current/admin/spambuntu_local.py
 # Avant tous les services, mais jamais exigé par eux : sans ces règles, le courrier passe quand même.
 Before=redis-server.service rspamd.service postfix.service postfix@-.service unbound.service clamav-daemon.service clamav-freshclam.service
 Before=spambuntu-ai.service spambuntu-filed.service spambuntu-linkd.service spambuntu-repd.service spambuntu-sandboxd.service
-Before=spambuntu-sandbox-gw.service spambuntu-sandboxd-verdict.service spambuntu-webui.service spambuntu-portal.service spambuntu-siem.service
+Before=spambuntu-sandbox-gw.service spambuntu-nodes.service spambuntu-sandboxd-verdict.service spambuntu-webui.service spambuntu-portal.service spambuntu-siem.service
 # « nftables.service », si l'administrateur l'utilise, vide toutes les tables quand il (re)charge les siennes : on repasse après lui.
 After=nftables.service
 PartOf=nftables.service

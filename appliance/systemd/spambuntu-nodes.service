@@ -1,5 +1,5 @@
 [Unit]
-Description=Spambuntu - liaison avec les nœuds Boîtes (port 8446, si un nœud est appairé ou attendu)
+Description=Spambuntu - liaison avec les nœuds Boîtes (port 8446, à partir du premier appairage)
 After=network-online.target
 Wants=network-online.target
 # Après un retour à une version antérieure, l'unité reste installée sans son programme.
