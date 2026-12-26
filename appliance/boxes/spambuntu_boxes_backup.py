@@ -1109,7 +1109,8 @@ def console(b: Backup, data: dict) -> dict:
     folder = b.find(name)
     if action == "browse":
         page = _field(data, "page", int, 1)
-        return extract.browse(b, folder, _field(data, "account").lower() or None, _field(data, "folder") or None, _field(data, "search"), page)
+        sealed = read_manifest(folder)["format"] == SEALED
+        return {"encrypted": sealed} | extract.browse(b, folder, _field(data, "account").lower() or None, _field(data, "folder") or None, _field(data, "search"), page)
     if action not in ("index", "extract"):
         raise BackupError("demande inconnue")
     b.accept_clear = _field(data, "accept_clear", bool, False)
