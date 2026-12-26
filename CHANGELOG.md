@@ -98,6 +98,7 @@ console web de l'appliance au moment de proposer la mise à jour.
 - **Partage entre utilisateurs** : chacun partage ses dossiers de courrier dans le webmail, et peut permettre à un collègue d'envoyer en son nom ; le message dit qui l'a écrit.
 - **Listes de diffusion** : vous choisissez qui peut y écrire (membres, domaine, personnes choisies, tout le monde). Une adresse usurpée ne suffit pas, et une liste n'envoie
   jamais d'avis de non-remise.
+- Partage, protection des accès, annuaire et connexion unique fonctionnent aussi sur un nœud piloté depuis la passerelle : comptes, alias et domaines s'y modifient comme avant, et supprimer un compte y efface ses partages.
 - Une fois le partage ou une liste en service, un compte ne peut plus afficher comme expéditeur l'adresse d'un collègue qui ne l'a pas permis.
 - Supprimer un compte efface les partages qu'il avait donnés et reçus.
 - Sécurité : une réponse d'absence ne part plus qu'au nom de son titulaire. Un filtre modifié pouvait la faire partir au nom d'un collègue.

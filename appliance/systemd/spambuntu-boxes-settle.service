@@ -1,0 +1,35 @@
+[Unit]
+Description=Spambuntu - suite d'un ordre de la passerelle dans le courrier (partages d'un compte retiré, dossiers des boîtes partagées)
+# Lancée par spambuntu-boxes-agent, qui n'écrit pas dans /var/vmail. Elle ne reçoit rien de la passerelle : seulement la liste des comptes et de leurs
+# accès d'avant l'ordre (/var/lib/spambuntu/boxes/partage-suite.json, root), comparée aux comptes en service.
+After=postgresql.service dovecot.service
+ConditionPathExists=/opt/spambuntu/current/boxes/spambuntu_boxes_sharing.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/spambuntu/current/boxes/spambuntu_boxes_sharing.py settle
+TimeoutStartSec=10min
+UMask=0077
+# root : doveadm et runuser prennent le compte « vmail » pour écrire dans le courrier, « postgres » pour la base du webmail.
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_SETUID CAP_SETGID CAP_KILL CAP_AUDIT_WRITE CAP_SYS_RESOURCE
+ProtectSystem=strict
+# Droits des dossiers de courrier et abonnements ; réglages du partage sans le compte retiré ; suite en attente et boîtes partagées connues.
+ReadWritePaths=/var/vmail /etc/spambuntu /var/lib/spambuntu/boxes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+MemoryMax=1G

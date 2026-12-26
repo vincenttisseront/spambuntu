@@ -50,6 +50,7 @@ SLOW, UNPAIRED = 30, 3                                      # secondes : pause l
 WEBUI = Path("/etc/spambuntu/webui.json")
 APPLY = "spambuntu-boxes-apply.service"
 MIGRATION = {"plan": "spambuntu-boxes-migrate-plan.service", "import": "spambuntu-boxes-migrate.service"}
+REPAIR = "spambuntu-boxes-repair.service"
 BACKUP, UPDATE = "spambuntu-boxes-backup.service", "spambuntu-boxes-update.service"
 BACKUP_LATE = 48 * 3600
 
@@ -242,7 +243,7 @@ def sealed(ident: str, text: str) -> dict:
 
 class Agent:
     def __init__(self, applier=None, run=boxes._run):
-        self.applier, self.run = applier or boxes.Applier(), run
+        self.applier, self.run = applier or boxes.Applier(confined=True), run
         self.stopping, self.busy = False, False                 # de simples drapeaux : un gestionnaire de signal ne doit prendre aucun verrou
         self.waits = collections.deque(maxlen=2)                # l'ordre a pu être signé juste avant la fin de l'attente précédente
 
@@ -337,9 +338,13 @@ class Agent:
     def repair(self) -> None:
         """Termine une application coupée net, d'où qu'elle vienne : cet agent est le seul programme du nœud qui repart toujours."""
         if boxes.unfinished(boxes.CONF_PATH).is_file():
+            confined = getattr(self.applier, "confined", False)
             with contextlib.suppress(Refusal), _held(boxes.STATE_DIR / "apply.lock", time.monotonic(), ""):         # verrou pris : elle est en cours, pas coupée
-                if boxes.repair(self.applier, boxes.CONF_PATH):
+                if not confined and boxes.repair(self.applier, boxes.CONF_PATH):
                     print("application coupée en route : terminée", flush=True)
+            if confined and boxes.unfinished(boxes.CONF_PATH).is_file():        # hors du verrou, que l'unité prend à son tour
+                if self.run(["systemctl", "start", REPAIR]).returncode != 0:
+                    raise boxes.BoxesError(f"Application coupée en route, impossible à terminer : voir « journalctl -u {REPAIR} »")
 
     def turn(self) -> bool:
         """Une attente, et l'ordre s'il en vient un. Faux si le nœud n'est pas appairé. LinkError si la passerelle ne répond pas ou refuse."""

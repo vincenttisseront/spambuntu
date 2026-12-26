@@ -84,6 +84,17 @@ Un argument inconnu, absent ou d'un autre type fait refuser l'ordre. `protocol` 
 "message", "last": {"at", "size"} ou null, "same_volume"}, "certificates": ["la messagerie"], "console": "open|closed", "link": {"state", "ok_at", "recipients", "approved", "waiting"}}`. `directory`, à côté de `config` : boîtes de l'annuaire que visent des alias, sans lesquelles la configuration paraîtrait incohérente. `config` est `public_view` (sans empreinte),
 revalidée sur la passerelle par `spambuntu_boxes.validate` ; `null` seulement si `protocol` diffère. Libellés des services : `spambuntu_nodes.UNITS`. `certificates` : ceux qu'un téléphone refuserait. La console contrôle tout une seconde fois et ne garde que ce qu'elle affiche (`webui/boites_noeud.py`, `ORDERS`).
 
+### Ce que l'agent peut écrire
+`systemd/spambuntu-boxes-agent.service` le limite aux dossiers des comptes : `/etc/spambuntu`, Postfix, `/etc/dovecot/spambuntu`, `/var/lib/spambuntu`, et les listes de comptes du partage
+(`/etc/spambuntu-partage`), de la protection des accès (`/etc/spambuntu-guard`) et du service de connexion (`/etc/spambuntu-sso`). Ni le courrier, ni nginx, ni les programmes.
+- Ce qui touche au courrier après un ordre (partages d'un compte supprimé, abonnement des membres) est fait par `spambuntu-boxes-settle.service`. L'agent attend sa fin et ne lui laisse que la liste des comptes d'avant,
+  sans empreinte. En échec, la suite reste en attente et est reprise à la modification suivante.
+- Une application coupée en route est terminée par `spambuntu-boxes-repair.service`.
+- `tests/test_agent_ecritures.py` joue chaque modification avec chaque fonction et échoue si une écriture sort de ces dossiers, ou si l'agent lance une commande non justifiée.
+
+Une passerelle compromise signe des ordres valides : elle peut changer les comptes, donc leurs mots de passe, mais pas choisir un fichier ni son contenu brut. Ces limites valent contre un défaut de l'agent lui-même, et
+en partie seulement : il est root et peut demander à systemd de lancer une unité.
+
 ### Console locale du nœud
 Fermée dès le premier ordre reçu de la passerelle (preuve que le canal marche) : le port 8443 n'est plus ouvert qu'en local. Rouverte par la passerelle, par `sudo spambuntu-boxes-link console open` sur le
 nœud (secours : passerelle en panne), ou dès que l'appairage est rompu. État dans `link.json` (`"console": "auto" | "open" | "closed"`), relu par le pare-feu. Le profil des téléphones (`/mobile/<jeton>`) passe par nginx, port 443.

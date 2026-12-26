@@ -1,0 +1,10 @@
+[Unit]
+Description=Spambuntu - termine une application des comptes coupée en route (nœud Boîtes)
+# Lancée par spambuntu-boxes-agent, seul programme du nœud qui repart toujours. L'application coupée a pu commencer sur la console du nœud et toucher à des
+# fichiers que l'agent n'écrit pas (nginx, SOGo) : même portée que spambuntu-boxes-apply.service. Ne reçoit aucun argument.
+ConditionPathExists=/opt/spambuntu/current/boxes/spambuntu_boxes.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-boxes repair
+TimeoutStartSec=3min

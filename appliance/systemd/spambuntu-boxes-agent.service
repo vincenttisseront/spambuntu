@@ -18,11 +18,19 @@ TimeoutStopSec=3min
 UMask=0022
 # root : il écrit les comptes de Dovecot et les tables de Postfix, recharge ces services et copie les comptes du webmail (runuser vers postgres :
 # changement de compte, et limites reposées par PAM).
-# Tout le reste de la machine est en lecture seule. Le pare-feu, les sauvegardes et la reprise sont lancés par systemd, hors de ces limites.
+# Tout le reste de la machine est en lecture seule. Le pare-feu, les sauvegardes, la reprise, une application coupée en route (…-repair) et ce qui touche
+# au courrier lui-même, /var/vmail (…-settle), sont lancés par systemd, hors de ces limites.
 NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_SETUID CAP_SETGID CAP_KILL CAP_AUDIT_WRITE CAP_SYS_RESOURCE
 ProtectSystem=strict
+# Liste contrôlée par tests/test_agent_ecritures.py : n'ajoutez un dossier que si une opération l'écrit, avec la raison.
 ReadWritePaths=/etc/spambuntu /etc/postfix /etc/dovecot/spambuntu /var/lib/spambuntu
+# policy.json : qui envoie avec quelle adresse. Chaque compte, alias ou domaine changé y figure, une fois le partage ou une liste en service.
+ReadWritePaths=-/etc/spambuntu-partage
+# comptes.json et config.json (nom d'hôte, passerelle) : ce que surveille la protection des accès, une fois celle-ci ou la double authentification active.
+ReadWritePaths=-/etc/spambuntu-guard
+# comptes.json et config.json (nom d'hôte) : comptes que le service de connexion laisse entrer (annuaire, connexion unique, protection des accès).
+ReadWritePaths=-/etc/spambuntu-sso
 ReadWritePaths=-/var/lib/postfix -/var/spool/postfix
 PrivateTmp=yes
 PrivateDevices=yes

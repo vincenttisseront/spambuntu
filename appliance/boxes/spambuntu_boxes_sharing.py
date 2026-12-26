@@ -39,6 +39,10 @@ LISTS_MAP = boxes.POSTFIX_DIR / "lists"
 STATE_PATH = boxes.STATE_DIR / "partage.json"       # boîtes partagées à la dernière application
 VMAIL = Path("/var/vmail")
 SHARE_DIR = VMAIL / ".partage"                      # index de Dovecot : qui a partagé quelque chose avec qui
+MAKE_SHARE_DIR = ["runuser", "-u", "vmail", "--", "install", "-d", "-m", "0700", str(SHARE_DIR)]      # avec les droits de « vmail », à qui est /var/vmail : root n'y suit aucun lien
+PENDING_NAME = "partage-suite.json"                 # dans STATE_DIR : comptes et accès d'avant, que l'agent laisse à SETTLE_UNIT
+SETTLE_UNIT = "spambuntu-boxes-settle.service"
+GROUP_RE = re.compile(r"boite\.[0-9a-f]{16}\.[el]")
 ACCOUNT = "spambuntu-partage"
 UNITS = ("spambuntu-boxes-policy.socket", "spambuntu-boxes-policy.service", "spambuntu-boxes-revoke.socket")
 PREFIX = "Partages/"
@@ -374,13 +378,13 @@ def plan(cfg: dict, p=Path) -> tuple:
         POLICY_PATH: (json.dumps(render_policy(cfg, settings, rights), ensure_ascii=False, separators=(",", ":")) + "\n", 0o640, ACCOUNT)}, POSTFIX_ON
 
 
-def reload_services(changed: set, run, check, p=Path) -> None:
-    """Avant Postfix et Dovecot, qui s'adressent à ces services. Le service de contrôle relit ses règles lui-même."""
+def reload_services(changed: set, run, check, p=Path, confined: bool = False) -> None:
+    """Avant Postfix et Dovecot, qui s'adressent à ces services. Le service de contrôle relit ses règles lui-même. `confined` : /var/vmail est en lecture
+    seule ; le dossier existe depuis l'activation du partage, et settle() le recrée au besoin."""
     settings = load(p)
     if active(settings):
-        if settings["enabled"]:
-            # Créé avec les droits de « vmail », propriétaire de /var/vmail : root n'y suit aucun lien.
-            check(["runuser", "-u", "vmail", "--", "install", "-d", "-m", "0700", str(SHARE_DIR)], "Dossier des partages impossible à créer")
+        if settings["enabled"] and not confined:
+            check(MAKE_SHARE_DIR, "Dossier des partages impossible à créer")
         for unit in UNITS:
             check(["systemctl", "start", unit], f"{unit} impossible à démarrer")
     elif POLICY_PATH in changed:
@@ -566,6 +570,9 @@ def _names_of(users: str) -> set:
 
 def settle(before: str, after: str, run) -> None:
     """Après une application réussie : dossiers proposés aux nouveaux membres, traces d'un ancien partage effacées. Sans effet sur le résultat."""
+    path = boxes.STATE_DIR / PENDING_NAME
+    waiting = _pending(path)                     # suite d'un ordre de la passerelle, pas encore faite
+    before = _joined(waiting, before) if waiting else before
     settings, previous = load(), previous_boxes()
     # Comptes supprimés par l'administrateur. Ceux de l'annuaire gardent leurs droits : une boîte n'y change de titulaire que sur demande (« release »).
     gone = _names_of(before) - _names_of(after)
@@ -596,6 +603,54 @@ def settle(before: str, after: str, run) -> None:
             run(["doveadm", "acl", "recalc", "-u", owner])
     if set(shared) != set(previous):
         boxes.write_atomic(STATE_PATH, json.dumps({"shared": shared}) + "\n", 0o600)
+    if waiting and _pending(path) == waiting:         # sinon, un autre ordre vient de la compléter
+        path.unlink(missing_ok=True)
+
+
+def _summary(users: str) -> dict:
+    """{compte: groupes} d'un fichier users de Dovecot, sans les empreintes."""
+    return {a: sorted(g) for a, g in {**dict.fromkeys(_names_of(users), ()), **{a: g for a, g in _groups(users).items() if a in _names_of(users)}}.items()}
+
+
+def _pending(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    # Ces noms deviennent des chemins et des arguments : mêmes règles qu'à la création d'un compte.
+    return {a: groups for a, groups in data.items() if boxes.LOCAL_RE.fullmatch(a.partition("@")[0]) and boxes.DOMAIN_RE.fullmatch(a.partition("@")[2])
+            and isinstance(groups, list) and all(isinstance(g, str) and GROUP_RE.fullmatch(g) for g in groups)}
+
+
+def _joined(left: dict, users: str) -> str:
+    """Un fichier users, réduit aux comptes et à leurs groupes, qui réunit la suite en attente et `users`."""
+    now = _summary(users)
+    return "".join(f"{a}:::::::" + (f" userdb_acl_groups={','.join(sorted(groups))}" if groups else "") + "\n"
+                   for a in sorted({*left, *now}) for groups in ({*left.get(a, ()), *now.get(a, ())},))
+
+
+def hand_over(before: str, after: str, run) -> None:
+    """settle(), pour l'agent : lui ne peut pas écrire dans le courrier. Ce qui était en place est noté, une unité à part fait la suite, et l'agent
+    attend sa fin : un compte recréé ensuite ne doit rien retrouver des partages de l'ancien."""
+    settings = load()
+    if not (_names_of(before) - _names_of(after) or settings["enabled"] or settings["shared"] or previous_boxes()):
+        return
+    path = boxes.STATE_DIR / PENDING_NAME
+    boxes.write_atomic(path, json.dumps(_summary(_joined(_pending(path), before))) + "\n", 0o600)
+    if run(["systemctl", "start", SETTLE_UNIT]).returncode != 0:
+        print(f"Suite du partage non faite : voir « journalctl -u {SETTLE_UNIT} ». Elle sera reprise à la prochaine modification", file=sys.stderr)
+
+
+def cmd_settle() -> dict:
+    if load()["enabled"]:
+        boxes._run(MAKE_SHARE_DIR)
+    for _ in range(5):                          # complétée pendant ce temps : recommencer
+        if not _pending(boxes.STATE_DIR / PENDING_NAME):
+            break
+        settle("", boxes.USERS_PATH.read_text(encoding="utf-8"), boxes._run)
+    return {"ok": True}
 
 
 # --------------------------------------------------------------------------- partages accordés par les utilisateurs
@@ -915,7 +970,7 @@ def cmd_listen(server: socket.socket, close=None, idle: float = 60) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="spambuntu-boxes-sharing", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("show", "change", "listen"):
+    for name in ("show", "change", "listen", "settle"):
         sub.add_parser(name)
     sub.add_parser("forget").add_argument("address")
     args = ap.parse_args(argv)
@@ -933,7 +988,7 @@ def main(argv=None) -> int:
                 raise SharingError("Demande illisible")
             result = cmd_change(payload)
         else:
-            result = cmd_show() if args.cmd == "show" else cmd_forget(args.address)
+            result = cmd_show() if args.cmd == "show" else cmd_settle() if args.cmd == "settle" else cmd_forget(args.address)
     except (boxes.BoxesError, OSError, ValueError, KeyError, RecursionError, subprocess.SubprocessError) as exc:
         result = {"ok": False, "error": str(exc) if isinstance(exc, boxes.BoxesError) else f"Erreur inattendue ({type(exc).__name__})"}
     except Exception as exc:  # noqa: BLE001 - base du webmail arrêtée (SogoError) : la console attend toujours une réponse JSON

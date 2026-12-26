@@ -446,12 +446,14 @@ def discard_request(request: Path, st) -> None:
 
 class Applier:
     """Applique une configuration validée. `root` permet de tester dans un arbre factice ;
-    `run` est injectable (tests)."""
+    `run` est injectable (tests). `confined` : dans l'agent, qui n'écrit que dans les dossiers déclarés par son unité systemd ; ce qui touche au courrier
+    (/var/vmail) est alors confié à une unité à part."""
 
-    def __init__(self, root: Path | None = None, run=_run, reload: bool = True):
+    def __init__(self, root: Path | None = None, run=_run, reload: bool = True, confined: bool = False):
         self.root = Path(root) if root else None
         self.run = run
         self.reload = reload
+        self.confined = confined
         self.rights: dict = {}
 
     def p(self, path: Path) -> Path:
@@ -519,7 +521,7 @@ class Applier:
             if self.reload:
                 reloading = True
                 identity.reload_services(changed, self._check, self.p)
-                sharing.reload_services(changed, self.run, self._check, self.p)
+                sharing.reload_services(changed, self.run, self._check, self.p, self.confined)
                 self._reload()
                 # Sans attendre le webmail : un accès partagé retiré se ferme tout de suite.
                 close_sessions(sharing.lost(before["users"] or "", plan["files"]["users"]), self.run)
@@ -538,7 +540,7 @@ class Applier:
         if self.reload:
             self._kick(before["users"] or "", plan["files"]["users"])
             with contextlib.suppress(OSError, subprocess.SubprocessError):
-                sharing.settle(before["users"] or "", plan["files"]["users"], self.run)
+                (sharing.hand_over if self.confined else sharing.settle)(before["users"] or "", plan["files"]["users"], self.run)
             identity.access.after_apply()
 
     @staticmethod
@@ -557,11 +559,13 @@ class Applier:
         failed = []
         for name, path in saved.items():
             try:
+                if (path.read_text(encoding="utf-8") if path.is_file() else None) == before[name]:
+                    continue                            # intact : rien à écrire, y compris dans un dossier que l'agent ne peut pas modifier
                 if before[name] is None:
                     path.unlink(missing_ok=True)
                 else:
                     self._write(name, path, before[name])
-            except (OSError, KeyError):
+            except (OSError, KeyError, UnicodeError):
                 failed.append(str(path))
         return failed
 
@@ -660,6 +664,20 @@ def repair(applier: Applier, conf: Path) -> bool:
     return True
 
 
+def cmd_repair(applier: Applier | None = None, conf: Path = CONF_PATH, state_dir: Path = STATE_DIR) -> int:
+    """Demandé par l'agent, qui n'a pas le droit d'écrire tous les fichiers d'une application commencée sur la console du nœud."""
+    if os.geteuid() != 0:
+        print("Erreur : cette commande doit être exécutée en root", file=sys.stderr)
+        return 1
+    with _lock(state_dir):
+        try:
+            print("Application coupée en route : terminée" if repair(applier or Applier(), conf) else "Rien à reprendre")
+        except (BoxesError, OSError, KeyError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"Erreur : {exc}", file=sys.stderr)
+            return 1
+    return 0
+
+
 def _apply_request(applier: Applier, conf: Path, request: Path) -> None:
     """Valide la demande, l'installe et l'applique ; en cas d'échec la configuration précédente est remise."""
     st = request_stat(request)          # si la lecture échoue, c'est cette demande-là qui est retirée, pas une suivante
@@ -742,9 +760,12 @@ def main(argv=None) -> int:
     a = sub.add_parser("apply", help="appliquer la configuration")
     a.add_argument("--from-request", action="store_true", help="appliquer la demande déposée par la console")
     sub.add_parser("show", help="afficher la configuration, sans les empreintes")
+    sub.add_parser("repair", help="terminer une application coupée en route, s'il y en a une")
     args = ap.parse_args(argv)
     if args.cmd == "show":
         return cmd_show()
+    if args.cmd == "repair":
+        return cmd_repair()
     return cmd_init(args) if args.cmd == "init" else cmd_apply(args)
 
 
