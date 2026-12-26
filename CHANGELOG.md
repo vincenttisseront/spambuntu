@@ -46,6 +46,8 @@ console web de l'appliance au moment de proposer la mise à jour.
   jamais d'avis de non-remise.
 - Une fois le partage ou une liste en service, un compte ne peut plus afficher comme expéditeur l'adresse d'un collègue qui ne l'a pas permis.
 - Supprimer un compte efface les partages qu'il avait donnés et reçus.
+- Sécurité : une réponse d'absence ne part plus qu'au nom de son titulaire. Un filtre modifié pouvait la faire partir au nom d'un collègue.
+- Sécurité : sur le nœud, seuls root, les filtres et les listes déposent un message sans mot de passe (`sendmail`, port 25 local). La console, le webmail et nginx ne le peuvent plus.
 - **Appairage avec la passerelle** en une étape : un code à usage unique règle les deux machines (domaines, destination, destinataires valides,
   courrier sortant). Les comptes créés ou supprimés sont transmis en quelques secondes. Le nœud n'obtient que les domaines accordés sur la passerelle et
   n'envoie qu'au nom de ces domaines (voir `docs/noeuds-boites.md`).

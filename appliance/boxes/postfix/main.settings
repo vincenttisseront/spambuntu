@@ -7,6 +7,9 @@ inet_protocols = all
 smtpd_banner = $myhostname ESMTP
 biff = no
 append_dot_mydomain = no
+# /usr/sbin/sendmail ne contrôle pas l'expéditeur, et la passerelle signe ce qui part d'ici : seuls root (avis du système), « vmail » (filtres Sieve,
+# boxes/spambuntu_boxes_sieve.py) et les listes de diffusion s'en servent. Ni la console, ni le webmail, ni nginx.
+authorized_submit_users = root, vmail, spambuntu-partage
 disable_vrfy_command = yes
 
 # Aucun compte système ne reçoit de courrier : tout passe par les domaines virtuels et Dovecot (LMTP).

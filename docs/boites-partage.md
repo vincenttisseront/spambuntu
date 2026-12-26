@@ -73,7 +73,7 @@ Un message déjà téléchargé par un logiciel de messagerie y reste.
 - **IMAP** (`/etc/dovecot/spambuntu/partage.conf`) : un espace de noms par boîte, désactivé par défaut ; le compte de chaque membre, dans le fichier `users`, l'active et porte son groupe.
   Les droits ne sont donc pas dans la boîte : en retirer un les retire partout, dossiers futurs compris. Les partages entre utilisateurs sont des ACL de Dovecot (`dovecot-acl`).
 - **Envoi** : `spambuntu-boxes-policy.service` (compte `spambuntu-partage`, sans réseau ni accès aux messages) répond à Postfix par deux sockets : table des expéditeurs
-  (`smtpd_sender_login_maps`) et milter. Le milter refuse aussi un **en-tête From** d'un domaine du nœud qui n'appartient pas au compte. Les règles sont relues à chaque changement, les
+  (`smtpd_sender_login_maps`) et milter. Le milter refuse aussi un **en-tête From ou Sender** d'un domaine du nœud qui n'appartient pas au compte. Les règles sont relues à chaque changement, les
   délégations dans la base au moment de l'envoi. **Service arrêté : plus aucun envoi n'est accepté** (réponse 4xx), et le courrier entrant attend sur la passerelle ; il repart seul et figure au
   tableau de bord.
 - **Listes** : service `spambuntu-list` de `master.cf`, qui revérifie le droit d'écrire sur l'adresse finale.
@@ -97,5 +97,7 @@ fournir à `routes(bp, kit, node)`. Les opérations de `boxes/spambuntu_boxes_sh
 - Un nom affiché entre guillemets peut contenir n'importe quel texte, même une adresse : seule l'adresse réelle de l'expéditeur est contrôlée.
 - Pas de réponse d'absence propre à une boîte partagée ni à une liste.
 - Rien d'autre que le journal de Postfix ne dit quel membre a envoyé un message au nom d'une boîte partagée ; aucun journal ne dit lequel a supprimé un message.
+- Base du webmail arrêtée : les envois au nom d'un titulaire qui a accordé une délégation sont refusés (550), pas différés. Les autres passent.
+- Un contrôle des envois bloqué sans être arrêté n'est pas relancé : Postfix diffère tout (4xx) après 30 secondes d'attente par message.
 - Un utilisateur qui donne et retire sans cesse un partage à un collègue ferme à chaque fois les sessions de ce collègue ; c'est inscrit au journal (`spambuntu-boxes-revoke`).
 - Outlook lui-même n'a pas été essayé : IMAP, SMTP et CalDAV l'ont été avec de vrais clients de test, le webmail au navigateur.

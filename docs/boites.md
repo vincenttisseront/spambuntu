@@ -58,8 +58,11 @@ Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md). O
 - Pare-feu : `spambuntu-boxes-firewall render|apply`, relancé à chaque changement de `boxes.json`. Port 25 fermé tant que
   `gateway` est vide.
 - Cloisonnement local (`spambuntu-local`, comme sur la passerelle) : le compte de la console n'ouvre rien en local que le DNS. Le port 25
-  local est de confiance : sans cela, une console détournée enverrait au nom de n'importe qui et la passerelle signerait. `vmail` y a droit
-  (réponses d'absence et redirections Sieve).
+  local est de confiance : sans cela, une console détournée enverrait au nom de n'importe qui et la passerelle signerait. Il n'est ouvert qu'à root
+  et à Postfix ; `/usr/sbin/sendmail` qu'à root, `vmail` et `spambuntu-partage` (`authorized_submit_users`). Un autre programme du nœud qui
+  doit envoyer un avis passe par root, ou par 465/587 avec un compte.
+- Réponses d'absence et redirections Sieve : Dovecot les confie à `spambuntu-sieve-send` (`sendmail_path`), qui écarte une réponse dont l'en-tête From n'est pas une
+  adresse du compte (journal : `journalctl -t spambuntu-sieve`).
 - 465/587 : un compte n'envoie que depuis son adresse ou un alias (table `virtual`) dont il est destinataire ; avec le partage, aussi depuis les boîtes partagées et les
   adresses qu'on lui a déléguées, et l'en-tête From est contrôlé.
 
