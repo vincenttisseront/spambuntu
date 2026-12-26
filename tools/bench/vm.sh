@@ -96,7 +96,7 @@ fi
 if [ "${2:-}" = --boites ]; then      # le nœud attend le code que la machine virtuelle écrit sur sa console série
     ( for _ in $(seq 1500); do
         code="$(tr -d '\r' < "$W/serie-1.log" 2>/dev/null | sed -n 's/^CODE //p' | head -1)"
-        if [ -n "$code" ]; then "$REPO/tools/bench/bench.sh" exec "$3" spambuntu-boxes-link pair --gateway 10.77.0.1 --code "$code"; break; fi
+        [ -z "$code" ] || ! "$REPO/tools/bench/bench.sh" exec "$3" spambuntu-boxes-link pair --gateway 10.77.0.1 --code "$code" || break
         sleep 2
     done ) &
 fi

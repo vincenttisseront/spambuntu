@@ -50,6 +50,7 @@ class Scene:
         (tmp / "annonces").mkdir()
         monkeypatch.setattr(nodes, "ETC", etc)
         monkeypatch.setattr(nodes, "SPOOL", tmp / "annonces")
+        monkeypatch.setattr(mailcfg, "CONF_PATH", tmp / "mail.json")                # la liste des nœuds pour la console s'écrit à côté
         real = nodes.clean_address
         monkeypatch.setattr(nodes, "clean_address", lambda value: "10.0.0.5" if value == "127.0.0.1" else real(value))
         self.console = self.serve_console()
