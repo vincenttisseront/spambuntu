@@ -908,3 +908,12 @@ def test_the_service_can_read_its_authority_whatever_the_umask_of_its_unit(tmp_p
         os.umask(before)
     assert set(modes.values()) == {0o640} and (tmp_path / "pki").stat().st_mode & 0o777 == 0o750
     assert (tmp_path / "pki" / "ca.crt").stat().st_mode & 0o777 == 0o640
+
+
+def test_a_second_authority_cannot_ride_behind_the_real_one(authority):
+    """OpenSSL ferait confiance aux deux : l'empreinte doit refuser tout ce qui n'est pas un certificat seul."""
+    real = (authority / "ca.crt").read_bytes()
+    for bad in (real + real, real + b"x\n", b"x\n" + real, b"-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"):
+        with pytest.raises(pki.PkiError, match="Certificat"):
+            pki.fingerprint(bad)
+    assert pki.fingerprint(real) == pki.fingerprint(ssl.PEM_cert_to_DER_cert(real.decode("ascii")))
