@@ -95,8 +95,10 @@ Copiez les `.deb` sur le worker par SSH, lancez `sudo apt install ./*.deb`, puis
 # sur la passerelle
 sudo sh -c 'cat /var/lib/spambuntu/update/relay/*.tar.gz' > worker.tar.gz && scp worker.tar.gz admin@WORKER:
 # sur le worker
-mkdir version && tar xzf worker.tar.gz -C version && sudo bash version/*/install.sh --role sandbox
+mkdir version && tar xzf worker.tar.gz -C version && sudo SKIP_PACKAGES=1 bash version/*/install.sh --role sandbox
 ```
+
+`SKIP_PACKAGES=1` : ses paquets Ubuntu sont déjà là. Sans cela, `apt` chercherait leurs correctifs sur internet, que le worker ne joint pas, et l'installation s'arrêterait.
 
 Appairez-le ensuite de nouveau, comme la première fois : c'est là qu'il reçoit la clé qui lui permet de vérifier les mises à jour. Dans l'onglet, son ancienne ligne
 ne répond plus : révoquez-la, puis retirez-la de la liste.
