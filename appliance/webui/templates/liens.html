@@ -24,9 +24,8 @@
   {{ f.status_row({'ready': 'ok', 'certificate': 'warn', 'error': 'error', 'unknown': 'warn'}.get(portal.state, 'off'), 'Portail des liens', portal.message) }}
 </section>
 
-<form method="post" action="{{ url_for('links_save') }}" class="form">{{ f.csrf() }}
-<section class="card">
-  <h2>Analyse à la réception</h2>
+<form method="post" action="{{ url_for('links_save') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('Réception', 'Analyser les liens à la réception ?') %}
   {{ f.select('mode', 'Mode', [('off', 'Désactivée'), ('monitor', 'Observation : verdict visible, aucun effet'), ('enforce', 'Active : le verdict compte')], cfg.mode,
      'Commencez par l\'observation quelques jours : le journal montre les verdicts, vous complétez la liste des sites de confiance, puis vous activez.') }}
   <div data-show-if="mode=enforce">
@@ -36,10 +35,8 @@
     </div>
   </div>
   {{ f.toggle('scan_qr', 'Lire les codes QR et les PDF', cfg.scan_qr, 'Images jointes ou incorporées et trois premières pages des PDF : un code QR y cache souvent un lien d\'hameçonnage.') }}
-</section>
-
-<section class="card">
-  <h2>Exploration des pages</h2>
+  {% endcall %}
+  {% call f.step('Exploration', 'Visiter les pages derrière les liens ?') %}
   <p class="muted small">La passerelle suit les redirections et lit la page d'arrivée : formulaire de mot de passe, marque imitée, fichier téléchargé, CAPTCHA, code masqué. Elle ne contacte jamais vos réseaux internes et n'ouvre jamais un lien de désabonnement, de confirmation ou à usage unique.</p>
   {{ f.toggle('explore_enabled', 'Explorer les liens', cfg.explore.enabled, 'Ajoute jusqu\'à la durée réglée ci-dessous à la réception d\'un message. Les sites visités voient l\'adresse IP de la passerelle.') }}
   <div data-show-if="explore_enabled=on">
@@ -51,38 +48,42 @@
     </div>
     {{ f.toggle('explore_scan_files', 'Analyser les fichiers téléchargés', cfg.explore.scan_files, 'Un fichier proposé directement par un lien passe par l\'analyse des pièces jointes (antivirus, YARA).') }}
     {{ f.toggle('explore_ai', 'Demander l\'avis de l\'IA sur la page', cfg.explore.ai, 'Seulement si l\'analyse IA est active. Le texte de la page est anonymisé comme un message et compte dans le même budget horaire.') }}
-    {{ f.lines('explore_exclude', 'Sites jamais visités', cfg.explore.exclude, 'Un domaine par ligne, sous-domaines compris.', rows=3) }}
+    {{ f.lines('explore_exclude', 'Sites jamais visités', cfg.explore.exclude, 'Sous-domaines compris.', rows=3, list='domain') }}
     {{ f.text('explore_agent', 'Navigateur annoncé (User-Agent)', cfg.explore.agent, 'Vide : un Chrome récent sous Windows. Certains sites d\'hameçonnage se cachent des robots déclarés.') }}
   </div>
-  <details{% if cfg.proxy or cfg.deny_networks %} open{% endif %}><summary>Sortie vers internet</summary>
+  {% endcall %}
+  {% call f.step('Internet', 'Comment sortir vers internet ?', 'Laissez tout vide si la passerelle y accède directement.') %}
     {{ f.text('proxy', 'Proxy sortant', cfg.proxy, 'http://nom:port. Le proxy doit accepter CONNECT vers les ports 80 et 443, avec une adresse IP comme destination.', placeholder='http://proxy.exemple.fr:3128', mono=True) }}
     {{ f.secret('proxy_auth', 'Identifiant du proxy', 'proxy_auth' in state.secrets, 'Sous la forme utilisateur:motdepasse.') }}
-    {{ f.lines('deny_networks', 'Réseaux jamais contactés', cfg.deny_networks, 'En plus des réseaux privés, toujours refusés : vos plages d\'adresses publiques, par exemple.', rows=3, placeholder='198.51.100.0/24') }}
-  </details>
-</section>
-
-<section class="card">
-  <h2>Réécriture et contrôle au clic</h2>
+    {{ f.lines('deny_networks', 'Réseaux jamais contactés', cfg.deny_networks, 'En plus des réseaux privés, toujours refusés : vos plages d\'adresses publiques, par exemple.', rows=3, placeholder='198.51.100.0/24', list='ip') }}
+  {% endcall %}
+  {% call f.step('Réécriture', 'Revérifier chaque lien au moment du clic ?') %}
   <p class="muted small">Dans les messages livrés, chaque lien passe par le portail, qui le revérifie au moment du clic : un site devenu dangereux après la livraison est bloqué. Le nom du vrai site reste lisible dans l'adresse.</p>
   {{ f.toggle('rewrite_enabled', 'Réécrire les liens des messages reçus', cfg.rewrite.enabled, 'Le message est modifié : la signature DKIM d\'origine ne correspond plus. Si votre serveur de messagerie revérifie DKIM, faites-lui accepter la passerelle.') }}
   {{ f.text('portal_url', 'Adresse du portail', cfg.portal_url, ('Vide : ' ~ portal_default ~ ', réglée sur la page Portail. ' if portal_default else '') ~ 'Vos utilisateurs doivent pouvoir l\'ouvrir de partout, y compris depuis leur téléphone.', placeholder=portal_default or 'https://liens.exemple.fr:8445', mono=True) }}
   <div data-show-if="rewrite_enabled=on">
     {{ f.select('rewrite_which', 'Liens réécrits', [('all', 'Tous'), ('untrusted', 'Tous, sauf vos domaines et les sites de confiance'), ('unknown', 'Seulement les sites peu connus')], cfg.rewrite.which,
        'Un site est « connu » quand il est apparu dans au moins cinq messages depuis plus de trente jours, sans jamais être jugé dangereux.') }}
-    {{ f.lines('rewrite_exclude', 'Sites jamais réécrits', cfg.rewrite.exclude, 'Un domaine par ligne : visioconférence, outils internes…', rows=3) }}
-    {{ f.select('rewrite_apply_to', 'Destinataires protégés', [('all', 'Tous'), ('selection', 'Une partie')], cfg.rewrite.apply_to) }}
-    <div data-show-if="rewrite_apply_to=selection">
-      {{ f.lines('rewrite_apply_domains', 'Domaines ou adresses', cfg.rewrite.apply_domains, rows=3, placeholder='exemple.fr') }}
-      {% if groups %}<fieldset class="field li-plain-set"><legend>Groupes de l'annuaire</legend><div class="li-check-list">{% for ident, name in groups %}{{ f.check('rewrite_apply_groups', name, ident in cfg.rewrite.apply_groups, ident) }}{% endfor %}</div></fieldset>
-      {% else %}{% for ident in cfg.rewrite.apply_groups %}<input type="hidden" name="rewrite_apply_groups" value="{{ ident }}">{% endfor %}{% endif %}
-      <p class="hint-text">Un message envoyé à plusieurs personnes est réécrit pour toutes dès que l'une d'elles est protégée.</p>
-    </div>
-    {{ f.lines('rewrite_exclude_recipients', 'Destinataires exclus', cfg.rewrite.exclude_recipients, 'Adresses ou domaines, un par ligne.', rows=2) }}
+    {{ f.lines('rewrite_exclude', 'Sites jamais réécrits', cfg.rewrite.exclude, 'Visioconférence, outils internes…', rows=3, list='domain') }}
     {{ f.toggle('keep_invites', 'Laisser les invitations d\'agenda intactes', cfg.keep_invites, 'Évite de gêner Outlook, Teams ou Google Agenda. Leurs liens restent analysés à la réception.') }}
     {{ f.toggle('rewrite_signed', 'Réécrire aussi les messages signés', cfg.rewrite_signed, 'Attention : la signature S/MIME ou PGP devient invalide. Un message chiffré n\'est jamais modifié.') }}
     {{ f.toggle('rewrite_held', 'Protéger aussi les messages retenus', cfg.rewrite.held, 'Les liens d\'un message mis en quarantaine sont réécrits à l\'avance : il reste protégé si quelqu\'un le libère. L\'original n\'est plus conservé à l\'identique.') }}
   </div>
-  <h2 class="plain-title">Au moment du clic</h2>
+  {% endcall %}
+  {% call f.step('Destinataires', 'Quels destinataires protéger ?') %}
+  <p class="muted" data-show-if="rewrite_enabled=off">La réécriture des liens est désactivée : rien à régler ici.</p>
+  <div data-show-if="rewrite_enabled=on">
+    {{ f.select('rewrite_apply_to', 'Destinataires protégés', [('all', 'Tous'), ('selection', 'Une partie')], cfg.rewrite.apply_to) }}
+    <div data-show-if="rewrite_apply_to=selection">
+      {{ f.lines('rewrite_apply_domains', 'Domaines ou adresses', cfg.rewrite.apply_domains, rows=3, placeholder='exemple.fr', list='party') }}
+      {% if groups %}<fieldset class="field li-plain-set"><legend>Groupes de l'annuaire</legend><div class="li-check-list">{% for ident, name in groups %}{{ f.check('rewrite_apply_groups', name, ident in cfg.rewrite.apply_groups, ident) }}{% endfor %}</div></fieldset>
+      {% else %}{% for ident in cfg.rewrite.apply_groups %}<input type="hidden" name="rewrite_apply_groups" value="{{ ident }}">{% endfor %}{% endif %}
+      <p class="hint-text">Un message envoyé à plusieurs personnes est réécrit pour toutes dès que l'une d'elles est protégée.</p>
+    </div>
+    {{ f.lines('rewrite_exclude_recipients', 'Destinataires exclus', cfg.rewrite.exclude_recipients, 'Leurs liens ne sont pas réécrits.', rows=2, placeholder='robot@exemple.fr', list='party') }}
+  </div>
+  {% endcall %}
+  {% call f.step('Au clic', 'Que se passe-t-il quand quelqu\'un clique ?', 'Vaut pour les liens réécrits.') %}
   <div class="grid">
   {{ f.select('click_malicious', 'Lien dangereux', [('block', 'Bloquer'), ('warn', 'Avertir')], cfg.click.malicious) }}
   {{ f.select('click_suspicious', 'Lien suspect', [('warn', 'Avertir'), ('block', 'Bloquer'), ('open', 'Ouvrir sans avertir')], cfg.click.suspicious) }}
@@ -90,19 +91,19 @@
   </div>
   {{ f.toggle('click_allow_continue', 'Permettre de continuer après un avertissement', cfg.click.allow_continue, 'La page montre la vraie adresse et les motifs ; le choix de continuer est inscrit au journal.') }}
   {{ f.toggle('click_explore', 'Visiter la page au moment du clic', cfg.click.explore, 'Si l\'exploration est active. La visite est reprise si elle date de moins de dix minutes.') }}
-  <div class="grid">
   {{ f.number('click_timeout', 'Attente maximale', cfg.click.timeout, 2, 15, unit='secondes') }}
+  {% endcall %}
+  {% call f.step('Journal', 'Que garder des clics ?') %}
+  <div class="grid">
   {{ f.select('click_log', 'Journal des clics', [('full', 'Qui, quand, quelle adresse'), ('anonymous', 'Sans destinataire : site et verdict'), ('off', 'Aucun')], cfg.click.log) }}
   {{ f.number('click_keep_days', 'Conservation', cfg.click.keep_days, 1, 730, unit='jours') }}
   </div>
   {{ f.toggle('click_log_ip', 'Noter l\'adresse IP du poste', cfg.click.log_ip, 'Le journal des clics contient des données personnelles : informez vos utilisateurs et fixez une durée de conservation justifiée.') }}
-</section>
-
-<section class="card">
-  <h2>Pièces à retirer</h2>
+  {% endcall %}
+  {% call f.step('Panne', 'Et si le service des liens est arrêté ?') %}
   {{ f.select('strip_failure', 'Si le service est arrêté quand une pièce doit être retirée', [('defer', 'Différer le message : l\'expéditeur réessaie'), ('deliver', 'Livrer le message avec la pièce')], cfg.strip_failure,
      'Concerne les pièces que la page Pièces jointes ou une règle demande de retirer. Tous les autres messages sont livrés normalement.') }}
+  {% endcall %}
   {{ f.save() }}
-</section>
 </form>
 {% endblock %}

@@ -19,37 +19,42 @@
 {% if tab != 'essai' %}{{ f.config_state(state) }}{% endif %}
 
 {% if tab == 'politique' %}
-<form method="post" action="{{ url_for('files_save', tab='politique') }}" class="card form">{{ f.csrf() }}
-  <h2>Contrôle des pièces jointes</h2>
+<form method="post" action="{{ url_for('files_save', tab='politique') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('Contrôle', 'Contrôler les pièces jointes ?') %}
   {{ f.toggle('enabled', 'Contrôler les pièces jointes', cfg.enabled, "Le type de chaque fichier est établi d'après son contenu, pas seulement son nom. Les archives sont ouvertes, et ce qu'elles contiennent suit la même politique. Désactivé : ni politique, ni détection, ni YARA ; ClamAV continue de son côté.") }}
+  {% endcall %}
   {% for title, members in groups %}
-  <h2>{{ title }}</h2>
+  {% call f.step(title, title ~ ' : que faire ?', 'Le type est établi d\'après le contenu du fichier. Les archives sont ouvertes et suivent la même politique.' if loop.first else '') %}
   {% for family in members %}{{ row('policy_' ~ family, families[family][0], families[family][1], cfg.policy[family], actions) }}{% endfor %}
+  {% endcall %}
   {% endfor %}
-  <h2>Fichiers piégés</h2>
-  <p class="hint-text">Quel que soit son type, chaque fichier est examiné sans être exécuté : code des macros, objets cachés, faux formulaires, commandes des raccourcis…</p>
+  {% call f.step('Fichiers piégés', 'Que faire d\'un fichier piégé ?', 'Quel que soit son type, chaque fichier est examiné sans être exécuté : code des macros, objets cachés, faux formulaires, commandes des raccourcis…') %}
   {{ row('static_malicious', 'Fichier malveillant', 'Plusieurs indices concordants, par exemple une macro qui se lance seule et télécharge un programme.', cfg.static_malicious, effects|rejectattr(0, 'equalto', 'signal')|list) }}
   {{ row('static_suspicious', 'Fichier suspect', "Un indice sérieux, sans certitude. « Signaler » ajoute 30 points au score de logiciel malveillant : avec un autre indice, le message est retenu.", cfg.static_suspicious, effects) }}
+  {% endcall %}
   {{ f.save() }}
 </form>
 <p class="muted small">Quand une décision s'applique, le message suit les <a href="{{ url_for('rules_page') }}">règles de filtrage</a> : une règle placée plus haut (liste de blocage, par exemple) garde la priorité. « Retirer la pièce et livrer » remplace le fichier par un avis dans le message.</p>
 
 {% elif tab == 'noms' %}
-<form method="post" action="{{ url_for('files_save', tab='noms') }}" class="card form">{{ f.csrf() }}
-  <h2>Noms trompeurs</h2>
+<form method="post" action="{{ url_for('files_save', tab='noms') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('Noms trompeurs', 'Que faire d\'un nom trompeur ?') %}
   {{ row('mismatch_action', 'Extension qui ment sur le contenu', "Un programme nommé facture.pdf, une page web nommée photo.jpg. Les écarts ordinaires (image png nommée .jpg) ne comptent pas.", cfg.mismatch_action, actions) }}
   {{ row('double_extension_action', 'Double extension', 'facture.pdf.exe, ou une extension repoussée hors de vue par des espaces.', cfg.double_extension_action, actions) }}
   {{ row('rtlo_action', 'Nom écrit à l’envers', 'Un caractère invisible inverse le sens de lecture : « facture_exe.pdf » est en réalité un .exe.', cfg.rtlo_action, actions) }}
-  <h2>Extensions</h2>
-  <div class="grid">
-    {{ f.lines('blocked_extensions', 'Extensions interdites', cfg.blocked_extensions, 'Une par ligne, sans point. Vérifiées aussi dans les archives.', 5, 'dwg') }}
-    {{ f.lines('allowed_extensions', 'Extensions autorisées', cfg.allowed_extensions, "Dispense de la politique par famille. Un fichier dont l'extension ment sur le contenu n'en profite pas.", 5, 'py') }}
+  {% endcall %}
+  {% call f.step('Extensions', 'Quelles extensions interdire ou autoriser ?') %}
+  <div class="grid wide">
+    {{ f.lines('blocked_extensions', 'Extensions interdites', cfg.blocked_extensions, 'Vérifiées aussi dans les archives.', 5, 'dwg', list='extension') }}
+    {{ f.lines('allowed_extensions', 'Extensions autorisées', cfg.allowed_extensions, "Dispense de la politique par famille. Un fichier dont l'extension ment sur le contenu n'en profite pas.", 5, 'py', list='extension') }}
   </div>
   {{ f.select('blocked_extensions_action', 'Pour une extension interdite', actions, cfg.blocked_extensions_action) }}
-  <h2>Noms de fichiers</h2>
-  {{ f.lines('blocked_names', 'Noms interdits', cfg.blocked_names, 'Un motif par ligne, * remplace n’importe quels caractères : facture_*.zip. Majuscules et minuscules sont équivalentes.', 4, 'scan_*.zip') }}
+  {% endcall %}
+  {% call f.step('Noms interdits', 'Quels noms de fichiers interdire ?') %}
+  {{ f.lines('blocked_names', 'Noms interdits', cfg.blocked_names, 'L’étoile remplace n’importe quels caractères : facture_*.zip. Majuscules et minuscules sont équivalentes.', 4, 'scan_*.zip', list='filename') }}
   {{ f.select('blocked_names_action', 'Pour un nom interdit', actions, cfg.blocked_names_action) }}
-  <h2>Taille et nombre</h2>
+  {% endcall %}
+  {% call f.step('Taille et nombre', 'Quelle taille et combien de pièces accepter ?') %}
   <div class="grid">
     {{ f.number('max_size_mb', "Taille maximale d'une pièce", cfg.max_size_mb, 0, 500, unit='Mo', hint='0 : pas de limite.') }}
     {{ f.select('max_size_action', 'Au-delà de cette taille', actions, cfg.max_size_action) }}
@@ -58,6 +63,7 @@
     {{ f.number('max_count', 'Nombre maximal de pièces', cfg.max_count, 0, 200, unit='pièces', hint='0 : pas de limite. Les images affichées dans le texte ne comptent pas.') }}
     {{ f.select('max_count_action', 'Au-delà de ce nombre', actions|rejectattr(0, 'equalto', 'strip')|list, cfg.max_count_action) }}
   </div>
+  {% endcall %}
   {{ f.save() }}
 </form>
 
@@ -74,29 +80,34 @@
   {% else %}<p class="muted">Aucune exception : la politique s'applique à tous les messages.</p>{% endif %}
 </div>
 {% set entry = entry|default({'type': 'sender', 'value': '', 'families': []}) %}
-<form method="post" action="{{ url_for('files_exception_add') }}" class="card form">{{ f.csrf() }}
-  <h2>Ajouter une exception</h2>
-  <p class="hint-text">Une exception lève la politique par famille, les extensions et noms interdits et les limites de taille. Elle ne lève jamais l'antivirus, YARA, les fichiers piégés, les empreintes ni les noms trompeurs.</p>
-  <div class="grid">
+{% call f.adder('Ajouter une exception', open=error) %}
+<form method="post" action="{{ url_for('files_exception_add') }}" class="form" data-wizard="create">{{ f.csrf() }}
+  {% call f.step('Correspondant', 'Pour qui lever la politique ?', "Une exception lève la politique par famille, les extensions et noms interdits et les limites de taille. Elle ne lève jamais l'antivirus, YARA, les fichiers piégés, les empreintes ni les noms trompeurs.") %}
     {{ f.select('type', 'Concerne', [('sender', "l'expéditeur"), ('recipient', 'le destinataire')], entry.type) }}
     {{ f.text('value', 'Adresse ou domaine', entry.value, 'partenaire.fr couvre aussi ses sous-domaines.', placeholder='partenaire.fr', required=True) }}
-  </div>
+  <p class="hint-text" data-show-if="type=sender">L'exception ne vaut que si le message est authentifié (DMARC, ou SPF aligné), sinon il suffirait d'usurper l'adresse.</p>
+  <p class="hint-text" data-show-if="type=recipient">Si le message a plusieurs destinataires, tous doivent être couverts.</p>
+  {% endcall %}
+  {% call f.step('Familles', 'Quels types de fichiers laisser passer ?') %}
   <fieldset class="family-set"><legend>Familles dispensées</legend>
     <p class="hint-text">Aucune case cochée : toutes les familles.</p>
     <div class="check-grid">{% for key, info in families.items() %}<label class="check"><input type="checkbox" name="families" value="{{ key }}"{% if key in entry.families %} checked{% endif %}> {{ info[0] }}</label>{% endfor %}</div>
   </fieldset>
-  <p class="hint-text"><strong>Expéditeur</strong> : l'exception ne vaut que si le message est authentifié (DMARC, ou SPF aligné), sinon il suffirait d'usurper l'adresse. <strong>Destinataire</strong> : si le message a plusieurs destinataires, tous doivent être couverts.</p>
+  {% endcall %}
   {{ f.save("Ajouter l'exception") }}
 </form>
+{% endcall %}
 
 {% elif tab == 'empreintes' %}
 {% macro hashes(items) %}{% for h in items %}{{ h.sha256 }}{% if h.note %} {{ h.note }}{% endif %}{{ '\n' }}{% endfor %}{% endmacro %}
-<form method="post" action="{{ url_for('files_save', tab='empreintes') }}" class="card form">{{ f.csrf() }}
-  <h2>Empreintes SHA-256</h2>
-  <p class="hint-text">Une empreinte par ligne, suivie d'une note facultative. Elle est cherchée sur chaque pièce et sur chaque fichier contenu dans une archive. L'empreinte d'un fichier s'affiche dans « Tester un fichier ».</p>
-  {{ f.lines('blocked_hashes', 'Empreintes interdites', blocked_hashes_text or hashes(cfg.blocked_hashes), 'Prioritaires sur toute exception.', 8) }}
+<form method="post" action="{{ url_for('files_save', tab='empreintes') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('Interdites', 'Quels fichiers précis interdire ?', "Une empreinte SHA-256 désigne un fichier exact. Elle est cherchée sur chaque pièce et sur chaque fichier contenu dans une archive. L'empreinte d'un fichier s'affiche dans « Tester un fichier ».") %}
+  {{ f.lines('blocked_hashes', 'Empreintes interdites', blocked_hashes_text or hashes(cfg.blocked_hashes), 'Prioritaires sur toute exception.', 8, list='hash') }}
   {{ f.select('blocked_hashes_action', 'Pour un fichier interdit', actions|selectattr(0, 'in', ['strip', 'quarantine', 'reject'])|list, cfg.blocked_hashes_action) }}
-  {{ f.lines('allowed_hashes', 'Empreintes autorisées', allowed_hashes_text or hashes(cfg.allowed_hashes), "À réserver aux fausses alertes vérifiées : le fichier n'est plus contrôlé par personne, ClamAV et YARA compris.", 8) }}
+  {% endcall %}
+  {% call f.step('Autorisées', 'Quels fichiers précis autoriser ?') %}
+  {{ f.lines('allowed_hashes', 'Empreintes autorisées', allowed_hashes_text or hashes(cfg.allowed_hashes), "À réserver aux fausses alertes vérifiées : le fichier n'est plus contrôlé par personne, ClamAV et YARA compris.", 8, list='hash') }}
+  {% endcall %}
   {{ f.save() }}
 </form>
 
@@ -109,34 +120,35 @@
   {{ f.status_row('ok' if service.clamav else 'off', 'ClamAV ' ~ ('actif' if service.clamav else 'inactif'), 'Reçoit aussi les fichiers extraits des archives qu’il ne sait pas ouvrir (rar, archives chiffrées, OneNote).' if service.clamav else 'Voir la page Antivirus et YARA.') }}
   {% else %}{{ f.status_row('error', 'Service arrêté', service.error) }}{% endif %}
 </div>
-<form method="post" action="{{ url_for('files_save', tab='analyse') }}" class="card form">{{ f.csrf() }}
-  <h2>Archives</h2>
+<form method="post" action="{{ url_for('files_save', tab='analyse') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('Archives', 'Jusqu\'où ouvrir les archives ?') %}
   {{ f.toggle('open_passwords', 'Ouvrir les archives chiffrées dont le mot de passe est dans le message', cfg.open_passwords, "Écrire le mot de passe dans le corps du message est un procédé courant pour passer les antivirus. Les mots de passe trouvés servent seulement à ouvrir l'archive ; ils ne sont ni affichés ni conservés.") }}
   <div class="grid">
     {{ f.number('max_depth', "Niveaux d'imbrication", cfg.max_depth, 1, 10, hint='Archive dans une archive. Au-delà, l’analyse est incomplète.') }}
     {{ f.number('max_files', 'Fichiers par message', cfg.max_files, 10, 5000, hint='Contenu des archives compris. Au-delà, l’analyse est incomplète.') }}
     {{ f.number('max_unpacked_mb', 'Volume décompressé par message', cfg.max_unpacked_mb, 10, 1000, unit='Mo') }}
   </div>
-  <h2>Limites</h2>
+  {% endcall %}
+  {% call f.step('Limites', 'Combien de temps et de mémoire y consacrer ?') %}
   <div class="grid">
     {{ f.number('max_file_mb', 'Taille analysée par fichier', cfg.max_file_mb, 1, 100, unit='Mo', hint='Plus gros : seuls le type, le nom et l’empreinte sont contrôlés, et l’analyse est incomplète (sauf image, son ou vidéo).') }}
     {{ f.number('timeout_s', "Durée d'analyse par message", cfg.timeout_s, 3, 20, unit='s', hint='Au-delà, l’analyse est incomplète.') }}
     {{ f.number('cache_hours', 'Conservation des résultats', cfg.cache_hours, 1, 168, unit='h', hint='Effacés dès que les règles ou les limites changent.') }}
   </div>
-  <h2>Quand l'analyse n'aboutit pas</h2>
+  {% endcall %}
+  {% call f.step('Échecs', "Que faire quand l'analyse n'aboutit pas ?") %}
   {{ f.select('incomplete_action', 'À cause du message', [('quarantine', 'Quarantaine : ne rien laisser passer sans contrôle'), ('tag', 'Marquer le message'), ('allow', 'Livrer : ne jamais bloquer le courrier')], cfg.incomplete_action, "Trop de pièces, fichier trop gros ou trop long à analyser, analyse qui échoue : un message peut être fabriqué pour cela. La quarantaine le place dans le dossier « Pièces jointes », que seul l'administrateur ouvre. Livrer ou marquer laisse passer des fichiers que personne n'a contrôlés. Si c'est la passerelle qui est débordée, l'expéditeur est d'abord prié de réessayer, quatre fois au plus.") }}
   {{ f.select('service_down_action', "Service d'analyse arrêté ou injoignable", [('allow', 'Livrer sans analyse'), ('quarantine', 'Quarantaine'), ('defer', "Différer : l'expéditeur réessaie")], cfg.service_down_action, "Une panne concerne tous les messages avec pièce jointe. Livrer : le courrier continue, sans contrôle des types ni YARA. Quarantaine : chaque message attend que vous le libériez. Différer : rien ne se perd si la panne est courte, mais les messages arrivent en retard, et au bout de quelques jours l'expéditeur reçoit un avis d'échec. Dans tous les cas, la Supervision signale l'arrêt.") }}
+  {% endcall %}
   {{ f.save() }}
 </form>
 
 {% else %}
-<form method="post" action="{{ url_for('files_test') }}" enctype="multipart/form-data" class="card form">{{ f.csrf() }}
-  <h2>Tester un fichier</h2>
-  <p class="hint-text">Le fichier passe par tous les moteurs, avec la configuration en vigueur. Il n'est ni conservé, ni exécuté, ni inscrit dans les journaux. Déposez un message complet (.eml) pour tester aussi les exceptions (l'expéditeur est supposé authentifié) et les mots de passe écrits dans le texte.</p>
-  <div class="grid">
-    <div class="field"><label for="f-file">Fichier ou message (.eml)</label><input id="f-file" name="file" type="file" required aria-describedby="h-file"><p class="hint-text" id="h-file">{{ test_max }} Mo au plus.</p></div>
-    {{ f.text('password', "Mot de passe de l'archive", '', 'Facultatif.') }}
-  </div>
+<form method="post" action="{{ url_for('files_test') }}" enctype="multipart/form-data" class="card form" data-wizard="create">{{ f.csrf() }}
+  {% call f.step('Fichier', 'Quel fichier tester ?', "Il passe par tous les moteurs, avec la configuration en vigueur. Il n'est ni conservé, ni exécuté, ni inscrit dans les journaux.") %}
+  <div class="field"><label for="f-file">Fichier ou message (.eml)</label><input id="f-file" name="file" type="file" required aria-describedby="h-file"><p class="hint-text" id="h-file">{{ test_max }} Mo au plus. Déposez un message complet (.eml) pour tester aussi les exceptions (l'expéditeur est supposé authentifié) et les mots de passe écrits dans le texte.</p></div>
+  {{ f.text('password', "Mot de passe de l'archive", '', 'Facultatif.') }}
+  {% endcall %}
   {{ f.save('Analyser') }}
 </form>
 {% if result is defined %}

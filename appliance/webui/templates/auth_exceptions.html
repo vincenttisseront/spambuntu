@@ -26,17 +26,22 @@
         <form method="post" action="{{ url_for('auth_exceptions_delete', kind='exception') }}">{{ f.csrf() }}<input type="hidden" name="index" value="{{ loop.index0 }}"><input type="hidden" name="domain" value="{{ item.domain }}"><button type="submit" class="danger small-btn icon-btn" title="Supprimer" aria-label="Supprimer l'exception {{ item.domain }}">{{ icon('trash') }}</button></form></div></td>
     </tr>{% endfor %}</tbody></table></div>
   {% else %}<p class="muted">Aucune exception.</p>{% endif %}
-  <form method="post" action="{{ url_for('auth_exceptions_save', kind='exception') }}" class="form auth-add" id="exception">{{ f.csrf() }}
-    <h3>{{ 'Modifier l\'exception ' ~ e.domain if editing == 'exception' else 'Ajouter une exception' }}</h3>
-    {% if editing == 'exception' %}<input type="hidden" name="index" value="{{ edited.index }}"><input type="hidden" name="original" value="{{ cfg.exceptions[edited.index].domain }}">{% endif %}
-    <div class="field"><label for="x-domain">Domaine expéditeur</label><input id="x-domain" name="domain" value="{{ e.domain }}" placeholder="partenaire.fr" autocomplete="off" spellcheck="false" required></div>
-    <fieldset class="auth-checks"><legend>Contrôles à ignorer</legend>{% for key, label in ignorable.items() %}<label class="check"><input type="checkbox" name="ignore" value="{{ key }}"{% if key in e.ignore %} checked{% endif %}> {{ label }}</label>{% endfor %}</fieldset>
-    <p class="hint-text">« Exigence d'authentification » dispense ce domaine du contrôle d'usurpation et des exigences ci-dessous : utile pour un prestataire qui écrit en votre nom. Cochez aussi DMARC si votre domaine publie une politique stricte.</p>
-    {{ f.lines('networks', 'Seulement depuis ces adresses IP ou réseaux', e.networks, 'Recommandé : sans adresse, un fraudeur qui usurpe ce domaine profite aussi de l\'exception. Une par ligne.', 2, '203.0.113.0/24') }}
-    <div class="field"><label for="x-note">Note</label><input id="x-note" name="note" value="{{ e.note }}" maxlength="120" placeholder="Signalé au partenaire le 12 mars" autocomplete="off"></div>
-    <div class="actions"><button type="submit" class="primary">{{ 'Enregistrer l\'exception' if editing == 'exception' else 'Ajouter l\'exception' }}</button>{% if editing == 'exception' %}<a class="btn" href="{{ url_for('auth_exceptions') }}">Annuler</a>{% endif %}</div>
-  </form>
 </section>
+{% call f.adder('Modifier l\'exception ' ~ e.domain if editing == 'exception' else 'Ajouter une exception', open=edited and edited.kind == 'exception', id='exception', symbol='pencil' if editing == 'exception' else 'plus') %}
+  <form method="post" action="{{ url_for('auth_exceptions_save', kind='exception') }}" class="form" data-wizard="{{ 'edit' if editing == 'exception' else 'create' }}">{{ f.csrf() }}
+    {% if editing == 'exception' %}<input type="hidden" name="index" value="{{ edited.index }}"><input type="hidden" name="original" value="{{ cfg.exceptions[edited.index].domain }}">{% endif %}
+    {% call f.step('Expéditeur', 'Quel expéditeur dispenser, et de quoi ?') %}
+    <div class="field"><label for="x-domain">Domaine expéditeur</label><input id="x-domain" name="domain" value="{{ e.domain }}" placeholder="partenaire.fr" autocomplete="off" spellcheck="false" required></div>
+    <fieldset class="auth-checks" data-need-one><legend>Contrôles à ignorer</legend>{% for key, label in ignorable.items() %}<label class="check"><input type="checkbox" name="ignore" value="{{ key }}"{% if key in e.ignore %} checked{% endif %}> {{ label }}</label>{% endfor %}</fieldset>
+    <p class="hint-text">« Exigence d'authentification » dispense ce domaine du contrôle d'usurpation et des exigences ci-dessous : utile pour un prestataire qui écrit en votre nom. Cochez aussi DMARC si votre domaine publie une politique stricte.</p>
+    {% endcall %}
+    {% call f.step('Adresses', 'Depuis quels serveurs ?') %}
+    {{ f.lines('networks', 'Seulement depuis ces adresses IP ou réseaux', e.networks, 'Recommandé : sans adresse, un fraudeur qui usurpe ce domaine profite aussi de l\'exception.', 2, '203.0.113.0/24', list='ip') }}
+    <div class="field"><label for="x-note">Note</label><input id="x-note" name="note" value="{{ e.note }}" maxlength="120" placeholder="Signalé au partenaire le 12 mars" autocomplete="off"></div>
+    {% endcall %}
+    <div class="actions form-actions"><button type="submit" class="primary">{{ 'Enregistrer l\'exception' if editing == 'exception' else 'Ajouter l\'exception' }}</button>{% if editing == 'exception' %}<a class="btn" href="{{ url_for('auth_exceptions') }}">Annuler</a>{% endif %}</div>
+  </form>
+{% endcall %}
 
 <section class="card">
   <h2>Domaines qui doivent toujours être authentifiés</h2>
@@ -51,17 +56,18 @@
         <form method="post" action="{{ url_for('auth_exceptions_delete', kind='exigence') }}">{{ f.csrf() }}<input type="hidden" name="index" value="{{ loop.index0 }}"><input type="hidden" name="domain" value="{{ item.domain }}"><button type="submit" class="danger small-btn icon-btn" title="Supprimer" aria-label="Supprimer l'exigence {{ item.domain }}">{{ icon('trash') }}</button></form></div></td>
     </tr>{% endfor %}</tbody></table></div>
   {% else %}<p class="muted">Aucune exigence.</p>{% endif %}
-  <form method="post" action="{{ url_for('auth_exceptions_save', kind='exigence') }}" class="form auth-add" id="exigence">{{ f.csrf() }}
-    <h3>{{ 'Modifier l\'exigence ' ~ q.domain if editing == 'exigence' else 'Ajouter un domaine' }}</h3>
-    {% if editing == 'exigence' %}<input type="hidden" name="index" value="{{ edited.index }}"><input type="hidden" name="original" value="{{ cfg.requirements[edited.index].domain }}">{% endif %}
-    <div class="grid">
-      <div class="field"><label for="r-domain">Domaine expéditeur</label><input id="r-domain" name="domain" value="{{ q.domain }}" placeholder="banque.fr" autocomplete="off" spellcheck="false" required></div>
-      {{ f.select('need', 'Preuve exigée', needs.items(), q.need) }}
-      {{ f.select('action', 'Sinon', require_actions.items(), q.action) }}
-    </div>
-    <div class="field"><label for="r-note">Note</label><input id="r-note" name="note" value="{{ q.note }}" maxlength="120" autocomplete="off"></div>
-    <div class="actions"><button type="submit" class="primary">{{ 'Enregistrer l\'exigence' if editing == 'exigence' else 'Ajouter le domaine' }}</button>{% if editing == 'exigence' %}<a class="btn" href="{{ url_for('auth_exceptions') }}">Annuler</a>{% endif %}</div>
-  </form>
 </section>
+{% call f.adder('Modifier l\'exigence ' ~ q.domain if editing == 'exigence' else 'Ajouter un domaine à authentifier', open=edited and edited.kind == 'exigence', id='exigence', symbol='pencil' if editing == 'exigence' else 'plus') %}
+  <form method="post" action="{{ url_for('auth_exceptions_save', kind='exigence') }}" class="form" data-wizard="{{ 'edit' if editing == 'exigence' else 'create' }}">{{ f.csrf() }}
+    {% if editing == 'exigence' %}<input type="hidden" name="index" value="{{ edited.index }}"><input type="hidden" name="original" value="{{ cfg.requirements[edited.index].domain }}">{% endif %}
+    {% call f.step('Domaine', 'Quel domaine doit toujours prouver son identité ?') %}
+    <div class="field"><label for="r-domain">Domaine expéditeur</label><input id="r-domain" name="domain" value="{{ q.domain }}" placeholder="banque.fr" autocomplete="off" spellcheck="false" required></div>
+    {{ f.select('need', 'Preuve exigée', needs.items(), q.need) }}
+    {{ f.select('action', 'Sinon', require_actions.items(), q.action) }}
+    <div class="field"><label for="r-note">Note</label><input id="r-note" name="note" value="{{ q.note }}" maxlength="120" autocomplete="off" placeholder="Facultatif"></div>
+    {% endcall %}
+    <div class="actions form-actions"><button type="submit" class="primary">{{ 'Enregistrer l\'exigence' if editing == 'exigence' else 'Ajouter le domaine' }}</button>{% if editing == 'exigence' %}<a class="btn" href="{{ url_for('auth_exceptions') }}">Annuler</a>{% endif %}</div>
+  </form>
+{% endcall %}
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='auth.js') }}" defer></script>{% endblock %}

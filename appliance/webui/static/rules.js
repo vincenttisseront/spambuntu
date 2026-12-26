@@ -243,6 +243,14 @@
     buttons[1].hidden = !list.length || !part(list[list.length - 1], "field").value;
   }
 
+  function rowProblem(row) {
+    var field = catalog.fields[part(row, "field").value], op = part(row, "op").value.replace("!", "");
+    if (!field) return rows().some(function (r) { return part(r, "field").value; }) ? "" : "Choisissez au moins une condition";
+    if (field.type === "header" && !part(row, "name").value.trim()) return "Indiquez le nom de l'en-tête à examiner";
+    if (field.type !== "bool" && op !== "exists" && !part(row, "value").value.trim()) return "Indiquez la valeur attendue pour cette condition";
+    return row.dataset.refused || "";
+  }
+
   function setupRow(row) {
     var remove = el("button", { type: "button", "class": "iconbtn row-remove", "data-remove": "", title: "Retirer cette condition", "aria-label": "Retirer cette condition" }, ["✕"]);
     row.insertBefore(remove, part(row, "row-error"));
@@ -260,6 +268,9 @@
     row.addEventListener("focusout", function (event) {
       if (part(row, "field").value && !row.contains(event.relatedTarget) && event.relatedTarget) { row.dataset.left = "1"; later(); }
     });
+    row.addEventListener("input", function () { delete row.dataset.refused; });
+    row.addEventListener("change", function () { delete row.dataset.refused; });
+    part(row, "field").rowRule = function () { return rowProblem(row); };        // lu par wizard.js avant de quitter l'étape
     row.dataset.uid = ++uid;
     refreshRow(row);
   }
@@ -308,6 +319,7 @@
     var list = rowsBox ? rows() : [];
     list.forEach(function (row, i) {
       var error = answer.rows[i] || "", node = part(row, "row-error"), complete = part(row, "value").value !== "" || row.dataset.left;     // pas d'erreur sur une ligne en cours de saisie
+      if (error && complete) row.dataset.refused = error; else delete row.dataset.refused;
       node.textContent = complete && touched ? error : "";
       node.hidden = !node.textContent;
       row.classList.toggle("has-error", !node.hidden);

@@ -21,38 +21,29 @@
 </section>
 
 {% if can('config.write') %}
-<form method="post" action="{{ url_for('rules_list_create') }}" class="card form">{{ f.csrf() }}
-  <h2>Nouvelle liste</h2>
-  <div class="grid new-list">
-    {{ f.text('name', 'Nom', placeholder='Concurrents', required=True) }}
-    {{ f.select('kind', 'Contenu', kinds, 'senders') }}
-    <div class="field align-end"><button type="submit">{{ icon('plus') }}Créer la liste</button></div>
-  </div>
-  <p class="muted small">Une liste nommée sert dans les conditions des règles, avec l'opérateur « est dans la liste ».</p>
+{% call f.adder('Créer une liste') %}
+<form method="post" action="{{ url_for('rules_list_create') }}" class="form" data-wizard="create">{{ f.csrf() }}
+  {% call f.step('Liste', 'Que contiendra cette liste ?', 'Une liste nommée sert dans les conditions des règles, avec l\'opérateur « est dans la liste ». Vous ajoutez ses entrées juste après.') %}
+  {{ f.text('name', 'Nom', placeholder='Concurrents', required=True) }}
+  {{ f.select('kind', 'Contenu', kinds, 'senders') }}
+  {% endcall %}
+  {{ f.save('Créer la liste') }}
 </form>
+{% endcall %}
 {% endif %}
 
-<form method="post" action="{{ url_for('rules_lists_save') }}" class="card form">{{ f.csrf() }}
-  <h2>Saisie rapide</h2>
-  <p class="muted small">Une entrée par ligne : une adresse (<code>facturation@fournisseur.fr</code>), un domaine avec ses sous-domaines
-    (<code>fournisseur.fr</code>) ou une adresse / un réseau IP (<code>203.0.113.0/24</code>). Ce qui suit <code>#</code> est ignoré ici : pour un commentaire ou une date d'expiration, ouvrez la liste.
-    Maximum {{ max_entries }} entrées par liste.</p>
-  <div class="lists-grid">
-    <div>
-      <h3>Liste de blocage</h3>
-      <textarea name="block" rows="10" spellcheck="false" autocomplete="off" aria-label="Liste de blocage" placeholder="pourriel.example&#10;203.0.113.0/24">{{ block_text }}</textarea>
-      <p class="muted small">Un expéditeur de cette liste est refusé (règle <code>inbound_blocked</code>), sans autre contrôle. Le domaine de l'adresse
-        d'enveloppe et celui de l'en-tête « From » sont comparés ; l'adresse IP du serveur émetteur aussi.</p>
-    </div>
-    <div>
-      <h3>Liste sûre</h3>
-      <textarea name="safe" rows="10" spellcheck="false" autocomplete="off" aria-label="Liste sûre" placeholder="partenaire.fr&#10;compta@client.fr">{{ safe_text }}</textarea>
-      <p class="muted small"><strong>Un expéditeur sûr doit être authentifié</strong> : son message n'est livré sans analyse que si SPF aligné ou DMARC est
-        validé, sinon une simple usurpation de son adresse contournerait le filtre. Une adresse IP ou un réseau de cette liste est digne de confiance sans
-        condition (un serveur de votre partenaire, par exemple).</p>
-    </div>
-  </div>
-  {% if can('config.write') %}<div class="actions"><button type="submit" class="primary">Enregistrer les listes</button></div>{% endif %}
+<form method="post" action="{{ url_for('rules_lists_save') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% set help = 'Une adresse (compta@client.fr), un domaine avec ses sous-domaines (client.fr) ou une adresse IP ou un réseau (203.0.113.0/24). Vous pouvez coller plusieurs lignes d\'un coup. ' ~ max_entries ~ ' entrées au plus. Pour un commentaire ou une date d\'expiration, ouvrez la liste ci-dessus.' %}
+  {% call f.step('Liste de blocage', 'Quels expéditeurs refuser ?', 'Un expéditeur de cette liste est refusé (règle inbound_blocked), sans autre contrôle. Le domaine de l\'adresse d\'enveloppe, celui de l\'en-tête « From » et l\'adresse IP du serveur émetteur sont comparés.') %}
+  {{ f.lines('block', 'Liste de blocage', block_text, help, 10, 'pourriel.example', list='origin') }}
+  {% endcall %}
+  {% call f.step('Liste sûre', 'Quels expéditeurs laisser passer ?', 'Leurs messages sont livrés sans analyse.') %}
+  {{ f.lines('safe', 'Liste sûre', safe_text, help, 10, 'partenaire.fr', list='origin') }}
+  <p class="muted small"><strong>Un expéditeur sûr doit être authentifié</strong> : son message n'est livré sans analyse que si SPF aligné ou DMARC est
+    validé, sinon une simple usurpation de son adresse contournerait le filtre. Une adresse IP ou un réseau de cette liste est digne de confiance sans
+    condition (un serveur de votre partenaire, par exemple).</p>
+  {% endcall %}
+  {% if can('config.write') %}{{ f.save('Enregistrer les listes') }}{% endif %}
 </form>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='rules.js') }}"></script>{% endblock %}
