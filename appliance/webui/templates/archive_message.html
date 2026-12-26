@@ -8,6 +8,7 @@
 <section class="card">
   <h2>Message</h2>
   <dl class="facts">
+    <dt>Objet</dt><dd>{{ m.subject or '(sans objet)' }}</dd>
     <dt>{{ 'Envoyé' if m.dir == 'out' else 'Reçu' }} le</dt><dd>{{ m.t|timestamp }}</dd>
     <dt>Expéditeur (enveloppe)</dt><dd>{{ m.from or '(aucun)' }}</dd>
     <dt>De</dt><dd>{{ m.hfrom }}</dd>

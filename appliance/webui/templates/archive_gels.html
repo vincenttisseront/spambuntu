@@ -12,10 +12,10 @@
 <section class="card">
   <h2>{{ h.name }} <span class="pill warn">Ouvert</span></h2>
   <dl class="facts"><dt>Messages</dt><dd>{{ scope(h) }}</dd><dt>Motif</dt><dd>{{ h.reason }}</dd><dt>Ouvert</dt><dd>le {{ h.at|timestamp }} par {{ h.by }}</dd></dl>
-  <form method="post" action="{{ url_for('archive_release', ident=h.id) }}" class="revoke">{{ f.csrf() }}
-    <label>Motif de la levée <input type="text" name="reason" required minlength="5" maxlength="300" autocomplete="off"></label>
+  <form method="post" action="{{ url_for('archive_release', ident=h.id) }}" class="form">{{ f.csrf() }}
+    <div class="field"><label for="r-{{ h.id }}">Motif de la levée</label><input id="r-{{ h.id }}" type="text" name="reason" required minlength="5" maxlength="300" autocomplete="off"></div>
     <label class="check"><input type="checkbox" name="confirm" required> Les messages dont la durée est écoulée seront effacés sous 24 heures</label>
-    <button type="submit" class="danger">{{ icon('unlock') }}Lever ce gel</button></form>
+    <div class="actions"><button type="submit" class="danger">{{ icon('unlock') }}Lever ce gel</button></div></form>
 </section>
 {% else %}{% if holds.ok %}<section class="card empty">{{ icon('lock') }}<p>Aucun gel ouvert.</p></section>{% endif %}{% endfor %}
 <form method="post" action="{{ url_for('archive_hold') }}" class="card form">{{ f.csrf() }}

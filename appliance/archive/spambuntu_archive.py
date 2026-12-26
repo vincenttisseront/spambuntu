@@ -428,7 +428,7 @@ def cmd_status() -> dict:
     keys = sorted(p.stem for p in store.KEYS_DIR.glob("*.pem")) if store.KEYS_DIR.is_dir() else []
     return {"ok": True, "enabled": conf["enabled"], "used_before": used_before(), "at": state.get("at", 0), "n": state.get("n", 0), "h": state.get("h", ""), "head_at": state.get("head_at", 0),
             "used": state.get("used", 0), "free": state.get("free"), "gaps_day": sum(c for h, c in gaps.items() if int(h) * 3600 > now - DAY),
-            "gaps_month": sum(gaps.values()), "last_gap": state.get("last_gap"), "pending": len(state.get("pending") or []), "problems": state.get("problems", []) if conf["enabled"] or used_before() else [],
+            "gaps_month": sum(gaps.values()), "last_gap": state.get("last_gap"), "pending": len(state.get("pending") or []), "problems": problems(state, conf, now) if conf["enabled"] or used_before() else [],
             "verify": load("verify.json", {}), "retention": state.get("retention") or {"days": conf["days"]}, "holds": len(load("holds.json", {}).get("open", [])),
             "tsa": next((a for a in reversed(known) if a.get("tsa")), None), "tsa_error": state.get("tsa_error", ""), "key_ids": keys, "grace": GRACE_DAYS}
 
@@ -501,6 +501,7 @@ def scan(c: dict, limit: int, reader: store.Reader) -> tuple:
 
 def row(meta: dict) -> dict:
     out = {k: meta.get(k) for k in ("seg", "id", "t", "kind", "dir", "from", "subject", "size", "action", "reason", "hfrom", "mid", "qid")}
+    out["t"] = meta.get("seen") or meta["t"]                # trou : heure du message, pas celle de sa découverte
     out["rcpts"], out["rcpt_count"] = (meta.get("rcpts") or [])[:5], len(meta.get("rcpts") or [])
     return out
 
