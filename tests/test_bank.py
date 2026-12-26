@@ -1,8 +1,12 @@
 """IBAN cités par un message : écritures, documents joints, entrées hostiles ; publication et quarantaine par le service."""
 import base64
+import email
 import email.message
+import email.policy
 import io
 import json
+import random
+import re
 import shutil
 import subprocess
 import time
@@ -22,6 +26,8 @@ IBAN_A, IBAN_B = "FR7630006000011234567890189", "DE89370400440532013000"
 @pytest.mark.parametrize("written", [
     "FR76 3000 6000 0112 3456 7890 189", "fr76 3000 6000 0112 3456 7890 189", "FR76\u00a03000\u202f6000\u00a00112 3456 7890 189", "FR76.3000.6000.0112.3456.7890.189",
     "FR76-3000-6000-0112-3456-7890-189", "FR76 3000 6000 0112\n3456 7890 189", "FR7\u200b6 3000 6000 0112 3456 7890 189", "IBANFR76 3000 6000 0112 3456 7890 189 BIC AGRIFRPP",
+    "FR76–3000–6000–0112–3456–7890–189", "FR76 (3000) 6000 0112 3456 7890 189", "FR76\u2066 3000\ufe0f 6000\u034f 0112 3456 7890 189", "FR76\r\n \r\n 3000 6000 0112 3456 7890 189",
+    "F\u200bR76 3000 6000 0112 3456 7890 189", "F R 76 3000 6000 0112 3456 7890 189",
     "ＦＲ７６ 3000 6000 0112 3456 7890 189", "FR76      3000      6000      0112      3456      7890      189",
 ])
 def test_written_forms(written):
@@ -33,8 +39,27 @@ def test_what_is_not_an_iban(other):
     assert bank.find(other) == []
 
 
+def test_letters_of_another_alphabet():
+    assert bank.find("ЕS91 2100 0418 4502 0005 1332") == ["ES9121000418450200051332"]        # « Е » cyrillique
+
+
+def test_the_shape_of_every_country_matches_its_length():
+    assert set(bank.SHAPES) == set(rules.IBAN_LENGTH)
+    for country, shape in bank.SHAPES.items():
+        assert 4 + sum(map(int, re.findall(r"[0-9]+", shape))) == rules.IBAN_LENGTH[country], country
+
+
+def test_ordinary_sentences_are_not_ibans():
+    """« de 10 personnes… » a la longueur d'un IBAN allemand, et une suite sur 97 en a la clé."""
+    draw = random.Random(1)
+    words = "personnes jours euros clients factures pour la livraison avant rendez vous mardi matin nous avons bien votre commande merci de confirmer semaine projet montant total".split()
+    for _ in range(3000):
+        assert bank.find(f"Une remise de {draw.randint(10, 99)} " + " ".join(draw.choices(words, k=12))) == []
+
+
 def test_reading_time_is_linear():
     start = time.monotonic()
+    bank.find("\ufdfa" * 400_000)                                            # un caractère en donne dix-huit
     bank.find("FR76 " * 100_000)
     bank.find("A" * 400_000)
     assert time.monotonic() - start < 3
@@ -81,10 +106,39 @@ def test_hostile_documents_are_bounded():
     start = time.monotonic()
     assert read("bombe.docx", "application/zip", bomb) == [] and time.monotonic() - start < 5
     assert read("casse.docx", "application/zip", b"PK\x03\x04" + b"\0" * 100) == []
-    docs, now = bank.Documents(clock=lambda: 0), 0
-    for i in range(bank.MAX_DOCS + 2):
-        docs("a.txt", "text/plain", (IBAN_A if i > bank.MAX_DOCS else "rien").encode())
-    assert docs.ibans == [] and docs.count == bank.MAX_DOCS and now == 0
+    assert read("x.html", "text/html", b"&#" + b"9" * 5000 + b"; " + IBAN_A.encode()) == [IBAN_A]      # Python refuse de convertir ce nombre
+
+
+def test_filler_files_do_not_hide_the_real_one():
+    docs = bank.Documents()
+    for _ in range(20):
+        docs("a.txt", "text/plain", b"rien")
+    docs("rib.txt", "text/plain", IBAN_A.encode())
+    assert docs.ibans == [IBAN_A]
+    late = iter([0, 0, 99, 99, 99])
+    docs = bank.Documents(clock=lambda: next(late, 99))
+    docs("rib.txt", "text/plain", IBAN_A.encode())
+    docs("rib.txt", "text/plain", IBAN_B.encode())
+    assert IBAN_B not in docs.ibans                                          # temps écoulé
+
+
+def test_a_reading_error_never_reaches_the_service(monkeypatch):
+    monkeypatch.setattr(bank.documents, "pdf_text", lambda *a: 1 / 0)
+    docs = bank.Documents()
+    docs("a.pdf", "application/pdf", b"%PDF-1.4")
+    docs("rib.txt", "text/plain", IBAN_A.encode())
+    assert docs.ibans == [IBAN_A]
+
+
+def test_office_parts_that_carry_text():
+    cell = f'<c r="A1" t="inlineStr"><is><t>{IBAN_B}</t></is></c>'.encode()
+    assert read("rib.xlsx", "x/y", docx(cell, "xl/worksheets/sheet1.xml")) == [IBAN_B]          # sans table de textes partagés
+    assert read("rib.docx", "x/y", docx(IBAN_A.encode(), "word/document2.xml")) == [IBAN_A]      # nom courant dans Word 365
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("word/header1.xml", b"x " * 3_000_000)
+        z.writestr("word/document.xml", IBAN_A)
+    assert read("rib.docx", "x/y", out.getvalue()) == [IBAN_A]                                   # en-tête bourré avant le texte
 
 
 # ------------------------------------------------------------------ service
@@ -150,6 +204,42 @@ def test_no_iban_in_logs(service, tmp_path):
     receive(service, "u2", mail(ALICE, f"RIB {IBAN_B}"))
     written = b"".join(p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
     assert IBAN_A.encode() not in written and IBAN_B.encode() not in written and b"NEW_IBAN" in written
+
+
+def test_the_author_is_the_one_rspamd_authenticated(service):
+    """« partenaire <pirate> » : le module email de Python lit la première adresse, Rspamd (et la messagerie) la seconde."""
+    service.setup()
+    raw = mail("x", f"RIB {IBAN_B}").replace(b"From: x", b"From: alice@partenaire.test <x@pirate.test>")
+    m = meta("p1", author="x@pirate.test", author_name="alice@partenaire.test")
+    service.sender(raw, m)
+    service.learn("p1", "no action")
+    service.clock[0] += 60
+    assert receive(service, "p2", mail(ALICE, f"RIB {IBAN_A}"))["signals"] == [{"code": "FIRST_CONTACT", "text": "Première fois que cette adresse écrit à votre organisation"}]
+    # Un nom avec une virgule : l'expéditeur restait inconnu, donc tout signal muet.
+    raw = mail("x", f"RIB {IBAN_B}").replace(b"From: x", b"From: Garage, Dupont <alice@partenaire.test>")
+    assert "NEW_IBAN" in [s["code"] for s in service.sender(raw, meta("p3", author="alice@partenaire.test", author_name="Dupont"))["signals"]]
+
+
+def test_a_hostile_attachment_does_not_silence_the_other_signals(service):
+    service.setup()
+    receive(service, "u1", mail(ALICE, f"RIB {IBAN_A}"))
+    m = email.message_from_bytes(mail(ALICE, f"RIB {IBAN_B}"), policy=email.policy.default)
+    m.add_attachment(b"&#" + b"9" * 5000 + b";", maintype="text", subtype="html", filename="a.html")
+    assert [s["code"] for s in service.sender(m.as_bytes(), meta("u2"))["signals"]] == ["NEW_IBAN"]
+    page = b"From: alice@partenaire.test\nTo: marie@exemple.fr\nContent-Type: text/html\n\n<p>&#" + b"9" * 5000 + b";</p><table><tr><td>Compte</td><td>" + IBAN_B.encode() + b"</td><td>BIC</td></tr></table>"
+    assert [s["code"] for s in service.sender(page, meta("u3"))["signals"]] == ["NEW_IBAN"]
+
+
+def test_an_update_holds_nothing_by_itself(service):
+    """Mode actif choisi avant ces contrôles : les imitations vont au journal, NEW_IBAN garde son effet."""
+    service.conf.write_text(json.dumps({"mode": "off", "sender_mode": "active", "sender_warmup_days": 0}))
+    receive(service, "u1", mail(ALICE, f"RIB {IBAN_A}"))
+    fake = {s["code"]: s.get("publish") for s in service.sender(mail("Zoé <z@partenalre.test>", f"RIB {IBAN_B}"), meta("u2"))["signals"]}
+    assert fake["IBAN_LOOKALIKE"] is False
+    out = service.sender(mail(ALICE, f"RIB {IBAN_B}"), meta("u3"))
+    assert [s.get("publish") for s in out["signals"] if s["code"] == "NEW_IBAN"] == [None] and "quarantine" not in out
+    service.setup(sender_mode="active", iban_action="signal")                  # choix explicite
+    assert not any("publish" in s for s in service.sender(mail("Zoé <z@partenalre.test>", f"RIB {IBAN_B}"), meta("u4"))["signals"])
 
 
 def test_settings_are_validated():

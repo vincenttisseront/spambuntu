@@ -46,7 +46,7 @@ local id = rspamd_config:register_symbol({
         for _, signal in ipairs(res.signals) do
           if type(signal) == "table" and known[signal.code] then
             -- Le premier contact est une information, sans point ni classe : il est toujours publié (bannières, règles).
-            if res.mode == "active" or signal.publish == true or signal.code == "FIRST_CONTACT" then
+            if signal.publish ~= false and (res.mode == "active" or signal.publish == true or signal.code == "FIRST_CONTACT") then
               task:insert_result("SPAMBUNTU_SENDER_" .. signal.code, 0.0, lib.option(signal.text, 120))
             else
               task:insert_result("SPAMBUNTU_SENDER_MONITOR", 0.0, signal.code)

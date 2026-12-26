@@ -3,6 +3,7 @@ import base64
 import json
 import sqlite3
 import threading
+import time
 import urllib.request
 
 import pytest
@@ -249,6 +250,108 @@ def test_two_sister_domains_in_one_thread_are_real_participants(base):
     assert not {"THREAD_LOOKALIKE", "THREAD_HIJACK"} & set(codes(base, message("Bob <bob@partenaires.test>", mid="b", In_Reply_To="<projet>")))
 
 
+FAKE = "Alice Martin <alice@partenalre.test>"
+
+
+def exchange(base):
+    base.commit(meta(["alice@partenaire.test"], internal=True, from_addr="marie@exemple.fr"), message("Marie Dupont <marie@exemple.fr>", mid="devis"))
+    base.clock.t += DAY
+
+
+def deliver(base, parts, m=None):
+    base.commit(m or meta(), parts, codes(base, parts, m))
+    base.clock.t += 60
+
+
+@pytest.mark.parametrize("sender", [FAKE, "Alice Martin <a@pirate.test>"])
+def test_nobody_enters_a_thread_by_himself(base, sender):
+    exchange(base)
+    asked = "THREAD_LOOKALIKE" if sender == FAKE else "THREAD_HIJACK"
+    # Identifiant d'un vrai message réutilisé pour un message anodin.
+    deliver(base, message(sender, mid="devis", subject="Bonjour"))
+    assert asked in codes(base, message(sender, mid="f1", In_Reply_To="<devis>"))
+    # Message anodin qui met le vrai partenaire en copie, puis cité à côté du vrai échange.
+    deliver(base, message(sender, mid="m0", subject="Bonjour", Cc="alice@partenaire.test"))
+    deliver(base, message(sender, mid="m1", subject="Re: Bonjour", In_Reply_To="<m0>"))
+    assert asked in codes(base, message(sender, mid="f2", In_Reply_To="<devis>", References="<m0> <m1> <devis>"))
+    # Un complice, ou le partenaire usurpé sans preuve, le met en copie.
+    domain = sender.split("@")[1].rstrip(">")
+    deliver(base, message("Bob <b@tiers.test>", mid="m2", Cc=f"x@{domain}, alice@partenaire.test"))
+    deliver(base, message(mid="m3", In_Reply_To="<devis>", Cc=f"x@{domain}"), meta(auth=False))
+    deliver(base, message(mid="devis", Cc=f"x@{domain}"), meta(auth=False))
+    assert asked in codes(base, message(sender, mid="f3", In_Reply_To="<devis>", References="<m2> <m3> <devis>"))
+
+
+def test_someone_added_by_a_participant_is_a_participant(base):
+    exchange(base)
+    deliver(base, message(mid="r1", In_Reply_To="<devis>", Cc="carl@transport.test"))
+    assert "THREAD_HIJACK" not in codes(base, message("Carl <carl@transport.test>", mid="r2", In_Reply_To="<r1>", References="<devis> <r1>"))
+    base.commit(meta(["zoe@assureur.test"], internal=True, from_addr="marie@exemple.fr"), message("Marie Dupont <marie@exemple.fr>", mid="r3", References="<devis> <r1>"))
+    assert "THREAD_HIJACK" not in codes(base, message("Zoé <zoe@assureur.test>", mid="r4", In_Reply_To="<r3>", References="<devis> <r1> <r3>"))
+    assert "THREAD_HIJACK" in codes(base, message("Ugo <u@inconnu.test>", mid="r5", In_Reply_To="<r3>", References="<devis> <r1> <r3>"))
+
+
+def test_an_old_partner_does_not_become_the_imitator_after_an_update(base):
+    habit(base, 8)
+    base.db.execute("DELETE FROM correspondents")                              # table absente de la version précédente
+    base.db.execute("DELETE FROM looks")
+    base.clock.t += DAY
+    deliver(base, message(FAKE, mid="x1"))
+    base.clock.t += DAY
+    assert iban(base, ALICE, IBAN_A, learn=True) == []
+    assert iban(base, FAKE, IBAN_B) == ["IBAN_LOOKALIKE"]
+
+
+@pytest.mark.parametrize("pirate, partner", [("p@yahoo.be", "marie.durand@yahoo.be"), ("p@hotmail.co.uk", "m@hotmail.co.uk"), ("p@pirate.onmicrosoft.com", "m@garage.onmicrosoft.com")])
+def test_shared_domains_are_not_one_partner(base, pirate, partner):
+    iban(base, f"X Y <{pirate}>", IBAN_A, learn=True)
+    base.clock.t += DAY
+    assert iban(base, f"Marie Durand <{partner}>", IBAN_B, learn=True) == []
+    base.clock.t += DAY
+    assert iban(base, f"Marie Durand <{partner}>", IBAN_A) == ["NEW_IBAN"]      # celui du pirate ne vaut pas pour elle
+
+
+def test_a_forgotten_alert_does_not_confirm_an_iban(base):
+    base.commit(meta(), message(body=f"Notre nouveau RIB : {IBAN_B}"), ["NEW_IBAN"])
+    base.db.execute("DELETE FROM alerts")
+    assert codes(base, message(body=f"Notre nouveau RIB : {IBAN_B}")) == ["NEW_IBAN"]
+
+
+def test_a_refused_iban_keeps_no_address(base):
+    iban(base, ALICE, IBAN_A, learn=True)
+    base.clock.t += DAY
+    iban(base, ALICE, IBAN_B, learn=True)
+    base.decide(base.alerts()[0]["ref"], "refused")
+    base.clock.t += 200 * DAY
+    base.purge(365)
+    assert base.alerts()[0]["sender"] == "" and base.alerts()[0]["state"] == "refused"
+    assert iban(base, ALICE, IBAN_B) == ["NEW_IBAN"]
+
+
+def test_every_flagged_iban_awaits_a_decision(base):
+    iban(base, ALICE, IBAN_A, learn=True)
+    base.clock.t += DAY
+    decoys = [f"DE{98 - int(str(n) + '131400') % 97:02d}{n}" for n in range(370400440532013001, 370400440532013021)]
+    message_ = message(body="Nos comptes :\n" + "\n".join([*decoys, IBAN_B]))
+    base.note_alerts(base.observe(meta(), message_)["alerts"])
+    assert len(base.alerts()) == 21
+
+
+def test_a_flood_of_alerts_does_not_hide_the_others(base, monkeypatch):
+    monkeypatch.setattr(senders, "MAX_ALERTS", 50)
+    one = {"code": "NEW_IBAN", "country": "FR"}
+    base.note_alerts([{**one, "ref": "vraie", "d": b"p", "i": b"0", "sender": "alice@partenaire.test"}])
+    base.clock.t += 60
+    base.note_alerts([{**one, "ref": f"r{i}", "d": b"pirate", "i": bytes([i]), "sender": "x@pirate.test"} for i in range(200)])
+    assert len(base.alerts(1000)) == 50 and "vraie" in [a["ref"] for a in base.alerts(2)]
+
+
+def test_the_wording_is_searched_in_linear_time():
+    start = time.monotonic()
+    senders.BANK_CHANGE_RE.search("modifi" * 3333)
+    assert time.monotonic() - start < 0.2
+
+
 def test_a_base_of_the_previous_version_is_read(tmp_path):
     db = sqlite3.connect(tmp_path / "senders.db")
     db.execute("CREATE TABLE ibans(d BLOB, i BLOB, first INTEGER, last INTEGER, n INTEGER, PRIMARY KEY(d, i)) WITHOUT ROWID")
@@ -367,6 +470,28 @@ def test_http_interface_survives_anything(service):
     assert post("/sender", b"x", {"X-Spambuntu-Meta": base64.b64encode(b'{"rcpts": 5, "symbols": [1], "uid": {}}').decode()})["ok"]
     service.conf_file.write_text("{abîmé")
     assert post("/sender", RAW, header())["ok"]                        # configuration illisible : réponse vide, jamais d'erreur
+    server.shutdown()
+
+
+def test_a_burst_of_big_messages_is_bounded(service, monkeypatch):
+    """Tous les tours pris : le gros message reçoit vite une réponse vide, un message ordinaire est analysé."""
+    monkeypatch.setattr(aid, "BIG_WAIT", 0.05)
+    handler = type("H", (aid.Handler,), {"engine": service, "big": threading.BoundedSemaphore(1)})
+    server = aid.http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def post(body):
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_address[1]}/sender", data=body, headers=header())
+        with urllib.request.urlopen(request, timeout=10) as r:
+            return json.loads(r.read())
+    handler.big.acquire()
+    assert post(RAW)["mode"] == "active"
+    try:
+        assert post(RAW + b"x" * aid.BIG_BODY)["signals"] == []
+    except OSError:                                      # connexion fermée avant la fin de l'envoi : Rspamd laisse passer le message
+        pass
+    handler.big.release()
+    assert post(RAW + b"x" * aid.BIG_BODY)["mode"] == "active"
     server.shutdown()
 
 

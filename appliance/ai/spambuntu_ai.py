@@ -108,11 +108,11 @@ DEFAULTS = {
     "sender_mode": "observe",           # off | observe (signaux journalisés) | active (signaux transmis aux règles)
     "sender_retention_days": 365,
     "sender_warmup_days": 14,           # apprentissage avant de signaler un premier contact
-    "iban_action": "signal",            # signal (selon sender_mode) | banner (publié même en observation) | quarantine
+    "iban_action": "signal",            # observe (imitations au journal seulement) | signal (selon sender_mode) | banner (publié même en observation) | quarantine
     "thread_action": "signal",          # idem, pour un fil repris par un imitateur
     "iban_trust_days": 30,              # délai au bout duquel un nouvel IBAN non contesté est cru ; 0 : jamais sans confirmation
 }
-FRAUD_ACTIONS = ("signal", "banner", "quarantine")
+FRAUD_ACTIONS = ("observe", "signal", "banner", "quarantine")
 MAX_DEADLINE = 60                       # s : le délai de Rspamd (section « threats ») doit rester au-dessus
 BREAKER_FAILURES = 5
 BREAKER_PAUSE = 300
@@ -223,7 +223,10 @@ def load_config(path: Path = CONF_PATH) -> dict:
         raw = {}
     except (OSError, ValueError) as exc:
         raise AIError(f"Configuration illisible : {exc}") from None
-    return validate(raw if isinstance(raw, dict) else {})
+    raw = raw if isinstance(raw, dict) else {}
+    if raw.get("sender_mode") == "active":              # mode actif choisi avant ces contrôles : ils n'ont pas à retenir du courrier sans décision
+        raw = {"iban_action": "observe", "thread_action": "observe", **raw}
+    return validate(raw)
 
 
 def _read_json(path: Path, default):

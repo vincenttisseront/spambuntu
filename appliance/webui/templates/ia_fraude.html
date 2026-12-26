@@ -10,10 +10,10 @@
 <section class="card lead"><p>La fraude au virement commence souvent par un vrai échange : l'escroc reprend la conversation depuis une adresse ressemblante et glisse son propre RIB. La passerelle retient les IBAN que chaque correspondant a déjà envoyés et les participants de chaque échange, puis signale ce qui change. Cette protection fonctionne sans le serveur d'IA.</p></section>
 {% if cfg.sender_mode == 'off' %}<div class="banner warning" role="status">Rien n'est observé pour le moment : activez d'abord le <a href="{{ url_for('ai_senders') }}">contexte de l'expéditeur</a>, au moins en observation.</div>{% endif %}
 {% if not banners and 'banner' in (cfg.iban_action, cfg.thread_action) %}<div class="banner warning" role="status">Les bannières sont désactivées : le message est livré sans avertissement. Activez-les dans la page <a href="{{ url_for('banners_page') }}">Bannières</a>.</div>{% endif %}
-{% set effects = [('signal', "Signal seulement : suit l'effet choisi pour le contexte de l'expéditeur"), ('banner', 'Bannière : le message est livré avec un avertissement'), ('quarantine', 'Quarantaine : le message attend votre décision')] %}
+{% set effects = [('observe', 'Journal seulement : noté, sans effet sur le message'), ('signal', "Signal seulement : suit l'effet choisi pour le contexte de l'expéditeur"), ('banner', "Bannière : un avertissement dans le message ; l'indice compte aussi dans le score d'usurpation"), ('quarantine', 'Quarantaine : le message attend votre décision')] %}
 <form method="post" action="{{ url_for('ai_fraud_save') }}" class="card form">{{ f.csrf() }}
   <h2>Réglages</h2>
-  {{ f.select('iban_action', 'IBAN inhabituel', effects, cfg.iban_action, "Un IBAN différent de ceux du correspondant, ou envoyé par une adresse qui l'imite. Lu dans le texte et dans les pièces jointes PDF, Word, Excel, OpenDocument et texte ; un IBAN dessiné dans une image n'est pas vu.") }}
+  {{ f.select('iban_action', 'IBAN inhabituel', [('observe', "Imitateurs au journal seulement ; un nouvel IBAN d'un correspondant suit l'effet du contexte de l'expéditeur")] + effects[1:], cfg.iban_action, "Un IBAN différent de ceux du correspondant, ou envoyé par une adresse qui l'imite. Lu dans le texte et dans les pièces jointes PDF, Word, Excel, OpenDocument et texte ; un IBAN dessiné dans une image n'est pas vu.") }}
   {{ f.select('thread_action', 'Échange repris par un imitateur', effects, cfg.thread_action, "Réponse à un message que la passerelle a vu passer, depuis un domaine ressemblant ou sous le nom d'un participant.") }}
   {{ f.number('iban_trust_days', 'Croire un nouvel IBAN non contesté après', cfg.iban_trust_days, 0, 365, unit='jours', hint="0 : jamais sans votre confirmation. L'IBAN envoyé par une adresse imitatrice n'est jamais cru sans elle.") }}
   {% if can('config.write') %}{{ f.save() }}{% endif %}
@@ -21,7 +21,7 @@
 <section class="card"><h2>IBAN à vérifier</h2>
   <p class="muted">Appelez le correspondant à un numéro que vous connaissez déjà, jamais à celui du message. Pour confirmer, saisissez l'IBAN qu'il vous dicte : la passerelle vérifie que c'est bien celui du message.</p>
   {% for a in alerts %}<article class="fv-item">
-    <p><strong>{{ a.sender }}</strong> · {{ names[a.code][0] if a.code in names else a.code }} · compte {{ a.country }}<br>
+    <p><strong>{{ a.sender or 'Expéditeur effacé après six mois' }}</strong> · {{ names[a.code][0] if a.code in names else a.code }} · compte {{ a.country }}<br>
     <span class="muted small">Dernier message {{ a.last|ago }}{% if a.n > 1 %}, {{ a.n }} messages{% endif %}{% if a.qid %} · <a href="{{ url_for('threat_message', ident=a.qid) }}">Voir le message</a>{% endif %}</span></p>
     {% if a.state %}<p>{{ {'partner': 'Confirmé auprès du correspondant', 'own': 'L\'un de vos comptes', 'refused': 'Refusé : signalé quel que soit l\'expéditeur'}[a.state] }}, {{ a.decided|ago }}</p>{% endif %}
     {% if can('config.write') %}<form method="post" action="{{ url_for('ai_iban_decide') }}" class="fv-form">{{ f.csrf() }}<input type="hidden" name="ref" value="{{ a.ref }}">
@@ -30,5 +30,5 @@
       <button type="submit" name="verdict" value="partner" class="primary">Confirmer</button><button type="submit" name="verdict" value="own">C'est l'un de nos comptes</button><button type="submit" name="verdict" value="refused" class="danger">Refuser</button>{% endif %}</form>{% endif %}
   </article>{% else %}<p>Aucun IBAN à vérifier.</p>{% endfor %}
 </section>
-<section class="card"><h2>Données conservées</h2><p>Les IBAN ne sont gardés que sous forme d'empreintes, et seulement ceux d'un message authentifié, livré sans marquage. Pour un IBAN signalé, la passerelle garde aussi l'adresse de l'expéditeur, pendant six mois, afin que vous sachiez qui appeler.</p></section>
+<section class="card"><h2>Données conservées</h2><p>Les IBAN ne sont gardés que sous forme d'empreintes, et seulement ceux d'un message authentifié, livré sans marquage. Pour un IBAN signalé, la passerelle garde aussi l'adresse de l'expéditeur, pendant six mois, afin que vous sachiez qui appeler. Un IBAN refusé reste ensuite reconnu par sa seule empreinte.</p></section>
 {% endblock %}

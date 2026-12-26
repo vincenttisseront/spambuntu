@@ -60,9 +60,11 @@ function M.meta(task, limit)
     rcpts[#rcpts + 1] = (r.addr or ""):sub(1, 320)
   end
   local ip = task:get_from_ip()
+  local author = (task:get_from("mime") or {})[1] or {}      -- l'adresse que Rspamd authentifie : un autre analyseur peut en lire une autre
   local meta = {
     uid = tostring(task:get_uid() or ""), qid = tostring(task:get_queue_id() or ""), env_from = addr(task:get_from("smtp")), rcpts = rcpts,
     ip = (ip and ip:is_valid()) and tostring(ip) or "", country = tostring(task:get_mempool():get_variable("country") or ""),
+    author = tostring(author.addr or ""):sub(1, 320), author_name = tostring(author.name or ""):sub(1, 200),
     symbols = symbols, internal = M.is_internal(task), authenticated = sender.authenticated(task), rescan = M.is_rescan(task), truncated = task:get_size() > (limit or MAX_BODY),
   }
   return tostring(rspamd_util.encode_base64(ucl.to_format(meta, "json-compact")))

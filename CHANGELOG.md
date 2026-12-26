@@ -17,6 +17,7 @@ console web de l'appliance au moment de proposer la mise à jour.
 - **Assistant DMARC** (Authentification) : il accompagne chaque domaine de `p=none` à `quarantine` puis `reject` d'après les rapports reçus, dit ce qui bloque, comment corriger chaque
   service d'envoi, et donne l'enregistrement à publier. Un faux rapport ne peut pas faire avancer une étape. Le contrôle DNS ne propose plus `pct`, retiré de la norme en 2026 (RFC 9989), et attend 28 jours
   de rapports au lieu de 14.
+- Passerelle déjà en mode actif : les nouveaux contrôles d'imitation restent au journal tant que vous n'avez pas choisi leur effet.
 - La règle fournie `policy_fraud` s'ajoute à vos règles ; elle n'a d'effet que si vous choisissez la quarantaine.
 - Un nouvel IBAN est désormais signalé pendant 30 jours au lieu de 7, et n'est retenu que d'un message authentifié et livré sans marquage.
 - Correction : l'effacement de la base des expéditeurs figure dans le journal d'audit, et le service en tient compte sans redémarrage.

@@ -51,6 +51,24 @@ local function task(m)
   }
 end
 
+-- ------------------------------------------------------------------ contexte de l'expéditeur : adresse prouvée, signaux gardés au journal
+do
+  requests = {}
+  local t, seen, util = task({}), {}, modules.rspamd_util
+  t.get_from = function(_, kind) return { kind == "mime" and { addr = "x@pirate.test", name = "alice@partenaire.test" } or { addr = "x@pirate.test" } } end
+  t.insert_result = function(_, name, _, option) seen[name] = option or "" end
+  local encode = util.encode_base64
+  util.encode_base64 = function(s) return s end
+  symbols.SPAMBUNTU_SENDER.callback(t)
+  util.encode_base64 = encode
+  local meta = requests[1] and requests[1].headers["X-Spambuntu-Meta"] or ""
+  check(meta:find('"author":"x@pirate.test"', 1, true), "contexte : l'adresse lue par Rspamd n'est pas transmise")
+  ANSWERS.fraude, ANSWER = true, { mode = "active", signals = { { code = "THREAD_NAME", text = "a", publish = false }, { code = "NEW_IBAN", text = "b" } } }
+  if requests[1] then requests[1].callback(nil, 200, "fraude") end
+  ANSWERS.fraude, ANSWER = nil, nil
+  check(seen.SPAMBUNTU_SENDER_NEW_IBAN and not seen.SPAMBUNTU_SENDER_THREAD_NAME and seen.SPAMBUNTU_SENDER_MONITOR == "THREAD_NAME", "contexte : un signal réservé au journal est publié")
+end
+
 -- ------------------------------------------------------------------ un en-tête HTTP de plus de 64 Ko est refusé par les services : aucune analyse
 local rcpts = {}
 for i = 1, 1000 do rcpts[i] = { addr = string.rep("a", 60) .. i .. "@exemple.fr" } end

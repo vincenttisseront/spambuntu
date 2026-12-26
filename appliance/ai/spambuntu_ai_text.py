@@ -19,6 +19,7 @@ MAX_TEXT = 200_000                      # caractères de texte lus au plus, avan
 MAX_HOSTS = 40
 
 CONTROL_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+LONG_REF_RE = re.compile(r"&#[0-9]{8,};?")            # Python refuse de convertir un très grand nombre : tout le texte serait perdu
 URL_HOST_RE = re.compile(r"(?:https?|hxxps?)://(?:[^\s/@<>\"']{0,200}@)?([A-Za-z0-9.-]{3,253})", re.I)
 IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,3})?\b")
 
@@ -253,6 +254,8 @@ class _Html(html.parser.HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag in ("td", "th") and not self._skip:
+            self.text.append(" ")                # deux cellules voisines ne forment pas un seul mot
         if len(self.tags) < 1000:
             self.tags.append(tag)
         if tag in ("script", "style", "head", "title"):
@@ -289,7 +292,7 @@ class _Html(html.parser.HTMLParser):
 def strip_html(markup: str) -> _Html:
     parser = _Html()
     try:
-        parser.feed(markup[:MAX_TEXT * 3])
+        parser.feed(LONG_REF_RE.sub(" ", markup[:MAX_TEXT * 3]))
         parser.close()
     except (ValueError, AssertionError, RecursionError):
         pass
@@ -317,9 +320,11 @@ def _addresses(msg, name: str) -> list:
         return []
 
 
-def extract(raw: bytes, max_chars: int, on_file=None) -> dict:
+def extract(raw: bytes, max_chars: int, on_file=None, author=None) -> dict:
     """Extrait du message ce qui sert à l'analyse : en-têtes utiles, texte, liens, pièces jointes, particularités.
-    `on_file(nom, type, contenu)` : appelé pour chaque pièce jointe, dont le contenu n'est pas gardé."""
+    `on_file(nom, type, contenu)` : appelé pour chaque pièce jointe, dont le contenu n'est pas gardé.
+    `author` : (nom, adresse) affichés selon Rspamd. C'est cette adresse que l'authentification prouve : un en-tête From ambigu ne doit pas
+    en désigner une autre ici."""
     msg = spambuntu_message.parse(raw, spambuntu_message.MODERN)
     body, plain, attachments, files, hosts, tags, hidden, forms = [], [], [], [], [], [], [], 0
     for index, part in enumerate(msg.walk()):
@@ -367,12 +372,13 @@ def extract(raw: bytes, max_chars: int, on_file=None) -> dict:
         if host and host not in hosts and len(hosts) < MAX_HOSTS:
             hosts.append(host)
     hidden_text = squeeze(" ".join(hidden))
-    sender = (_addresses(msg, "From") or [("", "")])[0]
+    shown = [(CONTROL_RE.sub(" ", author[0])[:120], author[1].strip().lower()[:254])] if author and "@" in author[1] else _addresses(msg, "From")
+    sender = (shown or [("", "")])[0]
     return {"from": header(msg, "From"), "reply_to": header(msg, "Reply-To"), "subject": header(msg, "Subject"),
             "text": text[:max_chars], "attachments": attachments[:10], "truncated": len(text) > max_chars,
             "full_text": text[:MAX_TEXT], "hidden": hidden_text[:500], "hosts": hosts, "tags": tags, "files": files[:20], "forms": forms,
             "from_name": sender[0], "from_addr": sender[1], "reply_addr": (_addresses(msg, "Reply-To") or [("", "")])[0][1],
-            "people": [p for h in ("From", "To", "Cc", "Reply-To", "Sender") for p in _addresses(msg, h)][:40],
+            "people": [*shown, *(p for h in ("To", "Cc", "Reply-To", "Sender") for p in _addresses(msg, h))][:40],
             "mid": header(msg, "Message-ID", 250).strip("<> "), "in_reply_to": header(msg, "In-Reply-To", 250).strip("<> "),
             "references": [r.strip("<>") for r in header(msg, "References", 3000).split()][-10:],
             "client": (header(msg, "X-Mailer", 120) or header(msg, "User-Agent", 120)),
