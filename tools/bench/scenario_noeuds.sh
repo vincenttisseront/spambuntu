@@ -3,8 +3,9 @@
 #   tools/bench/scenario_noeuds.sh [PASSERELLE] [BOITES]
 set -euo pipefail
 A="${1:-pa}"; B="${2:-bo}"; here="$(dirname "${BASH_SOURCE[0]}")"; bench() { "$here/bench.sh" "$@"; }
-bench list | grep -q "^$A " || bench up "$A" > "/tmp/banc-$A.log" 2>&1 || { tail "/tmp/banc-$A.log"; exit 1; }
-bench list | grep -q "^$B " || bench up "$B" --role boxes > "/tmp/banc-$B.log" 2>&1 || { tail "/tmp/banc-$B.log"; exit 1; }
+tourne() { grep -q "^$1 " <<< "$(bench list)"; }
+tourne "$A" || bench up "$A" > "/tmp/banc-$A.log" 2>&1 || { tail "/tmp/banc-$A.log"; exit 1; }
+tourne "$B" || bench up "$B" --role boxes > "/tmp/banc-$B.log" 2>&1 || { tail "/tmp/banc-$B.log"; exit 1; }
 grep AVERTISSEMENT "/tmp/banc-$A.log" "/tmp/banc-$B.log" || true
 bench link "$A" "$B"
 bench exec "$B" python3 -c '
