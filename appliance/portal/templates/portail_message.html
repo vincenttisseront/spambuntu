@@ -13,7 +13,7 @@
     <dt>{{ t('De') }}</dt><dd>{{ m.from }}</dd>
     <dt>{{ t('Reçu le') }}</dt><dd>{{ m.arrived | when }}</dd>
     <dt>{{ t('Taille') }}</dt><dd>{{ m.size | size }}</dd>
-    <dt>{{ t('Pourquoi ce message est retenu') }}</dt><dd>{{ m.reason if lang == 'fr' else m.reason_en }}</dd>
+    <dt>{{ t('Pourquoi ce message est retenu') }}</dt><dd>{% for text in (m.reasons if lang == 'fr' else m.reasons_en) %}<p class="dg-why">{{ text }}</p>{% endfor %}</dd>
     {% if m.expires %}<dt>{{ t('Suppression automatique') }}</dt><dd>{{ m.expires | day }}</dd>{% endif %}
   </dl>
   {% if not m.auth %}<p class="muted small">{{ t("L'expéditeur n'est pas authentifié : son adresse a pu être usurpée.") }}</p>{% endif %}

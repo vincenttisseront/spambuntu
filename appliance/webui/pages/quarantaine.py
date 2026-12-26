@@ -8,6 +8,7 @@ import json
 from flask import abort, redirect, render_template, request, url_for
 
 import listing
+import spambuntu_explain as explain
 import spambuntu_mail as mailcfg
 import spambuntu_quarantine as quarantine
 import spambuntu_rules as rulescfg
@@ -71,7 +72,8 @@ def register(app, kit):
         mail, sandbox = kit.mail_config(), kit.load("sandbox")
         analyses = kit.tool("spambuntu-sandboxctl", ["lookup", "--qid", queue_id, "--arrived", int(m["arrived"])]).get("analyses", []) if sandbox["detonation"] and sandbox["mode"] != "off" else []
         lists = {name: [e for e in (m.get("from_addr"), domain) if e and e in mail["lists"][name]] for name in ("safe", "block")}
-        return render_template("quarantaine_detail.html", active="quarantine", m=m, th=th, gauge=listing.gauge(m.get("score"), th), classes=rulescfg.CLASSES, analyses=analyses,
+        why = explain.for_admin(m, [*mail["rules"], *mail["rules_out"]])
+        return render_template("quarantaine_detail.html", active="quarantine", why=why, told=explain.sentences({"why": explain.codes(m.get("symbols", []), m.get("rule", "")), "danger": m.get("danger")}), m=m, th=th, gauge=listing.gauge(m.get("score"), th), classes=rulescfg.CLASSES, analyses=analyses,
                                weighted=[r for r in rows if r["score"] != 0], neutral=[r for r in rows if r["score"] == 0],
                                f=f, back=listing.url_params(f), folders=rule_folders(), sender_domain=domain if domain not in SHARED else "", listed=lists,
                                own_domains=[d["name"] for d in mail["domains"]], waiting=[r for r in m.get("recipients", []) if r.lower() not in m.get("served", {})])

@@ -13,6 +13,7 @@ from flask import abort, redirect, render_template, request, url_for
 
 import dnsreport
 import spambuntu_dkim as dkimkeys
+import spambuntu_dmarcguide as dmarcguide
 import spambuntu_dnscheck as dnscheck
 import spambuntu_mail as mailcfg
 import spambuntu_rules as rulescfg
@@ -78,7 +79,7 @@ def register(app, kit):
     def tabs() -> list:
         return [("politiques", "Politiques", url_for("auth_page")), ("exceptions", "Exceptions", url_for("auth_exceptions")),
                 ("dkim", "Signature DKIM", url_for("auth_dkim")), ("dns", "Contrôle DNS", url_for("auth_dns")),
-                ("rapports", "Rapports DMARC", url_for("auth_reports"))]
+                ("rapports", "Rapports DMARC", url_for("auth_reports")), ("assistant", "Assistant DMARC", url_for("auth_guide"))]
 
     def render(template: str, tab: str, status: int = 200, **values):
         return render_template(template, active="auth", tabs=tabs(), tab=tab, **values), status
@@ -445,8 +446,24 @@ def register(app, kit):
                                   "none": f"{source} est de nouveau à traiter."}[status])
         else:
             kit.flash("error", result.get("error"))
+        if request.form.get("retour") == "assistant":
+            return redirect(url_for("auth_guide", domaine=request.form.get("domaine", "")))
         back = {k: request.form[k] for k in ("periode", "domaine") if request.form.get(k)}
         return redirect(url_for("auth_reports", **back) + "#sources")
+
+    @app.get("/authentification/assistant")
+    @kit.require("config.read")
+    def auth_guide():
+        """De p=none à p=reject : où en est chaque domaine, ce qui bloque, l'enregistrement suivant. Ne publie rien."""
+        names, cfg = domains(), kit.load("auth")
+        data = kit.tool("spambuntu-dmarc", ["guide"], 45) if names else {"ok": True, "domains": []}
+        found = {d["domain"]: d for d in data.get("domains", [])}
+        order = [s[0] for s in dmarcguide.STAGES]
+        chosen = request.args.get("domaine", "")
+        if chosen not in found:                              # d'abord un domaine où il y a quelque chose à faire
+            chosen = next((n for n, d in found.items() if d["back"] or d["unknown"]), next((n for n, d in found.items() if d["next"]), next(iter(found), "")))
+        return kit.no_store(render("auth_assistant.html", "assistant", data=found, d=found.get(chosen), domains=names, stages=dmarcguide.STAGES, order=order, days=dmarcguide.DAYS,
+                                   receiving=auth.receives(cfg, names), tool_error=None if data.get("ok") else data.get("error"))[0])
 
     @app.get("/authentification/rapports/<int:ident>")
     @kit.require("config.read")

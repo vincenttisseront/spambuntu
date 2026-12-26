@@ -20,6 +20,14 @@
 <div class="detail">
   <div class="detail-main">
     <section class="card">
+      <h2>Pourquoi ce message est retenu</h2>
+      <p>{{ why.decision }}{% for text in why.because %} {{ text }}{% endfor %}</p>
+      {% if why.signals %}<h3>Indices relevés</h3><ul>{% for text in why.signals %}<li>{{ text }}</li>{% endfor %}</ul>{% endif %}
+      {% if why.check %}<h3>Avant de décider</h3>{% for text in why.check %}<p>{{ text }}</p>{% endfor %}{% endif %}
+      <p class="muted small">Le destinataire lit dans son espace, s'il voit ce message : {% for text in told %}« {{ text }} » {% endfor %}</p>
+    </section>
+
+    <section class="card">
       <h2>Verdict</h2>
       {% if risky and m.danger %}<div class="chips">{% for d in m.danger %}<span class="pill risk-high">{{ d }}</span>{% endfor %}</div>{% endif %}
       {% if m.sandbox_analysis %}<p><a class="btn" href="{{ url_for('sandbox_report', ident=m.sandbox_analysis) }}">{{ icon('box') }}Voir le rapport du sandbox</a></p>{% endif %}

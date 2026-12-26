@@ -484,6 +484,16 @@ def dmarc_policy(domain: str, resolver: Resolver) -> tuple:
     return "", {}, domain, 0
 
 
+def dmarc_record(tags: dict, where: str, domain: str, rua: str, policy: str) -> str:
+    """Enregistrement à publier pour une nouvelle politique ; les autres étiquettes déjà publiées sont gardées. Jamais « pct » : la RFC 9989
+    (2026) l'a retiré, les destinataires à jour l'ignorent et appliquent donc la politique à tous les messages."""
+    base = {k: v for k, v in tags.items() if k not in ("v", "p", "pct", "t")}
+    if where != domain:                                      # politique héritée du domaine parent : « sp » n'a de sens que là-bas
+        base.pop("sp", None)
+    base.setdefault("rua", f"mailto:{rua}")
+    return "; ".join(["v=DMARC1", f"p={policy}", *(f"{k}={v}" for k, v in base.items())])
+
+
 def check_dmarc(domain: str, resolver: Resolver, ctx: dict) -> dict:
     record, tags, where, count = dmarc_policy(domain, resolver)
     rua = ctx.get("report_address") or f"dmarc@{domain}"
@@ -506,7 +516,9 @@ def check_dmarc(domain: str, resolver: Resolver, ctx: dict) -> dict:
         points.append(_point("error", f"pct={pct[:10]} est invalide (0 à 100)."))
         pct = "100"
     elif int(pct) < 100 and policy != "none":
-        points.append(_point("warn", f"La politique ne s'applique qu'à {pct} % des échecs (pct)."))
+        points.append(_point("warn", f"pct={pct} n'existe plus dans la norme (RFC 9989) : les destinataires à jour appliquent la politique à tous les échecs, les autres à {pct} %."))
+    if tags.get("t", "n").lower() == "y" and policy != "none":
+        points.append(_point("warn", "t=y : politique à l'essai, les destinataires à jour appliquent le niveau inférieur."))
     targets = [u.strip().split("!")[0] for u in tags.get("rua", "").split(",") if u.strip()]
     if not targets:
         points.append(_point("warn", "Aucune adresse de rapports (rua) : vous ne voyez pas qui envoie pour votre domaine."))
@@ -519,14 +531,10 @@ def check_dmarc(domain: str, resolver: Resolver, ctx: dict) -> dict:
             points.append(_point("warn", f"{m.group(1)} n'a pas publié l'autorisation de recevoir vos rapports : ils ne seront pas envoyés."))
     if tags.get("adkim", "r").lower() == "s" or tags.get("aspf", "r").lower() == "s":
         points.append(_point("ok", "Alignement strict : un sous-domaine ne vaut pas pour le domaine."))
-    base = {k: v for k, v in tags.items() if k not in ("v", "p", "pct")}
-    if where != domain:
-        base.pop("sp", None)
-    base.setdefault("rua", f"mailto:{rua}")
 
-    def proposal(p: str, note: str, **extra) -> None:
-        recommended.append(_record(name, "; ".join(["v=DMARC1", f"p={p}", *(f"{k}={v}" for k, v in {**extra, **base}.items())]), note=note))
-    ready = stats.get("total", 0) >= 100 and stats.get("days", 0) >= 14 and stats.get("rate", 0) >= 98
+    def proposal(p: str, note: str) -> None:
+        recommended.append(_record(name, dmarc_record(tags, where, domain, rua, p), note=note))
+    ready = not stats.get("blockers") and stats.get("total", 0) > 0 and stats.get("days", 0) >= 28 and stats.get("rate", 0) >= 98
     count_text = f"{stats.get('total', 0):,}".replace(",", "\u00a0")
     seen = (f"Sur {stats['days']} jour{'s' if stats['days'] > 1 else ''} de rapports, {stats['rate']:g} % de ".replace(".", ",") + f"{count_text} messages sont conformes."
             if stats.get("total") else "Aucun rapport reçu pour l'instant.")
@@ -535,15 +543,15 @@ def check_dmarc(domain: str, resolver: Resolver, ctx: dict) -> dict:
         if not targets:
             proposal("none", "Ajoutez une adresse de rapports avant de durcir la politique.")
         elif ready:
-            proposal("quarantine", "Étape suivante : la conformité est suffisante. Commencez par une partie des échecs, puis montez pct à 100.", pct="25")
+            proposal("quarantine", "Étape suivante : la conformité est suffisante. L'onglet « Assistant DMARC » détaille ce que cela change.")
         else:
-            points.append(_point("ok", "Avant de passer à « quarantine » : 14 jours de rapports, au moins 100 messages et 98 % de conformité."))
+            points.append(_point("ok", "Avant de passer à « quarantine » : 28 jours de rapports de grands destinataires, 98 % de conformité, aucune source à traiter."))
     elif policy == "quarantine":
         points.append(_point("ok", "p=quarantine : les messages qui usurpent votre domaine sont mis à l'écart. " + seen))
-        if int(pct) < 100:
-            proposal("quarantine", "Étape suivante : appliquer la politique à tous les échecs.")
+        if int(pct) < 100 or tags.get("t", "n").lower() == "y":
+            proposal("quarantine", "Étape suivante : appliquer la politique partout de la même façon.")
         elif ready:
-            proposal("reject", "Étape suivante : faire refuser les messages qui usurpent votre domaine.")
+            proposal("reject", "Étape suivante : faire refuser les messages qui usurpent votre domaine. Restez en quarantaine si vos utilisateurs écrivent à des listes de diffusion.")
     else:
         points.append(_point("ok", "p=reject : les messages qui usurpent votre domaine sont refusés. " + seen))
     result = _check("dmarc", "DMARC", points, found=[record], recommended=recommended)

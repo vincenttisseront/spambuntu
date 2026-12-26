@@ -34,6 +34,7 @@ HERE = Path(os.path.abspath(__file__)).parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "common")]                # exécuté avec python3 -I
 import spambuntu_digest as digest  # noqa: E402
 import spambuntu_digest_mail as letters  # noqa: E402
+import spambuntu_explain as explain  # noqa: E402
 import spambuntu_quarantine as quarantine  # noqa: E402
 import spambuntu_users as users  # noqa: E402
 
@@ -81,9 +82,10 @@ def user_messages(box: str, settings, store, people, index, now: float) -> dict:
             continue
         entry = {"id": m["id"], "from": m["from"] or m["sender"], "subject": m["subject"], "arrived": m["arrived"], "size": m["size"], "folder": m["folder_name"],
                  "expires": quarantine.expiry_of(m, settings.quarantine, since) if settings.quarantine["purge"] else None,
-                 "actions": quarantine.user_actions(m, settings, reports), "requested": m["id"] in asked}
+                 "actions": quarantine.user_actions(m, settings, reports), "requested": m["id"] in asked,
+                 "reasons": explain.sentences(m, "fr"), "reasons_en": explain.sentences(m, "en")}
         if quarantine.releasable(m, limits["max_score"], limits["blocked_folders"]):
-            mine.append({**entry, "score": m["score"], "reason": letters.reason_of(m, "fr"), "reason_en": letters.reason_of(m, "en")})
+            mine.append({**entry, "score": m["score"]})
         else:
             blocked += 1
             if shown == "list":

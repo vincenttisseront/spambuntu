@@ -37,6 +37,7 @@ ARC = (("pass", "chaîne valide", ("ARC_ALLOW",)), ("fail", "chaîne invalide", 
 POLICY_ACTIONS = (("reject", "rejeter"), ("quarantine", "mettre en quarantaine"), ("tag", "marquer"))
 POLICY_ENGINES = (("auth", "Authentification"), ("att", "Pièces jointes"), ("url", "Liens"), ("rep", "Réputation"))
 POLICY = tuple((f"{a}_{e}", f"{el} : {al}", (f"SPAMBUNTU_POLICY_{a.upper()}_{e.upper()}",)) for a, al in POLICY_ACTIONS for e, el in POLICY_ENGINES)
+POLICY += (("quarantine_fraud", "IBAN et échanges détournés : mettre en quarantaine", ("SPAMBUNTU_POLICY_QUARANTINE_FRAUD",)),)
 
 # Verdicts regroupés : (clé, libellé, rubrique, symboles exacts, textes contenus dans le nom du symbole).
 _VERDICTS = (

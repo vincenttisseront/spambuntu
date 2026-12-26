@@ -61,6 +61,7 @@
         <span class="mail-subject">{{ m.subject or t('(sans objet)') }}</span>
         <span class="mail-from">{{ m.from }}</span>
         <span class="mail-meta">{{ m.arrived | when }}{% if m.requested %} · <strong>{{ t('Demande en attente') }}</strong>{% endif %}</span>
+        <span class="mail-meta">{{ (m.reasons if lang == 'fr' else m.reasons_en)[0] }}</span>
       </div>
       {% if 'request' in m.actions and not m.requested %}
       <form method="post" action="{{ url_for('message_action') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="id" value="{{ m.id }}">

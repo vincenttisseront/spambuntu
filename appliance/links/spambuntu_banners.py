@@ -11,7 +11,7 @@ import unicodedata
 
 TRIGGERS = {   # condition : (libellé, aide)
     "impostor": ("Usurpation possible", "Nom d'un dirigeant, domaine imitateur ou adresse trompeuse (page Identité, analyse IA)"),
-    "payment": ("Demande de paiement ou d'identifiants", "Relevée par l'analyse IA : virement, cartes cadeaux, changement de RIB, mot de passe"),
+    "payment": ("Demande de paiement ou d'identifiants", "Relevée par l'analyse IA (virement, cartes cadeaux, mot de passe), ou IBAN différent de ceux du correspondant"),
     "link": ("Lien suspect", "Un lien du message est jugé suspect (page Liens, mode actif)"),
     "auth_fail": ("Échec d'authentification", "Le message ne prouve pas qu'il vient du domaine affiché (SPF, DKIM, DMARC)"),
     "spam": ("Message marqué indésirable", "Une règle a marqué le message (X-Spam: Yes) sans le retenir"),
@@ -25,8 +25,9 @@ TRIGGERS = {   # condition : (libellé, aide)
 }
 SYMBOLS = {
     "impostor": ("SPAMBUNTU_VIP_SPOOF", "SPAMBUNTU_LOOKALIKE", "SPAMBUNTU_IDN_HOMOGLYPH", "SPAMBUNTU_BRAND_IN_DOMAIN", "SPOOF_DISPLAY_NAME", "SPOOF_REPLYTO",
-                 "SPAMBUNTU_AI_IMPERSONATION", "SPAMBUNTU_AI_BEC"),
-    "payment": ("SPAMBUNTU_AI_PAYMENT", "SPAMBUNTU_AI_CREDENTIALS", "SPAMBUNTU_AI_GIFT_CARDS", "SPAMBUNTU_AI_INVOICE_CHANGE"),
+                 "SPAMBUNTU_AI_IMPERSONATION", "SPAMBUNTU_AI_BEC", "SPAMBUNTU_SENDER_THREAD_LOOKALIKE", "SPAMBUNTU_SENDER_THREAD_NAME"),
+    "payment": ("SPAMBUNTU_AI_PAYMENT", "SPAMBUNTU_AI_CREDENTIALS", "SPAMBUNTU_AI_GIFT_CARDS", "SPAMBUNTU_AI_INVOICE_CHANGE",
+                "SPAMBUNTU_SENDER_NEW_IBAN", "SPAMBUNTU_SENDER_IBAN_LOOKALIKE"),
     "link": ("SPAMBUNTU_URL_SUSPICIOUS", "SPAMBUNTU_URL_MALICIOUS", "SPAMBUNTU_URL_MALWARE"),
     "auth_fail": ("DMARC_POLICY_REJECT", "DMARC_POLICY_QUARANTINE", "DMARC_POLICY_SOFTFAIL", "SPAMBUNTU_AUTH_FAIL"),
 }

@@ -322,3 +322,46 @@ def test_selector_suggestion_and_zone_line():
     assert first == "sb202612" and page.suggest_selector("a.fr", "rsa2048", [{"domain": "a.fr", "selector": first}], now) == "sb202612-2"
     line = page.zone_line("s._domainkey.a.fr", "x" * 600)
     assert line.count('"') == 6 and max(len(p) for p in line.split('"')[1::2]) <= 255
+
+
+def test_guide_page(authweb, tmp_path):
+    import time
+
+    import spambuntu_dmarc as dmarc
+    import spambuntu_dmarcguide as guide
+    import spambuntu_dnscheck as dnscheck
+    from test_dmarc import row, xml
+    assert "absent" in authweb.client.get("/authentification/assistant").get_data(as_text=True)          # programme indisponible
+    now, day = time.time(), 86400
+    published = ["v=DMARC1; p=none; rua=mailto:dmarc@exemple.fr"]
+    resolver = lambda: dnscheck.Resolver(lookup=lambda name, kind: list(published) if name == "_dmarc.exemple.fr" else [])          # noqa: E731
+    with dmarc.database(tmp_path / "g.db") as db:
+        def fill(rows, policy="none"):
+            db.execute("DELETE FROM reports")
+            for i in range(1, 30):
+                data = xml(rows, rid=f"{policy}{i}", begin=int(now // day - i) * day).replace(b"<p>none</p>", f"<p>{policy}</p>".encode())
+                dmarc.add_files(db, [data], "mail", ["exemple.fr"], 1, now, "google.com")
+
+        def page():
+            authweb.answers["guide"] = {"ok": True, "domains": guide.run(db, {"domains": ["exemple.fr"], "receive": True, "address": "dmarc@exemple.fr"}, now, resolver())}
+            r = authweb.client.get("/authentification/assistant?domaine=exemple.fr")
+            assert r.status_code == 200 and "style=" not in r.get_data(as_text=True).split("<main")[-1].replace("stylesheet", "")
+            return r.get_data(as_text=True)
+        fill([row(count=50), row(ip="198.51.100.5", count=9, dkim="fail", spf="fail")])
+        html = page()
+        assert "Est-ce vous" in html and "198.51.100.0/24" in html and "Ne le publiez pas encore" in html and "À publier maintenant" not in html
+        fill([row(count=50)])
+        html = page()
+        assert "À publier maintenant" in html and "v=DMARC1; p=quarantine; rua=mailto:dmarc@exemple.fr" in html
+        published[0] = "v=DMARC1; p=quarantine; rua=mailto:dmarc@exemple.fr"
+        fill([row(count=50)], "quarantine")
+        assert "listes de diffusion" in page()
+        published[0] = "v=DMARC1; p=reject; rua=mailto:dmarc@exemple.fr"
+        assert "Votre domaine est protégé" in page()
+        dmarc.classify(db, "198.51.100.0/24", "legit", now)
+        fill([row(count=50), row(ip="198.51.100.5", count=9, dkim="fail", spf="fail")], "reject")
+        html = page()
+        assert "Un service légitime échoue" in html and "Services à mettre en règle" in html and "Votre domaine est protégé" not in html
+    authweb.answers["classify"] = {"ok": True}
+    r = authweb.post("/authentification/rapports/classer", source="198.51.100.0/24", status="spoof", retour="assistant", domaine="exemple.fr")
+    assert r.headers["Location"].endswith("/authentification/assistant?domaine=exemple.fr")

@@ -47,6 +47,22 @@
     },
     "danger": "Fil de conversation détourné"
   },
+  "SPAMBUNTU_SENDER_THREAD_LOOKALIKE": {
+    "category": "Identité",
+    "text": "Réponse à un échange connu, depuis un domaine qui imite celui d'un participant",
+    "signals": {
+      "impostor": 60
+    },
+    "danger": "Fil repris par un domaine imitateur"
+  },
+  "SPAMBUNTU_SENDER_THREAD_NAME": {
+    "category": "Identité",
+    "text": "Réponse à un échange connu, sous le nom d'un participant mais avec une autre adresse",
+    "signals": {
+      "impostor": 30
+    },
+    "danger": "Fil repris sous le nom d'un participant"
+  },
   "SPAMBUNTU_SENDER_NEW_IBAN": {
     "category": "Identité",
     "text": "IBAN jamais utilisé par ce partenaire",
@@ -55,6 +71,14 @@
     },
     "danger": "Nouvelles coordonnées bancaires"
   },
+  "SPAMBUNTU_SENDER_IBAN_LOOKALIKE": {
+    "category": "Identité",
+    "text": "IBAN inconnu, envoyé par une adresse qui imite un correspondant connu",
+    "signals": {
+      "impostor": 60
+    },
+    "danger": "IBAN envoyé par un imitateur"
+  },
   "SPAMBUNTU_SENDER_MONITOR": {
     "category": "Identité",
     "text": "Signaux de contexte en observation (sans effet sur la livraison)"
@@ -62,5 +86,9 @@
   "SPAMBUNTU_RESCAN": {
     "category": "Autre",
     "text": "Nouvelle analyse d'un message signalé, demandée par la passerelle"
+  },
+  "SPAMBUNTU_POLICY_QUARANTINE_FRAUD": {
+    "category": "Identité",
+    "text": "Votre réglage demande de retenir ce message : IBAN inhabituel ou échange repris par un imitateur"
   }
 }

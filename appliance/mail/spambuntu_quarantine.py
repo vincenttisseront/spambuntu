@@ -50,6 +50,7 @@ HERE = Path(os.path.abspath(__file__)).parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "common")]                # exécuté avec python3 -I
 import spambuntu_engines as engines  # noqa: E402
 import spambuntu_events as events  # noqa: E402
+import spambuntu_explain as explain  # noqa: E402
 import spambuntu_held as admin_held  # noqa: E402
 import spambuntu_holds as holds  # noqa: E402  (motif réel d'un message gardé par le sandbox)
 import spambuntu_inject as injector  # noqa: E402
@@ -253,28 +254,8 @@ def record_of(env: dict, raw_head: bytes) -> dict:
         "subject": decode_header(h.get("subject", "")), "from": sender_header, "from_addr": from_addr, "mid": decode_header(h.get("message-id", ""), 200),
         "score": score, "danger": classify(every, flags, score)[1], "rule": rule.get("id", ""), "folder": rule.get("folder", ""), "access": rule.get("access", ""),
         "symbols": [x for x in every[:14] if not x.startswith(("SPAMBUNTU_AI", "SPAMBUNTU_RULE"))][:12],
-        "ai": ai_explanation(spamd), "ai_flags": flags, "auth": is_authenticated(every, from_addr, str(env["sender"])), "why": user_reasons(spamd),
+        "ai": ai_explanation(spamd), "ai_flags": flags, "auth": is_authenticated(every, from_addr, str(env["sender"])), "why": explain.codes(spamd_symbols(spamd, 200), rule.get("id", "")),
     }
-
-
-USER_REASONS = tuple((re.compile(pattern), code) for pattern, code in (     # traduits par spambuntu_digest_mail.REASONS
-    (r"^SPAMBUNTU_USER_BLOCK$", "blocked"), (r"^(BULK_HEADER|MAILLIST|PRECEDENCE_BULK|HAS_LIST_UNSUB)$", "bulk"), (r"^(URIBL_|SURBL_|DBL_|SEM_URIBL|HTML_SHORT_LINK)", "links"),
-    (r"^(RBL_|FUZZY_|IP_SCORE|SPAMBUNTU_POLICY_\w+_REP)", "reputation"), (r"^BAYES_SPAM$", "bayes"), (r"^(SPAMBUNTU_IMAGE_ONLY|R_SUSPICIOUS_IMAGES|ZERO_FONT|R_MIXED_CHARSET)$", "hidden"),
-    (r"^(R_SPF_(SOFT)?FAIL|R_DKIM_REJECT|DMARC_POLICY_|VIOLATED_DIRECT_SPF|AUTH_NA)", "identity"), (r"^(FORGED_|SPOOF|REPLYTO_|FREEMAIL_REPLYTO|FROM_NEQ)", "sender"),
-    (r"^(HFILTER_|RDNS_|RCVD_|MISSING_|DATE_IN|INVALID_)", "server"), (r"^(SUBJ|BODY_|MIME_HTML_ONLY|HTML_|MANY_|PHONE)", "content"),
-))
-
-
-def user_reasons(spamd_result: str) -> list:
-    """Raisons compréhensibles par un destinataire, la plus importante d'abord. Le blocage qu'il a demandé passe en premier."""
-    out = []
-    for sym in spamd_symbols(spamd_result):
-        if sym["score"] > 0 or sym["name"] == "SPAMBUNTU_USER_BLOCK":
-            code = next((c for pattern, c in USER_REASONS if pattern.search(sym["name"])), "")
-            if code and code not in out:
-                out.append(code)
-    out.sort(key=lambda c: c != "blocked")
-    return out[:3]
 
 
 def view(rec: dict, names: dict, rebuilt_at: float = 0) -> dict:
@@ -313,7 +294,7 @@ def undecided(item: dict) -> bool:
 def _version() -> str:
     """Change dès que la description d'un message changerait : le code de ce module ou les symboles déclarés par les moteurs."""
     digest = hashlib.sha256(json.dumps(engines.declared(), sort_keys=True).encode())
-    for path in (Path(__file__), HERE / "spambuntu_qindex.py"):
+    for path in (Path(__file__), HERE / "spambuntu_qindex.py", HERE / "spambuntu_explain.py"):
         digest.update(path.read_bytes())
     return digest.hexdigest()[:16]
 

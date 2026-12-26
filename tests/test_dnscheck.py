@@ -104,14 +104,14 @@ def test_dkim_without_key_depends_on_what_the_gateway_does():
 
 # ------------------------------------------------------------------ DMARC
 
-READY = {D: {"total": 5000, "rate": 99.2, "days": 20}}
+READY = {D: {"total": 5000, "rate": 99.2, "days": 30}}
 
 
 @pytest.mark.parametrize("record,rates,level,recommended", [
     (None, {}, "error", "v=DMARC1; p=none; rua=mailto:dmarc@exemple.fr"),
     ("v=DMARC1; p=none", READY, "warn", "v=DMARC1; p=none; rua=mailto:dmarc@exemple.fr"),
     ("v=DMARC1; p=none; rua=mailto:a@exemple.fr", {}, "warn", None),
-    ("v=DMARC1; p=none; rua=mailto:a@exemple.fr", READY, "warn", "v=DMARC1; p=quarantine; pct=25; rua=mailto:a@exemple.fr"),
+    ("v=DMARC1; p=none; rua=mailto:a@exemple.fr", READY, "warn", "v=DMARC1; p=quarantine; rua=mailto:a@exemple.fr"),
     ("v=DMARC1; p=quarantine; pct=25; adkim=s; rua=mailto:a@exemple.fr", READY, "warn", "v=DMARC1; p=quarantine; adkim=s; rua=mailto:a@exemple.fr"),
     ("v=DMARC1; p=quarantine; rua=mailto:a@exemple.fr", READY, "ok", "v=DMARC1; p=reject; rua=mailto:a@exemple.fr"),
     ("v=DMARC1; p=quarantine; rua=mailto:a@exemple.fr", {D: {"total": 5000, "rate": 80, "days": 20}}, "ok", None),

@@ -27,12 +27,15 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # exécuté avec python3 -I
 import spambuntu_ai as ai  # noqa: E402
+import spambuntu_bank as bank  # noqa: E402
 import spambuntu_events as events  # noqa: E402
 import spambuntu_senders as senders  # noqa: E402
 import spambuntu_similarity as similar  # noqa: E402
 
 BIND = ("127.0.0.1", 11340)
 MAX_BODY = 4 * 1024 * 1024
+BIG_BODY = 256 * 1024                       # au-delà, peu de messages à la fois : le service n'a que 512 Mo
+BIG_WAIT = 2.0                              # Rspamd en attend 4
 PENDING_MAX = 500
 PENDING_TTL = 600
 PRINTS = "prints.jsonl"                     # empreintes en attente du collecteur « spambuntu-threats » (root)
@@ -81,8 +84,8 @@ class Engine:
             self.cache.purge(max(1, cfg["similar_hours"]) * 3600)
 
     @staticmethod
-    def _extract(raw: bytes, meta: dict, cfg: dict) -> dict:
-        parts = ai.extract(raw, cfg["max_chars"])
+    def _extract(raw: bytes, meta: dict, cfg: dict, on_file=None) -> dict:
+        parts = ai.extract(raw, cfg["max_chars"], on_file, (meta["author_name"], meta["author"]))
         if meta.get("truncated") and parts["files"]:
             parts["files"] = parts["files"][:-1]            # gros message coupé par Rspamd : l'empreinte de la dernière pièce serait fausse
         return parts
@@ -91,13 +94,30 @@ class Engine:
 
     def sender(self, raw: bytes, meta: dict) -> dict:
         cfg = self.config()
-        parts = self._extract(raw, meta, cfg)
+        documents = bank.Documents() if cfg["sender_mode"] != "off" and not meta["internal"] else None
+        parts = self._extract(raw, meta, cfg, documents)
+        if documents:
+            parts["ibans"] = list(dict.fromkeys([*bank.find(f"{parts['subject']}\n{parts['full_text']}"), *documents.ibans]))
         meta = {**meta, "auth": meta["authenticated"], "hour": time.localtime(self.now()).tm_hour}
         out = {"ok": True, "mode": cfg["sender_mode"], "signals": [], "ai": cfg["mode"] != "off"}
-        observed = {"signals": [], "facts": [], "known": 0, "warm": False}
+        observed = {"signals": [], "facts": [], "known": 0, "warm": False, "alerts": []}
         if cfg["sender_mode"] != "off" and not meta["internal"]:
-            observed = self.base.observe(meta, parts, cfg["sender_warmup_days"])
+            observed = self.base.observe(meta, parts, cfg["sender_warmup_days"], cfg["iban_trust_days"])
             out["signals"] = observed["signals"]
+            for key, codes in (("iban_action", senders.IBAN_CODES), ("thread_action", senders.THREAD_CODES)):
+                raised = [s for s in observed["signals"] if s["code"] in codes]
+                if cfg[key] == "observe":                    # au journal, même quand le reste est actif ; NEW_IBAN existait avant ce réglage et n'en dépend pas
+                    for s in raised:
+                        if s["code"] != "NEW_IBAN":
+                            s["publish"] = False
+                elif raised and cfg[key] != "signal":        # réglage propre à cette fraude : publié même quand le reste est en observation
+                    for s in raised:
+                        s["publish"] = True
+                    if cfg[key] == "quarantine":
+                        out["quarantine"] = raised[0]["text"]
+            if observed["alerts"] and not meta["rescan"]:
+                with contextlib.suppress(sqlite3.Error):
+                    self.base.note_alerts(observed["alerts"], meta["qid"])
         if not meta["rescan"]:
             if not meta["internal"]:
                 self._print(meta, parts)
@@ -176,10 +196,10 @@ class Engine:
             item = self.pending.pop(uid, None)
         if item is None or item["meta"]["rescan"] or action not in ("no action", "add header", "rewrite subject") or self.config()["sender_mode"] == "off":
             return False
-        # Un message livré avec un marquage et un signal fort est trop douteux pour devenir une habitude.
-        if any(s["code"] in ("THREAD_HIJACK", "NAME_NEW_ADDRESS", "NEW_IBAN") for s in item["observed"]["signals"]) and action != "no action":
+        codes = [s["code"] for s in item["observed"]["signals"]]
+        if any(code in senders.STRONG for code in codes) and action != "no action":
             return False
-        self.base.commit(item["meta"], item["parts"])
+        self.base.commit(item["meta"], item["parts"], codes, action == "no action")
         return True
 
 
@@ -199,6 +219,8 @@ def read_meta(headers) -> dict:
         "uid": re.sub(r"\W", "", text("uid", 64)),
         "qid": re.sub(r"\W", "", text("qid", 25)),
         "env_from": text("env_from", 254).lower(),
+        "author": text("author", 254).lower(),
+        "author_name": text("author_name", 120),
         "rcpts": rcpts,
         "ip": text("ip", 45),
         "country": country if re.fullmatch(r"[A-Z]{2}", country) else "",
@@ -210,9 +232,13 @@ def read_meta(headers) -> dict:
     }
 
 
+EMPTY = {"ok": True, "used": False, "points": 0.0, "symbols": [], "signals": []}
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = "spambuntu-aid"
     engine: Engine
+    big = threading.BoundedSemaphore(6)
 
     def log_message(self, *args):
         pass
@@ -238,6 +264,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._reply(400, {"ok": False, "error": "longueur manquante"})
         if not 0 < length <= MAX_BODY:
             return self._reply(413, {"ok": False, "error": "message trop gros"})
+        if length <= BIG_BODY or self.path != "/sender":           # la lecture par le LLM dure : elle a sa propre limite (max_parallel)
+            return self._answer(length)
+        if not self.big.acquire(timeout=BIG_WAIT):       # rafale de gros messages : celui-ci passe sans signal, plutôt que d'épuiser la mémoire
+            self.close_connection = True
+            return self._reply(200, {**EMPTY, "reason": "service occupé"})
+        try:
+            self._answer(length)
+        finally:
+            self.big.release()
+
+    def _answer(self, length: int) -> None:
         raw = self.rfile.read(length)
         meta = read_meta(self.headers)
         try:
@@ -252,7 +289,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             result = self.engine.analyze(raw, meta, score)
         except (ai.AIError, sqlite3.Error, OSError, ValueError, KeyError, TypeError) as exc:
             print(f"{self.path} : {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr, flush=True)
-            return self._reply(200, {"ok": True, "used": False, "points": 0.0, "symbols": [], "signals": [], "reason": str(exc)[:200]})
+            return self._reply(200, {**EMPTY, "reason": str(exc)[:200]})
         shadow = result.get("shadow")
         self._reply(200, {"ok": True, "used": result["used"], "points": result["points"], "symbols": result["symbols"],
                           "explanation": result.get("explanation", ""), "reason": result.get("reason", ""), "failed": bool(result.get("failed")),

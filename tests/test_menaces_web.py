@@ -251,7 +251,7 @@ def test_ai_pages(site):
 
 def test_ai_form_covers_every_setting_and_tabs_do_not_erase_each_other(site, tmp_path):
     html = get(site, "/ia")
-    in_other_tab = {"sender_mode", "sender_retention_days", "sender_warmup_days", "max_chars", "exclude_groups"}
+    in_other_tab = {"sender_mode", "sender_retention_days", "sender_warmup_days", "max_chars", "exclude_groups", "iban_action", "thread_action", "iban_trust_days"}
     for key in set(ai.DEFAULTS) - in_other_tab - {"triggers"}:
         assert f'name="{key}"' in html, key
     assert all(f'name="trigger_{t}"' in html for t in ai.TRIGGERS)
@@ -278,6 +278,34 @@ def test_ai_form_covers_every_setting_and_tabs_do_not_erase_each_other(site, tmp
     assert second["sender_mode"] == "active" and second["sender_warmup_days"] == 3 and second["min_confidence"] == 0.7 and second["triggers"]["vip"] and not second["triggers"]["payment"]
     r = site.client.post("/ia", data={**form, "endpoint": "http://clair.test", "csrf_token": csrf(site.client, "/")})
     assert r.status_code == 422 and "http://clair.test" in r.get_data(as_text=True)      # la saisie n'est pas perdue
+
+
+def test_fraud_page(site, tmp_path):
+    alert = {"ref": "0123456789abcdef", "t": 5, "last": 5, "n": 2, "code": "NEW_IBAN", "country": "DE", "sender": EVIL + "@x.test", "qid": "4ABC", "state": "", "decided": 0}
+    real, calls = site.app.config["TOOL_RUNNER"], []
+
+    def run(program, args, timeout=60, stdin=None):
+        if args[0] not in ("iban-alerts", "iban-decide"):
+            return real(program, args, timeout, **({"stdin": stdin} if stdin is not None else {}))
+        calls.append((args, stdin))
+        return {"ok": True, "alerts": [alert, {**alert, "ref": "f" * 16, "state": "refused"}]}
+
+    site.app.config["TOOL_RUNNER"] = run
+    html = get(site, "/ia/fraude")
+    assert "Nouveau RIB" in html and EVIL not in html and "Annuler cette décision" in html
+    post(site, "/ia/fraude", iban_action="banner", thread_action="quarantine", iban_trust_days="0")
+    asked = json.loads((tmp_path / "aiconf" / "ai-request.json").read_text())
+    assert (asked["iban_action"], asked["thread_action"], asked["iban_trust_days"], asked["endpoint"]) == ("banner", "quarantine", 0, "https://ollama.test")
+    assert "Les bannières sont désactivées" in get(site, "/ia/fraude")
+    post(site, "/ia/expediteurs", sender_mode="active", sender_retention_days="200", sender_warmup_days="3")
+    assert json.loads((tmp_path / "aiconf" / "ai-request.json").read_text())["thread_action"] == "quarantine"
+    calls.clear()
+    post(site, "/ia/fraude/iban", ref="0123456789abcdef", verdict="partner", iban="DE89 3704 0044 0532 0130 00")
+    assert calls[:1] == [(["iban-decide", "--ref", "0123456789abcdef", "--as", "partner"], "DE89 3704 0044 0532 0130 00")]      # jamais dans les arguments
+    calls.clear()
+    for bad in ({"ref": "--clear", "verdict": "partner"}, {"ref": "0123456789abcdef", "verdict": "payer"}, {}):
+        post(site, "/ia/fraude/iban", **bad)
+    assert not [c for c in calls if c[0][0] == "iban-decide"]
 
 
 def test_evaluation_request(site, tmp_path):

@@ -14,6 +14,9 @@ AI_UNIT = "spambuntu-ai-apply.service"
 EVAL_UNIT = "spambuntu-ai-evaluate.service"
 TOOL = "spambuntu-ai"
 SENDER_FIELDS = ("sender_mode", "sender_retention_days", "sender_warmup_days")
+FRAUD_FIELDS = ("iban_action", "thread_action", "iban_trust_days")
+IBAN_DECISIONS = {"partner": "IBAN confirmé : il ne sera plus signalé pour ce correspondant", "own": "IBAN ajouté à vos propres comptes : il ne sera plus signalé",
+                  "refused": "IBAN refusé : il sera signalé quel que soit l'expéditeur", "reset": "Décision annulée : l'IBAN est de nouveau à vérifier"}
 SENDER_TEXTS = {
     "FIRST_CONTACT": ("Premier contact", "Information : visible par les règles et les bannières, sans effet sur le score."),
     "NAME_NEW_ADDRESS": ("Correspondant connu, adresse nouvelle", "Le nom affiché est habituel, l'adresse ne l'est pas."),
@@ -21,8 +24,11 @@ SENDER_TEXTS = {
     "AUTH_BREAK": ("Authentification perdue", "Un expéditeur toujours authentifié ne l'est plus."),
     "HABIT_BREAK": ("Habitudes rompues", "Au moins deux changements parmi le pays, le logiciel, l'heure et la signature."),
     "FAKE_REPLY": ("Fausse réponse", "« Re: » sans échange d'origine, d'un expéditeur peu connu."),
+    "THREAD_LOOKALIKE": ("Fil repris par un imitateur", "Réponse à un échange réel depuis un domaine qui ressemble à celui d'un participant."),
+    "THREAD_NAME": ("Fil repris sous un nom connu", "Réponse à un échange réel sous le nom d'un participant, avec une autre adresse."),
     "THREAD_HIJACK": ("Fil détourné", "Réponse à un échange réel par quelqu'un qui n'y participait pas."),
     "NEW_IBAN": ("Nouveau RIB", "Un partenaire communique un IBAN qu'il n'avait jamais utilisé."),
+    "IBAN_LOOKALIKE": ("RIB envoyé par un imitateur", "IBAN inconnu, venu d'une adresse qui ressemble à celle d'un correspondant."),
 }
 TRIGGER_NAMES = {"window": "Score ambigu", "request": "Demande d'un administrateur", **aicfg.TRIGGERS}
 
@@ -98,7 +104,8 @@ def register(app, kit):
 
     def show(template, tab, status=200, **data):
         tabs = [("settings", "Réglages", url_for("ai_page")), ("quality", "Qualité", url_for("ai_quality")), ("evaluation", "Évaluation des modèles", url_for("ai_evaluation")),
-                ("senders", "Contexte de l'expéditeur", url_for("ai_senders")), ("privacy", "Confidentialité et exemples", url_for("ai_privacy"))]
+                ("senders", "Contexte de l'expéditeur", url_for("ai_senders")),
+                ("fraud", "IBAN et échanges détournés", url_for("ai_fraud")), ("privacy", "Confidentialité et exemples", url_for("ai_privacy"))]
         base = dict(pending=(state_dir() / "ai-request.json").exists(), status=upd.read_json(state_dir() / "ai-status.json", None))
         return kit.no_store(render_template(template, active="ai", tab=tab, tabs=tabs, info=aicfg, **{"cfg": current(), **base, **data}), status)
 
@@ -151,7 +158,7 @@ def register(app, kit):
             new = parse_ai_form(request.form)
             # Les réglages de l'onglet « Contexte de l'expéditeur » ne sont pas dans ce formulaire : ils sont conservés.
             now = current()
-            submit({**new, **{k: now[k] for k in SENDER_FIELDS}, "max_chars": now["max_chars"]}, "Configuration envoyée : application et test de connexion en cours…")
+            submit({**new, **{k: now[k] for k in (*SENDER_FIELDS, *FRAUD_FIELDS)}, "max_chars": now["max_chars"]}, "Configuration envoyée : application et test de connexion en cours…")
         except aicfg.AIError as exc:
             try:
                 typed = {**current(), **{k: v for k, v in parse_ai_form(request.form).items() if k in aicfg.DEFAULTS}}
@@ -243,7 +250,7 @@ def register(app, kit):
                 kit.flash("error", "Cochez la case de confirmation avant d'effacer la base")
                 return redirect(url_for("ai_senders"))
             result = kit.tool(TOOL, ["senders", "--clear"])
-            kit.audit("ai.senders.clear")
+            kit.audit("ai.senders_clear")
             kit.flash(
                 "success" if result.get("ok") else "error",
                 "Base effacée : la passerelle recommence à apprendre" if result.get("ok") else result.get("error") or "Effacement impossible",
@@ -255,6 +262,39 @@ def register(app, kit):
         except (aicfg.AIError, ValueError) as exc:
             kit.flash("error", f"Réglages refusés : {exc if isinstance(exc, aicfg.AIError) else 'nombre attendu'}")
         return redirect(url_for("ai_senders"))
+
+    # ------------------------------------------------------------------ IBAN et échanges détournés
+
+    @app.get("/ia/fraude")
+    @kit.require("config.read")
+    def ai_fraud():
+        found = kit.tool(TOOL, ["iban-alerts"])
+        return show("ia_fraude.html", "fraud", alerts=found.get("alerts", []), error=None if found.get("ok") else found.get("error"), names=SENDER_TEXTS,
+                    banners=bool(kit.load("banners")["enabled"]))
+
+    @app.post("/ia/fraude")
+    @kit.require("config.write")
+    def ai_fraud_save():
+        try:
+            values = {"iban_action": request.form.get("iban_action", ""), "thread_action": request.form.get("thread_action", ""), "iban_trust_days": int(request.form.get("iban_trust_days", ""))}
+            submit({**current(), **values}, "Réglages envoyés : application en cours…")
+        except (aicfg.AIError, ValueError) as exc:
+            kit.flash("error", f"Réglages refusés : {exc if isinstance(exc, aicfg.AIError) else 'nombre attendu'}")
+        return redirect(url_for("ai_fraud"))
+
+    @app.post("/ia/fraude/iban")
+    @kit.require("config.write")
+    def ai_iban_decide():
+        ref, verdict = request.form.get("ref", ""), request.form.get("verdict", "")
+        if not (ref.isalnum() and len(ref) == 16 and verdict in IBAN_DECISIONS):
+            kit.flash("error", "Choisissez une décision")
+            return redirect(url_for("ai_fraud"))
+        # L'IBAN passe par l'entrée standard : jamais dans une ligne de commande, un journal ou l'audit.
+        result = kit.tool(TOOL, ["iban-decide", "--ref", ref, "--as", verdict], stdin=request.form.get("iban", "")[:80] if verdict in ("partner", "own") else "")
+        if result.get("ok"):
+            kit.audit("ai.iban_decide", ref=ref, verdict=verdict)
+        kit.flash("success" if result.get("ok") else "error", IBAN_DECISIONS[verdict] if result.get("ok") else result.get("error") or "Décision non enregistrée")
+        return redirect(url_for("ai_fraud"))
 
     # ------------------------------------------------------------------ confidentialité et exemples
 

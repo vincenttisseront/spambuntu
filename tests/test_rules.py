@@ -39,7 +39,7 @@ def custom(rule_id="inbound_test", **over):
 
 def test_default_rules_mirror_the_reference_layout():
     items = default()
-    assert ids(items) == ["inbound_blocked", "policy_reject", "inbound_malware", "inbound_impostor", "inbound_phish", "policy_att", "policy_url", "user_block",
+    assert ids(items) == ["inbound_blocked", "policy_reject", "inbound_malware", "inbound_impostor", "inbound_phish", "policy_att", "policy_url", "policy_fraud", "user_block",
                           "inbound_safe", "inbound_dmarc", "policy_auth", "policy_rep", "user_safe", "inbound_spam_definite", "inbound_spam", "policy_tag",
                           "inbound_junk", "inbound_bulk", "inbound_lowpriority", "inbound_notspam"]
     assert items[-1]["id"] == rules.LAST_RULE and items[-1]["enabled"]

@@ -98,6 +98,22 @@ en-têtes ajoutés ou retirés, alerte à l'administrateur.
 « Observation seulement » : la règle compte les messages, ne change rien à leur sort et n'arrête pas l'évaluation. Vérifiez le résultat dans
 la colonne « 24 h », puis terminez l'observation avec le bouton ▷ de la liste. À faire avant toute règle qui rejette ou supprime.
 
+## Rejouer une règle sur 30 jours
+
+Dans l'éditeur d'une règle entrante, « Rejouer sur 30 jours » montre ce qu'elle aurait changé, à son rang dans la liste, avant de l'enregistrer : combien de messages
+auraient eu un autre sort, lequel, et des exemples. Rien n'est enregistré. Une règle désactivée ou en observation est rejouée comme si elle était active.
+
+Le rejeu lit la base des menaces (page Menaces, « Conservation des messages ») ; aucun contenu n'est conservé en plus. Le nombre de jours réel dépend donc de ce réglage et de la date d'installation.
+
+| Conditions | Rejeu |
+| --- | --- |
+| Scores, SPF, DKIM, DMARC, ARC, verdicts et politiques des moteurs, règle Rspamd, premier contact, adresse IP, pays, taille, date et heure, expéditeur d'enveloppe, destinataires (20 premiers), groupes et listes | exact |
+| Adresse de l'expéditeur, adresse affichée, groupe de l'expéditeur, liste sûre, liste de blocage | jugé sur l'adresse d'enveloppe : l'adresse affichée n'est pas conservée |
+| Objet, texte, en-têtes, langue, contenu sensible, nom affiché, pièces jointes, liens, nom du serveur (DNS inverse, HELO), compte authentifié | impossible : le résultat est un maximum, donné par les autres conditions |
+
+Une règle qui ne porte que sur la dernière ligne ne peut pas être rejouée : enregistrez-la en observation. Ne sont pas rejoués : le courrier sortant et les refus faits avant les règles. Les listes et les groupes sont
+ceux d'aujourd'hui. Les scores et les symboles sont ceux du jour de réception : le rejeu ne dit pas ce qu'un moteur réglé autrement aurait trouvé. Au-delà de 300 000 messages ou de 20 secondes, il s'arrête et le signale.
+
 ## Règles fournies
 
 | Règle | Rôle |
@@ -106,6 +122,7 @@ la colonne « 24 h », puis terminez l'observation avec le bouton ▷ de la list
 | `policy_reject` | refus décidés par les pages Authentification, Pièces jointes, Liens, Réputation |
 | `inbound_malware`, `inbound_impostor`, `inbound_phish` | dangers : quarantaine de l'administrateur |
 | `policy_att`, `policy_url` | quarantaines décidées par les pages Pièces jointes et Liens |
+| `policy_fraud` | quarantaines décidées par la page Analyse IA, onglet « IBAN et échanges détournés » |
 | `user_block` | expéditeur bloqué par le destinataire (portail) : quarantaine accessible |
 | `inbound_safe` | liste sûre, expéditeur authentifié : livraison |
 | `inbound_dmarc` | échec DMARC avec politique « reject » : rejet |

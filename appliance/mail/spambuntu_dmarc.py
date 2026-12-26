@@ -5,6 +5,7 @@
   spambuntu-dmarc import --upload ID [--name N]  fichier déposé dans la console (.xml, .gz, .zip)
   spambuntu-dmarc overview [--days N] [--domain D]
   spambuntu-dmarc rates                          conformité par domaine (30 jours)
+  spambuntu-dmarc guide                          assistant : étape de chaque domaine vers p=reject (voir spambuntu_dmarcguide)
   spambuntu-dmarc report --id N
   spambuntu-dmarc classify --source CLÉ --as legit|spoof|none
   spambuntu-dmarc delete --id N
@@ -21,6 +22,7 @@ import argparse
 import contextlib
 import email
 import email.policy
+import email.utils
 import io
 import ipaddress
 import json
@@ -185,7 +187,8 @@ def parse_report(xml: bytes, now: float | None = None) -> dict:
                 report.update(org=_text(node, "org_name", 120), email=_text(node, "email", 200), report_id=_text(node, "report_id", 200), begin=begin,
                               end=_integer(_text(node, "date_range/end", 14), begin, begin + 40 * 86400, "date de fin"))
             elif node.tag == "policy_published":
-                pct = _text(node, "pct", 4)
+                # « testing » (RFC 9990, étiquette t=y) : politique publiée mais pas appliquée, comme pct=0 autrefois.
+                pct = "0" if _text(node, "testing", 4).lower() == "y" else _text(node, "pct", 4)
                 report.update(domain=_host(_text(node, "domain")), p=_choice(_text(node, "p"), ("none", "quarantine", "reject")),
                               sp=_choice(_text(node, "sp"), ("none", "quarantine", "reject")), pct=min(int(pct), 100) if pct.isdigit() else 100,
                               adkim=_choice(_text(node, "adkim"), ("r", "s"), "r"), aspf=_choice(_text(node, "aspf"), ("r", "s"), "r"))
@@ -233,13 +236,16 @@ def database(path: Path | None = None):
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.executescript(SCHEMA)
+        if "sender" not in {r[1] for r in connection.execute("PRAGMA table_info(reports)")}:        # base d'une version précédente
+            with contextlib.suppress(sqlite3.OperationalError):
+                connection.execute("ALTER TABLE reports ADD COLUMN sender TEXT")
         with connection:
             yield connection
     finally:
         connection.close()
 
 
-def store(db, report: dict, source: str, domains: list, verified=None, now: float | None = None) -> int:
+def store(db, report: dict, source: str, domains: list, verified=None, now: float | None = None, sender: str | None = None) -> int:
     now = int(now or time.time())
     if not any(report["domain"] == d or report["domain"].endswith("." + d) for d in domains):
         raise ReportError(f"{report['domain']} n'est pas un domaine protégé")
@@ -249,11 +255,11 @@ def store(db, report: dict, source: str, domains: list, verified=None, now: floa
     middle = (report["begin"] + report["end"]) // 2
     try:
         cursor = db.execute(
-            "INSERT INTO reports (org, email, report_id, domain, begin, end, day, p, sp, pct, adkim, aspf, received, source, verified, messages, passed)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO reports (org, email, report_id, domain, begin, end, day, p, sp, pct, adkim, aspf, received, source, verified, messages, passed, sender)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (report["org"] or "inconnu", report["email"], report["report_id"], report["domain"], report["begin"], report["end"],
              time.strftime("%Y-%m-%d", time.gmtime(middle)), report["p"], report["sp"], report["pct"], report["adkim"], report["aspf"], now, source, verified,
-             sum(r["count"] for r in rows), sum(r["count"] for r in rows if r["dkim"] or r["spf"])))
+             sum(r["count"] for r in rows), sum(r["count"] for r in rows if r["dkim"] or r["spf"]), sender))
     except sqlite3.IntegrityError:
         raise ReportError("rapport déjà enregistré") from None
     db.executemany(f"INSERT INTO records (report, {', '.join(RECORD_FIELDS)}) VALUES (?{',?' * len(RECORD_FIELDS)})",
@@ -267,7 +273,7 @@ def ignore(db, sender: str, subject: str, reason: str, now: float | None = None)
     db.execute("DELETE FROM ignored WHERE rowid NOT IN (SELECT rowid FROM ignored ORDER BY at DESC, rowid DESC LIMIT ?)", (IGNORED_KEPT,))
 
 
-def add_files(db, files: list, source: str, domains: list, verified=None, now: float | None = None) -> tuple:
+def add_files(db, files: list, source: str, domains: list, verified=None, now: float | None = None, sender: str | None = None) -> tuple:
     """Enregistre les rapports trouvés dans des fichiers. ([rapports], [motifs de refus])"""
     stored, refused = [], []
     for data in files[:MAX_FILES]:
@@ -277,7 +283,7 @@ def add_files(db, files: list, source: str, domains: list, verified=None, now: f
                 raise ReportError("ce fichier n'est ni du XML, ni une archive .gz ou .zip")
             for xml in found:
                 report = parse_report(xml, now)
-                ident = store(db, report, source, domains, verified, now)
+                ident = store(db, report, source, domains, verified, now, sender)
                 stored.append({"id": ident, "org": report["org"], "domain": report["domain"], "records": len(report["records"])})
         except ReportError as exc:
             refused.append(str(exc))
@@ -310,11 +316,14 @@ def ingest(data: bytes, db, conf: dict, now: float | None = None) -> dict:
         # Le premier en-tête est celui que la passerelle vient d'ajouter ; ceux de l'expéditeur sont plus bas.
         # « none » seul : message interne, remis par la passerelle elle-même ou par un réseau de confiance.
         checked = " ".join(str(message.get("Authentication-Results", "")).lower().split())
-        verified = int("dmarc=pass" in checked or bool(re.fullmatch(r"[^;]+; none", checked)))
+        # Chaque résultat DMARC doit être « pass » : l'adresse d'enveloppe, choisie par l'expéditeur, y est recopiée et peut contenir « dmarc=pass ».
+        proven = {"pass"} == set(re.findall(r";\s*dmarc\s*=\s*(\w+)", checked))
+        verified = int(proven or bool(re.fullmatch(r"[^;]+; none", checked)))
         if len(data) > MAX_MESSAGE:
             refused = ["message trop volumineux"]
         else:
-            stored, refused = add_files(db, message_files(message), "mail", conf.get("domains", []), verified, now)
+            stored, refused = add_files(db, message_files(message), "mail", conf.get("domains", []), verified, now,
+                                        _host(email.utils.parseaddr(sender)[1].rpartition("@")[2]) if proven else "")      # un message interne ne prouve pas qu'il vient de Google
     except (ValueError, LookupError, TypeError, AttributeError, RecursionError, MemoryError) as exc:
         refused.append(f"message illisible ({type(exc).__name__})")
     if not stored and not refused:
@@ -337,11 +346,13 @@ def _since(days: int, now: float) -> str:
     return time.strftime("%Y-%m-%d", time.gmtime(now - days * 86400))
 
 
-def sources(db, since: str, domain: str = "") -> list:
-    """Sources d'envoi regroupées (voir source_key), celles à traiter d'abord."""
+def sources(db, since: str, domain: str = "", reports: list | None = None) -> list:
+    """Sources d'envoi regroupées (voir source_key), celles à traiter d'abord. `reports` : ces rapports seulement."""
     where, args = "reports.day >= ?", [since]
     if domain:
         where, args = where + " AND reports.domain = ?", [*args, domain]
+    if reports is not None:
+        where, args = where + " AND reports.id IN (SELECT value FROM json_each(?))", [*args, json.dumps(reports)]
     decisions = {r["source"]: r["status"] for r in db.execute("SELECT source, status FROM decisions")}
     groups: dict = {}
     for row in db.execute(f"""
@@ -404,14 +415,12 @@ def overview(db, days: int, domain: str = "", now: float | None = None) -> dict:
 
 
 def rates(db, days: int = 30, now: float | None = None) -> dict:
-    """{domaine: {"total", "rate", "days"}} hors sources déclarées usurpatrices : base des recommandations de politique."""
-    since, out = _since(days, now or time.time()), {}
-    for row in db.execute("SELECT DISTINCT domain FROM reports WHERE day >= ? LIMIT 300", (since,)).fetchall():
-        domain = row["domain"]
-        found = [s for s in sources(db, since, domain) if s["decision"] != "spoof"]
-        total, passed = sum(s["total"] for s in found), sum(s["passed"] for s in found)
-        seen = db.execute("SELECT count(DISTINCT day) FROM reports WHERE day >= ? AND domain = ?", (since, domain)).fetchone()[0]
-        out[domain] = {"total": total, "rate": round(100 * passed / total, 1) if total else 0, "days": seen}
+    """{domaine: {"total", "rate", "days", "blockers"}} hors usurpations et rapports non prouvés : base des recommandations de politique."""
+    import spambuntu_dmarcguide as guide
+    now, out = now or time.time(), {}
+    for row in db.execute("SELECT DISTINCT domain FROM reports WHERE day >= ? LIMIT 300", (_since(days, now),)).fetchall():
+        e = guide.evidence(db, row["domain"], now, days)
+        out[row["domain"]] = {"total": e["total"], "rate": e["rate"], "days": e["days"], "blockers": len(e["unknown"]) + len(e["fix"])}
     return out
 
 
@@ -560,6 +569,9 @@ def execute(args, conf: dict) -> dict:
             return overview(db, args.days, domain)
         if args.cmd == "rates":
             return {"rates": rates(db)}
+        if args.cmd == "guide":
+            import spambuntu_dmarcguide as guide
+            return {"domains": guide.run(db, conf)}
         if args.cmd == "report":
             return {"report": report_view(db, args.id)}
         if args.cmd == "classify":
@@ -573,7 +585,7 @@ def execute(args, conf: dict) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="spambuntu-dmarc", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("ingest", "rates", "maintain", "send"):
+    for name in ("ingest", "rates", "guide", "maintain", "send"):
         sub.add_parser(name)
     p = sub.add_parser("import")
     p.add_argument("--upload", required=True)

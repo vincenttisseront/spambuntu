@@ -9,6 +9,8 @@
   spambuntu-ai note < faits.json                 note de synthèse à partir de faits (aucun contenu)
   spambuntu-ai evaluate --from-request | evaluation     qualité des modèles sur des messages étiquetés
   spambuntu-ai senders [--clear]                 base du contexte des expéditeurs
+  spambuntu-ai iban-alerts                       IBAN signalés, à confirmer ou à refuser
+  spambuntu-ai iban-decide --ref REF --as partner|own|refused|reset < IBAN vérifié
   spambuntu-ai apply --from-request              root : demande déposée par la console
 
 Principes de sécurité (le message est une entrée hostile, le serveur LLM est un tiers) :
@@ -106,7 +108,11 @@ DEFAULTS = {
     "sender_mode": "observe",           # off | observe (signaux journalisés) | active (signaux transmis aux règles)
     "sender_retention_days": 365,
     "sender_warmup_days": 14,           # apprentissage avant de signaler un premier contact
+    "iban_action": "signal",            # observe (imitations au journal seulement) | signal (selon sender_mode) | banner (publié même en observation) | quarantine
+    "thread_action": "signal",          # idem, pour un fil repris par un imitateur
+    "iban_trust_days": 30,              # délai au bout duquel un nouvel IBAN non contesté est cru ; 0 : jamais sans confirmation
 }
+FRAUD_ACTIONS = ("observe", "signal", "banner", "quarantine")
 MAX_DEADLINE = 60                       # s : le délai de Rspamd (section « threats ») doit rester au-dessus
 BREAKER_FAILURES = 5
 BREAKER_PAUSE = 300
@@ -171,7 +177,8 @@ def validate(raw: dict) -> dict:
         raise AIError("Un modèle rapide est requis")
     if cfg["ca_file"] and not str(cfg["ca_file"]).startswith("/"):
         raise AIError("Le fichier d'autorité doit être un chemin absolu")
-    for key, choices in (("deep_when", ("doubt", "always")), ("vote", ("deep", "consensus", "severe")), ("sender_mode", ("off", "observe", "active"))):
+    for key, choices in (("deep_when", ("doubt", "always")), ("vote", ("deep", "consensus", "severe")), ("sender_mode", ("off", "observe", "active")),
+                         ("iban_action", FRAUD_ACTIONS), ("thread_action", FRAUD_ACTIONS)):
         if cfg[key] not in choices:
             raise AIError(f"Valeur inconnue : {key}")
     for key, lo, hi in (("ambiguous_min", -20, 100), ("ambiguous_max", -20, 100), ("max_add", 0, 20), ("min_confidence", 0, 1)):
@@ -180,7 +187,7 @@ def validate(raw: dict) -> dict:
     if cfg["ambiguous_min"] >= cfg["ambiguous_max"]:
         raise AIError("La fenêtre d'analyse est vide")
     for key, lo, hi in (("max_calls_per_hour", 1, 100000), ("max_parallel", 1, 32), ("timeout_s", 2, 120), ("max_chars", 500, 20000), ("max_message_kb", 16, 4096),
-                        ("similar_hours", 0, 168), ("sender_retention_days", 30, 1095), ("sender_warmup_days", 0, 60)):
+                        ("similar_hours", 0, 168), ("sender_retention_days", 30, 1095), ("sender_warmup_days", 0, 60), ("iban_trust_days", 0, 365)):
         if not isinstance(cfg[key], int) or isinstance(cfg[key], bool) or not lo <= cfg[key] <= hi:
             raise AIError(f"Valeur invalide : {key}")
     triggers = cfg["triggers"]
@@ -216,7 +223,10 @@ def load_config(path: Path = CONF_PATH) -> dict:
         raw = {}
     except (OSError, ValueError) as exc:
         raise AIError(f"Configuration illisible : {exc}") from None
-    return validate(raw if isinstance(raw, dict) else {})
+    raw = raw if isinstance(raw, dict) else {}
+    if raw.get("sender_mode") == "active":              # mode actif choisi avant ces contrôles : ils n'ont pas à retenir du courrier sans décision
+        raw = {"iban_action": "observe", "thread_action": "observe", **raw}
+    return validate(raw)
 
 
 def _read_json(path: Path, default):
@@ -941,6 +951,10 @@ def main(argv=None) -> int:
     f.add_argument("ident")
     s = sub.add_parser("senders")
     s.add_argument("--clear", action="store_true")
+    sub.add_parser("iban-alerts")
+    d = sub.add_parser("iban-decide")
+    d.add_argument("--ref", required=True)
+    d.add_argument("--as", dest="verdict", required=True, choices=("partner", "own", "refused", "reset"))
     for name in ("apply", "evaluate"):
         p = sub.add_parser(name)
         p.add_argument("--from-request", action="store_true", required=True)
@@ -973,6 +987,13 @@ def main(argv=None) -> int:
             if args.clear:
                 base.clear()
             out({"ok": True, **base.stats()})
+            return 0
+        if args.cmd in ("iban-alerts", "iban-decide"):
+            import spambuntu_senders as senders
+            base = senders.SenderBase(STATE_DIR)
+            if args.cmd == "iban-decide":                # l'IBAN arrive par l'entrée standard : une ligne de commande se lit dans la liste des processus
+                base.decide(args.ref, args.verdict, sys.stdin.buffer.read(200).decode("utf-8", "replace") if args.verdict in ("partner", "own") else "")
+            out({"ok": True, "alerts": base.alerts()})
             return 0
         if args.cmd == "corrections":
             out({"ok": True, "corrections": [{k: v for k, v in c.items() if k != "fp"} for c in Corrections().load()], "budget": State().status()})

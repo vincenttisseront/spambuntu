@@ -214,6 +214,7 @@ def main(argv=None) -> int:
             p.add_argument("--category", required=True)
             p.add_argument("--note", default="")
             p.add_argument("--example", action="store_true")
+    sub.add_parser("replay")                         # règle à rejouer, en JSON sur l'entrée standard
     p = sub.add_parser("ai-quality")
     p.add_argument("--days", type=int, default=30)
     args = ap.parse_args(argv)
@@ -254,6 +255,15 @@ def run(args, store: Store, now: float) -> dict:
         if not done:
             raise StoreError("Cette alerte est déjà traitée")
         return {"id": args.id}
+    if args.cmd == "replay":
+        import spambuntu_mail as mailcfg
+        import spambuntu_replay as replay
+        import spambuntu_rules as rulescfg
+        try:
+            rule, original, position = replay.request(sys.stdin.buffer.read(65536))
+            return replay.replay(store, mailcfg.load_config(), rule, original, position, now=now)
+        except (rulescfg.RulesError, mailcfg.MailError) as exc:
+            raise StoreError(str(exc)) from None
     if args.cmd == "ai-quality":
         return views.ai_quality(store, max(1, min(args.days, 365)), now, risky_categories())
     data = views.message(store, args.ident, held_ids())

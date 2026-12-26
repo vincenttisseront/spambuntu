@@ -67,15 +67,47 @@ Dans la fiche d'un message, « Corriger le verdict » enregistre votre jugement.
 | Deux habitudes rompues ou plus (pays, logiciel, heure, signature) | `SPAMBUNTU_SENDER_HABIT_BREAK` | 20 |
 | Fausse réponse | `SPAMBUNTU_SENDER_FAKE_REPLY` | 20 |
 | Fil détourné | `SPAMBUNTU_SENDER_THREAD_HIJACK` | 50 |
+| Fil repris par un domaine imitateur (s'ajoute au précédent) | `SPAMBUNTU_SENDER_THREAD_LOOKALIKE` | 60 |
+| Fil repris sous le nom d'un participant (s'ajoute au précédent) | `SPAMBUNTU_SENDER_THREAD_NAME` | 30 |
 | Nouveau RIB | `SPAMBUNTU_SENDER_NEW_IBAN` | 50 |
+| RIB envoyé par un imitateur | `SPAMBUNTU_SENDER_IBAN_LOOKALIKE` | 60 |
 
 La règle fournie `inbound_impostor` met en quarantaine à partir de 80 : aucun signal ne suffit seul, deux signaux forts oui.
 
 * Par défaut, les signaux sont en **observation** : seul `SPAMBUNTU_SENDER_MONITOR` apparaît dans le journal (le premier contact est toujours publié).
 * Pendant l'apprentissage (14 jours), aucun premier contact n'est signalé.
 * Seul un message **livré** enrichit la base. Le courrier sortant, s'il passe par la passerelle, fait de ses destinataires des correspondants connus ; sinon, une réponse attendue peut être vue comme un premier contact.
-* Un nouvel IBAN reste signalé pendant sept jours.
 * La base ne contient que des empreintes calculées avec un sel propre à la passerelle (`/var/lib/spambuntu/ai/salt`, 0600).
+
+## IBAN et échanges détournés
+
+Onglet « IBAN et échanges détournés ». Ces contrôles n'ont pas besoin du serveur d'IA, mais demandent que le contexte de l'expéditeur soit au moins en observation.
+
+| Effet | IBAN inhabituel, ou échange repris par un imitateur |
+| --- | --- |
+| Journal | les imitations sont notées sans effet, même en mode actif ; un nouvel IBAN d'un correspondant suit le contexte de l'expéditeur. C'est le réglage d'une passerelle **déjà en mode actif avant la mise à jour**, jusqu'à votre choix |
+| Signal (par défaut) | suit l'effet du contexte de l'expéditeur : journal en observation, points en mode actif |
+| Bannière | symbole publié même en observation ; bannières « paiement » ou « usurpation » si la page Bannières est activée. Le symbole compte alors aussi dans le score d'usurpation |
+| Quarantaine | en plus, symbole `SPAMBUNTU_POLICY_QUARANTINE_FRAUD` : la règle fournie `policy_fraud` retient le message, **même d'un expéditeur de la liste sûre** (sa boîte a pu être piratée) |
+
+**Où l'IBAN est lu.** Objet, texte et pièces jointes, pendant 2,5 secondes au plus par message : PDF (huit pages), Word, Excel, OpenDocument, texte, HTML. La forme du compte dans le pays, la longueur et la clé sont vérifiées ; ponctuation, espaces, caractères invisibles et lettres d'un autre alphabet ne gênent pas. Des PDF piégés peuvent user ce temps : les documents suivants ne sont alors pas lus, le message n'est pas retardé. Pas lus : une image ou un PDF numérisé, un document dans une archive ou protégé, un message de plus de 3 Mo, un RIB français écrit sans son IBAN.
+
+**Ce qui est retenu.** Une empreinte par IBAN et par correspondant (le domaine ; l'adresse complète pour une messagerie gratuite ; le client pour `onmicrosoft.com`). L'expéditeur est l'adresse lue et prouvée par Rspamd, seulement d'un message **authentifié** et **livré sans marquage**.
+
+* Le premier IBAN d'un correspondant sert de référence : il n'est signalé que si le message annonce un changement de coordonnées. La passerelle ne peut pas savoir si ce premier IBAN est le bon.
+* Un IBAN différent est signalé, puis cru après 30 jours sans refus (réglable ; 0 : jamais sans confirmation). Il est donc accepté si personne ne traite l'alerte : mettez 0 si vous les traitez toutes.
+* L'IBAN d'une adresse qui imite un correspondant (domaine à une faute près, autre extension, mot ajouté, homonyme) n'est jamais cru de lui-même.
+* De deux domaines ressemblants, l'imitateur est celui que la passerelle a vu en second. Si un domaine imitateur vous écrit **avant** le premier message du vrai correspondant, c'est ce dernier qui est signalé : confirmez son IBAN. Attendez quelques semaines d'apprentissage avant de choisir la quarantaine.
+* Un expéditeur qui a déjà six IBAN crus (plateforme de facturation) n'est plus signalé pour un IBAN de plus.
+
+**Vérifier un IBAN.** Appelez le correspondant à un numéro connu, puis saisissez l'IBAN qu'il dicte : la confirmation n'est acceptée que si c'est celui du message. « C'est l'un de nos comptes » évite les alertes quand un partenaire recopie votre propre IBAN. « Refuser » le signale ensuite quel que soit l'expéditeur. En quarantaine, libérez aussi le message : confirmer l'IBAN ne le libère pas.
+
+**Échanges.** Le message répond (`In-Reply-To`, `References`) à un message vu par la passerelle depuis moins de 90 jours. Les identifiants cités sont choisis par l'expéditeur : il doit figurer dans chaque échange cité, et un message qu'il a envoyé lui-même ne l'y fait pas entrer. Deux domaines ressemblants sont tenus pour de vrais participants si vous, ou le correspondant imité, les avez réunis dans un même message. Une réponse qui recopie l'échange sans ces en-têtes n'est vue que comme « fausse réponse ». Le courrier sortant doit passer par la passerelle pour qu'elle connaisse les échanges que vous commencez.
+
+```bash
+spambuntu-ai iban-alerts                                       # alertes et décisions
+echo "FR76…" | spambuntu-ai iban-decide --ref REF --as partner   # partner, own, refused, reset
+```
 
 ## Fichiers et commandes
 
