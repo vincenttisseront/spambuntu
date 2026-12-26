@@ -5,7 +5,8 @@
 
 Un filtre choisit librement l'expéditeur de sa réponse (« vacation :from »), et le webmail laisse écrire ce réglage dans le script : sans contrôle,
 chacun répondrait au nom d'un autre et la passerelle signerait. Une réponse dont l'en-tête From n'est pas une adresse du compte est écartée et inscrite
-au journal. Une redirection garde l'expéditeur du message reçu. Bibliothèque standard uniquement.
+au journal. Une redirection garde l'en-tête From du message reçu, mais part au nom du compte qui l'a demandée (enveloppe : sieve_redirect_envelope_from,
+dans dovecot.conf). Bibliothèque standard uniquement.
 """
 from __future__ import annotations
 

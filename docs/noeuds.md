@@ -87,8 +87,9 @@ revalidée sur la passerelle par `spambuntu_boxes.validate` ; `null` seulement s
 ### Ce que l'agent peut écrire
 `systemd/spambuntu-boxes-agent.service` le limite aux dossiers des comptes : `/etc/spambuntu`, Postfix, `/etc/dovecot/spambuntu`, `/var/lib/spambuntu`, et les listes de comptes du partage
 (`/etc/spambuntu-partage`), de la protection des accès (`/etc/spambuntu-guard`) et du service de connexion (`/etc/spambuntu-sso`). Ni le courrier, ni nginx, ni les programmes.
-- Ce qui touche au courrier après un ordre (partages d'un compte supprimé, abonnement des membres) est fait par `spambuntu-boxes-settle.service`. L'agent attend sa fin et ne lui laisse que la liste des comptes d'avant,
-  sans empreinte. En échec, la suite reste en attente et est reprise à la modification suivante.
+- Ce qui touche au courrier après un ordre (partages d'un compte supprimé, abonnement des membres) est fait par `spambuntu-boxes-settle.service`. L'agent attend sa fin, 90 secondes au plus (elle
+  continue ensuite sans lui), et ne lui laisse que la liste des comptes d'avant, sans empreinte. En échec, les comptes dont les partages n'ont pas pu être effacés restent en attente et sont repris à la modification
+  suivante ; l'ordre, lui, est annoncé réussi : l'échec n'est écrit que dans le journal du nœud (`journalctl -u spambuntu-boxes-settle`).
 - Une application coupée en route est terminée par `spambuntu-boxes-repair.service`.
 - `tests/test_agent_ecritures.py` joue chaque modification avec chaque fonction et échoue si une écriture sort de ces dossiers, ou si l'agent lance une commande non justifiée.
 

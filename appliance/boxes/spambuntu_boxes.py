@@ -266,8 +266,8 @@ def public_view(cfg: dict) -> dict:
 
 # --------------------------------------------------------------------------- mots de passe
 
-def _run(cmd, **kw):
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False, **kw)
+def _run(cmd, timeout=60, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False, **kw)
 
 
 def check_password(password) -> None:

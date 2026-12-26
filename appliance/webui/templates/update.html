@@ -52,7 +52,7 @@
 <section class="card" id="rollback-card" hidden>
   <h2>Version précédente</h2>
   <p>Vous pouvez revenir à la version <strong id="previous-label"></strong>. Vos données sont conservées. Vos réglages aussi, si cette version les accepte ;
-    sinon, ceux d'avant la mise à jour reviennent.{% if role == 'gateway' %} Vers la 0.4.0, rompez d'abord l'appairage des nœuds Boîtes (page Nœuds).{% else %} Vers la 0.4.0, n'y revenez pas après une migration grommunio : les comptes repris disparaîtraient.{% endif %}</p>
+    sinon, ceux d'avant la mise à jour reviennent.{% if role == 'gateway' %} Vers la 0.4.0, rompez d'abord l'appairage des nœuds Boîtes (page Nœuds). La 0.5.0 et les versions plus anciennes n'ont ni la quarantaine des fraudes, ni l'alerte « compte peut-être compromis » : ces protections s'arrêtent.{% else %} Vers la 0.4.0, n'y revenez pas après une migration grommunio : les comptes repris disparaîtraient.{% endif %}</p>
   <div class="actions"><button id="btn-rollback" type="button" class="danger">{{ icon('history') }}Revenir à cette version</button></div>
 </section>
 {% endif %}

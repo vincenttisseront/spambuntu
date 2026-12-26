@@ -42,6 +42,7 @@ SHARE_DIR = VMAIL / ".partage"                      # index de Dovecot : qui a p
 MAKE_SHARE_DIR = ["runuser", "-u", "vmail", "--", "install", "-d", "-m", "0700", str(SHARE_DIR)]      # avec les droits de « vmail », à qui est /var/vmail : root n'y suit aucun lien
 PENDING_NAME = "partage-suite.json"                 # dans STATE_DIR : comptes et accès d'avant, que l'agent laisse à SETTLE_UNIT
 SETTLE_UNIT = "spambuntu-boxes-settle.service"
+SETTLE_WAIT = 90                                    # secondes : au-delà, la passerelle (150 s pour tout l'ordre) croirait la modification perdue ; l'unité continue seule
 GROUP_RE = re.compile(r"boite\.[0-9a-f]{16}\.[el]")
 ACCOUNT = "spambuntu-partage"
 UNITS = ("spambuntu-boxes-policy.socket", "spambuntu-boxes-policy.service", "spambuntu-boxes-revoke.socket")
@@ -568,28 +569,34 @@ def _names_of(users: str) -> set:
     return {line.partition(":")[0] for line in users.splitlines() if re.fullmatch(r"[a-z0-9_][a-z0-9_.-]*@[a-z0-9.-]+", line.partition(":")[0])}
 
 
-def settle(before: str, after: str, run) -> None:
-    """Après une application réussie : dossiers proposés aux nouveaux membres, traces d'un ancien partage effacées. Sans effet sur le résultat."""
+def settle(before: str, after: str | None, run) -> set:
+    """Après une application réussie : dossiers proposés aux nouveaux membres, traces d'un ancien partage effacées. Sans effet sur le résultat. Retourne les
+    comptes supprimés dont les partages n'ont pas pu être effacés : ils restent dans la suite en attente. `after` None : comptes en service, lus ici."""
     path = boxes.STATE_DIR / PENDING_NAME
-    waiting = _pending(path)                     # suite d'un ordre de la passerelle, pas encore faite
+    waiting = _pending(path)                     # suite d'un ordre de la passerelle, ou effacement qui a échoué
+    if after is None:                            # après la suite : un ordre arrivé entre les deux lectures la change, et elle est alors gardée plus bas
+        after = boxes.USERS_PATH.read_text(encoding="utf-8")
     before = _joined(waiting, before) if waiting else before
     settings, previous = load(), previous_boxes()
     # Comptes supprimés par l'administrateur. Ceux de l'annuaire gardent leurs droits : une boîte n'y change de titulaire que sur demande (« release »).
     gone = _names_of(before) - _names_of(after)
     gone = gone - boxes.directory_known() if gone else gone
+    failed = set()
     if gone:
         for address in sorted(gone):
             settings = forget_member(settings, address)
         if settings != load():
             boxes.write_atomic(SETTINGS_PATH, dump(validate(settings)), 0o640, "spambuntu")
-        try:
-            import spambuntu_boxes_sogo as sogo
-            for address in sorted(gone):
+        import spambuntu_boxes_sogo as sogo
+        for address in sorted(gone):
+            try:
                 forget_shares(address, sogo.psql, run, sogo.flush_cache)
                 if left := still_open(address):
                     raise SharingError(f"encore ouverts chez {', '.join(left[:5])}")
-        except (boxes.BoxesError, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-            print(f"Partages de {', '.join(sorted(gone))} non effacés ({exc}) : lancez « spambuntu-boxes-sharing forget » avant de réutiliser l'adresse", file=sys.stderr)
+            except (boxes.BoxesError, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+                failed.add(address)
+                print(f"Partages de {address} non effacés ({exc}) : nouvel essai à la prochaine modification. Avant de réutiliser l'adresse : "
+                      "« spambuntu-boxes-sharing forget »", file=sys.stderr)
     shared = [b["address"] for b in settings["shared"]]
     for address in sorted(set(shared) - set(previous)):
         # Compte devenu boîte partagée : les partages accordés par son ancien titulaire ne valent plus.
@@ -603,8 +610,12 @@ def settle(before: str, after: str, run) -> None:
             run(["doveadm", "acl", "recalc", "-u", owner])
     if set(shared) != set(previous):
         boxes.write_atomic(STATE_PATH, json.dumps({"shared": shared}) + "\n", 0o600)
-    if waiting and _pending(path) == waiting:         # sinon, un autre ordre vient de la compléter
-        path.unlink(missing_ok=True)
+    if _pending(path) == waiting:                     # sinon, un autre ordre vient de la compléter : elle contient toujours ces comptes
+        if failed:
+            boxes.write_atomic(path, json.dumps({address: [] for address in sorted(failed)}) + "\n", 0o600)
+        elif waiting:
+            path.unlink(missing_ok=True)
+    return failed
 
 
 def _summary(users: str) -> dict:
@@ -633,23 +644,30 @@ def _joined(left: dict, users: str) -> str:
 
 def hand_over(before: str, after: str, run) -> None:
     """settle(), pour l'agent : lui ne peut pas écrire dans le courrier. Ce qui était en place est noté, une unité à part fait la suite, et l'agent
-    attend sa fin : un compte recréé ensuite ne doit rien retrouver des partages de l'ancien."""
-    settings = load()
-    if not (_names_of(before) - _names_of(after) or settings["enabled"] or settings["shared"] or previous_boxes()):
+    attend sa fin, SETTLE_WAIT secondes au plus. Qu'une adresse réattribuée n'hérite de rien ne dépend pas d'elle : voir spambuntu_boxes_holders.py."""
+    settings, path = load(), boxes.STATE_DIR / PENDING_NAME
+    if not (_names_of(before) - _names_of(after) or settings["enabled"] or settings["shared"] or previous_boxes() or _pending(path)):
         return
-    path = boxes.STATE_DIR / PENDING_NAME
     boxes.write_atomic(path, json.dumps(_summary(_joined(_pending(path), before))) + "\n", 0o600)
-    if run(["systemctl", "start", SETTLE_UNIT]).returncode != 0:
+    try:
+        done = run(["systemctl", "start", SETTLE_UNIT], timeout=SETTLE_WAIT)
+    except subprocess.TimeoutExpired:
+        print(f"Suite du partage toujours en cours après {SETTLE_WAIT} secondes : elle continue sans l'agent, voir « journalctl -u {SETTLE_UNIT} »", file=sys.stderr)
+        return
+    if done.returncode != 0:
         print(f"Suite du partage non faite : voir « journalctl -u {SETTLE_UNIT} ». Elle sera reprise à la prochaine modification", file=sys.stderr)
 
 
 def cmd_settle() -> dict:
     if load()["enabled"]:
         boxes._run(MAKE_SHARE_DIR)
-    for _ in range(5):                          # complétée pendant ce temps : recommencer
-        if not _pending(boxes.STATE_DIR / PENDING_NAME):
+    failed: set = set()
+    for _ in range(5):                          # complétée pendant ce temps : recommencer, mais pas pour ce qui vient d'échouer
+        if not set(_pending(boxes.STATE_DIR / PENDING_NAME)) - failed:
             break
-        settle("", boxes.USERS_PATH.read_text(encoding="utf-8"), boxes._run)
+        failed = settle("", None, boxes._run)
+    if failed:
+        raise SharingError(f"Partages non effacés, gardés pour la prochaine modification : {', '.join(sorted(failed)[:5])}")
     return {"ok": True}
 
 

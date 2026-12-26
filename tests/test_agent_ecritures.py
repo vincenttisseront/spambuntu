@@ -195,6 +195,87 @@ def test_une_suite_abimee_ne_designe_rien(tmp_path, text):
     assert sharing._pending(path) == {} and sharing._pending(tmp_path / "absent") == {}
 
 
+def deleted(tree, monkeypatch, names=("lea", "zoe")):           # noqa: F811
+    """Suite en attente pour ces comptes supprimés ; jean@ est en service."""
+    enable(tree, ("partage",))
+    users = tree.p(boxes.USERS_PATH)
+    users.parent.mkdir(parents=True, exist_ok=True)
+    users.write_text(f"jean@exemple.fr:{HASH}::::::\n")
+    monkeypatch.setattr(boxes, "USERS_PATH", users)
+    path = boxes.STATE_DIR / sharing.PENDING_NAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"jean@exemple.fr": [], **{f"{n}@exemple.fr": [] for n in names}}))
+    return path
+
+
+def test_un_effacement_qui_echoue_reste_en_attente(factors, monkeypatch, capsys):   # noqa: F811
+    path, tried, broken = deleted(factors, monkeypatch), [], {"lea@exemple.fr"}
+
+    def forget(address, *a):
+        tried.append(address)
+        if address in broken:
+            raise boxes.BoxesError("PostgreSQL arrêté")
+    monkeypatch.setattr(sharing, "forget_shares", forget)
+    monkeypatch.setattr(sharing.os, "geteuid", lambda: 0)
+    assert sharing.main(["settle"]) == 1 and "lea@exemple.fr" in json.loads(capsys.readouterr().out)["error"]
+    assert tried == ["lea@exemple.fr", "zoe@exemple.fr"]        # l'échec de l'une n'arrête pas l'autre, et n'est pas retenté en boucle
+    assert json.loads(path.read_text()) == {"lea@exemple.fr": []} and path.stat().st_mode & 0o777 == 0o600
+    broken.clear()
+    assert sharing.main(["settle"]) == 0 and tried[2:] == ["lea@exemple.fr"] and not path.exists()
+
+
+def test_un_echec_sur_la_console_du_noeud_reste_aussi_en_attente(factors, monkeypatch):     # noqa: F811
+    path = deleted(factors, monkeypatch)
+    path.unlink()
+
+    def forget(address, *a):
+        raise boxes.BoxesError("PostgreSQL arrêté")
+    monkeypatch.setattr(sharing, "forget_shares", forget)
+    assert sharing.settle("lea@exemple.fr:x::::::\n", "", boxes._run) == {"lea@exemple.fr"}
+    assert json.loads(path.read_text()) == {"lea@exemple.fr": []}
+
+
+def test_une_suite_en_attente_est_reprise_meme_sans_partage(factors):               # noqa: F811
+    path, calls = boxes.STATE_DIR / sharing.PENDING_NAME, []
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"lea@exemple.fr": []}')
+    sharing.hand_over("", "", lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""))
+    assert calls == [["systemctl", "start", sharing.SETTLE_UNIT]] and "lea@exemple.fr" in json.loads(path.read_text())
+
+
+def test_une_suite_trop_longue_se_dit(factors, capsys):                            # noqa: F811
+    given = []
+
+    def run(cmd, timeout=60, **kw):
+        given.append(timeout)
+        raise subprocess.TimeoutExpired(cmd, timeout)
+    boxes.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    sharing.hand_over("lea@exemple.fr:x::::::\n", "", run)
+    assert given == [sharing.SETTLE_WAIT] and 60 < sharing.SETTLE_WAIT < 150
+    assert "toujours en cours" in capsys.readouterr().err and (boxes.STATE_DIR / sharing.PENDING_NAME).is_file()
+
+
+def test_le_lanceur_accepte_un_autre_delai():
+    with pytest.raises(subprocess.TimeoutExpired):
+        boxes._run(["sleep", "5"], timeout=0.1)
+
+
+def test_un_ordre_arrive_pendant_la_suite_n_est_pas_perdu(factors, monkeypatch):    # noqa: F811
+    """zoe@ est supprimée juste avant que la suite en attente ne soit lue : les comptes en service doivent l'être après."""
+    path, gone, real, seen = deleted(factors, monkeypatch, ("lea",)), [], sharing._pending, []
+    boxes.USERS_PATH.write_text(boxes.USERS_PATH.read_text() + "zoe@exemple.fr:x::::::\n")
+
+    def pending(where):
+        seen.append(where)
+        if len(seen) == 2:                                      # 1 : cmd_settle regarde s'il y a une suite ; 2 : settle la lit
+            boxes.USERS_PATH.write_text(f"jean@exemple.fr:{HASH}::::::\n")
+            path.write_text('{"jean@exemple.fr": [], "lea@exemple.fr": [], "zoe@exemple.fr": []}')
+        return real(where)
+    monkeypatch.setattr(sharing, "_pending", pending)
+    monkeypatch.setattr(sharing, "forget_shares", lambda address, *a: gone.append(address))
+    assert sharing.cmd_settle() == {"ok": True} and gone == ["lea@exemple.fr", "zoe@exemple.fr"] and not path.exists()
+
+
 def test_une_application_coupee_est_reprise_hors_de_l_agent(factors):               # noqa: F811
     calls = []
     agent = orders.Agent(SimpleNamespace(confined=True), lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, len(calls) - 1, "", ""))
