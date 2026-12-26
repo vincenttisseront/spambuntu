@@ -3,9 +3,11 @@
 {% import "_forms.html" as f with context %}
 {% block title %}{{ name }} · Spambuntu{% endblock %}
 {% macro where() %}
+  {% call f.step('Destination', 'Où remettre ce courrier ?', 'Rien de ce qui existe sur le nœud n\'est remplacé ni supprimé : seul ce qui manque est remis.') %}
     {{ f.check('apart', 'Ranger les messages dans un dossier à part, « Restauration » suivi de la date', False) }}
     {{ f.check('other_holder', "Si l'adresse a changé de titulaire depuis la sauvegarde : remettre quand même ce courrier à la personne qui l'a aujourd'hui", False) }}
     {% if not data.encrypted %}{{ f.check('accept_clear', "Cette sauvegarde est en clair : je suis sûr de l'endroit où elle était gardée", False) }}{% endif %}
+  {% endcall %}
 {% endmacro %}
 {% block content %}
 <p class="back"><a class="btn" href="{{ url_for('boites.backup_browse', name=name) if account else url_for('boites.backups_page') }}">{{ icon('arrow-left') }}{{ 'Comptes' if account else 'Sauvegardes' }}</a></p>
@@ -33,14 +35,18 @@
     <div class="actions"><button type="submit">Afficher</button></div>
   </form>
   {% if data.messages %}
-  <form method="post" action="{{ url_for('boites.backup_restore', name=name) }}" class="form">{{ f.csrf() }}
+  <form method="post" action="{{ url_for('boites.backup_restore', name=name) }}" class="form" data-wizard="create">{{ f.csrf() }}
     <input type="hidden" name="account" value="{{ account }}"><input type="hidden" name="what" value="messages"><input type="hidden" name="folder" value="{{ folder }}">
-    <div class="scroll"><table class="list">
+    {% call f.step('Messages', 'Quels messages remettre ?') %}
+    <div data-one="Cochez au moins un message">
+    <div class="scroll"><table class="list" aria-label="Messages">
       <thead><tr><th><span class="sr-only">Choisir</span></th><th>Date</th><th>Expéditeur</th><th>Objet</th><th>Dossier</th><th>Taille</th></tr></thead>
-      <tbody>{% for m in data.messages %}<tr><td><input type="checkbox" name="message" value="{{ m.id }}" aria-label="Choisir : {{ m.subject or 'sans objet' }}"></td><td>{{ m.date|timestamp }}</td><td>{{ m.from }}</td><td>{{ m.subject or '(sans objet)' }}</td><td>{{ m.folder }}</td><td class="num">{{ m.size|size }}</td></tr>{% endfor %}</tbody>
+      <tbody>{% for m in data.messages %}<tr><td><input type="checkbox" name="message" value="{{ m.id }}" aria-label="Choisir : {{ m.subject or 'sans objet' }}" data-review-name="{{ m.subject or '(sans objet)' }}, de {{ m.from }}"></td><td>{{ m.date|timestamp }}</td><td>{{ m.from }}</td><td>{{ m.subject or '(sans objet)' }}</td><td>{{ m.folder }}</td><td class="num">{{ m.size|size }}</td></tr>{% endfor %}</tbody>
     </table></div>
+    </div>
+    {% endcall %}
     {{ where() }}
-    <div class="actions"><button type="submit" class="primary">Remettre les messages cochés</button></div>
+    {{ f.save('Remettre les messages cochés') }}
   </form>
   {% if data.pages > 1 %}<p class="muted small">Page {{ data.page }} sur {{ data.pages }}, {{ data.total }} messages.
     {% if data.page > 1 %}<a href="{{ url_for('boites.backup_browse', name=name, compte=account, dossier=folder or None, q=q or None, page=data.page - 1) }}">Précédente</a>{% endif %}
@@ -48,24 +54,29 @@
   {% elif folder or q %}<p class="muted">Aucun message ne correspond.</p>{% endif %}
 </section>
   {% if folder %}
-<section class="card">
-  <h2>Tout le dossier</h2>
-  <form method="post" action="{{ url_for('boites.backup_restore', name=name) }}" class="form">{{ f.csrf() }}
+{% call f.adder('Remettre tout le dossier « ' ~ folder ~ ' »', id='dossier', symbol='folder') %}
+  <form method="post" action="{{ url_for('boites.backup_restore', name=name) }}" class="form" data-wizard="create">{{ f.csrf() }}
     <input type="hidden" name="account" value="{{ account }}"><input type="hidden" name="what" value="folder"><input type="hidden" name="folder" value="{{ folder }}">
+    <p class="muted small">Avec ses sous-dossiers.</p>
     {{ where() }}
-    <div class="actions"><button type="submit">Remettre tout le dossier « {{ folder }} » et ses sous-dossiers</button></div>
+    {{ f.save('Remettre ce dossier') }}
   </form>
-</section>
+{% endcall %}
   {% endif %}
 
-<form method="post" action="{{ url_for('boites.backup_restore', name=name) }}" class="card form">{{ f.csrf() }}
+{% call f.adder('Remettre tout le compte', open=not folder and not q, id='compte', symbol='user') %}
+<form method="post" action="{{ url_for('boites.backup_restore', name=name) }}" class="form" data-wizard="create">{{ f.csrf() }}
   <input type="hidden" name="account" value="{{ account }}"><input type="hidden" name="what" value="account">
-  <h2>Tout le compte</h2>
+  {% call f.step('Contenu', 'Que remettre dans ce compte ?') %}
+  <fieldset class="field" data-one="Cochez au moins un contenu"><legend>À remettre</legend>
   {% for key, label in scopes %}{{ f.check('scope', label, True, key) }}{% endfor %}
-  {{ where() }}
+  </fieldset>
   {{ f.check('replace', 'Agendas et contacts : reprendre la version sauvegardée de ce qui a changé depuis', False) }}
   {% if can('boxes.write') %}{{ f.check('recreate', 'Recréer le compte s\'il a été supprimé, avec son mot de passe d\'alors', False) }}{% endif %}
-  <div class="actions"><button type="submit" class="primary">Remettre ce compte</button></div>
+  {% endcall %}
+  {{ where() }}
+  {{ f.save('Remettre ce compte') }}
 </form>
+{% endcall %}
 {% endif %}
 {% endblock %}
