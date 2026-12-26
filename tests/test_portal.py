@@ -32,7 +32,7 @@ def conf(**kw):
 
 def message(**kw):
     return {"id": QID, "from": "<b>Pub</b> <pub@x.test>", "subject": "<img src=x onerror=alert(1)>", "arrived": 1_700_000_000, "size": 2048, "folder": "Spam", "score": 9.2, "expires": 1_702_000_000,
-            "actions": ["release", "approve", "block", "delete"], "requested": False, "reason": "envoi en masse", "reason_en": "bulk mailing", **kw}
+            "actions": ["release", "approve", "block", "delete"], "requested": False, "reasons": ["Envoi en masse."], "reasons_en": ["Bulk mailing."], **kw}
 
 
 @pytest.fixture
@@ -214,7 +214,7 @@ def test_message_text_is_never_active(portal):
         html = r.get_data(as_text=True)
         assert r.status_code == 200 and "<img src=x" not in html and "&lt;img src=x" in html and "<b>Pub" not in html and "<script>x" not in html and "Exemple &lt;SA&gt;" in html
         assert "script-src 'self'" in r.headers["Content-Security-Policy"]
-    assert "envoi en masse" in html and "2 Ko" in html
+    assert "Envoi en masse." in html and "2 Ko" in html
     assert client.get("/messages/..%2Fetc", **HTTPS).status_code == 404 and client.get("/messages/x;id", **HTTPS).status_code == 404
 
 

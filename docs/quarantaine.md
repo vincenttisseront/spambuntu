@@ -68,3 +68,12 @@ Le module `spambuntu_quarantine` et la commande du même nom offrent des fonctio
 
 `index` vient de `open_index()`. Le dossier `analyse` (« Analyse en cours ») est connu d'office. `--if-folder` évite de
 libérer un message qu'un administrateur a reclassé entre-temps. Une erreur lève `QuarantineError` (`{"ok": false}`).
+
+## Pourquoi un message est retenu
+
+La fiche d'un message, le portail et le résumé l'expliquent en phrases. Elles viennent des règles déclenchées et de la règle appliquée, sur la passerelle seulement.
+
+* **Destinataire** : une à trois raisons générales (« L'expéditeur semble se faire passer pour… »). Jamais un nom de règle, un seuil, une liste ou l'indice précis : la boîte peut être lue par l'attaquant. Le texte rédigé par l'IA n'y figure plus : il dépend du message, et un message piégé pouvait y glisser un conseil. Pour un message réservé à l'administrateur, le destinataire ne voit la raison que si vous affichez la liste de ces messages (Résumé, Contenu).
+* **Administrateur** : la règle et le score qui l'a déclenchée, les indices relevés, ce qu'il faut vérifier avant de décider, et ce que lit le destinataire. La règle est décrite telle qu'elle est aujourd'hui, pas telle qu'elle était à l'arrivée.
+
+Les phrases sont dans `mail/spambuntu_explain.py`. Un nouveau moteur qui déclare un motif de danger dans `symbols.d` obtient une phrase d'après sa catégorie ; un test vérifie qu'aucun n'est oublié.
