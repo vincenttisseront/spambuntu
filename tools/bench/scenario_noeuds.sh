@@ -15,6 +15,4 @@ e.apply_edit(c, "account.add", {"address": "jean@boites.test", "name": "Jean", "
 b.write_atomic(b.CONF_PATH, b.dump_config(b.validate(c)), 0o640, "spambuntu")'
 bench exec "$B" spambuntu-boxes apply
 code="$(echo '{"domains": ["boites.test"], "address": ""}' | bench exec "$A" spambuntu-nodes pair | python3 -c 'import json, sys; print(json.load(sys.stdin)["code"])')"
-# Sans systemd, l'unité « .path » qui enregistre l'appairage est remplacée par une boucle.
-bench exec "$A" sh -c 'setsid sh -c "while sleep 1; do spambuntu-nodes sync; done" > /dev/null 2>&1 < /dev/null &'
 bench exec "$B" spambuntu-boxes-link pair --gateway 10.77.0.1 --code "$code"

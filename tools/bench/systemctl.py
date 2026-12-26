@@ -126,6 +126,10 @@ def log(name):
 def start(name):
     if active(name):
         return 0
+    if name.endswith(".path") and parse(name):
+        p = subprocess.Popen([sys.argv[0], "surveiller", name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        save(name, pid=p.pid)
+        return 0
     if name.endswith((".timer", ".path")):
         save(name, timer=True)
         return 0
@@ -183,6 +187,22 @@ def start(name):
     return 0
 
 
+def watch(name):
+    """Unité .path : démarre son unité quand un fichier surveillé change."""
+    u = parse(name)
+    paths = u.get("PathChanged", []) + u.get("PathModified", [])
+    unit = (u.get("Unit") or [name.replace(".path", ".service")])[-1]
+
+    def marks():
+        return [os.stat(p).st_mtime_ns if os.path.exists(p) else 0 for p in paths]
+    seen = marks()
+    while True:
+        time.sleep(0.3)
+        if marks() != seen:
+            seen = marks()
+            start(unit)
+
+
 def stop(name):
     if special(name):
         subprocess.run(special(name)[1], stdout=log(name), stderr=log(name))
@@ -237,6 +257,8 @@ def main():
     units = [a if "." in a.rsplit("/", 1)[-1] else a + ".service" for a in args[1:]]
     if cmd == "daemon-reload":
         return 0
+    if cmd == "surveiller":
+        watch(args[1])
     if cmd == "start" and "--no-block" in flags:
         subprocess.Popen([sys.argv[0], "start", *units], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         return 0
