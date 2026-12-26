@@ -26,42 +26,39 @@
 </section>
 {% endif %}
 
-<form method="post" action="{{ url_for('archiving_save') }}" class="form">{{ f.csrf() }}
-<section class="card">
-  <h2>Avant d'activer</h2>
+<form method="post" action="{{ url_for('archiving_save') }}" class="card form" data-wizard="{{ 'edit' if cfg.acknowledged or error else 'create' }}">{{ f.csrf() }}
+  {% call f.step('Obligations', 'Votre organisation est-elle prête à archiver ?') %}
+  <details{% if not cfg.acknowledged %} open{% endif %}><summary>Ce que l'archive montre, et ce que vous devez traiter</summary>
   <p><strong>Ce que l'archive montre :</strong> qu'un message archivé n'a pas changé depuis, et que rien n'a été retiré ni ajouté en amont d'un maillon dont une copie existe hors de l'appliance (export SIEM, horodatage par un tiers).</p>
   <p><strong>Ce qu'elle ne montre pas :</strong> sans copie extérieure, une personne qui a tous les pouvoirs sur l'appliance peut tout reconstruire. Les dates sont celles de son horloge. Elle ne prouve ni l'identité de l'expéditeur, ni la lecture par le destinataire. Aucune conformité à une norme d'archivage (NF Z42-013, eIDAS…) n'est revendiquée. Le courrier échangé entre deux boîtes du même nœud Boîtes ne passe pas par la passerelle : il n'est pas archivé.</p>
   <p><strong>Ce que votre organisation doit traiter</strong> (RGPD, droit du travail) :</p>
   <ul>
     <li>une finalité et une base légale, une durée justifiée, l'inscription au registre des traitements et, si besoin, une analyse d'impact ;</li>
     <li>l'information des utilisateurs et la consultation du comité social et économique avant la mise en service ;</li>
-    <li>les messages personnels et les fonctions protégées : excluez-les plus bas ;</li>
+    <li>les messages personnels et les fonctions protégées : excluez-les à l'étape « Messages » ;</li>
     <li>les personnes autorisées à consulter : le droit « Rechercher, lire, exporter et geler le courrier archivé » n'est donné à personne d'office, pas même au rôle Administrateur.</li>
   </ul>
+  </details>
   {{ f.check('acknowledged', 'Notre organisation a traité ces points', cfg.acknowledged) }}
   {{ f.toggle('enabled', 'Archiver le courrier', cfg.enabled, "Seuls les messages acceptés après l'activation sont archivés. L'arrêt n'efface rien.") }}
-</section>
-<section class="card">
-  <h2>Messages concernés</h2>
+  {% endcall %}
+  {% call f.step('Messages', 'Quels messages garder ?') %}
   {{ f.toggle('inbound', 'Messages reçus', cfg.inbound) }}
   {{ f.toggle('outbound', 'Messages envoyés', cfg.outbound, 'Ceux qui passent par la passerelle.') }}
   {{ f.toggle('quarantined', 'Messages mis en quarantaine', cfg.quarantined, "Un message refusé pendant la connexion n'a jamais été reçu : il n'est pas archivé.") }}
-  {% if domains|length > 1 %}<fieldset class="field"><legend>Domaines</legend>{% for d in domains %}{{ f.check('only', d, not cfg.only or d in cfg.only, d) }}{% endfor %}</fieldset>{% endif %}
-  {{ f.lines('exclude', 'Jamais archivés', cfg.exclude, "Une adresse ou un domaine par ligne : médecine du travail, représentants du personnel… Un message qui a aussi un destinataire non exclu est archivé.", 4, 'medecin.travail@exemple.fr') }}
-</section>
-<section class="card">
-  <h2>Conservation et place</h2>
+  {% if domains|length > 1 %}<fieldset class="field" data-one="Cochez au moins un domaine"><legend>Domaines</legend>{% for d in domains %}{{ f.check('only', d, not cfg.only or d in cfg.only, d) }}{% endfor %}</fieldset>{% endif %}
+  {{ f.lines('exclude', 'Jamais archivés', cfg.exclude, "Médecine du travail, représentants du personnel… Un message qui a aussi un destinataire non exclu est archivé.", 4, 'medecin.travail@exemple.fr', list='party', raw='Une adresse ou un domaine par ligne.') }}
+  {% endcall %}
+  {% call f.step('Conservation', 'Combien de temps, et sur quelle place ?') %}
   {{ f.number('days', 'Durée de conservation', cfg.days, 1, 3660, unit='jours', hint="Passé ce délai, un message est effacé, sauf gel juridique. Une durée raccourcie ne s'applique qu'après " ~ (live.grace or 7) ~ " jours.") }}
   {{ f.number('max_gb', "Taille maximale de l'archive", cfg.max_gb, 0, 100000, unit='Go', hint="0 : pas de limite propre. Une archive pleine n'efface rien : les messages suivants sont livrés sans copie, et vous êtes alerté.") }}
   {{ f.number('min_free_gb', 'Espace laissé au courrier', cfg.min_free_gb, 1, 10000, unit='Go', hint="En dessous, l'archivage s'arrête. La messagerie continue.") }}
-</section>
-<section class="card">
-  <h2>Horodatage par un tiers</h2>
-  <p>Une fois par jour, un service d'horodatage (RFC 3161) signe la dernière empreinte. Il ne reçoit que cette empreinte, aucun message. L'appliance doit pouvoir le joindre.</p>
+  {% endcall %}
+  {% call f.step('Horodatage', 'Faire dater l\'archive par un tiers ?', 'Facultatif. Une fois par jour, un service d\'horodatage (RFC 3161) signe la dernière empreinte. Il ne reçoit que cette empreinte, aucun message. L\'appliance doit pouvoir le joindre.') %}
   {{ f.text('tsa_url', 'Adresse du service', cfg.tsa_url, 'Vide : pas de tiers.', placeholder='https://horodatage.exemple.fr/tsa', mono=True) }}
   {{ f.lines('tsa_ca', "Certificat de l'autorité (PEM)", cfg.tsa_ca, "Pour contrôler la signature des jetons. Sans lui, ils sont gardés sans être contrôlés.", 4) }}
+  {% endcall %}
   {{ f.save() }}
-</section>
 </form>
 {% if live.ok and live.key_ids %}<p class="muted small">Clé de lecture : {{ live.key_ids|join(', ') }}. Elle est sur l'appliance, réservée à root : le chiffrement protège une copie de l'archive ou un accès au seul service, pas un vol du disque entier. Sauvegardez-la (Sauvegarde, « Clés de l'archive ») : sans elle, l'archive est illisible.</p>{% endif %}
 {% endblock %}

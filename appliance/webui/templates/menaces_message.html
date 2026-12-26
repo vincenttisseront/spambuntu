@@ -50,11 +50,15 @@
       </div>
       {% if not d.held %}<p class="muted small">Le contenu de ce message n'est plus sur la passerelle : l'IA ne peut plus le relire. La note de synthèse n'utilise que les faits de cette fiche.</p>{% endif %}{% endif %}
       {% if can('quarantine.act') %}<details><summary>Corriger le verdict</summary>
-        <form method="post" action="{{ url_for('threat_correct') }}" class="form">{{ f.csrf() }}<input type="hidden" name="ident" value="{{ ident }}">
+        <form method="post" action="{{ url_for('threat_correct') }}" class="form" data-wizard="create">{{ f.csrf() }}<input type="hidden" name="ident" value="{{ ident }}">
+          {% call f.step('Verdict', 'Qu\'est vraiment ce message ?') %}
           {{ f.select('category', 'Ce message est', categories, ai.category if ai else 'legitimate') }}
-          {{ f.text('note', 'Pourquoi (facultatif)', '', 'Une phrase. Elle est jointe à l\'exemple si vous cochez la case ci-dessous.') }}
+          {% endcall %}
+          {% call f.step('Explication', 'Que faut-il en retenir ?') %}
+          {{ f.text('note', 'Pourquoi (facultatif)', '', 'Une phrase.' ~ (' Elle est jointe à l\'exemple si vous cochez la case ci-dessous.' if d.held else '')) }}
           {% if d.held %}{{ f.check('example', "Servir d'exemple à l'IA : un extrait anonymisé de 480 caractères au plus sera joint aux analyses de messages proches", false) }}{% endif %}
-          <div class="actions"><button type="submit">Enregistrer la correction</button></div></form></details>{% endif %}
+          {% endcall %}
+          {{ f.save('Enregistrer la correction') }}</form></details>{% endif %}
     </section>
 
     <section class="card">

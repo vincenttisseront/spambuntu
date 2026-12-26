@@ -43,13 +43,17 @@
     <li><strong>Démarrez-la sur l'ISO « Boîtes »</strong> et choisissez « Installer Spambuntu Boites ». Donnez-lui une adresse IPv4 fixe.</li>
   </ol>
 </section>
-<form method="post" action="{{ url_for('nodes_pair') }}" class="card form">{{ f.csrf() }}
-  <h2>Générez son code</h2><input type="hidden" name="role" value="boites">
+<form method="post" action="{{ url_for('nodes_pair') }}" class="card form" data-wizard="{{ 'edit' if error else 'create' }}">
+  <h2>Générez son code</h2>{{ f.csrf() }}<input type="hidden" name="role" value="boites">
   <p>Le code relie la machine à cette passerelle : le courrier des domaines que vous accordez lui est confié, et elle n'envoie qu'au nom de ces domaines.</p>
-  {{ f.lines('domains', 'Domaines accordés', typed.domains or [], 'Un par ligne. Un domaine déjà protégé sera dirigé vers ce nœud. Laissez vide pour choisir ensuite, dans sa page.', 3, 'exemple.fr') }}
-  {{ f.text('address', 'Adresse IPv4 du nœud (facultatif)', typed.address or '', 'Si vous l\'indiquez, le code ne marche que depuis cette adresse.', placeholder='10.0.0.5', mono=True) }}
   {% if grant %}<p class="muted small">Un code est déjà en attente jusqu'à {{ (grant.expires | timestamp)[-5:] }}. En générer un autre l'annule.</p>{% endif %}
-  <div class="actions"><button type="submit" class="primary">{{ icon('key') }}Générer le code</button></div>
+  {% call f.step('Domaines', 'Quels domaines lui confier ?') %}
+  {{ f.lines('domains', 'Domaines accordés', typed.domains or [], 'Un domaine déjà protégé sera dirigé vers ce nœud. Laissez vide pour choisir ensuite, dans sa page.', 3, 'exemple.fr', list='domain', raw='Un domaine par ligne.') }}
+  {% endcall %}
+  {% call f.step('Adresse', 'Connaissez-vous déjà son adresse ?') %}
+  {{ f.text('address', 'Adresse IPv4 du nœud (facultatif)', typed.address or '', 'Si vous l\'indiquez, le code ne marche que depuis cette adresse.', placeholder='10.0.0.5', mono=True, check='network') }}
+  {% endcall %}
+  <div class="actions form-actions"><button type="submit" class="primary">{{ icon('key') }}Générer le code</button></div>
 </form>
 {% elif role == 'sandbox' %}
 <section class="card">

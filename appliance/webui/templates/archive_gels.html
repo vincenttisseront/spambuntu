@@ -18,13 +18,18 @@
     <div class="actions"><button type="submit" class="danger">{{ icon('unlock') }}Lever ce gel</button></div></form>
 </section>
 {% else %}{% if holds.ok %}<section class="card empty">{{ icon('lock') }}<p>Aucun gel ouvert.</p></section>{% endif %}{% endfor %}
-<form method="post" action="{{ url_for('archive_hold') }}" class="card form">{{ f.csrf() }}
-  <h2>Ouvrir un gel</h2>
+{% call f.adder('Ouvrir un gel', open=typed, id='ouvrir', symbol='lock') %}
+<form method="post" action="{{ url_for('archive_hold') }}" class="form" data-wizard="{{ 'edit' if typed else 'create' }}">{{ f.csrf() }}
+  {% call f.step('Affaire', 'Pourquoi geler ces messages ?') %}
   {{ f.text('name', 'Nom', typed.name or '', placeholder='Litige 2026-14', required=True) }}
+  {{ f.text('reason', 'Motif', typed.reason or '', "Inscrit au journal d'audit.", required=True) }}
+  {% endcall %}
+  {% call f.step('Messages', 'Quels messages garder ?') %}
   {{ f.text('address', 'Adresse ou domaine', typed.address or '', 'Expéditeur ou destinataire. Vide : toutes les adresses, sur une période à préciser.', placeholder='jean@exemple.fr') }}
   <div class="ar-dates">{{ f.text('from', 'Du', typed.from or '', type='date') }}{{ f.text('to', 'Au', typed.to or '', type='date') }}</div>
-  {{ f.text('reason', 'Motif', typed.reason or '', "Inscrit au journal d'audit.", required=True) }}
+  {% endcall %}
   {{ f.save('Ouvrir le gel') }}
 </form>
+{% endcall %}
 {% if holds.closed %}<section class="card"><h2>Gels levés</h2><ul>{% for h in holds.closed|reverse %}<li><strong>{{ h.name }}</strong> ({{ scope(h) }}) : levé le {{ h.closed_at|timestamp }} par {{ h.closed_by }}, « {{ h.closed_reason }} »</li>{% endfor %}</ul></section>{% endif %}
 {% endblock %}
