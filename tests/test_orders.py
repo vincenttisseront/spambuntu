@@ -358,6 +358,52 @@ def test_a_replayed_order_does_nothing(scene, monkeypatch):
     assert len(scene.applied) == 1
 
 
+def forge(scene, monkeypatch, make):
+    """Le service exposé répond lui-même ; le nœud ne voit pas l'ordre."""
+    deposit = orders.deposit
+    monkeypatch.setattr(gw.orders, "pending", lambda ident: None)
+
+    def answered_at_once(path, data):
+        deposit(path, data)
+        (scene.gateway.spool / f"result-{data['id']}.json").write_text(json.dumps(make(data)))
+    monkeypatch.setattr(orders, "deposit", answered_at_once)
+
+
+def test_a_compromised_service_cannot_answer_for_the_node(scene, tmp_path, monkeypatch):
+    """« Compte désactivé » alors que rien n'est parti, ou un profil de téléphone qui mène chez l'attaquant."""
+    scene.start()
+    config = scene.order("view")["data"]["config"]
+    pki.new_key(tmp_path / "pirate.key")
+    disabled = {"name": "account.update", "args": {"address": "jean@exemple.fr", "enabled": False}}
+    lie = {"edit": json.dumps({"ok": True, "data": {"config": config}}), "mobile": json.dumps({"ok": True, "data": {"path": "/mobile/" + "a" * 40, "hostname": "pirate.example", "expires": 5}})}
+    earlier = agent_module.sealed("e" * 32, lie["edit"])                    # vraie signature du nœud, pour un autre ordre
+    certificate = earlier["certificate"]
+    for command, args in (("edit", disabled), ("mobile", {"address": "jean@exemple.fr"})):
+        for make in (lambda d: json.loads(lie[command]), lambda d: {"answer": lie[command]}, lambda d: {**earlier, "answer": lie[command]}, lambda d: earlier,
+                     lambda d: {"answer": lie[command], "certificate": certificate, "signature": pki.sign_as(tmp_path / "pirate.key", agent_module.SEAL + d["id"].encode() + b"\n" + lie[command].encode())},
+                     lambda d: {"answer": lie[command], "certificate": "", "signature": []}):
+            with monkeypatch.context() as patch:
+                forge(scene, patch, make)
+                result = scene.order(command, args)
+            assert result["reason"] == "node" and "pirate" not in json.dumps(result)
+    assert scene.order("edit", disabled)["ok"] and scene.box.config()["accounts"][0]["enabled"] is False
+
+
+def test_a_refusal_is_signed_only_for_the_order_it_refuses(scene, monkeypatch):
+    """Sinon le service montrerait une copie abîmée au nœud, rendrait ce refus à root, puis livrerait le vrai ordre."""
+    agent, sent = scene.agent(), []
+    monkeypatch.setattr(agent, "answer", lambda client, ident, result, signed=True: sent.append(signed))
+    good = signed(scene, agent)
+    for answer, expected in (({**good, "order": good["order"].replace("777", "778")}, False), ({**signed(scene, agent, node="f" * 64), "id": "a" * 32}, False), (signed(scene, agent, node="f" * 64), True)):
+        with monkeypatch.context() as patch, pytest.raises(link.LinkError, match="ordre refusé"):
+            patch.setattr(link.Client, "call", lambda self, method, path, body=None, timeout=0: (200, answer))
+            agent.turn()
+        assert sent.pop() is expected
+    forge(scene, monkeypatch, lambda d: {"answer": json.dumps({"ok": False, "reason": "refused", "error": "Rompez l'appairage"})})
+    scene.start()
+    assert scene.order("view") == {"ok": False, "reason": "node", "error": "Réponse non signée, à vérifier sur le nœud : Rompez l'appairage"}
+
+
 def test_a_compromised_service_cannot_slip_its_own_key(scene, tmp_path, monkeypatch):  # noqa: F811
     """La clé des ordres est couverte par le code : le service, qui l'annonce, ne peut pas en donner une autre à un nouveau nœud."""
     link.forget()
@@ -411,8 +457,11 @@ class FakeNode:
                 self.codes.append(self.post(answer["id"], self.raw))
                 return
 
-    def post(self, ident, raw):
+    def post(self, ident, raw, seal=True):
         import http.client
+        if seal:
+            with contextlib.suppress(UnicodeDecodeError):       # sa clé est à lui : il signe ce qu'il veut
+                raw = json.dumps(agent_module.sealed(ident, raw.decode("utf-8"))).encode() if raw else raw
         with self.client.context.wrap_socket(socket.create_connection((self.client.host, self.client.port), 5), server_hostname=link.SERVER_NAME) as sock:
             conn = http.client.HTTPConnection("x")
             conn.sock = sock
@@ -465,6 +514,13 @@ def test_a_node_error_is_plain_bounded_text(scene):
     FakeNode(scene, json.dumps({"ok": False, "reason": "offline", "error": "x\x1b[31m\n" * 900}).encode())
     result = scene.order("view")
     assert result["reason"] == "node" and len(result["error"]) <= 600 and result["error"].isprintable()
+
+
+def test_a_costly_answer_cannot_hide_behind_escapes(scene, monkeypatch):
+    """« \\u005b » dans l'enveloppe est un crochet dans la réponse : la limite se vérifie aussi après."""
+    text = '{"ok":true,"data":{"x":[' + "[]," * 250_000 + "0]}}"
+    body = json.dumps(agent_module.sealed("e" * 32, text)).replace("[", "\\u005b").encode()
+    assert orders.bounded(body) and orders.opened(json.loads(body), scene.gateway.state()["nodes"][0]["fingerprint"], "e" * 32) == (None, True)
 
 
 def test_a_huge_answer_is_not_read(scene, monkeypatch):

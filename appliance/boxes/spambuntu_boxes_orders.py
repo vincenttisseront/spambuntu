@@ -9,10 +9,12 @@ Le nœud garde une demande en attente chez la passerelle ; il n'ouvre aucun port
   - son numéro dépasse le dernier reçu. Ce numéro est écrit sur le disque AVANT l'exécution : si le courant saute ou si la réponse se perd,
     l'ordre n'est jamais rejoué ; au pire il n'a pas été fait, et la passerelle le dit.
 
+La réponse est signée avec la clé du nœud, et ne vaut que pour cet ordre : le service exposé de la passerelle ne peut pas répondre à sa place.
 La liste des commandes est fermée : aucune ne reçoit de chemin, de nom d'unité ni d'argument de programme.
 """
 from __future__ import annotations
 
+import base64
 import collections
 import contextlib
 import copy
@@ -22,6 +24,7 @@ import os
 import secrets
 import shutil
 import signal
+import ssl
 import subprocess
 import sys
 import time
@@ -36,6 +39,7 @@ import spambuntu_boxes_link as link  # noqa: E402
 import spambuntu_sandbox_pki as pki  # noqa: E402
 
 PREFIX, PROTOCOL = b"spambuntu-ordre\n", 1                   # les mêmes que mail/spambuntu_nodes_orders.py
+SEAL = b"spambuntu-reponse\n"
 FIELDS = {"v": int, "id": str, "node": str, "serial": int, "wait": str, "issued": int, "expires": int, "actor": str, "ip": str, "command": str, "args": dict}
 SKEW = 300                                                  # écart toléré entre les deux horloges
 WAIT = 60                                                   # une attente dure 25 s ; au-delà d'une minute, la réponse n'est plus crue
@@ -54,7 +58,7 @@ class Refusal(Exception):
 
     def __init__(self, message: str, reason: str = "refused"):
         super().__init__(message)
-        self.reason = reason
+        self.reason, self.ident = reason, ""                # ident : ordre authentique que ce refus concerne
 
 
 # --------------------------------------------------------------------------- outils des commandes
@@ -218,6 +222,13 @@ def described(order: dict) -> str:
     return f"{str(args.get('name'))[:30]} {str(inner.get('address') or (inner.get('name') if str(args.get('name')).startswith('domain.') else '') or '')[:300]}".strip()
 
 
+def sealed(ident: str, text: str) -> dict:
+    """Réponse à l'ordre `ident`, signée par ce nœud."""
+    certificate = ssl.PEM_cert_to_DER_cert((link.LINK_DIR / "node.crt").read_text(encoding="ascii"))
+    return {"answer": text, "certificate": base64.b64encode(certificate).decode("ascii"),
+            "signature": pki.sign_as(link.LINK_DIR / "node.key", SEAL + ident.encode("ascii", "replace") + b"\n" + text.encode("utf-8"))}
+
+
 # --------------------------------------------------------------------------- agent
 
 class Agent:
@@ -239,6 +250,14 @@ class Agent:
             order = json.loads(text)
         except (ValueError, RecursionError):
             order = None
+        try:
+            return self.accept(order)
+        except Refusal as exc:
+            exc.ident = order["id"] if isinstance(order, dict) and isinstance(order.get("id"), str) else ""
+            raise
+
+    def accept(self, order) -> dict:
+        """Ordre signé par la passerelle : est-il pour ce nœud, à temps, et nouveau ?"""
         if not isinstance(order, dict) or order.get("v") != 1 or set(order) != set(FIELDS) or any(type(order[k]) is not kind for k, kind in FIELDS.items()):
             raise Refusal("Cet ordre vient d'une autre version : mettez ce nœud à jour", "version")
         now, last = time.time(), self.serial()
@@ -287,15 +306,17 @@ class Agent:
             result["error"] = result["error"].encode("utf-8", "replace").decode("utf-8")
         if order["command"] not in ("view", "mobile") and order["args"].get("action") != "show":
             link.audit("link.order", order, command=described(order), **({} if result["ok"] else {"refused": result["error"][:200]}))
-        if len(json.dumps(result)) > MAX_RESULT:
+        if len(json.dumps(json.dumps(result))) > MAX_RESULT - 4096:         # telle qu'elle part : un texte, sa signature et le certificat
             result = {"ok": False, "reason": "node", "error": ("La modification est faite, mais la" if result["ok"] and order["command"] == "edit" else "La") + " réponse est trop longue pour être transmise"}
         return result
 
-    def answer(self, client, ident: str, result: dict) -> None:
+    def answer(self, client, ident: str, result: dict, signed: bool = True) -> None:
         """Remet la réponse. Quelques essais, puis elle est perdue : l'ordre, lui, ne sera pas rejoué."""
+        text = json.dumps(result, ensure_ascii=False)
+        body = sealed(ident, text) if signed else {"answer": text}
         for pause in (1, 2, 4, 8, 15, 0):
             with contextlib.suppress(link.LinkError):
-                code, _ = client.call("POST", f"/v1/result?id={ident}", result, 60)
+                code, _ = client.call("POST", f"/v1/result?id={ident}", body, 60)
                 if code != 204:
                     print(f"réponse non prise par la passerelle (code {code}) : elle n'attendait plus", file=sys.stderr, flush=True)
                 return
@@ -327,8 +348,8 @@ class Agent:
         try:
             try:
                 order = self.check(answer)
-            except Refusal as exc:
-                self.answer(client, ident, {"ok": False, "reason": exc.reason, "error": str(exc)})
+            except Refusal as exc:                          # signé seulement pour l'ordre refusé lui-même : ce refus-là est définitif
+                self.answer(client, ident, {"ok": False, "reason": exc.reason, "error": str(exc)}, signed=exc.ident == ident)
                 raise link.LinkError(f"ordre refusé : {exc}") from None
             print(f"ordre {order['serial']} : {order['command']} ({order['actor']})", flush=True)
             self.answer(client, order["id"], self.execute(order))
@@ -347,7 +368,7 @@ class Agent:
         while not self.stopping:
             try:
                 pause, said = (0 if self.turn() else UNPAIRED), ""
-            except (link.LinkError, OSError, subprocess.SubprocessError) as exc:          # de 1 à 30 secondes : la passerelle redémarre, ou l'appairage est rompu
+            except (link.LinkError, pki.PkiError, OSError, ValueError, subprocess.SubprocessError) as exc:          # de 1 à 30 secondes : la passerelle redémarre, ou l'appairage est rompu
                 pause = min(SLOW, max(1, 2 * pause))
                 if str(exc) != said:
                     said = str(exc)

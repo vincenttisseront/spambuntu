@@ -48,9 +48,11 @@ nœud vérifie la signature sur le texte reçu, puis :
 | Port 8446, certificat du nœud | Contenu |
 | --- | --- |
 | `POST /v1/wait` | `{"wait", "protocol"}` -> `{"id", "order", "signature"}` dès qu'un ordre arrive, ou 204 au bout de 25 s. Une attente par nœud : la nouvelle remplace l'ancienne |
-| `POST /v1/result?id=<id>` | `{"ok", "data"}` ou `{"ok": false, "reason", "error"}`, 8 Mo au plus ; accepté une fois, seulement du nœud à qui l'ordre `id` est destiné |
+| `POST /v1/result?id=<id>` | `{"answer", "certificate", "signature"}`, 8 Mo au plus ; `answer` est le texte JSON `{"ok", "data"}` ou `{"ok": false, "reason", "error"}` ; accepté une fois, seulement du nœud à qui l'ordre `id` est destiné |
 
 Root dépose l'ordre dans `/run/spambuntu-nodes` (0750, lu par le service, jamais écrit par lui ; en mémoire, car un ordre peut porter une empreinte de mot de passe) et le retire dès la réponse.
+La réponse est signée par le nœud, avec la clé de son certificat (ECDSA P-256), sur `b"spambuntu-reponse\n"`, l'identifiant de l'ordre, un saut de ligne, puis le texte : le service exposé ne
+peut ni l'inventer, ni donner à un ordre la réponse d'un autre. Un nœud ne signe pas un refus quand il n'a pas pu authentifier l'ordre : root affiche ce refus comme « non signé ».
 La réponse passe par le répertoire du service : root la relit champ par champ (`mail/spambuntu_nodes_orders.py`, `CLEAN`) et refuse le tout si un champ attendu est mal formé.
 
 La console n'attend jamais plus de deux nœuds à la fois par processus : les autres pages restent servies.

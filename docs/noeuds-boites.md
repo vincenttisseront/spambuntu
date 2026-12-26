@@ -50,7 +50,7 @@ le nœud vérifie la signature avec la clé reçue à l'appairage, que le code c
 
 | Si ceci est compromis sur la passerelle | Il peut | Il ne peut pas |
 | --- | --- | --- |
-| service du port 8446 | retarder ou perdre un ordre ; lire ce qui passe, dont l'empreinte d'un nouveau mot de passe ; afficher un faux état du nœud ; faire rouvrir la console locale, qui garde ses mots de passe | fabriquer, modifier ou rejouer un ordre, ni en livrer un ancien |
+| service du port 8446 | retarder ou perdre un ordre ; lire ce qui passe, dont l'empreinte d'un nouveau mot de passe ; afficher un faux état du nœud dans la page « Nœuds » (annonces) ; faire rouvrir la console locale, qui garde ses mots de passe | fabriquer, modifier ou rejouer un ordre, ni en livrer un ancien, ni répondre à la place du nœud |
 | console web | agir avec les droits des comptes connectés pendant ce temps | agir sans session ouverte ; le journal d'audit, écrit par root, garde chaque ordre |
 | root | tout | |
 
