@@ -23,6 +23,7 @@ import spambuntu_health as health  # noqa: E402
 import spambuntu_mail as mailcfg  # noqa: E402
 import spambuntu_nodes as nodes  # noqa: E402
 import spambuntu_nodes_gw as gw  # noqa: E402
+import spambuntu_nodes_orders as orders  # noqa: E402
 import spambuntu_sandbox_pki as pki  # noqa: E402
 
 HASH = "{ARGON2ID}$argon2id$v=19$m=65536,t=3,p=1$" + "b" * 22 + "$" + "b" * 43
@@ -52,6 +53,8 @@ def gateway(tmp_path, authority, monkeypatch):
     (etc / "pki").symlink_to(authority)
     conf.write_text(json.dumps(mailcfg.validate({"domains": [{"name": "ancien.fr", "relay": "10.0.0.9"}]})))
     monkeypatch.setattr(nodes, "ETC", etc)
+    for name, path in (("KEY", authority.parent / "relay.pem"), ("ORDERS", root / "ordres"), ("SERIALS", root / "numeros")):
+        monkeypatch.setattr(orders, name, path)
     monkeypatch.setattr(nodes, "SPOOL", spool)
     monkeypatch.setattr(mailcfg, "CONF_PATH", conf)
     monkeypatch.setattr(mailcfg.load_config, "__defaults__", (conf,))
@@ -105,6 +108,7 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setattr(boxes.load_config, "__defaults__", (conf,))
     monkeypatch.setattr(link, "LINK_DIR", root / "link")
     monkeypatch.setattr(link, "collect_report", lambda cfg: {**SENT, "domains": cfg["domains"]})
+    monkeypatch.setattr(link, "firewall", lambda run=None: None)
     applied = []
     applier = SimpleNamespace(group=lambda name: None, apply=lambda cfg: applied.append(cfg["gateway"]))
     return SimpleNamespace(root=root, conf=conf, applied=applied, applier=applier, link=root / "link",

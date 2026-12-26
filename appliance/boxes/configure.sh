@@ -82,6 +82,9 @@ else                                                    # IPv6 désactivé dans 
     grep -v 'listen \[::\]' "$HERE/nginx/spambuntu-boxes.conf" > "$D/etc/nginx/sites-available/spambuntu-boxes.conf"
     chmod 0644 "$D/etc/nginx/sites-available/spambuntu-boxes.conf"
 fi
+# Port de la console, si l'administrateur l'a changé : nginx y prend le profil des téléphones.
+port="$(sed -nE 's/^[[:space:]]*SPAMBUNTU_BIND[[:space:]]*=.*:([0-9]{1,5})"?[[:space:]]*$/\1/p' "$D/etc/spambuntu/webui.env" 2>/dev/null | tail -1 || true)"
+[ "${port:-8443}" = 8443 ] || sed -i "s|https://127.0.0.1:8443/|https://127.0.0.1:$port/|" "$D/etc/nginx/sites-available/spambuntu-boxes.conf"
 ln -sfn ../sites-available/spambuntu-boxes.conf "$D/etc/nginx/sites-enabled/spambuntu-boxes.conf"
 rm -f "$D/etc/nginx/sites-enabled/default"              # page d'accueil d'Ubuntu (reste dans sites-available)
 

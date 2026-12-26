@@ -209,7 +209,10 @@ class Handler(base.Handler):
         if not free:
             raise StoreError("Aucun ordre n'attend cette réponse")
         try:
-            mailcfg.write_atomic(nodes.SPOOL / name, self.raw_body(orders.MAX_RESULT).decode("utf-8"), 0o600)
+            raw = self.raw_body(orders.MAX_RESULT)
+            if len(raw) != int(self.headers["Content-Length"]):     # coupée en route : le nœud la renverra
+                raise StoreError("Réponse incomplète")
+            mailcfg.write_atomic(nodes.SPOOL / name, raw.decode("utf-8"), 0o600)
         except UnicodeDecodeError:
             raise StoreError("Réponse illisible") from None
         finally:

@@ -7,6 +7,9 @@
 Le port 25 n'est ouvert qu'à la passerelle (champ « gateway » de /etc/spambuntu/boxes.json) ; tant qu'elle n'est
 pas déclarée, il est fermé. Lancé au démarrage, puis à chaque changement de boxes.json
 (spambuntu-boxes-firewall.path). Bibliothèque standard uniquement.
+
+La console (port 8443) est fermée aux autres machines quand la passerelle administre ce nœud (« console » de /etc/spambuntu/link/link.json) ;
+la machine elle-même la joint toujours, et SSH reste ouvert : c'est le secours. Au moindre doute sur cet état, elle est ouverte.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ from pathlib import Path
 
 BOXES_CONF = Path("/etc/spambuntu/boxes.json")
 WEBUI_ENV = Path("/etc/spambuntu/webui.env")
+LINK_CONF = Path("/etc/spambuntu/link/link.json")
 NFT_CONF = Path("/etc/spambuntu/boxes-nftables.conf")
 DEFAULT_CONSOLE_PORT = 8443
 SSH_PORT = 22
@@ -60,6 +64,13 @@ def read_console_port(env: Path = WEBUI_ENV) -> int:
     return port
 
 
+def console_closed(link: Path = LINK_CONF) -> bool:
+    try:
+        return json.loads(link.read_text(encoding="utf-8"))["console"] == "closed"
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def _is_ip(value: str) -> bool:
     try:
         ipaddress.ip_address(value)
@@ -93,8 +104,9 @@ def gateway_addresses(gateway: str, saved: Path = NFT_CONF, resolver=socket.geta
     return sorted(found) or _saved_addresses(gateway, saved)
 
 
-def render(gateway: str = "", addresses: list[str] | None = None, console_port: int = DEFAULT_CONSOLE_PORT) -> str:
-    ports = ", ".join(str(p) for p in sorted({SSH_PORT, *CLIENT_PORTS, console_port}))
+def render(gateway: str = "", addresses: list[str] | None = None, console_port: int | None = DEFAULT_CONSOLE_PORT) -> str:
+    """`console_port` None : console réservée à la machine elle-même."""
+    ports = ", ".join(str(p) for p in sorted({SSH_PORT, *CLIENT_PORTS, *([console_port] if console_port else [])}))
     lines = [
         "# Géré par Spambuntu : ne pas modifier (spambuntu-boxes-firewall apply)",
         GATEWAY_MARK + gateway,
@@ -118,7 +130,7 @@ def render(gateway: str = "", addresses: list[str] | None = None, console_port: 
     return "\n".join(lines)
 
 
-def build(conf: Path = BOXES_CONF, env: Path = WEBUI_ENV, saved: Path = NFT_CONF, resolver=socket.getaddrinfo) -> str:
+def build(conf: Path = BOXES_CONF, env: Path = WEBUI_ENV, saved: Path = NFT_CONF, resolver=socket.getaddrinfo, link: Path = LINK_CONF) -> str:
     try:
         gateway = read_gateway(conf)
     except FirewallError as exc:
@@ -128,7 +140,7 @@ def build(conf: Path = BOXES_CONF, env: Path = WEBUI_ENV, saved: Path = NFT_CONF
     addresses = gateway_addresses(gateway, saved, resolver)
     if gateway and not addresses:
         print(f"AVERTISSEMENT : passerelle « {gateway} » introuvable ; port 25 fermé", file=sys.stderr)
-    return render(gateway, addresses, read_console_port(env))
+    return render(gateway, addresses, None if console_closed(link) else read_console_port(env))
 
 
 def apply(text: str, target: Path = NFT_CONF, run=subprocess.run) -> None:
