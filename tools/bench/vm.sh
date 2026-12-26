@@ -42,6 +42,13 @@ if [ ! -f "$MODELE/pret" ]; then            # système de base complété, une s
     in_root apt-get clean
     touch "$M/pret"
 fi
+LISTE="$REPO/appliance/packages.txt"; [ "$ROLE" != boxes ] || LISTE="$REPO/appliance/packages-boxes.txt"
+if ! cmp -s "$LISTE" "$MODELE/paquets"; then      # paquets ajoutés depuis la préparation du système de base
+    R="$MODELE/racine"; rm -f "$R/etc/resolv.conf"; cp -L /etc/resolv.conf "$R/etc/resolv.conf"
+    in_root apt-get update -q >/dev/null
+    grep -v '^ *\(#\|$\)' "$LISTE" | awk '{print $1}' | in_root xargs apt-get install -y -q --no-install-recommends >/dev/null
+    in_root apt-get clean; cp "$LISTE" "$MODELE/paquets"
+fi
 [ "${2:-}" != --modele ] || exit 0
 R="$W/racine"; rm -rf "${W:?}"; mkdir -p "$W"; cp -a "$MODELE/racine" "$R"
 rm -f "$R/usr/sbin/policy-rc.d" "$R/etc/resolv.conf"; ln -s ../run/systemd/resolve/stub-resolv.conf "$R/etc/resolv.conf"
