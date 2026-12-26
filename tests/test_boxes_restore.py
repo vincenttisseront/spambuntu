@@ -1,5 +1,6 @@
 """Nœud Boîtes : sauvegardes chiffrées et scellées (vrai programme « age »), restauration d'une partie, page « Sauvegardes »."""
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -388,3 +389,87 @@ def test_console_page(admin):  # noqa: F811
     before = len(asked)
     assert admin.post(f"/sauvegardes/{name}/restaurer", account=ACCOUNT, what="messages").status_code == 302 and len(asked) == before
     assert admin.post(f"/sauvegardes/{name}/restaurer", account=ACCOUNT, what="x").status_code == 400
+
+
+# ------------------------------------------------------------------ relecture de sécurité
+
+def test_a_senders_malformed_header_does_not_block_browsing(mailbox):
+    put(mailbox.root, f"{VMAIL_USER}/Maildir/cur/77.M77.boites:2,", b"From: x@y\nSubject: =?utf-8?b?a?=\n\nx")
+    found = extract.browse(mailbox, again(mailbox), ACCOUNT, "INBOX")["messages"]
+    assert "=?utf-8?b?a?=" in [m["subject"] for m in found]
+
+
+def test_stage_swapped_by_vmail_never_redirects_root(tmp_path):
+    """« vmail » possède /var/vmail : il renomme le dossier réservé et met un lien vers /etc/cron.d à sa place."""
+    target, stage = tmp_path / "cron.d", tmp_path / "vmail/.restauration-fine-x"
+    target.mkdir()
+    stage.parent.mkdir()
+    entry = bk.tarfile.TarInfo(f"{VMAIL_USER}/Maildir/cur/1.M1.x:2,S")
+    entry.size = 4
+    with extract.open_stage(stage) as held:
+        stage.rename(tmp_path / "vmail/ailleurs")
+        stage.symlink_to(target)
+        picker = extract.Picker(extract.Choice(ACCOUNT), held, 100)
+        picker.add("var/vmail", "", entry, io.BytesIO(b"mail"))
+        assert not list(target.iterdir()) and picker.take(picker.messages[0]) == b"mail"
+    assert not list(target.iterdir()) and not list((tmp_path / "vmail/ailleurs").iterdir())
+
+
+def test_saved_database_is_only_opened_with_a_powerless_role(site, tmp_path):  # noqa: F811
+    sql, env = [], []
+    answer = {f"/Users/{ACCOUNT}/Calendar/personal": {"name": "A", "items": {"x.ics": "X"}}}
+
+    def run(cmd, **kw):
+        env.append((cmd, kw.get("env", {}).get("PGPASSWORD")))
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(answer).encode(), b"")
+    site.run = run
+    dump = put(tmp_path, "d", b"PGDMP")
+
+    def psql(text, db="sogo"):
+        assert db == "postgres"                     # le superutilisateur n'ouvre jamais la base provisoire
+        sql.append(text)
+        return ""
+    assert extract.saved_objects(site, dump, ACCOUNT, ["Calendar"], psql) == answer
+    assert [c[4] for c, _ in env] == ["pg_restore", "psql"] and all(c[:3] == ["runuser", "-u", "nobody"] and "spambuntu_restauration" in c for c, _ in env)
+    assert all(p and p not in " ".join(c) and any(p in s for s in sql) for c, p in env) and "NOSUPERUSER" in "".join(sql)
+    for bad in ({"/Users/b@exemple.fr/Calendar/personal": {"name": "", "items": {}}}, {f"/Users/{ACCOUNT}/Calendar/a/b": {"name": "", "items": {}}},
+                {f"/Users/{ACCOUNT}/Calendar/a": []}, []):
+        answer = bad
+        with pytest.raises(bk.BackupError, match="inattendu"):
+            extract.saved_objects(site, dump, ACCOUNT, ["Calendar"], psql)
+
+
+@pytest.mark.parametrize("field", ["created", "entries", "size"])
+def test_absurd_numbers_in_a_manifest_do_not_break_the_list(site, field):  # noqa: F811
+    path = again(site) / "manifest.json"
+    data = json.loads(path.read_text())
+    (data["files"]["sogo.dump"] if field == "size" else data)[field] = 10 ** 400
+    path.write_text(json.dumps(data))
+    assert "invalide" in bk.console(site, {"action": "list"})["backups"][0]["error"]
+
+
+def test_console_cannot_replace_the_key_in_service(site, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(keys, "generate", lambda: IDENTITY)
+    bk.console(site, {"action": "key-create"})
+    bk.console(site, {"action": "key-confirm", "tail": IDENTITY[-8:]})
+    site.keys._write(keys.PENDING, IDENTITY[:-1] + "P")
+    for request in ({"action": "key-create"}, {"action": "key-confirm", "tail": "Q" * 7 + "P"}):
+        with pytest.raises(bk.BackupError, match="déjà en service"):
+            bk.console(site, request)
+    assert site.keys.active() == IDENTITY
+
+
+def test_recreating_an_account_needs_the_settings_right(admin, monkeypatch):  # noqa: F811
+    import kit
+    asked = []
+
+    def tool(program, args, timeout, stdin=None):
+        asked.append(json.loads(stdin)["action"])
+        return {"ok": True, "indexed": True, "folders": [], "messages": [], "total": 0, "page": 1, "pages": 1}
+    admin.app.config.update(TOOL_RUNNER=tool)
+    allowed = kit.Kit.can
+    monkeypatch.setattr(kit.Kit, "can", lambda self, right: right != "config.write" and allowed(self, right))
+    admin.post("/sauvegardes/boites-20260101T000000Z/restaurer", account=ACCOUNT, what="account", scope="mail", recreate="on")
+    assert "extract" not in asked
+    admin.post("/sauvegardes/boites-20260101T000000Z/restaurer", account=ACCOUNT, what="account", scope="mail")
+    assert "extract" in asked

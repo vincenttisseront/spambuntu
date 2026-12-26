@@ -485,13 +485,13 @@ def read_manifest(folder: Path, identity=None) -> dict:
     except (ValueError, RecursionError):
         raise BackupError(f"{folder / MANIFEST} illisible") from None
 
-    def number(value):
-        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+    def number(value, limit=2**60):             # au-delà, la date ou la taille ne s'affiche même plus
+        return isinstance(value, int) and not isinstance(value, bool) and 0 <= value < limit
     if not isinstance(data, dict) or data.get("format") not in (FORMAT, SEALED) or isinstance(data["format"], bool):
         raise BackupError(f"{folder.name} : format de sauvegarde inconnu (version plus récente de Spambuntu ?)")
     sealed, files = data["format"] == SEALED, data.get("files")
     expected = {n + SUFFIX for n in (FILES, DUMP)} if sealed else {FILES, DUMP}
-    if (not all(number(data.get(k)) for k in ("created", "entries", "bytes"))
+    if (not all(number(data.get(k)) for k in ("entries", "bytes")) or not number(data.get("created"), 2**33)
             or not all(isinstance(data.get(k), str) and data[k].isprintable() and len(data[k]) < 300 for k in ("version", "hostname"))
             or not isinstance(files, dict) or set(files) != expected
             or not all(isinstance(f, dict) and set(f) == {"size", "sha256"} and number(f["size"]) for f in files.values())
@@ -584,10 +584,18 @@ class Backup:
         with self.part(folder, manifest, FILES) as part:
             read_archive(part, manifest, sink)
 
-    def open_scratch(self, dump: Path, db: str, tables: tuple) -> None:
+    def _scratch(self, program: str, args: list, role: str, password: str, stdin) -> bytes:
+        """Une copie de base contient des commandes SQL libres : elle n'est ouverte et lue qu'avec un rôle sans aucun droit ailleurs."""
+        return self.check(["runuser", "-u", "nobody", "--", program, "-h", "127.0.0.1", "-U", role, "-w", *args],
+                          "Lecture de la base sauvegardée impossible", stdin=stdin, env={**os.environ, "PGPASSWORD": password}, timeout=6 * 3600).stdout
+
+    def open_scratch(self, dump: Path, db: str, tables: tuple, password: str) -> None:
         with secure_open(dump) as fh:
-            self.check([*POSTGRES, "pg_restore", "--no-owner", "--no-acl", "--exit-on-error", *[a for t in tables for a in ("-t", t)], "-d", db],
-                       "Lecture de la base sauvegardée impossible", stdin=fh)
+            self._scratch("pg_restore", ["--no-owner", "--no-acl", "--exit-on-error", *[a for t in tables for a in ("-t", t)], "-d", db], db, password, fh)
+
+    def query_scratch(self, sql: str, db: str, password: str) -> str:
+        return self._scratch("psql", ["-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-d", db, "-c", sql], db, password,
+                             subprocess.DEVNULL).decode("utf-8", "replace")
 
     def fetch_dump(self, folder: Path, manifest: dict, path: Path) -> None:
         """Copie locale de la base, déchiffrée, dont l'empreinte est contrôlée : c'est elle, et non le partage, qui est ensuite relue."""
@@ -1095,6 +1103,9 @@ def console(b: Backup, data: dict) -> dict:
                 items.append({"name": name, "error": str(exc)})
         active, pending = b.keys.active(), b.keys.pending()
         return {"backups": items, "key": active and keys.key_id(active), "pending": pending and keys.key_id(pending)}
+    if action in ("key-create", "key-confirm") and b.keys.active():
+        # Sinon une console détournée changerait la clé sans bruit : les sauvegardes suivantes ne s'ouvriraient plus avec celle de l'administrateur.
+        raise BackupError("une clé de secours est déjà en service : pour la remplacer, lancez « spambuntu-boxes-backup key create » puis « key confirm » sur le nœud")
     if action == "key-create":
         identity = b.keys.create()
         return {"key": identity, "id": keys.key_id(identity)}

@@ -63,7 +63,7 @@
   {% for key, label in scopes %}{{ f.check('scope', label, True, key) }}{% endfor %}
   {{ where() }}
   {{ f.check('replace', 'Agendas et contacts : reprendre la version sauvegardée de ce qui a changé depuis', False) }}
-  {{ f.check('recreate', 'Recréer le compte s\'il a été supprimé, avec son mot de passe d\'alors', False) }}
+  {% if can('config.write') %}{{ f.check('recreate', 'Recréer le compte s\'il a été supprimé, avec son mot de passe d\'alors', False) }}{% endif %}
   <div class="actions"><button type="submit" class="primary">Remettre ce compte</button></div>
 </form>
 {% endif %}

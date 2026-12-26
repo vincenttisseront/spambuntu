@@ -101,7 +101,7 @@ Reprise d'un serveur existant : [grommunio](migration-grommunio.md) ; [IMAP, Exc
   contrôlés avant toute restauration : une sauvegarde modifiée, fabriquée ou renommée est refusée. À la main : `age -d -i cle fichiers.tar.gz.age | tar tz`.
 - La clé reste sur le nœud (`/etc/spambuntu/secrets/backup.key`, root) pour sauvegarder et restaurer sans personne ; elle n'entre jamais dans une
   sauvegarde. Le chiffrement protège donc la destination, pas un nœud dont root est compromis. Après `key create` + `key confirm`, l'ancienne clé est
-  gardée (`backup-ancienne-<id>.key`) ; l'administrateur garde aussi sa copie tant qu'il reste des sauvegardes faites avec elle.
+  gardée (`backup-ancienne-<id>.key`) ; la console crée la première clé mais ne remplace jamais une clé en service ; l'administrateur garde aussi sa copie tant qu'il reste des sauvegardes faites avec elle.
 - Une fois le chiffrement actif, une sauvegarde en clair reste lisible mais demande `--accept-clear` (ou la case de la console) : rien ne prouve son
   origine. Celles déjà faites restent en clair sur la destination jusqu'à ce que la rétention les retire.
 - Contenu d'une sauvegarde en clair (dossier `boites-<date UTC>/`, 0700, fichiers 0600) : `sogo.dump` (`pg_dump -Fc`), `fichiers.tar.gz`
@@ -133,7 +133,9 @@ Reprise d'un serveur existant : [grommunio](migration-grommunio.md) ; [IMAP, Exc
 - Rien de ce qui existe n'est remplacé ni supprimé. Un message encore présent n'est pas ajouté deux fois ; s'il a été déplacé, il reste où il est (sauf dans
   Trash ou Junk, ou s'il est demandé par son repère). `--apart` range tout dans « Restauration JJ-MM-AAAA ». Relancer n'ajoute rien.
 - Agendas et contacts : ce qui manque est remis ; ce qui a changé depuis reste tel quel, sauf `--replace`.
-- Compte supprimé : `--recreate` le recrée avec son mot de passe, son nom et son quota d'alors. Ses alias sont à refaire.
+- Compte supprimé : `--recreate` le recrée avec son mot de passe, son nom et son quota d'alors. Ses alias sont à refaire. Dans la console, il faut en plus le droit
+  « Modifier les réglages ».
+- La base sauvegardée est ouverte à part, sous un rôle PostgreSQL provisoire sans aucun droit ailleurs : une copie fabriquée ne peut rien exécuter sur le nœud.
 - Non repris par cette voie (une restauration complète les reprend) : étiquettes de couleur des messages, filtres et réponse d'absence, préférences du
   webmail, partages d'agenda.
 - Quota : si les messages remis ne tiennent pas, rien n'est écrit (une boîte pleine ne reçoit plus rien).

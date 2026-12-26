@@ -21,17 +21,17 @@
   {% else %}
   {{ f.status_row('warn', 'Les sauvegardes ne sont pas chiffrées', 'Quiconque accède à la destination lit tous les messages, les empreintes de mots de passe et les clés privées.') }}
   {% endif %}
-  {% if data.pending and can('system.write') %}
+  {% if data.pending and not data.key and can('system.write') %}
   <form method="post" action="{{ url_for('boites.backup_key_confirm') }}" class="form">{{ f.csrf() }}
     {{ f.text('tail', '8 derniers caractères de la clé ' ~ data.pending, hint='Recopiez-les depuis l\'endroit où vous avez rangé la clé. Tant qu\'elle n\'est pas confirmée, elle ne chiffre rien.', required=True, mono=True) }}
     <div class="actions"><button type="submit" class="primary">Confirmer ma copie</button></div>
   </form>
   {% endif %}
-  {% if can('system.write') and data.ok %}
+  {% if data.key %}<p class="muted small">Pour la remplacer, sur le nœud : <code>sudo spambuntu-boxes-backup key create</code>, puis <code>key confirm</code>. Gardez aussi l'ancienne clé tant qu'il reste des sauvegardes faites avec elle.</p>
+  {% elif can('system.write') and data.ok %}
   <form method="post" action="{{ url_for('boites.backup_key') }}">{{ f.csrf() }}
-    <div class="actions"><button type="submit"{% if not data.key and not data.pending %} class="primary"{% endif %}>{{ 'Créer une autre clé' if data.key or data.pending else 'Créer la clé de secours' }}</button></div>
+    <div class="actions"><button type="submit"{% if not data.pending %} class="primary"{% endif %}>{{ 'Créer une autre clé' if data.pending else 'Créer la clé de secours' }}</button></div>
   </form>
-  {% if data.key %}<p class="muted small">Après un remplacement, gardez aussi l'ancienne clé tant qu'il reste des sauvegardes faites avec elle.</p>{% endif %}
   {% endif %}
 </section>
 

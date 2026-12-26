@@ -102,6 +102,9 @@ def routes(bp, kit) -> None:
         if what != "account" and not payload.get("messages") and not payload.get("folder"):
             kit.flash("error", "Cochez au moins un message")
             return redirect(url_for("boites.backup_browse", name=name, compte=account, dossier=form.get("folder") or None))
+        if payload["recreate"] and not kit.can("config.write"):
+            kit.flash("error", "Recréer un compte supprimé demande aussi le droit « Modifier les réglages »")
+            return redirect(url_for("boites.backup_browse", name=name, compte=account))
         result = ask("extract", backup=name, **payload)
         kit.audit("boxes.backup", action="extract", backup=name[:40], account=account, what=what, count=len(payload.get("messages", ())),
                   ok=bool(result.get("ok")))

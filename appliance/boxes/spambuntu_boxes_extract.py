@@ -20,7 +20,9 @@ import json
 import os
 import pwd
 import re
+import secrets
 import shutil
+import stat
 import sys
 import time
 from collections import Counter
@@ -92,7 +94,7 @@ def shown(raw: str, limit: int = 200) -> str:
     raw = re.sub(r"\r?\n[ \t]*", " ", raw)
     try:
         text = str(email.header.make_header(email.header.decode_header(raw)))
-    except (ValueError, LookupError, UnicodeError):
+    except Exception:                           # en-tête écrit par n'importe quel expéditeur : email.errors n'hérite pas de ValueError
         text = raw
     return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:limit]
 
@@ -265,7 +267,7 @@ class Choice:
 
 @dataclass
 class Staged:
-    path: Path
+    name: str
     folder: str
     base: str
     flags: str
@@ -277,7 +279,7 @@ class Staged:
 class Picker:
     """Met de côté les messages choisis et la configuration d'alors ; le reste de l'archive ne fait que passer."""
     choice: Choice
-    stage: Path
+    stage: int                                              # descripteur du dossier réservé (open_stage)
     room: int                                               # place à ne pas dépasser
     messages: list = field(default_factory=list)
     config: bytes = b""
@@ -301,11 +303,40 @@ class Picker:
         self.size += ti.size
         if self.size > self.room:
             raise BackupError("espace insuffisant pour remettre ces messages")
-        path = self.stage / str(len(self.messages))
-        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as out:
+        name = str(len(self.messages))
+        with os.fdopen(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=self.stage), "wb") as out:
             shutil.copyfileobj(src, out, 1024 * 1024)
         flags = "".join(sorted(c for c in found[2].partition(":2,")[2] if c in "DFPRS"))
-        self.messages.append(Staged(path, folder_of(found[1]), base_of(found[2]), flags, int(ti.mtime), ti.size))
+        self.messages.append(Staged(name, folder_of(found[1]), base_of(found[2]), flags, int(ti.mtime), ti.size))
+
+
+    def take(self, message: Staged) -> bytes:
+        with os.fdopen(os.open(message.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.stage), "rb") as fh:
+            data = fh.read()
+        os.unlink(message.name, dir_fd=self.stage)
+        return data
+
+
+@contextlib.contextmanager
+def open_stage(path: Path):
+    """Dossier réservé à root, tenu par un descripteur. /var/vmail appartient à « vmail », qui peut y renommer ce dossier et mettre un lien à sa
+    place : un chemin relu à chaque écriture ferait écrire root ailleurs."""
+    os.mkdir(path, 0o700)
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        st = os.fstat(fd)
+        if st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) & 0o077:
+            raise BackupError(f"{path} a été remplacé pendant l'opération")
+        try:
+            yield fd
+        finally:
+            for name in os.listdir(fd):
+                with contextlib.suppress(OSError):
+                    os.unlink(name, dir_fd=fd)
+    finally:
+        os.close(fd)
+        with contextlib.suppress(OSError):
+            os.rmdir(path)
 
 
 # --------------------------------------------------------------------------- compte
@@ -320,8 +351,9 @@ def ensure_account(b, choice: Choice, saved: bytes, size: int, applier=None) -> 
     if not choice.recreate:
         raise BackupError(f"le compte {choice.account} n'existe plus sur ce nœud : créez-le, ou demandez à le recréer (--recreate)")
     try:
-        old = next(a for a in boxes.validate(json.loads(saved.decode("utf-8")))["accounts"] if a["address"] == choice.account)
-    except (ValueError, RecursionError, StopIteration, boxes.BoxesError):
+        data = {**json.loads(saved.decode("utf-8")), "aliases": []}          # les alias ne sont pas repris : ils n'ont pas à être valables ici
+        old = next(a for a in boxes.validate(data)["accounts"] if a["address"] == choice.account)
+    except (ValueError, TypeError, RecursionError, StopIteration, boxes.BoxesError):
         raise BackupError(f"le compte {choice.account} ne figure pas dans la configuration sauvegardée") from None
     job = migrate.Migration(state_dir=b.p(boxes.STATE_DIR), conf=b.p(boxes.CONF_PATH), applier=applier)
     try:
@@ -396,8 +428,7 @@ def put_messages(b, choice: Choice, picker: Picker, quota_mb: int, tag: str, run
     mail = migrate.Mail(choice.account, run, b.p(VMAIL), owner)
     try:
         for message, target in todo:
-            mail.write(target, restored_base(message), message.path.read_bytes(), message.flags, message.date)
-            message.path.unlink()
+            mail.write(target, restored_base(message), picker.take(message), message.flags, message.date)
             count["added"] += 1
     except migrate.MigrationError as exc:
         raise BackupError(str(exc)) from None
@@ -416,17 +447,25 @@ FOLDERS_SQL = ("SELECT coalesce(json_object_agg(f.c_path, json_build_object('nam
 
 
 def saved_objects(b, dump: Path, uid: str, kinds: list, psql) -> dict:
-    """Agendas et carnets du compte dans la sauvegarde. La base est ouverte à part, seules deux tables y sont lues, et elle est supprimée."""
-    drop = f"DROP DATABASE IF EXISTS {SCRATCH_DB};"
+    """Agendas et carnets du compte dans la sauvegarde. La base est ouverte à part, sous un rôle provisoire sans droit ailleurs, et supprimée
+    ensuite. Ce qu'elle rend est contrôlé : une sauvegarde en clair a pu être fabriquée."""
+    drop, password = f"DROP DATABASE IF EXISTS {SCRATCH_DB} WITH (FORCE);\nDROP ROLE IF EXISTS {SCRATCH_DB};", secrets.token_hex(24)
     psql(drop, "postgres")
     try:
-        psql(f"CREATE DATABASE {SCRATCH_DB} TEMPLATE template0 ENCODING 'UTF8' LOCALE 'C.UTF-8';", "postgres")
+        psql(f"CREATE ROLE {SCRATCH_DB} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '{password}';", "postgres")
+        psql(f"CREATE DATABASE {SCRATCH_DB} OWNER {SCRATCH_DB} TEMPLATE template0 ENCODING 'UTF8' LOCALE 'C.UTF-8';", "postgres")
         psql(f"REVOKE ALL ON DATABASE {SCRATCH_DB} FROM PUBLIC;", "postgres")
-        b.open_scratch(dump, SCRATCH_DB, ("sogo_folder_info", "sogo_store"))
+        b.open_scratch(dump, SCRATCH_DB, ("sogo_folder_info", "sogo_store"), password)
         out = {}
         for kind in kinds:
-            out.update(json.loads(psql(FOLDERS_SQL.format(uid=uid, kind=kind), SCRATCH_DB).strip() or "{}"))
+            found = json.loads(b.query_scratch(FOLDERS_SQL.format(uid=uid, kind=kind), SCRATCH_DB, password).strip() or "{}")
+            for path, folder in found.items():
+                if not re.fullmatch(rf"/Users/{re.escape(uid)}/{kind}/[^/\x00-\x1f]{{1,200}}", path) or not isinstance(folder["items"], dict):
+                    raise ValueError
+                out[path] = {"name": folder["name"] if isinstance(folder["name"], str) else "", "items": folder["items"]}
         return out
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise BackupError("agendas et contacts : contenu inattendu dans la base sauvegardée") from None
     finally:
         psql(drop, "postgres")
 
@@ -486,10 +525,10 @@ def extract(b, folder: Path, choice: Choice, run=migrate._run, psql=sogo.psql, r
     stage = vmail / f".restauration-fine-{tag}"             # même volume que les boîtes, ignoré par la sauvegarde
     dump = b.p("var/lib/spambuntu/backups") / f".restauration-fine-{tag}.dump"
     dump.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.mkdir(stage, 0o700)
     report = {"account": choice.account, "backup": manifest.get("name") or folder.name, "notes": []}
-    try:
-        picker = Picker(choice, stage, max(0, shutil.disk_usage(vmail).free - b.min_free))
+    with open_stage(stage) as held, contextlib.ExitStack() as cleaning:
+        cleaning.callback(dump.unlink, missing_ok=True)
+        picker = Picker(choice, held, max(0, shutil.disk_usage(vmail).free - b.min_free))
         b.scan(folder, manifest, picker)                    # empreintes contrôlées à la sortie : la suite peut s'y fier
         if choice.messages and len(picker.messages) != len(set(choice.messages)):
             raise BackupError("un des messages demandés ne se trouve pas dans cette sauvegarde")
@@ -508,9 +547,6 @@ def extract(b, folder: Path, choice: Choice, run=migrate._run, psql=sogo.psql, r
             except (migrate.MigrationError, sogo.SogoError) as exc:
                 raise BackupError(f"agendas et contacts : {exc}") from None
         return report
-    finally:
-        shutil.rmtree(stage, ignore_errors=True)
-        dump.unlink(missing_ok=True)
 
 
 def describe(report: dict) -> list:
