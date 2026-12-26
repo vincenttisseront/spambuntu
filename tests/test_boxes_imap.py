@@ -579,3 +579,122 @@ def test_console_pages(admin):  # noqa: F811
     assert base64.b64decode(sent["files"][0]) == ICS.encode()
     admin.post("/migration/fichiers/importer")
     assert asked[-1]["action"] == "files-import"
+
+
+# ------------------------------------------------------------------ relecture de sécurité
+
+def test_the_nodes_own_network_address_is_refused(monkeypatch):
+    bound = []
+
+    class Probe(socket.socket):
+        def bind(self, where):
+            bound.append(where[0])
+            if where[0] != "10.1.2.3":
+                raise OSError(imap.errno.EADDRNOTAVAIL, "absente")
+    monkeypatch.setattr(imap.socket, "socket", Probe)
+    assert not imap.allowed_address("10.1.2.3") and not imap.allowed_address("::ffff:10.1.2.3") and imap.allowed_address("10.1.2.4")
+    assert bound == ["10.1.2.3", "10.1.2.3", "10.1.2.4"]
+
+
+@pytest.mark.parametrize("word,answer", [
+    (b"EXAMINE", b"* OK [UIDVALIDITY 7] ok\r\n* 1 EXISTS\r\n* UIDVALIDITY {3}\r\nabc\r\n"), (b"EXAMINE", b"* EXISTS {1}\r\n1\r\n"),
+    (b"CAPABILITY", b"* CAPABILITY {3}\r\nabc\r\n")])
+def test_a_literal_where_a_number_is_expected_stops_only_this_account(site, word, answer):
+    def lie(rest, sock):
+        if rest.split(b" ")[0].upper() == word:
+            sock.sendall(answer)
+        return False
+    site.start(tree(), lie=lie, accounts=[{"user": JEAN, "password": PASSWORD}, {"user": "anne@exemple.fr", "password": PASSWORD}])
+    site.go("plan")
+    assert len(site.status["accounts"]) == 2 and not site.status["running"] and "interrompue" not in site.status["message"]
+
+
+def test_an_unexpected_failure_on_one_account_does_not_stop_the_others(site, monkeypatch):
+    site.start(tree(), accounts=[{"user": JEAN, "password": PASSWORD}, {"user": "anne@exemple.fr", "password": PASSWORD}])
+    monkeypatch.setattr(site, "one", lambda *a: {}["secret du serveur"])
+    assert site.execute("plan", out=lambda *_: None) == 2
+    assert [a["error"] for a in site.status["accounts"]] == ["erreur inattendue (KeyError)"] * 2
+
+
+def test_a_greeting_sent_drop_by_drop_is_cut(monkeypatch):
+    monkeypatch.setattr(imap, "COMMAND_SECONDS", 0.5)
+    listener, stop = socket.create_server(("127.0.0.1", 0)), threading.Event()
+
+    def drip():
+        client, _ = listener.accept()
+        with client:
+            try:
+                while not stop.wait(0.1):
+                    client.sendall(b"x")
+            except OSError:
+                pass
+    threading.Thread(target=drip, daemon=True).start()
+    done = []
+
+    def connect():
+        try:
+            LocalImap("127.0.0.1", listener.getsockname()[1], "essai", None)
+        except (OSError, EOFError, imap.imaplib.IMAP4.error):
+            done.append(True)
+    client = threading.Thread(target=connect, daemon=True)
+    client.start()
+    client.join(5)
+    stop.set()
+    listener.close()
+    assert done
+
+
+def test_what_arrived_before_starttls_is_forgotten(site, monkeypatch):
+    class Injected(LocalImap):
+        def starttls(self, context):
+            self.untagged_responses["LIST"] = [b'() "/" "Injecte"']
+    monkeypatch.setattr(imap.Source, "factory", Injected)
+    monkeypatch.setattr(imap, "SOCKET_TIMEOUT", 1)
+    site.start(tree())
+    cfg = {**site.source(), "security": "starttls"}
+    boxes.write_atomic(site.work / imap.SOURCE_NAME, json.dumps(cfg))
+    site.vault.path.write_text(json.dumps({**json.loads(site.vault.path.read_text()), "target": imap.target_of(cfg)}))
+    assert "Injecte" not in [f["source"] for f in site.go("plan")["folders"]]
+
+
+def test_a_message_cut_in_countless_pieces_costs_nothing():
+    start = time.process_time()
+    found = imap.groups_of([(b"1 (UID 9 A {0}", b""), *[(b" A {0}", b"")] * 300_000, b")"])
+    assert len(found) == 1 and imap.number(rb"UID ([0-9]+)", found[0][0]) == 9 and time.process_time() - start < 5
+
+
+def test_a_killed_run_does_not_block_the_console(site):
+    site.start(tree())
+    site.go("plan")
+    path = site.state_dir / imap.STATUS_NAME
+    for pid in (2 ** 22 + 1, None):
+        path.write_text(json.dumps({**json.loads(path.read_text()), "running": True, "pid": pid} if pid else {"running": True, "accounts": []}))
+        imap.console(site, {"action": "show"})
+        assert json.loads(path.read_text())["running"] is False
+    path.unlink()
+    imap.console(site, {"action": "show"})
+    assert not path.exists()
+
+
+def test_hostile_files_cost_neither_time_nor_memory(monkeypatch):
+    start = time.process_time()
+    with pytest.raises(MigrationError, match="aucune fiche"):
+        agenda.parse_vcf("QUOTED-PRINTABLE" * 200_000)
+    assert "".join(agenda.fold("é" * 1_500_000).split("\r\n ")) == "é" * 1_500_000
+    assert all(len(line.encode()) <= 75 for line in agenda.fold("é" * 500).split("\r\n"))
+    with pytest.raises(MigrationError, match="démesurée"):
+        agenda.parse_ics("BEGIN:VCALENDAR\n" + "X" * (agenda.OBJECT_MAX + 1))
+
+    def ics(zone_lines, events):
+        return ("BEGIN:VCALENDAR\nBEGIN:VTIMEZONE\nTZID:Z\n" + ("X-A:" + "a" * 70 + "\n") * zone_lines + "END:VTIMEZONE\n"
+                + "".join(f"BEGIN:VEVENT\nUID:{i}\nDTSTART;TZID=Z:20240101T000000\nEND:VEVENT\n" for i in range(events)) + "END:VCALENDAR\n")
+    assert agenda.parse_ics(ics(60_000, 2000)) == ([], 2000)                # chaque rendez-vous pèserait plus que la limite
+    monkeypatch.setattr(agenda, "TOTAL_MAX", 2 ** 20)
+    with pytest.raises(MigrationError, match="fuseaux"):
+        agenda.parse_ics(ics(1000, 200))
+    assert time.process_time() - start < 15
+
+
+def test_control_characters_hidden_by_quoted_printable_are_removed():
+    objects, refused = agenda.parse_vcf("BEGIN:VCARD\nVERSION:2.1\nFN;CHARSET=punycode;ENCODING=QUOTED-PRINTABLE:Jean=00=0B D=\nupont=0Ax\nEND:VCARD\n")
+    assert refused == 0 and "FN:Jean Dupont\\nx" in objects[0][1]

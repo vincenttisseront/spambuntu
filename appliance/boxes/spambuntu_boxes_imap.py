@@ -22,6 +22,7 @@ import argparse
 import base64
 import calendar
 import contextlib
+import errno
 import hashlib
 import imaplib
 import ipaddress
@@ -215,7 +216,29 @@ def allowed_address(text: str) -> bool:
     parler aux services locaux."""
     ip = ipaddress.ip_address(text.split("%")[0])
     ip = getattr(ip, "ipv4_mapped", None) or ip
-    return not (ip.is_loopback or ip.is_unspecified or ip.is_multicast or ip.is_link_local)
+    return not (ip.is_loopback or ip.is_unspecified or ip.is_multicast or ip.is_link_local or own_address(ip))
+
+
+def own_address(ip) -> bool:
+    """Vrai si l'adresse est portée par ce nœud (réseau local, VPN) : le noyau n'accepte de s'y attacher que dans ce cas. En cas de doute, vrai."""
+    try:
+        with socket.socket(socket.AF_INET6 if ip.version == 6 else socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind((str(ip), 0))
+    except OSError as exc:
+        return exc.errno not in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT)
+    return True
+
+
+@contextlib.contextmanager
+def deadline(cut):
+    """Coupe la connexion d'un serveur qui répond au compte-gouttes : le délai du socket ne compte que le silence."""
+    timer = threading.Timer(COMMAND_SECONDS, cut)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
 
 
 class _Imap(imaplib.IMAP4):
@@ -227,7 +250,12 @@ class _Imap(imaplib.IMAP4):
 
     def __init__(self, host: str, port: int, security: str, context: ssl.SSLContext):
         self.security, self.context = security, context
-        super().__init__(host, port, SOCKET_TIMEOUT)
+        with deadline(self._cut):
+            super().__init__(host, port, SOCKET_TIMEOUT)
+
+    def _cut(self) -> None:
+        with contextlib.suppress(Exception):
+            self.sock.shutdown(socket.SHUT_RDWR)
 
     def _create_socket(self, timeout):
         found = [info[4][0] for info in self.resolver(self.host, self.port, type=socket.SOCK_STREAM)]
@@ -334,11 +362,9 @@ class Source:
         """Une commande : octets et durée bornés. Le minuteur coupe la connexion d'un serveur qui répond au compte-gouttes."""
         imap = self.imap
         imap.allowance = allowance
-        timer = threading.Timer(COMMAND_SECONDS, self._cut)
-        timer.daemon = True
-        timer.start()
         try:
-            return method(*args)
+            with deadline(imap._cut):
+                return method(*args)
         except SourceError:
             self.close()
             raise
@@ -348,12 +374,6 @@ class Source:
             raise SourceError(f"La connexion au serveur d'origine a été interrompue ({type(exc).__name__})") from None
         except (ValueError, IndexError, KeyError, TypeError, AttributeError, RecursionError):      # réponse que imaplib ne sait pas lire
             raise SourceError("Réponse incompréhensible du serveur d'origine") from None
-        finally:
-            timer.cancel()
-
-    def _cut(self) -> None:
-        with contextlib.suppress(Exception):
-            self.imap.sock.shutdown(socket.SHUT_RDWR)
 
     def _ok(self, answer, what: str):
         kind, data = answer
@@ -368,7 +388,9 @@ class Source:
             self.imap = self.factory(cfg["host"], cfg["port"], cfg["security"], context)
             if cfg["security"] == "starttls":
                 self.imap.allowance = CONTROL_BYTES
-                self.imap.starttls(context)
+                with deadline(self.imap._cut):
+                    self.imap.starttls(context)
+                self.imap.untagged_responses = {}       # reçu en clair, peut-être d'un autre que le serveur
         except ssl.SSLCertVerificationError as exc:
             reason = re.sub(r"[^A-Za-z0-9 .,'-]", "", str(exc.verify_message))[:120]
             raise Refused(f"Le certificat de {cfg['host']} n'est pas reconnu ({reason}). Utilisez le nom inscrit dans le certificat, ou fournissez celui de son "
@@ -379,7 +401,8 @@ class Source:
             raise Refused(f"Nom de serveur introuvable : {cfg['host']}") from None
         except SourceError:
             raise
-        except (OSError, EOFError, imaplib.IMAP4.error):
+        except (OSError, EOFError, imaplib.IMAP4.error, ValueError, TypeError, IndexError, AttributeError):
+            self.close()
             raise SourceError(f"{cfg['host']} ne répond pas en IMAP sur le port {cfg['port']}") from None
         try:
             self._call(CONTROL_BYTES, self._login)
@@ -484,9 +507,8 @@ class Source:
         quoted = b'"' + folder.raw.replace(b"\\", b"\\\\").replace(b'"', b'\\"') + b'"'
         with self._no():
             data = self._ok(self._call(CONTROL_BYTES, self.imap.select, quoted, True), f"l'ouverture de « {folder.label} »")
-        validity = self.imap.response("UIDVALIDITY")[1][0] or b"0"
-        folder.validity = int(validity) if re.fullmatch(rb"[0-9]{1,10}", validity) else 0
-        return int(data[0]) if data and data[0] and re.fullmatch(rb"[0-9]{1,10}", data[0]) else 0
+        folder.validity = plain_number(self.imap.response("UIDVALIDITY")[1])
+        return plain_number(data)
 
     def survey(self, folder: Folder, room: int) -> None:
         """Décrit tous les messages d'un dossier."""
@@ -568,6 +590,12 @@ def readable(raw: bytes) -> str:
     return "".join(c if c.isprintable() else " " for c in extract.utf7_decode(text))[:200]
 
 
+def plain_number(data) -> int:
+    """Nombre seul dans une réponse ; 0 s'il manque ou si le serveur envoie autre chose à sa place."""
+    value = data[0] if data else None
+    return int(value) if isinstance(value, bytes) and re.fullmatch(rb"[0-9]{1,10}", value) else 0
+
+
 def groups_of(data: list) -> list:
     """[(texte de la réponse, premier contenu)] par message : le contenu n'est jamais mêlé au texte, il ne peut donc pas l'imiter."""
     groups = []
@@ -576,11 +604,11 @@ def groups_of(data: list) -> list:
         if not isinstance(head, bytes):
             continue
         if re.match(rb"[0-9]{1,10} \(", head):
-            groups.append([head, literal])
+            groups.append([[head], literal])
         elif groups:
-            groups[-1][0] += b" " + head
+            groups[-1][0].append(head)              # réunis à la fin : un serveur hostile peut en envoyer des millions
             groups[-1][1] = groups[-1][1] if groups[-1][1] is not None else literal
-    return groups
+    return [[b" ".join(heads), literal] for heads, literal in groups]
 
 
 def number(pattern: bytes, text: bytes) -> int | None:
@@ -801,6 +829,21 @@ class Job:
     def save_status(self) -> None:
         boxes.write_atomic(self.state_dir / STATUS_NAME, json.dumps(self.status, ensure_ascii=False), 0o640, self.applier.group("spambuntu"))
 
+    def repair_status(self) -> None:
+        """Une reprise tuée (mémoire épuisée, machine éteinte) laisse « en cours » : la console refuserait toute nouvelle reprise."""
+        path = self.state_dir / STATUS_NAME
+        try:
+            status = json.loads(path.read_text(encoding="utf-8"))
+            if not status.get("running") or b"spambuntu_boxes_imap" in Path(f"/proc/{int(status['pid'])}/cmdline").read_bytes():
+                return
+        except (FileNotFoundError, ProcessLookupError, KeyError):
+            if not path.is_file():
+                return
+        except (OSError, ValueError, TypeError, AttributeError):
+            return
+        self.status = {**status, "running": False, "ok": False, "message": "Reprise interrompue : relancez-la"}
+        self.save_status()
+
     # comptes
 
     def survey(self, cfg: dict, secrets: dict, account: dict, token) -> tuple:
@@ -909,7 +952,7 @@ class Job:
 
     def execute(self, action: str, only: list = (), mirror: bool = False, out=print) -> int:
         cfg = self.source()
-        self.status = {"action": action, "running": True, "ok": False, "started": int(time.time()), "accounts": [], "notes": [], "message": "",
+        self.status = {"action": action, "running": True, "ok": False, "started": int(time.time()), "accounts": [], "notes": [], "message": "", "pid": os.getpid(),
                        "host": cfg["host"] if cfg else ""}
         self.save_status()
         try:
@@ -931,9 +974,11 @@ class Job:
                     if account["address"] in missing:
                         raise MigrationError("Mot de passe absent : saisissez-le")
                     result = self.attempt(action, cfg, secrets, account, token, mirror, known)
-                except (MigrationError, boxes.BoxesError, extract.BackupError, OSError, subprocess.SubprocessError, MemoryError) as exc:
+                except Exception as exc:                    # le serveur d'un compte ne doit pas arrêter la reprise des autres
                     errors += 1
-                    result = {"address": account["address"], "user": account["user"], "error": (str(exc) or type(exc).__name__)[:400]}
+                    expected = isinstance(exc, (MigrationError, boxes.BoxesError, extract.BackupError, OSError, subprocess.SubprocessError))
+                    result = {"address": account["address"], "user": account["user"],
+                              "error": (expected and str(exc) or f"erreur inattendue ({type(exc).__name__})")[:400]}
                 self.status["accounts"].append(result)
                 self.status["progress"] = f"{rank}/{len(accounts)}"
                 self.save_status()
@@ -1005,6 +1050,7 @@ def console(job: Job, data: dict) -> dict:
     """Demande de la console (JSON). Aucune réponse ne contient de mot de passe ni de secret."""
     action = data.get("action")
     if action == "show":
+        job.repair_status()
         cfg = job.source()
         try:
             deposit = json.loads((job.work / DEPOSIT_NAME).read_text(encoding="utf-8"))["report"]

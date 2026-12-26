@@ -6,6 +6,7 @@ modifié ou supprimé sur le nœud depuis reste tel quel.
 """
 from __future__ import annotations
 
+import codecs
 import hashlib
 import quopri
 import re
@@ -14,10 +15,13 @@ import spambuntu_boxes_migrate as migrate
 from spambuntu_boxes_migrate import MigrationError
 
 FILE_MAX, OBJECT_MAX, COUNT_MAX = 32 * 2**20, 4 * 2**20, 50_000
+TOTAL_MAX = 8 * FILE_MAX                         # un fuseau est recopié dans chaque rendez-vous qui s'en sert : le résultat est borné aussi
 FOLDERS = {"ics": ("Calendar/personal", "Agenda personnel"), "vcf": ("Contacts/personal", "Contacts personnels")}
 PRODID = "-//Spambuntu//Import//FR"
 # Propriétés de vCard 2.1 : types écrits sans « TYPE= ».
 BARE_PARAMS = {"ENCODING", "CHARSET", "TYPE", "VALUE", "LANGUAGE"}
+CONTROLS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]")
+NOT_CHARSETS = {"punycode", "idna", "unicode-escape", "raw-unicode-escape", "undefined"}      # propres à Python ; « punycode » est quadratique
 
 
 def decode(data: bytes) -> str:
@@ -36,7 +40,7 @@ def lines_of(text: str) -> list:
     """Lignes logiques : les suites (espace en tête) sont recollées."""
     out: list = []
     size = 0
-    for line in re.split(r"\r\n|\n|\r", re.sub("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffe\uffff]", "", text)):
+    for line in re.split(r"\r\n|\n|\r", CONTROLS.sub("", text)):
         if line[:1] in (" ", "\t") and out:
             size += len(line)
             if size > OBJECT_MAX:
@@ -44,20 +48,26 @@ def lines_of(text: str) -> list:
             out[-1].append(line[1:])
         elif line.strip():
             size = len(line)
+            if size > OBJECT_MAX:
+                raise MigrationError("Fichier refusé : une ligne démesurée")
             out.append([line])
     return ["".join(parts) for parts in out]
 
 
 def fold(line: str) -> str:
     """Une ligne logique -> lignes de 75 octets au plus."""
-    data, chunks = line.encode("utf-8"), []
-    while len(data) > 74:
-        cut = 74
+    data, chunks, start = line.encode("utf-8"), [], 0
+    while len(data) - start > 74:
+        cut = start + 74
         while data[cut] & 0xC0 == 0x80:             # jamais au milieu d'un caractère
             cut -= 1
-        chunks.append(data[:cut])
-        data = data[cut:]
-    return b"\r\n ".join([*chunks, data]).decode("utf-8")
+        chunks.append(data[start:cut])
+        start = cut
+    return b"\r\n ".join([*chunks, data[start:]]).decode("utf-8")
+
+
+def weight(block: list) -> int:
+    return sum(len(line) + 2 for line in block)
 
 
 def name_of(line: str) -> str:
@@ -131,12 +141,20 @@ def parse_ics(text: str) -> tuple:
             uid = "sans-uid-" + hashlib.sha256("\n".join(block).encode()).hexdigest()
             block = [block[0], f"UID:{uid}", *block[1:]]
         groups.setdefault((uid, kind), []).append(block)
-    objects, done = [], set()
+    objects, done, total = [], set(), 0
+    heavy = {tzid: weight(block) for tzid, block in zones.items()}
     for (uid, kind), items in groups.items():
         if uid in done:                             # une tâche et un rendez-vous de même identifiant : le premier l'emporte
             refused += 1
             continue
         used = {m for block in items for line in block for m in re.findall(r';TZID="?([^":;]+)"?', line)}
+        size = sum(map(weight, items)) + sum(heavy.get(t, 0) for t in used)
+        if size > OBJECT_MAX:                       # avant de l'assembler : un gros fuseau cité par chaque rendez-vous coûterait des heures
+            refused += 1
+            continue
+        total += size
+        if total > TOTAL_MAX:
+            raise MigrationError("Fichier refusé : ses fuseaux horaires sont démesurés")
         body = ["BEGIN:VCALENDAR", "VERSION:2.0", f"PRODID:{PRODID}", *[x for t in sorted(used) for x in zones.get(t, [])],
                 *[x for block in items for x in block], "END:VCALENDAR"]
         content = "\r\n".join(map(fold, body)) + "\r\n"
@@ -168,20 +186,37 @@ def vcard_line(line: str) -> str:
     if encoding == "QUOTED-PRINTABLE":
         raw = quopri.decodestring(value.encode("utf-8", "replace"))
         try:
-            value = raw.decode(charset)
-        except (LookupError, UnicodeDecodeError):
+            value = raw.decode("utf-8" if codecs.lookup(charset).name.replace("_", "-") in NOT_CHARSETS else charset)
+        except (LookupError, ValueError):
             value = raw.decode("utf-8", "replace")
+        value = CONTROLS.sub("", value)             # le décodage a pu en faire apparaître : le webmail refuserait tout le lot
         value = re.sub(r"\r\n|\n|\r", r"\\n", value)
     elif encoding in ("BASE64", "B"):
         kept.append("ENCODING=b")
     return ";".join([name, *kept, *([f"TYPE={','.join(types)}"] if types else [])]) + ":" + value
 
 
+def join_quoted(text: str) -> str:
+    """En 2.1, une valeur « quoted-printable » continue sur la ligne suivante après un « = » final."""
+    out, parts = [], []
+    for line in re.split(r"\r?\n", text):
+        more = line.endswith("=")
+        if parts:
+            parts.append(line[:-1] if more else line)
+            if not more:
+                out.append("".join(parts))
+                parts = []
+        elif more and ":" in line and "QUOTED-PRINTABLE" in line.partition(":")[0].upper():
+            parts = [line[:-1]]
+        else:
+            out.append(line)
+    out += ["".join(parts)] if parts else []
+    return "\n".join(out)
+
+
 def parse_vcf(text: str) -> tuple:
     """([(uid, contenu)], nombre de fiches illisibles). Toutes les fiches ressortent en vCard 3.0, lue par SOGo et par les téléphones."""
-    # En 2.1, une valeur « quoted-printable » continue sur la ligne suivante après un « = » final.
-    text = re.sub(r"(?im)^([^:\r\n]*QUOTED-PRINTABLE[^:\r\n]*:(?:[^\r\n]*=\r?\n)+[^\r\n]*)", lambda m: re.sub(r"=\r?\n", "", m[1]), text[:FILE_MAX])
-    lines = lines_of(text)
+    lines = lines_of(join_quoted(text[:FILE_MAX]))
     found = blocks(lines, {"VCARD"})
     if not found:
         raise MigrationError("Ce fichier ne contient aucune fiche VCF")

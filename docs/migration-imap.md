@@ -69,8 +69,9 @@ téléphone n'est pas doublé. Un fichier CSV n'est pas accepté.
 - **TLS** 1.2 au moins, certificat et nom toujours vérifiés, sans option pour s'en passer. Autorité interne ou certificat auto-signé : collez-le (PEM). Un serveur
   qui ne connaît que TLS 1.0 ne peut pas être repris directement.
 - **Serveur d'origine non fiable** : octets, durée, nombre de dossiers et de messages bornés à chaque commande ; noms de dossiers réécrits ; écriture dans les boîtes avec
-  les droits de `vmail` ; arrêt si le serveur envoie plus qu'annoncé ou s'il reste moins de 1 Go. Ses messages d'erreur ne sont pas affichés.
-- Une adresse qui désigne le nœud lui-même est refusée : la console ne peut pas s'en servir pour atteindre ses services locaux. Elle peut en revanche faire ouvrir une
+  les droits de `vmail` ; arrêt si le serveur envoie plus qu'annoncé ou s'il reste moins de 1 Go. Ses messages d'erreur ne sont pas affichés, mais
+  les noms de ses dossiers le sont. Ses réponses sont lues par un programme root (Python et OpenSSL, sans privilège réduit) : ne reprenez qu'un serveur connu, et tenez le nœud à jour.
+- Une adresse qui désigne le nœud lui-même (locale, ou portée par une de ses cartes réseau) est refusée : la console ne peut pas s'en servir pour atteindre ses services locaux. Elle peut en revanche faire ouvrir une
   connexion TLS vers une machine du réseau : réservez « Modifier les réglages » à des personnes de confiance.
 - Les messages repris ne repassent pas par l'antispam.
 
