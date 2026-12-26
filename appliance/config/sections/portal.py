@@ -24,7 +24,7 @@ DEFAULTS = {
     "generation": 1,                    # augmenter ce nombre invalide tous les liens et toutes les sessions en cours
 }
 MANAGED = ("/etc/spambuntu-portal/logo.png",)
-RESERVED_PORTS = (25, 53, 465, 587, 6379, 8443, 8444, 11332, 11333, 11334, 11340, 11341, 11342, 11343)
+RESERVED_PORTS = (25, 53, 465, 587, 6379, 8443, 8444, 11332, 11333, 11334, 11340, 11341, 11342, 11343, 11347)
 
 
 def _url(value) -> str:

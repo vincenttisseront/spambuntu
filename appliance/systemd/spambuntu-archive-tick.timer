@@ -1,0 +1,10 @@
+[Unit]
+Description=Spambuntu - suivi de l'archive (toutes les cinq minutes)
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=5min
+RandomizedDelaySec=20
+
+[Install]
+WantedBy=timers.target

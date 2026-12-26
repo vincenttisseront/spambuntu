@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "appliance" / "sandbox"))
 sys.path.insert(0, str(ROOT / "appliance" / "config"))
 sys.path.insert(0, str(ROOT / "appliance" / "common"))
 sys.path.insert(0, str(ROOT / "appliance" / "portal"))
+sys.path.insert(0, str(ROOT / "appliance" / "archive"))
 
 import spambuntu_update as upd  # noqa: E402
 

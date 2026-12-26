@@ -1,0 +1,9 @@
+[Unit]
+Description=Spambuntu - contrôle complet de l'archive
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-archive verify --full
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=12h

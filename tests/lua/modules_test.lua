@@ -16,7 +16,7 @@ local function json(v)
   return type(v) == "string" and string.format("%q", v) or tostring(v)
 end
 ANSWERS, ANSWER = {}, nil                                              -- réponses simulées des services : texte -> objet
-local CONF = { mode = "enforce", timeout = 20.0, rewrite = true }
+local CONF = { enabled = true, mode = "enforce", timeout = 20.0, rewrite = true }
 local modules = {
   ucl = { parser = function() return { parse_file = function() return true end, parse_string = function(_, s) return ANSWERS[s] and true or false end, get_object = function() return ANSWER or CONF end } end, to_format = json },
   rspamd_logger = setmetatable({}, { __index = function() return function() end end }),
@@ -33,7 +33,7 @@ rspamd_config = setmetatable({}, { __index = {
   set_metric_symbol = function() end, register_dependency = function() end, add_condition = function() end, add_post_init = function() end,
 } })
 for _, file in ipairs({ "files/rspamd/spambuntu_files.lua", "links/rspamd/spambuntu_links.lua", "links/rspamd/spambuntu_rewrite.lua", "sandbox/rspamd/spambuntu_sandbox.lua",
-                        "ai/rspamd/spambuntu_sender.lua", "ai/rspamd/spambuntu_ai.lua" }) do real_dofile(ROOT .. "/" .. file) end
+                        "ai/rspamd/spambuntu_sender.lua", "ai/rspamd/spambuntu_ai.lua", "archive/rspamd/spambuntu_archive.lua" }) do real_dofile(ROOT .. "/" .. file) end
 
 local function task(m)
   local pool, part = {}, { is_multipart = function() return false end, get_type = function() return "application", "zip" end, get_filename = function() return "a.zip" end,
@@ -67,6 +67,41 @@ do
   if requests[1] then requests[1].callback(nil, 200, "fraude") end
   ANSWERS.fraude, ANSWER = nil, nil
   check(seen.SPAMBUNTU_SENDER_NEW_IBAN and not seen.SPAMBUNTU_SENDER_THREAD_NAME and seen.SPAMBUNTU_SENDER_MONITOR == "THREAD_NAME", "contexte : un signal réservé au journal est publié")
+end
+
+-- ------------------------------------------------------------------ archive : le message suit son cours, l'échec est dit, un service muet n'est pas attendu à chaque fois
+do
+  local function send(m, action, rule)
+    requests = {}
+    local t, seen = task(m or {}), {}
+    t.insert_result = function(_, name, _, option) seen[#seen + 1] = name .. "=" .. tostring(option) end
+    t.get_metric_action = function() return action or "no action" end
+    t.get_symbol = function() return rule and { { options = rule } } or nil end
+    symbols.SPAMBUNTU_ARCHIVE_COPY.callback(t)
+    return requests[1], seen
+  end
+  local r, seen = send()
+  check(r and r.body[1]:find('"dir":"in"', 1, true) and r.body[1]:sub(-1) == "\n" and r.body[2] == "contenu", "archive : demande inattendue")
+  r.callback(nil, 200, '{"ok": true, "state": "ok", "n": 3}')
+  check(seen[1] == "SPAMBUNTU_ARCHIVE=ok", "archive : succès non inscrit")
+  r, seen = send()
+  r.callback(nil, 507, "{}")
+  check(seen[1] == "SPAMBUNTU_ARCHIVE=echec:plus de place", "archive : disque plein non inscrit")
+  r, seen = send(nil, "reject")
+  check(not r and #seen == 0, "archive : un message refusé est archivé")
+  r = send(nil, "reject", { "regle", "do:discard" })
+  check(r and r.body[1]:find("discard", 1, true), "archive : un message accepté puis supprimé n'est pas archivé")
+  r, seen = send()
+  r.callback("connection refused")
+  check(seen[1] == "SPAMBUNTU_ARCHIVE=echec:service indisponible" and send(), "archive : service arrêté")
+  r = send()
+  NOW = NOW + 9
+  r.callback("timeout")
+  r, seen = send()
+  check(not r and seen[1] == "SPAMBUNTU_ARCHIVE=echec:service muet", "archive : chaque message attend un service muet")
+  NOW = NOW + 61
+  check(send(), "archive : pas de nouvel essai après une pause")
+  NOW = 1000
 end
 
 -- ------------------------------------------------------------------ un en-tête HTTP de plus de 64 Ko est refusé par les services : aucune analyse

@@ -1,0 +1,47 @@
+[Unit]
+Description=Spambuntu - archivage du courrier (service local)
+After=local-fs.target
+# Après un retour à une version antérieure, l'unité reste installée sans son programme.
+ConditionPathExists=/opt/spambuntu/current/archive/spambuntu_archived.py
+
+[Service]
+User=spambuntu-archive
+Group=spambuntu-archive
+UMask=0077
+RuntimeDirectory=spambuntu-archive
+RuntimeDirectoryMode=0700
+# Clés de l'archive : créées une fois, en root, avant le premier démarrage.
+ExecStartPre=+/usr/local/sbin/spambuntu-archive init
+ExecStart=/usr/bin/python3 -I /opt/spambuntu/current/archive/spambuntu_archived.py
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+TasksMax=128
+MemoryMax=1500M
+CPUWeight=50
+InaccessiblePaths=-/etc/spambuntu-archive/keys
+ReadWritePaths=/var/lib/spambuntu/archive
+
+[Install]
+WantedBy=multi-user.target
