@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Gels juridiques · Archive · Spambuntu{% endblock %}
+{% macro scope(h) %}{{ h.address or 'Toutes les adresses' }}{% if h.from %}, du {{ h.from }}{% endif %}{% if h.to %}, jusqu'au {{ h.to }}{% endif %}{% endmacro %}
+{% block content %}
+<h1>Archive</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}
+<p>Un gel suspend l'effacement des messages concernés, présents et à venir, jusqu'à ce que vous le leviez. Il n'archive pas ce qui est hors du périmètre.</p>
+{% for h in holds.open or [] %}
+<section class="card">
+  <h2>{{ h.name }} <span class="pill warn">Ouvert</span></h2>
+  <dl class="facts"><dt>Messages</dt><dd>{{ scope(h) }}</dd><dt>Motif</dt><dd>{{ h.reason }}</dd><dt>Ouvert</dt><dd>le {{ h.at|timestamp }} par {{ h.by }}</dd></dl>
+  <form method="post" action="{{ url_for('archive_release', ident=h.id) }}" class="revoke">{{ f.csrf() }}
+    <label>Motif de la levée <input type="text" name="reason" required minlength="5" maxlength="300" autocomplete="off"></label>
+    <label class="check"><input type="checkbox" name="confirm" required> Les messages dont la durée est écoulée seront effacés sous 24 heures</label>
+    <button type="submit" class="danger">{{ icon('unlock') }}Lever ce gel</button></form>
+</section>
+{% else %}{% if holds.ok %}<section class="card empty">{{ icon('lock') }}<p>Aucun gel ouvert.</p></section>{% endif %}{% endfor %}
+<form method="post" action="{{ url_for('archive_hold') }}" class="card form">{{ f.csrf() }}
+  <h2>Ouvrir un gel</h2>
+  {{ f.text('name', 'Nom', typed.name or '', placeholder='Litige 2026-14', required=True) }}
+  {{ f.text('address', 'Adresse ou domaine', typed.address or '', 'Expéditeur ou destinataire. Vide : toutes les adresses, sur une période à préciser.', placeholder='jean@exemple.fr') }}
+  <div class="ar-dates">{{ f.text('from', 'Du', typed.from or '', type='date') }}{{ f.text('to', 'Au', typed.to or '', type='date') }}</div>
+  {{ f.text('reason', 'Motif', typed.reason or '', "Inscrit au journal d'audit.", required=True) }}
+  {{ f.save('Ouvrir le gel') }}
+</form>
+{% if holds.closed %}<section class="card"><h2>Gels levés</h2><ul>{% for h in holds.closed|reverse %}<li><strong>{{ h.name }}</strong> ({{ scope(h) }}) : levé le {{ h.closed_at|timestamp }} par {{ h.closed_by }}, « {{ h.closed_reason }} »</li>{% endfor %}</ul></section>{% endif %}
+{% endblock %}

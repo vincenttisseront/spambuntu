@@ -72,6 +72,7 @@ GROUPS = {                                                  # ordre d'affichage 
     "dkim": ("Clés DKIM", "Signature du courrier sortant", False),
     "portal": ("Portail et listes personnelles", "Clé des liens signés, certificat, listes des utilisateurs", False),
     "sandbox": ("Workers du sandbox", "Autorité interne et workers appairés : ils se reconnectent sans nouvel appairage", False),
+    "archive": ("Clés de l'archive du courrier", "Sans elles, une copie de l'archive est illisible. Les messages archivés, eux, ne sont pas dans la sauvegarde", True),
     "tls": ("Certificats", "Console et réception du courrier", False),
     "accounts": ("Comptes de la console", "Mots de passe, double authentification, rôles, jetons", True),
     "system": ("Fichiers de l'appliance", "Adresse d'écoute de la console, réglages des mises à jour", True),
@@ -88,6 +89,7 @@ PLACES = (
     ("portal", "/etc/spambuntu-portal", r"portal\.(key|crt|pem)"),
     ("portal", "/var/lib/spambuntu/portal", r"lists\.json"),
     ("dkim", "/var/lib/spambuntu/dkim", r"[A-Za-z0-9._/-]+"),
+    ("archive", "/etc/spambuntu-archive", r"public\.pem|keys/[0-9a-f]{16}\.pem"),
     ("sandbox", "/etc/spambuntu-sandbox", r"[A-Za-z0-9._/-]+"),
     ("sandbox", "/etc/spambuntu", r"sandbox/[A-Za-z0-9._/-]+"),
     ("sandbox", "/var/lib/spambuntu/sandbox-gw", r"workers\.json"),
@@ -693,6 +695,8 @@ def after(items: list, changed: list, run) -> None:
         units.append("spambuntu-ai.service")
     if "sandbox" in items:
         units += ["spambuntu-sandboxd.service", "spambuntu-sandbox-gw.service"]          # le second a chargé l'autorité au démarrage
+    if "archive" in items:
+        units.append("spambuntu-archive.service")           # la clé publique est lue à l'ouverture d'un segment
     if any(n.startswith("/etc/spambuntu-nodes/") for n in changed):
         units.append("spambuntu-nodes.service")             # même raison
     for unit in units:

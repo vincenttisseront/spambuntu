@@ -64,6 +64,8 @@ LABELS = {
     "node.approve": "Domaines accordés à un nœud Boîtes", "node.domains": "Domaines dirigés vers un nœud Boîtes", "node.address": "Adresse d'un nœud Boîtes changée",
     "node.revoke": "Appairage rompu avec un nœud Boîtes", "node.left": "Appairage rompu par le nœud Boîtes",
     "link.paired": "Appairage avec la passerelle", "link.unpaired": "Appairage avec la passerelle rompu",
+    "archive.search": "Archive : recherche", "archive.view": "Archive : message lu", "archive.export": "Archive : export", "archive.hold": "Archive : gel ouvert",
+    "archive.release": "Archive : gel levé", "archive.purge": "Archive : messages effacés à échéance",
     "alert.test": "Alerte d'essai envoyée", "siem.test": "Essai de l'export SIEM", "audit.export": "Journal d'audit exporté",
     "audit.prune": "Anciens événements purgés",
 }

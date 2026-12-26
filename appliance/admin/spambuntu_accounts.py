@@ -54,13 +54,16 @@ PERMISSIONS = {
     "system.read": "Voir l'état du système",
     "system.write": "Mettre à jour, sauvegarder, redémarrer",
     "admin.users": "Gérer les administrateurs et le journal d'audit",
+    "archive.read": "Rechercher, lire, exporter et geler le courrier archivé",
     "account.self": "Gérer son propre compte",
 }
 ALWAYS = {"account.self"}                       # accordé à tout compte connecté
 IMPLIES = {"quarantine.act": {"quarantine.read"}, "quarantine.danger": {"quarantine.act", "quarantine.read"},
            "config.write": {"config.read"}, "system.write": {"system.read"}}
+# Lire le courrier de tout le monde n'est pas de l'administration : le rôle Administrateur n'a pas ces droits d'office. Il peut les donner (c'est inscrit au journal).
+RESERVED = {"archive.read"}
 ROLES = {
-    "admin": ("Administrateur", "Tous les droits, y compris les comptes et le journal d'audit.", tuple(PERMISSIONS)),
+    "admin": ("Administrateur", "Tous les droits, y compris les comptes et le journal d'audit, sauf la lecture de l'archive.", tuple(p for p in PERMISSIONS if p not in RESERVED)),
     "security": ("Sécurité", "Quarantaine complète, menaces, règles et réglages de filtrage. Ni comptes, ni redémarrage.",
                  ("dashboard.read", "quarantine.read", "quarantine.act", "quarantine.danger", "journal.read", "config.read",
                   "config.write", "system.read")),
@@ -68,6 +71,7 @@ ROLES = {
                 ("dashboard.read", "quarantine.read", "quarantine.act", "journal.read")),
     "reader": ("Lecture seule", "Voir sans rien modifier.",
                ("dashboard.read", "quarantine.read", "journal.read", "config.read", "system.read")),
+    "archivist": ("Archiviste", "Archive du courrier seulement : recherche, lecture, export et gel, chaque fois avec un motif inscrit au journal d'audit.", ("archive.read",)),
 }
 MAIN_ROLE = "admin"
 POLICY = {
@@ -418,6 +422,10 @@ class Store:
         role = self.roles(data).get(account.get("role"))
         return set(role["permissions"]) | ALWAYS if role and account.get("enabled") else set()
 
+    def _grantable(self, data: dict, actor: str) -> set:
+        """Droits que ce compte peut donner : les siens et, pour un administrateur, ceux que son propre rôle n'a pas."""
+        return self.permissions_of(data, actor) | (RESERVED if data["accounts"].get(actor, {}).get("role") == MAIN_ROLE else set())
+
     def _is_main(self, data: dict, user: str) -> bool:
         account = data["accounts"].get(user)
         return bool(account and account["enabled"] and account["role"] == MAIN_ROLE and account["source"] == "local")
@@ -648,7 +656,7 @@ class Store:
         account = data["accounts"].get(user)
         if account is None:
             raise AccountError("Ce compte n'existe plus")
-        if not self.permissions_of({**data, "accounts": {user: {**account, "enabled": True}}}, user) <= self.permissions_of(data, actor):
+        if not self.permissions_of({**data, "accounts": {user: {**account, "enabled": True}}}, user) <= self._grantable(data, actor):
             raise AccountError("Ce compte a des droits que vous n'avez pas : seul un administrateur peut le modifier", "forbidden")
         return user, account
 
@@ -656,7 +664,7 @@ class Store:
         known = self.roles(data)
         if role not in known:
             raise AccountError("Rôle inconnu")
-        if not set(known[role]["permissions"]) <= self.permissions_of(data, actor):
+        if not set(known[role]["permissions"]) <= self._grantable(data, actor):
             raise AccountError("Vous ne pouvez pas donner un rôle qui a plus de droits que le vôtre", "forbidden")
         return role
 
@@ -736,7 +744,7 @@ class Store:
         permissions = permission_set(payload.get("permissions") or [])
         if not permissions:
             raise AccountError("Choisissez au moins un droit")
-        if not set(permissions) <= self.permissions_of(data, actor):
+        if not set(permissions) <= self._grantable(data, actor):
             raise AccountError("Vous ne pouvez pas donner un droit que vous n'avez pas", "forbidden")
         if not role:
             slug = re.sub(r"[^a-z0-9]+", "-", _ascii(name).lower()).strip("-")[:24] or "role"

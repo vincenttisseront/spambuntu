@@ -60,6 +60,7 @@ UNITS_DIR = Path("/etc/systemd/system")
 DOMAIN_RE = re.compile(r"[A-Za-z0-9.-]{1,253}")
 MAX_QUEUE, MAX_ACT, MAX_LINES = 1000, 1000, 1000
 KEEP_DAYS = 8
+ARCHIVE_STATE = Path("/var/lib/spambuntu/archive-admin/state.json")     # tenu par spambuntu-archive tick
 EXTERNAL_EVERY = 300
 
 LABELS = {
@@ -85,6 +86,7 @@ LABELS = {
     "spambuntu-groups.path": ("Groupes des règles", "Réagit à une synchronisation de l'annuaire"),
     "spambuntu-links-groups.path": ("Groupes des bannières", "Réagit à une synchronisation de l'annuaire"),
     "spambuntu-local.service": ("Cloisonnement local", "Réserve chaque service interne aux comptes qui en ont besoin"),
+    "spambuntu-archive.service": ("Archivage", "Ajoute à l'archive les messages acceptés"), "spambuntu-archive-tick.timer": ("Archivage, suivi", "Trous, ancrage et effacement à échéance"),
     "spambuntu-rules-notify.timer": ("Notifications des règles", "Envoi aux personnes désignées par une règle"),
 }
 CRITICAL = {"postfix.service", "rspamd.service", "redis-server.service"}         # sans eux, le courrier n'est plus filtré ou plus reçu
@@ -742,7 +744,13 @@ def status(fresh: bool = False) -> dict:
     time.sleep(max(0.0, 0.2 - 0.02 * len(svc)))
     return {"ok": True, "at": int(time.time()), "host": machine(), "services": svc, "cpu": cpu_percent(before, cpu_times()), "memory": memory(), "disks": disks(),
             "certificates": certificates(), "signatures": signatures(), "external": ext, "external_at": ext_at, "queue": queue_counts(),
-            "nodes": nodes.supervision(), "collected_at": cached.get("at", 0)}
+            "nodes": nodes.supervision(), "archive": archive_problems(), "collected_at": cached.get("at", 0)}
+
+
+def archive_problems() -> list:
+    """Problèmes relevés par le suivi de l'archive (messages livrés sans copie, place, chaîne rompue…)."""
+    found = (read_json(ARCHIVE_STATE, {}) or {}).get("problems")
+    return [p for p in found if isinstance(p, dict) and {"key", "severity", "title", "detail"} <= set(p)] if isinstance(found, list) else []
 
 
 def collect(now: float | None = None) -> dict:
@@ -755,7 +763,7 @@ def collect(now: float | None = None) -> dict:
     cpu = cpu_percent(tuple(state.get("cpu", times)), times) if state.get("cpu") else 0.0
     counts, mem, dsk, waiting = count_mail(state), memory(), disks(), queue_counts()
     due = now - float(cached.get("external_at", 0) or 0) >= EXTERNAL_EVERY - 5
-    snapshot = {"ok": True, "at": int(now), "host": machine(), "services": services(), "cpu": cpu, "memory": mem, "disks": dsk, "queue": waiting, "nodes": nodes.supervision(now),
+    snapshot = {"ok": True, "at": int(now), "host": machine(), "services": services(), "cpu": cpu, "memory": mem, "disks": dsk, "queue": waiting, "nodes": nodes.supervision(now), "archive": archive_problems(),
                 "certificates": certificates() if due or not cached.get("certificates") else cached["certificates"], "signatures": signatures(),
                 "external": external() if due else cached.get("external", []), "external_at": int(now) if due else cached.get("external_at")}
     with history_db() as con:

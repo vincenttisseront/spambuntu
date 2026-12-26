@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Message archivé · Spambuntu{% endblock %}
+{% block content %}
+<h1>{{ m.subject or '(sans objet)' }}</h1>
+{{ f.tabs(tabs, tab) }}
+<section class="card">
+  <h2>Message</h2>
+  <dl class="facts">
+    <dt>{{ 'Envoyé' if m.dir == 'out' else 'Reçu' }} le</dt><dd>{{ m.t|timestamp }}</dd>
+    <dt>Expéditeur (enveloppe)</dt><dd>{{ m.from or '(aucun)' }}</dd>
+    <dt>De</dt><dd>{{ m.hfrom }}</dd>
+    <dt>Destinataires (enveloppe)</dt><dd>{{ m.rcpts|join(', ') }}{% if m.rcpt_count > m.rcpts|length %} et {{ m.rcpt_count - m.rcpts|length }} autre(s){% endif %}</dd>
+    <dt>À</dt><dd>{{ m.hto }}</dd>
+    <dt>Date écrite par l'expéditeur</dt><dd>{{ m.date }}</dd>
+    <dt>Serveur d'envoi</dt><dd>{{ m.ip }}{% if m.user %} ({{ m.user }}){% endif %}</dd>
+    <dt>Sort</dt><dd>{{ {'no action': 'Livré', 'add header': 'Marqué', 'rewrite subject': 'Marqué', 'quarantine': 'Quarantaine', 'discard': 'Supprimé sans avis'}.get(m.action, m.action) }}</dd>
+  </dl>
+  {% if m.kind == 'gap' %}<div class="banner warning" role="status">Ce message a été livré sans copie : {{ m.reason }}. Seules ces métadonnées, tirées du journal, existent.</div>
+  {% elif preview.skipped %}<p class="muted">Message trop gros pour être affiché : exportez-le.</p>
+  {% else %}
+  <h3>Texte</h3>
+  <pre class="ar-text">{{ preview.text or '(aucun texte)' }}</pre>
+  {% if preview.truncated %}<p class="muted small">Texte coupé : exportez le message pour le lire en entier.</p>{% endif %}
+  {% if preview.attachments %}<h3>Pièces jointes</h3><ul>{% for a in preview.attachments %}<li>{{ a.name }} <span class="muted small">({{ a.type }}, {{ a.size|size }})</span></li>{% endfor %}</ul>{% endif %}
+  {% endif %}
+</section>
+<section class="card">
+  <h2>Intégrité</h2>
+  {{ f.status_row('ok', "Conforme à la chaîne d'empreintes", "Le contenu vient d'être comparé à la ligne n° " ~ chain.n ~ ".") }}
+  <dl class="facts">
+    {% if m.sha256 %}<dt>SHA-256 du message</dt><dd><code class="ar-hash">{{ m.sha256 }}</code></dd>{% endif %}
+    <dt>Maillon</dt><dd><code class="ar-hash">{{ chain.h }}</code></dd>
+    <dt>Ancrage</dt><dd>{% if anchor %}n° {{ anchor.n }}, le {{ anchor.t|timestamp }}{% if anchor.tsa %}, horodaté par un tiers ({{ anchor.tsa.time }}){% endif %}{% else %}pas encore : dans cinq minutes au plus{% endif %}</dd>
+  </dl>
+  <form method="post" action="{{ url_for('archive_export') }}">{{ f.csrf() }}<input type="hidden" name="reason" value="{{ reason }}"><input type="hidden" name="ref" value="{{ ref }}">
+    <div class="actions"><button type="submit" class="primary">{{ icon('download') }}Exporter ce message</button></div></form>
+</section>
+{% endblock %}

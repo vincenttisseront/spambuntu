@@ -13,6 +13,7 @@ import portal_app
 import spambuntu_config as config
 import spambuntu_mail as mail
 import spambuntu_tokens as tokens
+from spambuntu_accounts import RESERVED as webkit_reserved
 from test_mail import GOOD, FakeRun
 from test_webui import auth, web  # noqa: F401
 
@@ -218,6 +219,9 @@ def test_navigation_lists_every_page_once(auth):  # noqa: F811
     keys = [item.key for item in kit._nav]
     assert len(keys) == len(set(keys))
     for item in kit._nav:
+        if item.permission in webkit_reserved:                              # droit que même un administrateur doit se faire donner
+            assert f">{item.label}</a>" not in unescape(html), item.label
+            continue
         assert f">{item.label}</a>" in unescape(html), item.label
         assert auth.client.get(next(r.rule for r in auth.app.url_map.iter_rules() if r.endpoint == item.endpoint)).status_code == 200, item.key
 

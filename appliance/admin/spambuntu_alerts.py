@@ -129,6 +129,8 @@ def evaluate(snap: dict, cfg: dict, state: dict, now: float) -> list:
     for node in snap.get("nodes", []):                  # nœuds Boîtes appairés : mêmes surveillances, mêmes seuils que la passerelle
         for check, key, severity, title, detail in health.nodes.problems(node, cfg, now):
             add(check, f"node-{node['id']}-{key}", severity, title, detail)
+    for p in snap.get("archive", []):                   # surveillance « service » : elle existe aussi dans les réglages déjà enregistrés
+        add("service", f"archive-{p['key']}", p["severity"], p["title"], p["detail"])
     failures = login_failures(now)
     if failures >= cfg["login_failures"]:
         add("login", "console", "warning", f"{failures} échecs de connexion à la console en une heure", "Détail dans le Journal d'audit. Limitez l'accès à vos réseaux d'administration.")
