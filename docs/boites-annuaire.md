@@ -18,7 +18,7 @@ son mot de passe d'annuaire : IMAP, envoi (465, 587), webmail, CalDAV, CardDAV. 
 | --- | --- |
 | `mail` | adresse du compte |
 | `proxyAddresses` (AD), `mailAlternateAddress`, `mailLocalAddress` (OpenLDAP) | alias, si le domaine est déclaré |
-| groupe avec une adresse | liste de distribution, si l'option est cochée (1000 membres au plus) |
+| groupe avec une adresse | liste de distribution, si l'option est cochée (1000 membres au plus) ; membre d'une boîte partagée ou d'une [liste de diffusion](boites-partage.md), si vous l'y ajoutez |
 | compte désactivé ou expiré | boîte qui reçoit toujours, sans aucune connexion possible |
 | entrée supprimée ou hors du filtre | la boîte n'existe plus : son courrier est refusé, ses messages restent sur le disque |
 

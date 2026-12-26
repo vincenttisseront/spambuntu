@@ -17,6 +17,8 @@ Appairage avec la passerelle et supervision du nœud : [nœuds Boîtes](noeuds-b
 
 Comptes d'Active Directory ou d'OpenLDAP, connexion unique : [annuaire](boites-annuaire.md).
 
+Boîtes partagées, partages entre utilisateurs, listes de diffusion : [partage](boites-partage.md).
+
 Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md). Outlook et Thunderbird : [logiciels de messagerie](outlook.md).
 
 ## Lots
@@ -58,7 +60,8 @@ Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md). O
 - Cloisonnement local (`spambuntu-local`, comme sur la passerelle) : le compte de la console n'ouvre rien en local que le DNS. Le port 25
   local est de confiance : sans cela, une console détournée enverrait au nom de n'importe qui et la passerelle signerait. `vmail` y a droit
   (réponses d'absence et redirections Sieve).
-- 465/587 : un compte n'envoie que depuis son adresse ou un alias (table `virtual`) dont il est destinataire.
+- 465/587 : un compte n'envoie que depuis son adresse ou un alias (table `virtual`) dont il est destinataire ; avec le partage, aussi depuis les boîtes partagées et les
+  adresses qu'on lui a déléguées, et l'en-tête From est contrôlé.
 
 - Dovecot 2.4 : syntaxe incompatible avec 2.3 (`%{user | domain}`, `quota_storage_size`, `sieve_script`...). Un quota de
   compte est le champ `userdb_quota_storage_size` ; une livraison peut le dépasser une fois de 10 Mo (`quota_storage_grace`).
@@ -87,8 +90,8 @@ Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md). O
   répond 501 et reste blanche.
 - Sessions inactives fermées après 12 heures ; 10 échecs de connexion bloquent le compte 5 minutes dans le webmail.
 - Nombre de processus : `PREFORK=` dans `/etc/default/sogo` (10 par défaut ; une requête à la fois par processus).
-- Limites connues : une invitation adressée à un collègue qui n'a encore jamais ouvert son agenda n'y est pas inscrite ; pas de
-  partage de dossiers de messagerie, de rappels par courriel ni de changement de mot de passe dans le webmail ; supprimer un
+- Limites connues : une invitation adressée à un collègue qui n'a encore jamais ouvert son agenda n'y est pas inscrite ; pas
+  de rappels par courriel ni de changement de mot de passe dans le webmail ; supprimer un
   compte ne supprime ni ses messages ni ses agendas (`sogo-tool remove <adresse>`) : réutiliser l'adresse les rend au suivant.
 
 ## Sauvegarde et restauration (lot 6)

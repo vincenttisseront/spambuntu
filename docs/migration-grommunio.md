@@ -9,7 +9,11 @@ Le serveur grommunio n'est pas modifié et continue de fonctionner pendant la mi
 |---|---|
 | Domaines, comptes | Ajoutés s'ils manquent. Un compte déjà présent sur le nœud n'est pas modifié. |
 | Mots de passe | L'empreinte est reprise : les utilisateurs gardent leur mot de passe. |
-| Alias | Repris. Une liste de diffusion simple devient un alias. |
+| Alias | Repris. |
+| Listes de diffusion | Reprises avec leurs expéditeurs autorisés (tous, membres, domaine, personnes choisies). |
+| Boîtes partagées | Reprises avec leurs membres : ceux qui avaient accès à toute la boîte, ou à chacun de ses dossiers. L'envoi au nom de la boîte suit. |
+| Partages | Dossiers de courrier, agendas et carnets partagés avec des personnes nommées ; droits d'un groupe : donnés à ses membres du moment. |
+| Envoi de la part de | Repris quand le titulaire l'avait accordé (délégués d'Outlook). |
 | Quotas | Celui de grommunio, relevé si les messages importés ne tiennent pas dedans. |
 | Courrier | Arborescence complète, lu / suivi / répondu / transféré / brouillon, date de réception. |
 | Agendas et tâches | Calendrier et Tâches vont dans l'agenda personnel, les autres agendas gardent leur nom. |
@@ -22,13 +26,18 @@ Le rapport d'import liste, compte par compte, ce qui est à refaire à la main :
 
 - règles de boîte et réponses d'absence, à recréer dans le webmail ;
 - transferts automatiques : le nœud Boîtes les désactive volontairement (une adresse collectrice se fait avec un alias) ;
-- partages de dossiers, délégations et dossiers publics ;
+- dossiers publics, et dossiers ouverts à « tout le monde » ;
+- accès à une partie seulement d'une boîte partagée : ici, elle s'ouvre en entier. Le rapport nomme les personnes et les dossiers ;
+- calendrier partagé sans les tâches (ou l'inverse), quand les deux contiennent quelque chose : ils arrivent dans le même agenda ;
+- « envoyer en tant que » une personne, posé par l'administrateur : elle peut l'accorder dans le webmail (Courrier, Délégation) ;
 - listes de contacts Outlook, journal ;
-- listes de diffusion par groupe ou classe, membres externes, restrictions d'envoi ;
+- listes de diffusion par groupe ou classe ; membres extérieurs ; expéditeur autorisé donné par un domaine ou une adresse extérieure ;
 - contenu des boîtes partagées sans dossier sur le serveur.
 
-Un compte sans mot de passe dans grommunio (boîte partagée, compte LDAP) est créé **verrouillé** : définissez son mot de passe
-dans la console (Comptes) avant de basculer.
+Un compte LDAP, sans mot de passe dans grommunio, est créé **verrouillé** : définissez son mot de passe dans la console (Comptes) avant de basculer.
+
+L'import active le [partage](boites-partage.md) s'il en a besoin. Un second import ne rétablit pas un droit retiré sur le nœud, et ne touche plus aux membres d'une boîte déjà
+partagée. Un nœud qui avait repris une liste comme alias (version précédente) garde l'alias : supprimez-le, puis relancez l'import. Avec `--user`, les listes ne sont pas reprises.
 
 Outlook ne se connecte pas au nœud Boîtes comme à grommunio (ni MAPI ni ActiveSync) : les postes et les mobiles passent en
 IMAP, SMTP, CalDAV et CardDAV.

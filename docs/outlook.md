@@ -98,6 +98,7 @@ avoir relu le format des options dans le code du connecteur.
 ### Limites
 - Pas d'ActiveSync ni de MAPI : ni dossiers publics, ni annuaire commun dans le carnet d'adresses d'Outlook, ni réglage des partages (webmail).
 - Règles et réponse d'absence se règlent dans le webmail.
+- Boîtes partagées : dossier `Partages` du compte ; pour écrire en leur nom, voir [partage](boites-partage.md).
 - Un agenda créé ou partagé plus tard n'apparaît dans Outlook qu'après un nouveau passage de l'outil.
 
 ### Essais à faire sur un poste avant de déployer
