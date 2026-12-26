@@ -25,6 +25,7 @@ from flask import Blueprint, abort, current_app, make_response, redirect, render
 import boites_liaison
 import boites_migration
 import boites_outlook
+import boites_sauvegarde
 import listing
 import mobiles
 import qrsvg
@@ -79,8 +80,8 @@ def disk_usage() -> dict | None:
 
 
 def backup_state() -> dict:
-    """Dernière sauvegarde, d'après l'état écrit par root (spambuntu-boxes-backup). Lecture seule : aucune action de
-    sauvegarde ou de restauration n'est possible depuis la console."""
+    """Dernière sauvegarde, d'après l'état écrit par root (spambuntu-boxes-backup). Les actions sont dans la page « Sauvegardes »
+    (boites_sauvegarde.py)."""
     status = upd.read_json(Path(current_app.config["BOXES_STATE"]) / "backup-status.json", None)
     status = status if isinstance(status, dict) else {}
     last = status.get("last") if isinstance(status.get("last"), dict) else None
@@ -231,6 +232,7 @@ def register(app, kit) -> None:
     kit.nav("Configuration", "settings", "Réglages", "settings", "boites.settings_page", order=10)
     kit.nav("Configuration", "outlook", "Outlook", "plug", "boites.outlook_page", order=15)
     kit.nav("Configuration", "migration", "Migration", "download", "boites.migration_page", order=20)
+    kit.nav("Système", "backups", "Sauvegardes", "archive", "boites.backups_page", order=50, permission="system.read")
     boites_outlook.register(app)
 
     @app.get("/")
@@ -531,5 +533,6 @@ def create_blueprint(kit) -> Blueprint:
 
     boites_migration.routes(bp, kit)
     boites_liaison.routes(bp, kit)
+    boites_sauvegarde.routes(bp, kit)
     boites_outlook.routes(bp, kit, working_config, apply_state)
     return bp

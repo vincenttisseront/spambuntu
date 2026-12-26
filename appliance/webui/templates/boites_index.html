@@ -41,7 +41,7 @@
       <span class="pill {{ {'ok': 'cat-delivered', 'failed': 'cat-rejected'}.get(backup.state, 'cat-tagged') }}">{{ {'ok': 'Réussie', 'failed': 'En échec', 'late': 'En retard', 'never': 'Aucune'}[backup.state] }}</span></p>
     <dl class="facts">
       <dt>Dernière réussie</dt><dd>{{ backup.last.at|timestamp if backup.last else 'jamais' }}</dd>
-      {% if backup.last %}<dt>Taille</dt><dd>{{ backup.last.size|size }}</dd>{% endif %}
+      {% if backup.last %}<dt>Taille</dt><dd>{{ backup.last.size|size }}</dd><dt>Chiffrée</dt><dd>{{ 'oui' if backup.last.encrypted else 'non' }}</dd>{% endif %}
       {% if backup.destination %}<dt>Destination</dt><dd>{{ backup.destination }}</dd>{% endif %}
     </dl>
     {% if backup.state == 'failed' %}<p class="banner error">Échec du {{ backup.at|timestamp }} : {{ backup.message }}</p>

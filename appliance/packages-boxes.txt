@@ -13,6 +13,8 @@ logrotate
 nftables
 # Réception depuis la passerelle, soumission authentifiée des clients
 postfix
+# Chiffrement des sauvegardes
+age
 # IMAP, livraison locale, filtres Sieve (ManageSieve n'écoute que sur la machine elle-même)
 dovecot-core
 dovecot-imapd

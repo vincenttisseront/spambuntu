@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_forms.html" as f with context %}
+{% block title %}{{ name }} · Spambuntu{% endblock %}
+{% macro where() %}
+    {{ f.check('apart', 'Ranger les messages dans un dossier à part, « Restauration » suivi de la date', False) }}
+    <label class="check"><input type="checkbox" name="accept_clear"> Accepter une sauvegarde en clair, si c'en est une et que je suis sûr de son origine</label>
+{% endmacro %}
+{% block content %}
+<p class="back"><a class="btn" href="{{ url_for('boites.backup_browse', name=name) if account else url_for('boites.backups_page') }}">{{ icon('arrow-left') }}{{ 'Comptes' if account else 'Sauvegardes' }}</a></p>
+<h1>{{ account or name }}</h1>
+{% if not account %}
+<div class="card tablecard scroll"><table class="list">
+  <thead><tr><th>Compte</th><th>Messages</th><th>Taille</th></tr></thead>
+  <tbody>{% for a in data.accounts %}<tr><td class="addr"><a href="{{ url_for('boites.backup_browse', name=name, compte=a.address) }}">{{ a.address }}</a></td><td class="num">{{ a.messages }}</td><td class="num">{{ a.size|size }}</td></tr>{% endfor %}</tbody>
+</table></div>
+<form method="get" class="card form"><h2>Compte sans message</h2>
+  {{ f.text('compte', 'Adresse', hint='Pour remettre les agendas ou les contacts d\'un compte absent de la liste.', required=True) }}
+  <div class="actions"><button type="submit">Ouvrir</button></div></form>
+{% else %}
+<p class="muted small">Sauvegarde {{ name }}. Rien de ce qui existe sur le nœud n'est remplacé ni supprimé : seul ce qui manque est remis. Cette consultation est inscrite au journal d'audit.</p>
+
+<section class="card">
+  <h2>Un dossier ou un message</h2>
+  <form method="get" class="form">
+    <input type="hidden" name="compte" value="{{ account }}">
+    <div class="grid">
+      <label>Dossier<select name="dossier"><option value="">Tous</option>{% for d in data.folders %}<option value="{{ d.name }}"{% if d.name == folder %} selected{% endif %}>{{ d.name }} ({{ d.messages }})</option>{% endfor %}</select></label>
+      <label>Expéditeur ou objet<input name="q" value="{{ q }}" maxlength="100" autocomplete="off"></label>
+    </div>
+    <div class="actions"><button type="submit">Afficher</button></div>
+  </form>
+  {% if data.messages %}
+  <form method="post" action="{{ url_for('boites.backup_restore', name=name) }}">{{ f.csrf() }}
+    <input type="hidden" name="account" value="{{ account }}"><input type="hidden" name="what" value="messages"><input type="hidden" name="folder" value="{{ folder }}">
+    <div class="scroll"><table class="list">
+      <thead><tr><th><span class="sr-only">Choisir</span></th><th>Date</th><th>Expéditeur</th><th>Objet</th><th>Dossier</th><th>Taille</th></tr></thead>
+      <tbody>{% for m in data.messages %}<tr><td><input type="checkbox" name="message" value="{{ m.id }}" aria-label="Choisir : {{ m.subject or 'sans objet' }}"></td><td>{{ m.date|timestamp }}</td><td>{{ m.from }}</td><td>{{ m.subject or '(sans objet)' }}</td><td>{{ m.folder }}</td><td class="num">{{ m.size|size }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {{ where() }}
+    <div class="actions"><button type="submit" class="primary">Remettre les messages cochés</button></div>
+  </form>
+  {% if data.pages > 1 %}<p class="muted small">Page {{ data.page }} sur {{ data.pages }}, {{ data.total }} messages.
+    {% if data.page > 1 %}<a href="{{ url_for('boites.backup_browse', name=name, compte=account, dossier=folder or None, q=q or None, page=data.page - 1) }}">Précédente</a>{% endif %}
+    {% if data.page < data.pages %}<a href="{{ url_for('boites.backup_browse', name=name, compte=account, dossier=folder or None, q=q or None, page=data.page + 1) }}">Suivante</a>{% endif %}</p>{% endif %}
+  {% elif folder or q %}<p class="muted">Aucun message ne correspond.</p>{% endif %}
+  {% if folder %}
+  <form method="post" action="{{ url_for('boites.backup_restore', name=name) }}">{{ f.csrf() }}
+    <input type="hidden" name="account" value="{{ account }}"><input type="hidden" name="what" value="folder"><input type="hidden" name="folder" value="{{ folder }}">
+    {{ where() }}
+    <div class="actions"><button type="submit">Remettre tout le dossier « {{ folder }} » et ses sous-dossiers</button></div>
+  </form>
+  {% endif %}
+</section>
+
+<form method="post" action="{{ url_for('boites.backup_restore', name=name) }}" class="card form">{{ f.csrf() }}
+  <input type="hidden" name="account" value="{{ account }}"><input type="hidden" name="what" value="account">
+  <h2>Tout le compte</h2>
+  {% for key, label in scopes %}{{ f.check('scope', label, True, key) }}{% endfor %}
+  {{ where() }}
+  {{ f.check('replace', 'Agendas et contacts : reprendre la version sauvegardée de ce qui a changé depuis', False) }}
+  {{ f.check('recreate', 'Recréer le compte s\'il a été supprimé, avec son mot de passe d\'alors', False) }}
+  <div class="actions"><button type="submit" class="primary">Remettre ce compte</button></div>
+</form>
+{% endif %}
+{% endblock %}

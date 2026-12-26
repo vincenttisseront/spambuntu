@@ -23,6 +23,11 @@ console web de l'appliance au moment de proposer la mise à jour.
 - Correction : l'effacement de la base des expéditeurs figure dans le journal d'audit, et le service en tient compte sans redémarrage.
 
 ### Nœud Boîtes
+- **Sauvegardes chiffrées** : créez une clé de secours dans la nouvelle page « Sauvegardes », rangez-la hors du nœud et confirmez-la. Les sauvegardes suivantes
+  sont chiffrées et scellées, et toute modification est détectée avant restauration. Sans cette clé, une sauvegarde chiffrée est perdue si le nœud l'est.
+  Tant que vous ne créez pas de clé, rien ne change ; les anciennes sauvegardes restent lisibles.
+- **Restauration fine** : remettez une boîte, un dossier, un message, des agendas ou des contacts depuis la console ou la ligne de commande, sans arrêter la
+  messagerie ni toucher au reste. Un compte supprimé peut être recréé avec son mot de passe.
 - **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
   repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les
   contacts. L'analyse préalable ne modifie rien ; l'import se relance sans écraser ce qui a changé sur le nœud.
