@@ -39,10 +39,15 @@
 {% endif %}
 {% endif %}
 
-<form method="post" action="{{ url_for('boites.sharing_settings') }}" class="card form">{{ f.csrf() }}
-  <h2>Réglages</h2>
+{% call f.adder('Réglages du partage', open=not settings.enabled, id='reglages', symbol='settings') %}
+<form method="post" action="{{ url_for('boites.sharing_settings') }}" class="form" data-wizard="{{ 'edit' if settings.enabled else 'create' }}">{{ f.csrf() }}
+  {% call f.step('Partage', 'Les utilisateurs peuvent-ils partager leur courrier ?') %}
   {{ f.toggle('enabled', 'Permettre le partage', settings.enabled, 'Boîtes partagées, et partage de dossiers de courrier par les utilisateurs eux-mêmes (webmail, menu du dossier, Partage). Les agendas et les carnets se partagent déjà.') }}
+  {% endcall %}
+  {% call f.step('Délégation', 'Peut-on envoyer au nom d\'un collègue ?') %}
   {{ f.toggle('delegation', 'Permettre d\'envoyer au nom d\'une autre personne', settings.delegation, 'Seulement avec son accord : elle l\'accorde et le retire elle-même dans le webmail (menu de son compte de courrier, Délégation). Le message indique qui l\'a réellement envoyé.') }}
+  {% endcall %}
   {{ f.save() }}
 </form>
+{% endcall %}
 {% endblock %}

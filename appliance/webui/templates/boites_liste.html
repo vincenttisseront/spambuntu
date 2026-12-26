@@ -6,20 +6,23 @@
 <p class="back"><a class="btn" href="{{ url_for('boites.lists_page') }}">{{ icon('arrow-left') }}Listes de diffusion</a></p>
 <h1>{{ item.address if existing else 'Nouvelle liste' }}</h1>
 {{ f.form_error(error) }}
-<form method="post" action="{{ url_for('boites.list_update', address=item.address) if existing else url_for('boites.list_create') }}" class="card form">{{ f.csrf() }}
-  <h2>{{ item.address if existing else 'Liste' }}</h2>
+<form method="post" action="{{ url_for('boites.list_update', address=item.address) if existing else url_for('boites.list_create') }}" class="card form" data-wizard="{{ 'edit' if existing or error else 'create' }}">{{ f.csrf() }}
+  {% call f.step('Liste', 'Comment s\'appelle cette liste ?') %}
   {% if not existing %}
   <div class="grid">
-    <label>Identifiant<input name="local" value="{{ item.local }}" placeholder="equipe" maxlength="64" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-    <label>Domaine<select name="domain">{% for d in domains %}<option value="{{ d }}"{% if d == item.domain %} selected{% endif %}>@{{ d }}</option>{% endfor %}</select></label>
+    <div class="field"><label for="f-local">Identifiant</label><input id="f-local" name="local" value="{{ item.local }}" placeholder="equipe" maxlength="64" data-check="local" required autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+    <div class="field"><label for="f-domain">Domaine</label><select id="f-domain" name="domain">{% for d in domains %}<option value="{{ d }}"{% if d == item.domain %} selected{% endif %}>@{{ d }}</option>{% endfor %}</select></div>
   </div>
   {% endif %}
   {{ f.text('name', 'Nom', item.name, placeholder='Équipe commerciale') }}
-  {{ f.lines('members', 'Membres', item.members, 'Une adresse par ligne : compte, boîte partagée ou autre liste de ce nœud. Groupe de l\'annuaire : « groupe: » suivi de son adresse. Une adresse extérieure est refusée : la liste enverrait du courrier vers internet au nom de ses expéditeurs.', 8) }}
-
-  <h2>Qui peut écrire</h2>
+  {% endcall %}
+  {% call f.step('Membres', 'Qui reçoit les messages de la liste ?', 'Des comptes, des boîtes partagées ou d\'autres listes de ce nœud, et des groupes de l\'annuaire. Une adresse extérieure est refusée : la liste enverrait du courrier vers internet au nom de ses expéditeurs.') %}
+  {{ f.lines('members', 'Membres', item.members, '', 8, list='member', raw='Une adresse par ligne. Groupe de l\'annuaire : « groupe: » suivi de son adresse.') }}
+  {% endcall %}
+  {% call f.step('Expéditeurs', 'Qui peut écrire à la liste ?') %}
   {{ f.select('senders', 'Expéditeurs autorisés', senders, item.senders, 'Sauf « tout le monde », l\'expéditeur doit être connecté à ce nœud avec son compte : une adresse seulement affichée dans un message venu d\'internet ne suffit pas.') }}
-  <div data-show-if="senders=chosen">{{ f.lines('allowed', 'Personnes autorisées', item.allowed, 'Une adresse par ligne, ou un groupe de l\'annuaire. Les membres n\'écrivent que s\'ils y figurent.', 4) }}</div>
+  <div data-show-if="senders=chosen">{{ f.lines('allowed', 'Personnes autorisées', item.allowed, 'Les membres n\'écrivent que s\'ils y figurent.', 4, list='member', raw='Une adresse par ligne. Groupe de l\'annuaire : « groupe: » suivi de son adresse.', required=True) }}</div>
+  {% endcall %}
   {{ f.save('Enregistrer' if existing else 'Créer la liste') }}
 </form>
 {% if existing %}

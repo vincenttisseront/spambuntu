@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_forms.html" as f with context %}
 {% from "_icons.html" import icon %}
 {% from "_boites.html" import apply_banner %}
 {% block title %}{{ account.address if existing else 'Nouveau compte' }} · Spambuntu{% endblock %}
@@ -8,14 +9,14 @@
 {{ apply_banner(apply, csrf_token) }}
 {% if error %}<div class="banner error" role="alert" tabindex="-1" data-autofocus>{{ error }}</div>{% endif %}
 
-<form method="post" action="{{ url_for('boites.account_update', address=account.address) if existing else url_for('boites.account_create') }}" class="card form">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <h2>{{ account.address if existing else 'Nouveau compte' }}</h2>
+<form method="post" action="{{ url_for('boites.account_update', address=account.address) if existing else url_for('boites.account_create') }}" class="card form" data-wizard="{{ 'edit' if existing or error else 'create' }}">{{ f.csrf() }}
+  {% call f.step('Personne', 'À qui est ce compte ?') %}
   {% if not existing %}
   <div class="grid">
-    <label>Identifiant<input name="local" value="{{ account.local }}" placeholder="prenom.nom" maxlength="64" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-    <label>Domaine<select name="domain">{% for d in domains %}<option value="{{ d }}" {% if d == account.domain %}selected{% endif %}>@{{ d }}</option>{% endfor %}</select></label>
+    <div class="field"><label for="f-local">Identifiant</label><input id="f-local" name="local" value="{{ account.local }}" placeholder="prenom.nom" maxlength="64" data-check="local" required autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+    <div class="field"><label for="f-domain">Domaine</label><select id="f-domain" name="domain">{% for d in domains %}<option value="{{ d }}" {% if d == account.domain %}selected{% endif %}>@{{ d }}</option>{% endfor %}</select></div>
   </div>
+  <p class="hint-text">Les deux forment l'adresse de la personne, avec laquelle elle se connecte. Elle ne se change plus ensuite.</p>
   {% endif %}
   {% if reused %}
   <fieldset class="field"><legend>Cette adresse a déjà servi, et son ancien courrier est encore sur le nœud</legend>
@@ -23,20 +24,25 @@
     <label class="check"><input type="radio" name="holder" value="same"> C'est la même personne : elle retrouve son courrier</label>
   </fieldset>
   {% endif %}
-  <div class="grid">
-    <label>Nom affiché<input name="name" value="{{ account.name }}" placeholder="Prénom Nom" maxlength="{{ max_name }}" autocomplete="off"></label>
-    <label>Quota (Mo)<input name="quota_mb" type="number" min="1" max="{{ max_quota }}" value="{{ account.quota_mb }}" required></label>
-  </div>
-  <label class="check"><input type="checkbox" name="enabled" {% if account.enabled %}checked{% endif %}> Compte actif</label>
-  <p class="muted small">Un compte désactivé ne peut plus se connecter ni envoyer, mais continue de recevoir son courrier.</p>
+  <div class="field"><label for="f-name">Nom affiché</label><input id="f-name" name="name" value="{{ account.name }}" placeholder="Prénom Nom" maxlength="{{ max_name }}" autocomplete="off" aria-describedby="h-name">
+    <p class="hint-text" id="h-name">Celui que voient ses correspondants.</p></div>
+  {% endcall %}
 
-  <h2>{{ 'Changer le mot de passe' if existing else 'Mot de passe' }}</h2>
+  {% call f.step('Boîte', 'Quelle place lui donner ?') %}
+  <div class="field"><label for="f-quota_mb">Quota</label>
+    <div class="with-unit"><input id="f-quota_mb" name="quota_mb" type="number" min="1" max="{{ max_quota }}" value="{{ account.quota_mb }}" required aria-describedby="h-quota_mb"><span class="unit">Mo</span></div>
+    <p class="hint-text" id="h-quota_mb">1024 Mo font 1 Go.</p></div>
+  {{ f.toggle('enabled', 'Compte actif', account.enabled, 'Un compte désactivé ne peut plus se connecter ni envoyer, mais continue de recevoir son courrier.') }}
+  {% endcall %}
+
+  {% call f.step('Mot de passe', 'Changer le mot de passe ?' if existing else 'Quel mot de passe pour commencer ?') %}
   <div class="grid">
-    <label>Mot de passe<input name="password" type="password" minlength="{{ min_password }}" autocomplete="new-password" {% if not existing %}required{% endif %}></label>
-    <label>Confirmation<input name="password2" type="password" minlength="{{ min_password }}" autocomplete="new-password" {% if not existing %}required{% endif %}></label>
+    <div class="field"><label for="f-password">Mot de passe</label><input id="f-password" name="password" type="password" minlength="{{ min_password }}" autocomplete="new-password" {% if existing %}placeholder="Mot de passe enregistré : laisser vide pour le garder"{% else %}required{% endif %}></div>
+    <div class="field"><label for="f-password2">Confirmation</label><input id="f-password2" name="password2" type="password" minlength="{{ min_password }}" autocomplete="new-password" data-same="password" data-review="off" {% if not existing %}required{% endif %}></div>
   </div>
-  <p class="muted small">{% if error and not existing %}Saisissez de nouveau le mot de passe : il n'est jamais réaffiché. {% endif %}{{ min_password }} caractères au minimum.{% if existing %} Laissez vide pour garder le mot de passe actuel. Le changer déconnecte les appareils du compte.{% endif %}</p>
-  <div class="actions"><button type="submit" class="primary">{{ 'Enregistrer' if existing else 'Créer le compte' }}</button></div>
+  <p class="hint-text">{% if error and not existing %}Saisissez de nouveau le mot de passe : il n'est jamais réaffiché. {% endif %}{{ min_password }} caractères au minimum.{% if existing %} Le changer déconnecte les appareils du compte.{% endif %}</p>
+  {% endcall %}
+  {{ f.save('Enregistrer' if existing else 'Créer le compte') }}
 </form>
 
 {% if existing %}
