@@ -866,3 +866,12 @@ def test_ssl_context_refuses_old_protocols(authority, store):
     srv = gw.Server(("127.0.0.1", 0), store, authority)
     assert srv.context.minimum_version == ssl.TLSVersion.TLSv1_3
     srv.server_close()
+
+
+def test_a_second_authority_cannot_ride_behind_the_real_one(authority):
+    """OpenSSL ferait confiance aux deux : l'empreinte doit refuser tout ce qui n'est pas un certificat seul."""
+    real = (authority / "ca.crt").read_bytes()
+    for bad in (real + real, real + b"x\n", b"x\n" + real, b"-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"):
+        with pytest.raises(pki.PkiError, match="Certificat"):
+            pki.fingerprint(bad)
+    assert pki.fingerprint(real) == pki.fingerprint(ssl.PEM_cert_to_DER_cert(real.decode("ascii")))
