@@ -16,6 +16,7 @@ Limite : qui est root peut tout réécrire. Seule une empreinte déjà sortie de
 from __future__ import annotations
 
 import base64
+import bisect
 import contextlib
 import hashlib
 import json
@@ -514,7 +515,13 @@ class Reader:
         if not SEGMENT_RE.fullmatch(segment or "") or not ID_RE.fullmatch(ident or "") or segment not in segments(self.base):
             raise ArchiveError("Ce message n'est pas dans l'archive")
         if self._index[0] != segment:
-            self._index = (segment, {e["id"]: e for e in chain(segment, self.base) if e.get("k") in ("msg", "gap")},
+            entries: dict = {}
+            for e in chain(segment, self.base):
+                if e.get("k") in ("msg", "gap"):
+                    if e["id"] in entries:                      # le service n'écrit jamais deux fois le même : la seconde ligne masquerait la première
+                        raise ArchiveError(f"Segment {segment} : deux entrées portent le même identifiant, l'archive a été altérée")
+                    entries[e["id"]] = e
+            self._index = (segment, entries,
                            {line.split(b" ", 1)[0].decode("ascii", "replace"): line for line in read_lines(self.base / "segments" / segment / "meta.idx")})
         entry, line = self._index[1].get(ident), self._index[2].get(ident)
         if entry is None or line is None:
@@ -549,9 +556,45 @@ class Reader:
         return raw
 
 
-def verify(base: Path = BASE, anchors=(), full: bool = False, limit: int = 50) -> dict:
+def reaches(segment: str, entry: dict, anchor: dict, base: Path = BASE) -> bool:
+    """La chaîne est-elle continue de cette entrée jusqu'au maillon ancré ? Sans cela, un ancrage ne dit rien de l'entrée."""
+    names, previous = segments(base), None
+    try:
+        for name in names[names.index(segment):]:
+            for e in chain(name, base):
+                if e["n"] < entry["n"]:
+                    continue
+                if link(e)["h"] != e["h"] or (e != entry if previous is None else e["n"] != previous["n"] + 1 or e.get("p") != previous["h"]):
+                    return False
+                if e["n"] == anchor["n"]:
+                    return e["h"] == anchor["h"]
+                previous = e
+    except (ArchiveError, OSError, ValueError, TypeError):
+        return False
+    return False
+
+
+class Spans:
+    """Numéros couverts par une liste d'intervalles."""
+
+    def __init__(self, spans):
+        self.low, self.high = [], []
+        for low, high in sorted(spans):
+            if self.high and low <= self.high[-1] + 1:
+                self.high[-1] = max(self.high[-1], high)
+            else:
+                self.low.append(low)
+                self.high.append(high)
+
+    def __contains__(self, n: int) -> bool:
+        i = bisect.bisect_right(self.low, n) - 1
+        return i >= 0 and n <= self.high[i]
+
+
+def verify(base: Path = BASE, anchors=(), full: bool = False, limit: int = 50, decided: dict | None = None) -> dict:
     """Contrôle de toute la chaîne, sans clé : suite des empreintes, présence et taille des fichiers (`full` : leur contenu aussi), effacements
-    déclarés, empreintes déjà ancrées (`anchors` : [{"n", "h"}]). Ne lève pas : {"ok", "errors", "messages", "gaps", "purged", "n", "h"}."""
+    déclarés, empreintes déjà ancrées (`anchors` : [{"n", "h"}]). `decided` : {segment: intervalles} des effacements décidés par root ; le service qui
+    écrit la chaîne ne peut alors pas en déclarer d'autres. Ne lève pas : {"ok", "errors", "messages", "gaps", "purged", "n", "h"}."""
     base = Path(base)
     errors, wanted = [], {a["n"]: a["h"] for a in anchors}
     n, head, count, gaps, purged, waiting, opened, declared = 0, ZERO, 0, 0, 0, {}, {}, {}
@@ -579,10 +622,15 @@ def verify(base: Path = BASE, anchors=(), full: bool = False, limit: int = 50) -
                 if kind == "open":
                     opened[str(entry.get("seg"))] = entry.get("key")
                 elif kind in ("msg", "gap"):
-                    items[entry.get("id")] = entry
+                    if not isinstance(entry.get("id"), str) or not ID_RE.fullmatch(entry["id"]):
+                        raise ArchiveError(f"Segment {name} : l'entrée n° {n} n'a pas d'identifiant")
+                    if entry["id"] in items:
+                        bad(f"Segment {name} : le n° {n} reprend l'identifiant du n° {items[entry['id']]['n']}, écrit deux fois")
+                    else:
+                        items[entry["id"]] = entry
                     count, gaps = count + (kind == "msg"), gaps + (kind == "gap")
                 elif kind == "purge":
-                    declared.setdefault(str(entry.get("seg")), []).extend((int(low), int(high)) for low, high in entry["r"])
+                    declared.setdefault(str(entry.get("seg")), []).extend((int(low), min(int(high), n - 1)) for low, high in entry["r"])      # jamais d'avance
         except (ArchiveError, OSError, ValueError, TypeError, KeyError) as exc:
             bad(str(exc) or f"Segment {name} illisible")
     for number in sorted(wanted):
@@ -591,9 +639,13 @@ def verify(base: Path = BASE, anchors=(), full: bool = False, limit: int = 50) -
         else:
             bad(f"L'entrée n° {number}, ancrée, n'existe plus")
     for name in names:
-        directory, spans = base / "segments" / name, declared.get(name, [])
-        gone = {e["n"] for e in waiting[name].values() if any(low <= e["n"] <= high for low, high in spans)} if spans else set()
+        directory, spans = base / "segments" / name, Spans(declared.get(name, []))
+        gone = {e["n"] for e in waiting[name].values() if e["n"] in spans}
         purged += len(gone)
+        if decided is not None and gone:
+            ordered = Spans(decided.get(name, []))
+            for low, high in ranges(number for number in gone if number not in ordered):
+                bad(f"Segment {name}, n° {low}{f' à {high}' if high > low else ''} : effacement inscrit dans la chaîne mais jamais décidé par spambuntu-archive")
         try:
             present = {line.split(b" ", 1)[0].decode("ascii", "replace"): sha256(line) for line in read_lines(directory / "meta.idx")}
         except (ArchiveError, OSError) as exc:

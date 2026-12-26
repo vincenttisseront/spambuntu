@@ -326,8 +326,12 @@ def root(live, monkeypatch, tmp_path):
 
 def log_line(mark, qid="4FxAAA1", action="no action", rcpt="marie@exemple.fr", ip="203.0.113.9", extra=""):
     when = time.strftime("%Y-%m-%d %H:%M:%S")
+    failure = ""
+    if mark.startswith("echec:"):                                       # le module l'écrit dans sa propre ligne ; root ne lit que celle-là
+        seen = {"dir": "in", "action": action, "qid": qid, "mid": "1@client.test", "from": "paul@client.test", "rcpts": [rcpt], "count": 1, "ip": ip, "user": ""}
+        failure = f"{when} #99(normal) <abc>; lua; spambuntu_archive.lua:64: spambuntu_archive : message non archivé ({mark[6:]}) {json.dumps(seen)}\n"
     symbols = f"R_SPF_ALLOW(-0.20){{+ip4:203.0.113.9;}}{extra}" + (f",SPAMBUNTU_ARCHIVE(0.00){{{mark};}}" if mark else "")
-    return (f"{when} #99(normal) <abc>; task; rspamd_task_write_log: id: <1@client.test>, qid: <{qid}>, ip: {ip}, from: <paul@client.test>, "
+    return failure + (f"{when} #99(normal) <abc>; task; rspamd_task_write_log: id: <1@client.test>, qid: <{qid}>, ip: {ip}, from: <paul@client.test>, "
             f"(default: F ({action}): [1.00/15.00] [{symbols}]), len: 900, time: 12.0ms, dns req: 1, digest: <x>, rcpts: <{rcpt}>, mime_rcpts: <{rcpt}>\n")
 
 

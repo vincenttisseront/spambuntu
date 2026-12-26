@@ -10,13 +10,14 @@ Ne sont pas archivés :
 - un message refusé ou différé (il n'a pas été accepté ; s'il est représenté, il sera archivé alors, parfois deux fois si le dernier essai a échoué après la copie) ;
 - le courrier entre deux boîtes d'un même nœud Boîtes : il ne passe pas par la passerelle ;
 - les messages de la passerelle elle-même (résumés, avis, copies libérées de la quarantaine : l'original est déjà archivé) ;
-- les personnes et domaines exclus. Un message qui a aussi un destinataire non exclu est archivé, liste complète des destinataires comprise ;
+- les personnes et domaines exclus. Pour un envoi, c'est l'expéditeur d'enveloppe qui compte : si vos serveurs laissent un utilisateur en changer, il peut prendre celui d'une personne exclue. Un message qui a aussi un destinataire non exclu est archivé, liste complète des destinataires comprise ;
 - ce qui a été reçu avant l'activation.
 
 ## Si l'archive est en panne ou pleine
 Le message est livré. Attente maximale : 10 secondes pour le premier message face à un service muet, puis aucune pendant 30 secondes ; aucune si le service est arrêté.
 Le module Rspamd note l'échec dans son journal ; toutes les cinq minutes `spambuntu-archive tick` (root) le relit, inscrit dans la chaîne une entrée « trou » (enveloppe, date, cause, sans
 le contenu, perdu) et lève une alerte. Un message accepté sans aucune trace du module compte aussi comme un trou.
+Cette lecture se fait sur la ligne du module, jamais sur le bilan de Rspamd : l'expéditeur en choisit une partie et pourrait y cacher un trou.
 Un service resté muet peut avoir fini par écrire la copie : un trou signalé est donc parfois comblé, jamais l'inverse.
 
 Rien n'est effacé pour faire de la place. Deux seuils arrêtent l'archivage : la taille maximale choisie, et l'espace laissé au courrier (5 Go par défaut).
@@ -27,13 +28,15 @@ Rien n'est effacé pour faire de la place. Deux seuils arrêtent l'archivage : l
   - l'export SIEM (Alertes et export) : la dernière empreinte est émise au plus toutes les heures (`archive`, `head`) ;
   - un service d'horodatage RFC 3161 : une fois par jour, un tiers signe l'empreinte et l'heure. Il ne reçoit rien d'autre. Donnez le certificat de son autorité,
     sinon la signature n'est pas contrôlée.
-- Les effacements à échéance et les trous connus figurent dans la chaîne.
+- Les effacements à échéance et les trous connus figurent dans la chaîne. Le service qui écrit ne peut pas en inventer : le contrôle les compare à la liste des effacements décidés par root
+  (`archive-admin/purges.jsonl`).
 
 ## Ce qu'il ne montre pas
 - **Sans copie extérieure d'un maillon, qui est root sur l'appliance (ou sur l'hyperviseur) peut tout reconstruire** sans laisser de trace. Entre deux copies extérieures, la même
   limite vaut pour la période la plus récente.
 - Les dates sont celles de l'horloge de l'appliance. Le tiers prouve seulement « existait avant ».
 - Ni l'identité de l'expéditeur, ni la remise dans la boîte, ni la lecture par le destinataire.
+- Le service d'écriture détourné peut encore remplacer un message reçu depuis le dernier ancrage (cinq minutes) : rien ne l'atteste avant.
 - Que rien d'autre n'a existé : voir les trous, le périmètre et les périodes d'arrêt.
 - **Aucune conformité n'est revendiquée** (NF Z42-013, ISO 14641, eIDAS, archivage à valeur probante au sens d'une certification). La valeur d'un export est appréciée par le juge.
   Pour une obligation légale précise, faites valider le dispositif par un juriste, ou utilisez un tiers archiveur.
@@ -59,6 +62,7 @@ compromise ne lit donc l'archive que pendant qu'un archiviste est connecté. Un 
 
 ## Conservation
 Un message est effacé le lendemain de son échéance, sauf gel. Une durée raccourcie ne s'applique qu'après sept jours : le temps de voir une erreur ou une malveillance.
+Si l'horloge avance de plus de quatre jours d'un coup (machine restée éteinte, heure fausse), aucun effacement pendant sept jours, et une alerte. Si le registre des gels est illisible, rien ne s'efface.
 Quand un segment (un jour) n'a plus de message, sa clé est détruite aussi. La chaîne garde numéro, date, taille et empreintes, sans donnée nominative. Désactiver l'archivage n'arrête ni la lecture ni l'effacement.
 
 ## Chiffrement

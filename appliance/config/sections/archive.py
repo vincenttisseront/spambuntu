@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 import spambuntu_mail as mailcfg
 from spambuntu_config import ConfigError, File, Plan, as_bool, as_domain, as_email, as_int, as_list, as_text, merge_defaults
@@ -56,7 +57,7 @@ def validate(raw) -> dict:
 
 
 def render(cfg, ctx) -> Plan:
-    if cfg == DEFAULTS:                                             # jamais réglée : la passerelle se comporte comme avant
+    if cfg == DEFAULTS and not Path(CONF).exists():                 # jamais réglée : la passerelle se comporte comme avant
         return Plan()
     shared = {**{k: cfg[k] for k in DEFAULTS if k != "acknowledged"}, "domains": ctx.domains}
     files = {CONF: File(json.dumps(shared, ensure_ascii=False, indent=1) + "\n", 0o640, "root:spambuntu-archive")}

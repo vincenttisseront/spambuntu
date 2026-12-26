@@ -60,20 +60,25 @@ local id = rspamd_config:register_symbol({
     if not way then return task:insert_result("SPAMBUNTU_ARCHIVE", 0.0, "hors") end
     local action = fate(task)
     if not action then return end
-    local function missed(why)
-      rspamd_logger.warnx(task, "spambuntu_archive : message non archivé (%s)", why)
-      task:insert_result("SPAMBUNTU_ARCHIVE", 0.0, "echec:" .. why)
-    end
-    local now = rspamd_util.get_time()
-    if now < paused_until then return missed("service muet") end
-    local wait = budget.allow(task, TIMEOUT)
-    if not wait then return missed("délai du message épuisé") end
     local ip = task:get_from_ip()
     local meta = {
       dir = way, action = action, qid = tostring(task:get_queue_id() or ""), mid = tostring(task:get_message_id() or ""):sub(1, 400),
       from = addresses(task:get_from("smtp"), 1)[1] or "", rcpts = addresses(task:get_recipients("smtp"), MAX_RCPTS),
       ip = ip and ip:is_valid() and tostring(ip) or "", user = tostring(task:get_user() or ""):sub(1, 200),
     }
+    -- spambuntu-archive (root) lit cette ligne, pas le bilan de Rspamd : l'expéditeur choisit une partie du bilan, il peut l'imiter ou le faire couper.
+    -- Une ligne de journal a une longueur limitée : destinataires en nombre borné, et leur total.
+    local function missed(why)
+      local rcpts = {}
+      for i = 1, math.min(#meta.rcpts, 15) do rcpts[i] = meta.rcpts[i] end
+      local seen = { dir = way, action = action, qid = meta.qid, mid = meta.mid:sub(1, 200), from = meta.from, rcpts = rcpts, count = #meta.rcpts, ip = meta.ip, user = meta.user }
+      rspamd_logger.warnx(task, "spambuntu_archive : message non archivé (%s) %s", why, (ucl.to_format(seen, "json-compact"):gsub("[\r\n]", " ")))
+      task:insert_result("SPAMBUNTU_ARCHIVE", 0.0, "echec:" .. why)
+    end
+    local now = rspamd_util.get_time()
+    if now < paused_until then return missed("service muet") end
+    local wait = budget.allow(task, TIMEOUT)
+    if not wait then return missed("délai du message épuisé") end
     rspamd_http.request({
       task = task,
       url = URL,

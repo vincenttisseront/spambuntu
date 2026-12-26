@@ -55,12 +55,13 @@ DOWNLOADS = Path("/var/lib/spambuntu/downloads")
 ACCOUNT = "spambuntu-archive"
 RIGHT = "archive.read"
 DAY = 86400
-GRACE_DAYS = 7                                              # une durée raccourcie n'efface rien avant ce délai
+GRACE_DAYS = 7                                              # une durée raccourcie, ou une horloge qui a sauté, n'efface rien avant ce délai
+JUMP_DAYS = 4                                               # entre deux passages : machine éteinte longtemps, ou horloge fausse
 MAX_RESULTS, MAX_EXPORT, MAX_EXPORT_BYTES, SEARCH_SECONDS = 200, 1000, 512 * 1024 * 1024, 40
 MAX_PENDING = 20000
 MAX_INPUT = 256 * 1024
 ACCEPTED = ("delivered", "tagged", "quarantined")
-MARK_RE = re.compile(r"\bSPAMBUNTU_ARCHIVE\(-?[\d.]+\)\{([^}]*)\}")
+FAILURE_RE = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) #\d+\(\w+\) <\w*>; lua; spambuntu_archive\.lua:\d+: spambuntu_archive : message non archivé \(([^)]*)\)(.*)")
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 ADDRESS_RE = re.compile(r"@?[^\s@<>\"',;]{1,64}(@[A-Za-z0-9.-]{1,253})?")
 
@@ -125,22 +126,44 @@ def order(timeout: float = 120, **data) -> dict:
 # --------------------------------------------------------------------------- trous : messages livrés sans copie
 
 def gap_of(line: str, conf: dict, since: float):
-    """Une ligne du journal de Rspamd -> message livré sans copie, ou None."""
-    if "rspamd_task_write_log" not in line:
+    """Une ligne du journal de Rspamd -> message livré sans copie, ou None. Un échec se lit dans la ligne du module d'archivage. Le bilan de Rspamd recopie des
+    textes choisis par l'expéditeur (enveloppe, identifiant, Reply-To), qui peuvent l'imiter ou le faire couper : il ne sert qu'à voir un module qui ne s'exécute pas."""
+    found = FAILURE_RE.match(line)
+    if found:
+        return failed_copy(*found.groups(), conf, since)
+    if "rspamd_task_write_log: " not in line or "SPAMBUNTU_ARCHIVE(" in line:
         return None
     r = maillogs.parse_line(line)
     if not r or not r["qid"] or r["ts"] < since or not (r["category"] in ACCEPTED or r["effect"] == "discard"):
         return None
     if not r["ip"] or r["ip"].startswith("127.") or r["ip"] == "::1":
         return None                                         # message de la passerelle elle-même
-    found = maillogs.VERDICT_RE.search(line)
-    marks = [m for text in MARK_RE.findall(found.group(5) if found else "") for m in text.split(";") if m]
-    failed = next((m[6:] for m in marks if m.startswith("echec:")), "")
-    if marks and not failed:
-        return None
     outbound = r["user"] not in ("", "unknown") or is_local(r["ip"])
     item = {"dir": "out" if outbound else "in", "from": r["sender"].lower(), "rcpts": r["rcpts"], "qid": r["qid"], "mid": r["mid"], "ip": r["ip"], "user": "" if r["user"] == "unknown" else r["user"],
-            "action": "quarantine" if r["category"] == "quarantined" else r["action"], "reason": failed or "module d'archivage non exécuté", "seen": r["ts"]}
+            "action": "quarantine" if r["category"] == "quarantined" else r["action"], "reason": "module d'archivage non exécuté", "seen": r["ts"]}
+    return item if store.in_scope(conf, item) else None
+
+
+def failed_copy(stamp: str, why: str, text: str, conf: dict, since: float):
+    try:
+        seen = time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S"))
+    except (ValueError, OverflowError):
+        return None
+    if seen < since:
+        return None
+    try:
+        data = json.loads(text)
+        if not isinstance(data, dict) or not isinstance(data.get("rcpts"), list):
+            raise ValueError
+    except (ValueError, RecursionError):                    # ligne coupée : le trou est dit quand même
+        return {"dir": "in", "from": "", "rcpts": [], "reason": f"{why} (détails illisibles)"[:100], "seen": seen}
+    count = data.get("count") if isinstance(data.get("count"), int) else 0
+    item = {**{k: str(data.get(k) or "")[:400] for k in ("dir", "action", "qid", "mid", "from", "ip", "user")}, "rcpts": [str(a)[:320] for a in data["rcpts"][:50]], "reason": why[:100], "seen": seen}
+    more = count - len(item["rcpts"])
+    if more > 0:
+        item["reason"] = f"{why} ({more} destinataire(s) de plus)"[:100]
+        if item["dir"] != "out":                            # un destinataire non listé peut être dans le périmètre
+            return item
     return item if store.in_scope(conf, item) else None
 
 
@@ -171,6 +194,8 @@ def collect_gaps(state: dict, conf: dict, now: float, log_file: Path | None = No
             if item:
                 if len(pending) < MAX_PENDING:
                     pending.append(item)
+                else:
+                    state["unlisted"] = state.get("unlisted", 0) + 1
                 hours = state.setdefault("gaps", {})
                 hour = str(int(item["seen"] // 3600))
                 hours[hour] = hours.get(hour, 0) + 1
@@ -190,6 +215,9 @@ def send_gaps(state: dict) -> None:
     while pending:
         order(op="gap", items=pending[:500])
         del pending[:500]
+    if state.get("unlisted"):
+        order(op="gap", items=[{"dir": "in", "from": "", "rcpts": [], "reason": f"liste d'attente pleine : {state['unlisted']} autre(s) message(s) sans copie, non détaillé(s)", "seen": time.time()}])
+        state["unlisted"] = 0
 
 
 # --------------------------------------------------------------------------- ancrage et horodatage
@@ -299,7 +327,21 @@ def concerns(address: str, meta: dict) -> bool:
         person, domain = store._person(found)
         if wanted in (person, domain, str(found).lower()):
             return True
-    return "@" in wanted and wanted in str(meta.get("hfrom", "")).lower()       # adresse affichée différente de celle de l'enveloppe
+    shown = str(meta.get("hfrom", "")).lower()                  # adresse affichée différente de celle de l'enveloppe
+    return wanted in shown if "@" in wanted else bool(re.search(rf"@{re.escape(wanted)}(?![\w.-])", shown))
+
+
+def open_holds() -> dict:
+    """Gels enregistrés. Un fichier illisible n'est pas « aucun gel » : rien ne s'efface, et rien ne le remplace."""
+    try:
+        data = json.loads((ADMIN / "holds.json").read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not all(isinstance(h, dict) for h in data.get("open", [])):
+            raise ValueError
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, TypeError):
+        raise ArchiveError("Le registre des gels est illisible : aucun effacement tant qu'il n'est pas restauré") from None
+    return data
 
 
 def is_held(meta: dict, holds: list) -> bool:
@@ -324,27 +366,62 @@ def effective_days(state: dict, wanted: int, now: float) -> int:
     return kept["days"]
 
 
+def jumped(state: dict, now: float) -> bool:
+    """L'horloge a avancé d'un coup depuis le dernier passage : attendre avant d'effacer, une heure fausse viderait l'archive."""
+    last = state.get("at", 0)
+    if last and now - last > JUMP_DAYS * DAY:
+        state["jump"] = {"at": int(now), "days": int((now - last) // DAY)}
+    jump = state.get("jump")
+    if jump and (now < jump["at"] or now - jump["at"] >= GRACE_DAYS * DAY):
+        del state["jump"]
+    return "jump" in state
+
+
 def purge(state: dict, conf: dict, now: float, reader: store.Reader | None = None) -> int:
-    """Efface les messages dont la durée est écoulée, sauf ceux d'un gel. Un doute (segment illisible) n'efface rien."""
+    """Efface les messages dont la durée est écoulée, sauf ceux d'un gel. Un doute (segment ou registre des gels illisible) n'efface rien."""
     days, reader = effective_days(state, int(conf["days"]), now), reader or store.Reader()
     if now - state.get("purge_at", 0) < DAY - 600:
         return 0
-    limit, holds, total, problem, started = time.strftime("%Y%m%d", time.localtime(now - (days + 1) * DAY - 7200)), load("holds.json", {}).get("open", []), 0, "", time.time()
+    limit, total, problem, started = time.strftime("%Y%m%d", time.localtime(now - (days + 1) * DAY - 7200)), 0, "", time.time()
     for name in store.segments(reader.base):
         if name[:8] > limit or time.time() - started > 1200:
             break
         if not (reader.base / "segments" / name / "key.json").exists():
             continue                                        # déjà entièrement effacé
         try:
-            due = [m["id"] for m in reader.metas(name) if not is_held(m, holds)]
-            for i in range(0, len(due), 20000):
-                total += order(op="purge", segment=name, ids=due[i:i + 20000], timeout=1200)["count"]
-        except (ArchiveError, ValueError, KeyError, OSError) as exc:
+            with locked("gels"):                            # un gel ouvert pendant l'effacement vaut pour les segments suivants
+                holds = open_holds().get("open", [])
+                due = [m["id"] for m in reader.metas(name) if not is_held(m, holds)]
+                decide(reader.base, name, due)
+                for i in range(0, len(due), 20000):
+                    total += order(op="purge", segment=name, ids=due[i:i + 20000], timeout=1200)["count"]
+        except (ArchiveError, ValueError, KeyError, TypeError, OSError) as exc:
             problem = problem or f"{name} : {exc}"[:200]
     state.update(purge_at=now, purge_error=problem)
     if total:
         auditlog.Audit().append("archive.purge", "systeme", "", {"count": total, "days": days})
     return total
+
+
+def decide(base: Path, segment: str, ids: list) -> None:
+    """Inscrit, hors de portée du service, ce que root va faire effacer : le contrôle refuse tout autre effacement déclaré dans la chaîne."""
+    wanted = set(ids)
+    numbers = [e["n"] for e in store.chain(segment, base) if e.get("k") in ("msg", "gap") and e.get("id") in wanted]
+    if numbers:
+        with open(ADMIN / "purges.jsonl", "a", encoding="ascii") as fh:
+            fh.write(json.dumps({"seg": segment, "r": store.ranges(numbers)}) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+
+
+def decided() -> dict:
+    out: dict = {}
+    with contextlib.suppress(FileNotFoundError):
+        for line in (ADMIN / "purges.jsonl").read_text(encoding="ascii").splitlines():
+            with contextlib.suppress(ValueError, KeyError, TypeError):
+                a = json.loads(line)
+                out.setdefault(str(a["seg"]), []).extend((int(low), int(high)) for low, high in a["r"])
+    return out
 
 
 # --------------------------------------------------------------------------- minuterie, contrôle, état
@@ -370,23 +447,30 @@ def problems(state: dict, conf: dict, now: float) -> list:
         add("chain", "critical", "Archive : la chaîne d'empreintes est rompue", state.get("broken") or (checked.get("errors") or ["contrôle en échec"])[0])
     if state.get("purge_error"):
         add("purge", "warning", "Archive : effacement à échéance impossible", state["purge_error"])
+    if state.get("jump"):
+        add("clock", "warning", f"Archive : l'horloge a avancé de {state['jump']['days']} jours d'un coup", f"Vérifiez la date de l'appliance. Aucun effacement avant {GRACE_DAYS} jours.")
     if state.get("tsa_since") and now - state["tsa_since"] > 2 * DAY:
         add("tsa", "warning", "Archive : horodatage par un tiers interrompu", state.get("tsa_error", ""))
     return out
 
 
 def used_before() -> bool:
-    return bool(store.segments())
+    return bool(store.segments()) or bool(anchors())         # tout le répertoire disparu : ce n'est pas « jamais utilisée »
 
 
 def cmd_tick(now: float | None = None) -> dict:
     now, conf = now or time.time(), configuration()
+    for left in ADMIN.glob(".export-*"):                    # export interrompu (arrêt, délai dépassé) : du courrier en clair
+        with contextlib.suppress(OSError):
+            if now - left.lstat().st_mtime > 3600:
+                left.unlink()
     with locked("etat", wait=False) as mine:
         if not mine:
             return {"ok": True, "skipped": True}
         state = load("state.json", {})
         if not conf["enabled"] and not used_before():       # fonction jamais utilisée
             return {"ok": True, "skipped": True}
+        wait = jumped(state, now)
         collect_gaps(state, conf, now)
         save("state.json", state)                           # le curseur d'abord : un trou n'est jamais compté deux fois
         try:
@@ -394,7 +478,7 @@ def cmd_tick(now: float | None = None) -> dict:
             head = anchor(state, conf, now)
             state.update(n=head["n"], h=head["h"], head_at=head["t"], used=head["used"], free=shutil.disk_usage(store.BASE).free, error="")
             with locked("chaine", wait=False) as free:
-                if free:
+                if free and not wait:
                     purge(state, conf, now)
         except ArchiveError as exc:
             state["error"] = str(exc)[:200]
@@ -409,7 +493,7 @@ def cmd_tick(now: float | None = None) -> dict:
 def cmd_verify(full: bool) -> dict:
     with locked("chaine"):
         started = time.time()
-        result = store.verify(store.BASE, anchors(), full)
+        result = store.verify(store.BASE, anchors(), full, decided=decided())
         result.update(at=int(started), seconds=round(time.time() - started, 1))
         if not full:                                        # la date du dernier contrôle complet reste affichée
             result["full_at"] = load("verify.json", {}).get("full_at", 0)
@@ -528,12 +612,15 @@ def cmd_read(payload: dict, reader: store.Reader | None = None) -> dict:
     if not store.SEGMENT_RE.fullmatch(segment) or not store.ID_RE.fullmatch(ident):
         raise ArchiveError("Ce message n'est pas dans l'archive")
     auditlog.Audit().append("archive.view", actor, ip, {"reason": reason, "ids": [f"{segment}/{ident}"]})
-    entry, plain, raw = (reader or store.Reader()).find(segment, ident)
+    reader = reader or store.Reader()
+    entry, plain, raw = reader.find(segment, ident)
     meta = json.loads(plain)
+    anchor = anchor_after(entry["n"])
     preview = quarantine.content_preview(raw, 20000) if raw is not None and len(raw) <= 32 * 1024 * 1024 else {"text": "", "truncated": False, "attachments": [], "links": [], "skipped": raw is not None}
     return {"ok": True, "message": {**row({**meta, "seg": segment}), "rcpts": (meta.get("rcpts") or [])[:200], "hto": meta.get("hto", ""), "date": meta.get("date", ""), "ip": meta.get("ip", ""),
                                     "user": meta.get("user", ""), "sha256": meta.get("sha256", "")},
-            "preview": preview, "chain": {k: entry[k] for k in ("n", "t", "h")}, "anchor": anchor_after(entry["n"])}
+            "preview": preview, "chain": {k: entry[k] for k in ("n", "t", "h")}, "anchor": anchor,
+            "linked": anchor is None or store.reaches(segment, entry, anchor, reader.base)}
 
 
 README = """Export de l'archive Spambuntu
@@ -573,7 +660,7 @@ def cmd_export(payload: dict, reader: store.Reader | None = None) -> dict:
             if not store.SEGMENT_RE.fullmatch(segment) or not store.ID_RE.fullmatch(ident):
                 raise ArchiveError("Sélection invalide")
             chosen.append((segment, ident))
-        shown = {"ids": [f"{s}/{i}" for s, i in chosen][:100]}
+        shown = {}
     else:
         c = criteria_of(payload.get("criteria"))
         shown = {"criteria": {k: v for k, v in c.items() if v}}
@@ -586,7 +673,8 @@ def cmd_export(payload: dict, reader: store.Reader | None = None) -> dict:
         chosen = [(m["seg"], m["id"]) for m in found]
     if not chosen:
         raise ArchiveError("Aucun message à exporter")
-    auditlog.Audit().append("archive.export", actor, ip, {"reason": reason, "count": len(chosen), **shown})
+    for i in range(0, len(chosen), 100):                    # le journal garde cent éléments par événement : tous les messages remis y figurent
+        auditlog.Audit().append("archive.export", actor, ip, {"reason": reason, "count": len(chosen), **shown, "ids": [f"{s}/{n}" for s, n in chosen[i:i + 100]]})
     chosen.sort(key=lambda x: (x[0][:8], int(x[0][9:])))
     fd, tmp = tempfile.mkstemp(dir=ADMIN, prefix=".export-")
     try:
@@ -639,7 +727,7 @@ def cmd_holds(payload: dict) -> dict:
         actor = accounts_store._verify(data, "ticket", payload.get("ticket"), time.time())["u"]
         if RIGHT not in accounts_store.permissions_of(data, actor):
             raise ArchiveError("Votre rôle ne permet pas de consulter l'archive")
-    holds = load("holds.json", {})
+    holds = open_holds()
     return {"ok": True, "open": holds.get("open", []), "closed": holds.get("closed", [])[-50:]}
 
 
@@ -650,8 +738,8 @@ def cmd_hold(payload: dict, now: float | None = None) -> dict:
     if not c["address"] and not (c["from"] and c["to"]):
         raise ArchiveError("Un gel porte sur une adresse, un domaine, ou une période complète (début et fin)")
     hold = {"id": secrets.token_hex(8), "name": words(payload.get("name"), "Nom du gel", 2, 80), "reason": reason, "address": c["address"], "from": c["from"], "to": c["to"], "by": actor, "at": int(now or time.time())}
-    with locked("chaine"), locked("gels"):                  # jamais pendant un effacement
-        holds = load("holds.json", {})
+    with locked("gels"):                                    # jamais pendant l'effacement d'un segment ; un contrôle complet, lui, ne le retarde pas
+        holds = open_holds()
         if len(holds.get("open", [])) >= 200:
             raise ArchiveError("200 gels ouverts au plus")
         auditlog.Audit().append("archive.hold", actor, ip, {k: v for k, v in hold.items() if v and k not in ("by", "at")})
@@ -664,8 +752,8 @@ def cmd_hold(payload: dict, now: float | None = None) -> dict:
 
 def cmd_release(payload: dict, now: float | None = None) -> dict:
     actor, ip, reason = authorize(payload)
-    with locked("chaine"), locked("gels"):
-        holds = load("holds.json", {})
+    with locked("gels"):
+        holds = open_holds()
         hold = next((h for h in holds.get("open", []) if h["id"] == payload.get("id")), None)
         if hold is None:
             raise ArchiveError("Ce gel n'existe plus")

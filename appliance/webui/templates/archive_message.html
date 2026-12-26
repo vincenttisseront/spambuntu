@@ -29,7 +29,8 @@
 </section>
 <section class="card">
   <h2>Intégrité</h2>
-  {{ f.status_row('ok', "Conforme à la chaîne d'empreintes", "Le contenu vient d'être comparé à la ligne n° " ~ chain.n ~ ".") }}
+  {% if linked %}{{ f.status_row('ok', "Conforme à la chaîne d'empreintes", "Le contenu vient d'être comparé à la ligne n° " ~ chain.n ~ (", elle-même reliée à l'ancrage." if anchor else ".")) }}
+  {% else %}{{ f.status_row('error', "Chaîne rompue après ce message", "Le contenu correspond à la ligne n° " ~ chain.n ~ ", mais cette ligne n'est plus reliée à l'ancrage n° " ~ anchor.n ~ " : l'archive a été altérée.") }}{% endif %}
   <dl class="facts">
     {% if m.sha256 %}<dt>SHA-256 du message</dt><dd><code class="ar-hash">{{ m.sha256 }}</code></dd>{% endif %}
     <dt>Maillon</dt><dd><code class="ar-hash">{{ chain.h }}</code></dd>

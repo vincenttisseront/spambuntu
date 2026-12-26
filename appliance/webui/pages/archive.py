@@ -103,7 +103,7 @@ def register(app, kit):
         result = ask("read", segment=segment, id=ident, reason=reason())
         if not result.get("ok"):
             return search_view(asked=criteria(), error=result.get("error") or "Lecture impossible", status=422)
-        return render("archive_message.html", "recherche", m=result["message"], preview=result["preview"], chain=result["chain"], anchor=result.get("anchor"), ref=ref, reason=reason())
+        return render("archive_message.html", "recherche", m=result["message"], preview=result["preview"], chain=result["chain"], anchor=result.get("anchor"), linked=result.get("linked", False) or not result.get("anchor"), ref=ref, reason=reason())
 
     @app.post("/archive/export")
     @kit.require(RIGHT)
