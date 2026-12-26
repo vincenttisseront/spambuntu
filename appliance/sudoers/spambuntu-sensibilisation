@@ -6,4 +6,4 @@ Cmnd_Alias SPAMBUNTU_AWARENESS = \
     /usr/local/sbin/spambuntu-awareness stop, \
     /usr/local/sbin/spambuntu-awareness delete
 spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_AWARENESS
-spambuntu-portal ALL=(root) NOPASSWD: /usr/local/sbin/spambuntu-awareness click --token *
+spambuntu-portal ALL=(root) NOPASSWD: /usr/local/sbin/spambuntu-awareness click

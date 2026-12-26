@@ -2,7 +2,7 @@
 """Exercices d'hameçonnage pour sensibiliser les utilisateurs de l'organisation, et eux seuls (root).
 
   spambuntu-awareness list|create|stop|delete < JSON     demandes de la console
-  spambuntu-awareness click --token JETON                un lien d'exercice a été ouvert (portail)
+  spambuntu-awareness click < JSON                       un lien d'exercice a été ouvert (portail)
   spambuntu-awareness tick                               minuterie : envois prévus, fin et anonymisation
 
 Garde-fous. Ils sont ici, dans le programme root, et rejoués pour CHAQUE message juste avant sa remise (`guard`) ; aucun réglage ne les lève :
@@ -57,7 +57,8 @@ REST_DAYS = 7                                   # délai minimal entre deux exer
 NAMES_DAYS, KEEP_DAYS = 90, 400
 BATCH = 300                                     # messages par passage de la minuterie
 MAX_INPUT = 2 * 1024 * 1024
-ADDRESS_RE = re.compile(r"[a-z0-9._%+=&'~-]{1,64}@[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})+")
+# Ni « % » ni « ! » : « victime%dehors.fr@exemple.fr » demande à un serveur ancien de faire suivre à dehors.fr.
+ADDRESS_RE = re.compile(r"[a-z0-9._+=&'~-]{1,64}@[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})+")
 URL_RE = re.compile(r"[a-z][a-z0-9+.-]*://[^\s\"'<>]+", re.I)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS campaigns(id TEXT PRIMARY KEY, name TEXT, model TEXT, domain TEXT, author TEXT, created INTEGER, start INTEGER, spread INTEGER, end INTEGER,
@@ -206,16 +207,19 @@ class Store:
         names = asked.get("names") is True
         reason = words(asked.get("reason"), "Motif du suivi nominatif", 10, 300) if names else ""
         chosen = self.recipients(asked, people, allowed)
-        if len(chosen) < MIN_PEOPLE:
+        persons, known = {person_of(a) for a in chosen}, {person_of(a) for a in people if a.rpartition("@")[2] in allowed}
+        if len(persons) < MIN_PEOPLE:
             raise AwarenessError(f"Une campagne s'adresse à {MIN_PEOPLE} personnes au moins : en dessous, un total désignerait quelqu'un")
+        if known and len(persons & known) < MIN_PEOPLE:         # des adresses inventées autour d'une vraie : le total la désignerait
+            raise AwarenessError(f"Une campagne s'adresse à {MIN_PEOPLE} personnes connues de la passerelle au moins (annuaire, nœud Boîtes)")
         start, spread, days = start_of(asked.get("start"), now), number(asked.get("spread"), "Étalement (heures)", 0, 72), number(asked.get("days"), "Durée (jours)", 1, 30)
         if self.db.execute("SELECT COUNT(*) FROM campaigns WHERE state='open'").fetchone()[0] >= 5:
             raise AwarenessError("Cinq campagnes en cours au plus")
         ident, end = secrets.token_hex(8), int(start + spread * 3600 + days * DAY)
         # Inscrit d'abord : sans journal d'audit, pas de campagne.
-        (auditlog.Audit() if audit is None else audit).append("awareness.create", actor, str(asked.get("ip") or "")[:45], {"id": ident, "name": name, "model": asked["model"], "domain": domain, "count": len(chosen),
+        (auditlog.Audit() if audit is None else audit).append("awareness.create", actor, str(asked.get("ip") or "")[:45], {"id": ident, "name": name, "model": asked["model"], "domain": domain, "count": len(persons),
                                                                                                       "names": names, "reason": reason})
-        order = sorted(chosen)
+        order = sorted({person_of(a): a for a in sorted(chosen, reverse=True)}.values())       # une personne, un message
         secrets.SystemRandom().shuffle(order)
         with self.transaction():
             self.db.execute("INSERT INTO campaigns(id, name, model, domain, author, created, start, spread, end, names, reason, state, people) VALUES(?,?,?,?,?,?,?,?,?,?,?,'open',?)",
@@ -251,7 +255,7 @@ class Store:
     def send_due(self, now: float | None = None, deliver=injector.deliver, limit: int = BATCH) -> int:
         """Remet les messages prévus. Domaines et adresse du portail sont relus maintenant : un domaine retiré depuis ne reçoit plus rien."""
         now, sent = now or time.time(), 0
-        rows = self.db.execute("SELECT w.address, c.* FROM waiting w JOIN campaigns c ON c.id=w.campaign WHERE c.state='open' AND w.due<=? ORDER BY w.due LIMIT ?", (int(now), limit)).fetchall()
+        rows = self.db.execute("SELECT w.address, w.due, c.* FROM waiting w JOIN campaigns c ON c.id=w.campaign WHERE c.state='open' AND w.due<=? ORDER BY w.due LIMIT ?", (int(now), limit)).fetchall()
         if not rows:
             return 0
         try:
@@ -270,23 +274,40 @@ class Store:
             msg = compose(models.MODELS[row["model"]], row["domain"], to, token, base, now)
             try:
                 guard(msg, to, mail, base)
+                if not self.record(ident, to, person, bool(row["names"]), now):
+                    continue
                 deliver("", [to], msg.as_bytes(policy=email.policy.SMTP.clone(max_line_length=900)))
             except AwarenessError as exc:
                 self.forget(ident, to, "failed", str(exc))
                 continue
             except injector.InjectError as exc:             # Postfix absent : on réessaie au prochain passage
+                self.unrecord(ident, to, person, row["due"])
                 self.db.execute("UPDATE campaigns SET note=? WHERE id=?", (str(exc)[:300], ident))
                 if "refuse" in str(exc):
                     self.forget(ident, to, "failed", str(exc))
                     continue
                 break
-            with self.transaction():
-                self.db.execute("DELETE FROM waiting WHERE campaign=? AND address=?", (ident, to))
-                self.db.execute("INSERT INTO links(campaign, person, address) VALUES(?,?,?)", (ident, person, to if row["names"] else None))
-                self.db.execute("INSERT OR REPLACE INTO rest VALUES(?,?)", (digest(to), int(now // DAY)))
-                self.db.execute("UPDATE campaigns SET sent=sent+1, note='' WHERE id=?", (ident,))
             sent += 1
         return sent
+
+    def record(self, ident: str, to: str, person: str, named: bool, now: float) -> bool:
+        """Inscrit l'envoi AVANT la remise : si la base ou la machine lâche ensuite, un exercice manque, il n'est jamais envoyé en boucle. False : campagne arrêtée."""
+        with self.transaction():
+            if not self.db.execute("DELETE FROM waiting WHERE campaign=? AND address=?", (ident, to)).rowcount:
+                return False
+            self.db.execute("INSERT INTO links(campaign, person, address) VALUES(?,?,?)", (ident, person, to if named else None))
+            self.db.execute("INSERT OR REPLACE INTO rest VALUES(?,?)", (digest(to), int(now // DAY)))
+            self.db.execute("UPDATE campaigns SET sent=sent+1, note='' WHERE id=?", (ident,))
+        return True
+
+    def unrecord(self, ident: str, to: str, person: str, due: int) -> None:
+        """Postfix n'a pas pris le message : il reste à envoyer, si la campagne court toujours."""
+        with self.transaction():
+            self.db.execute("DELETE FROM links WHERE campaign=? AND person=?", (ident, person))
+            self.db.execute("DELETE FROM rest WHERE address=?", (digest(to),))
+            self.db.execute("UPDATE campaigns SET sent=sent-1 WHERE id=?", (ident,))
+            if self.db.execute("SELECT 1 FROM campaigns WHERE id=? AND state='open'", (ident,)).fetchone():
+                self.db.execute("INSERT OR IGNORE INTO waiting VALUES(?,?,?)", (ident, to, due))
 
     def forget(self, ident: str, address: str, counter: str, note: str = "") -> None:
         assert counter in ("skipped", "failed")
@@ -330,8 +351,14 @@ class Store:
         return out
 
 
+def person_of(address: str) -> str:
+    """« jean+devis@exemple.fr » et « jean@exemple.fr » arrivent à la même personne."""
+    local, _, domain = address.rpartition("@")
+    return f"{local.partition('+')[0] or local}@{domain}"
+
+
 def digest(address: str) -> str:
-    return hashlib.sha256(b"repos|" + tokens.load_key() + address.encode()).hexdigest()[:32]
+    return hashlib.sha256(b"repos|" + tokens.load_key() + person_of(address).encode()).hexdigest()[:32]
 
 
 def words(value, label: str, low: int, high: int) -> str:
@@ -381,8 +408,36 @@ def exercise_in(raw: bytes) -> str:
     return ""
 
 
+def only_exercise(raw: bytes) -> bool:
+    """Ce message est-il l'exercice lui-même, sans rien d'autre ? Un jeton se recopie : un vrai hameçonnage qui en porterait un doit être analysé."""
+    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    try:
+        model = next((m for m in models.MODELS.values() if str(msg["Subject"] or "").strip() == m["subject"]), None)
+        parts = [p for p in msg.walk() if not p.is_multipart()]
+        if model is None or not parts or [p.get_content_type() for p in parts] not in (["text/plain"], ["text/html"], ["text/plain", "text/html"]) or any(p.get_filename() for p in parts):
+            return False
+        for part in parts:
+            text = part.get_content()
+            if part.get_content_subtype() == "html":
+                if re.search(r"<\s*(form|input|script|iframe|img|object|embed|base|svg)", text, re.I) or len(re.findall(r"\bhref\s*=", text, re.I)) > 1:
+                    return False
+                text = html.unescape(re.sub(r"<[^>]*>", " ", re.sub(r"(?is)<(head|title|style)\b.*?</\1>", " ", text)))
+                links = URL_RE.findall(part.get_content())
+            else:
+                links = URL_RE.findall(text)
+                text = re.sub(URL_RE, " ", text)
+            if not links or not all(re.search(re.escape(models.PATH) + TOKEN.decode() + "$", html.unescape(u)) for u in links):
+                return False
+            squeeze = lambda t: re.sub(r"[\s:]", "", t)  # noqa: E731
+            if squeeze(text) != squeeze("".join(model["text"]) + model["link"]):
+                return False
+    except (LookupError, ValueError, TypeError, AttributeError, RecursionError):
+        return False
+    return True
+
+
 def reported(raw: bytes) -> bool:
-    """Le message signalé est un de nos exercices : compté comme réussi, et inutile de l'analyser."""
+    """Compte le signalement d'un exercice. True : ce n'est que l'exercice, inutile de l'analyser. Autour du moindre autre contenu : False, le signalement suit son cours."""
     if not (DIRECTORY / "awareness.db").is_file():
         return False
     token = exercise_in(raw)
@@ -391,9 +446,9 @@ def reported(raw: bytes) -> bool:
     try:
         with Store() as store:
             store.mark(token, "reported")
-        return True
     except (tokens.TokenError, sqlite3.Error, OSError):
         return False
+    return only_exercise(raw)
 
 
 # --------------------------------------------------------------------------- commandes
@@ -468,13 +523,12 @@ def cmd_click(token: str) -> dict:
         return store.mark(token, "clicked")
 
 
-PAYLOAD = {"list": cmd_list, "create": cmd_create, "stop": cmd_stop, "delete": cmd_delete}
+PAYLOAD = {"click": lambda p: cmd_click(str(p.get("token") or "")), "list": cmd_list, "create": cmd_create, "stop": cmd_stop, "delete": cmd_delete}
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="spambuntu-awareness", description=__doc__.split("\n\n")[0])
-    ap.add_argument("command", choices=("tick", "click", *PAYLOAD))
-    ap.add_argument("--token", default="")
+    ap.add_argument("command", choices=("tick", *PAYLOAD))
     args = ap.parse_args(argv)
     try:
         if os.geteuid() != 0:
@@ -485,7 +539,7 @@ def main(argv=None) -> int:
                 raise AwarenessError("Demande invalide")
             result = PAYLOAD[args.command](payload)
         else:
-            result = cmd_tick() if args.command == "tick" else cmd_click(args.token)
+            result = cmd_tick()
     except (AwarenessError, accounts.AccountError, auditlog.AuditError, tokens.TokenError) as exc:
         result = {"ok": False, "error": str(exc)}
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:

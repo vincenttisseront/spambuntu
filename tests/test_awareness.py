@@ -119,12 +119,13 @@ def test_the_last_check_stops_anything_else(lab, msg, to):
         aw.guard(msg(), to, mail, BASE)
 
 
-def test_a_forged_database_cannot_send_outside(lab):
+def test_a_forged_database_cannot_send_outside(lab, monkeypatch):
     """Même en écrivant directement dans la base : le contrôle est refait pour chaque message, juste avant la remise."""
     ident = lab.make()["id"]
     lab.db.execute("UPDATE waiting SET address='victime@ailleurs.test' WHERE address=?", (PEOPLE[0],))
     lab.send()
     assert len(lab.sent) == 7 and all(to[0].endswith("@exemple.fr") for _, to, _ in lab.sent) and lab.campaign(ident)["failed"] == 1
+    monkeypatch.setattr(aw, "known_people", set)
     lab.make(addresses=[f"v{i}@exemple.fr" for i in range(5)])
     lab.db.execute("UPDATE campaigns SET domain='banque.test' WHERE id!=?", (ident,))
     lab.sent.clear()
@@ -180,7 +181,8 @@ def test_models_stay_generic(key):
 
 # ------------------------------------------------------------------ rythme, résultats, anonymat
 
-def test_one_exercise_a_week_per_person(lab):
+def test_one_exercise_a_week_per_person(lab, monkeypatch):
+    monkeypatch.setattr(aw, "known_people", lambda: {*PEOPLE, *(f"n{i}@exemple.fr" for i in range(4))})
     now = time.time()
     lab.make(now)
     lab.send(now)
@@ -262,10 +264,10 @@ def test_a_reported_exercise_counts_as_a_success(lab):
     forwarded = email.message.EmailMessage()                               # transfert simple : seul le lien reste
     forwarded["Subject"] = "Tr : bizarre"
     forwarded.set_content("C'est louche\n\n" + inner.get_body(("plain",)).get_content())
-    assert aw.reported(bytes(forwarded)) and lab.results()[0]["reported"] == 2
+    assert not aw.reported(bytes(forwarded)) and lab.results()[0]["reported"] == 2
     wrapped = bytes(email.message_from_bytes(lab.sent[2][2], policy=email.policy.default))        # en-têtes recoupés par une messagerie
     wrapped = wrapped[:wrapped.index(b"\n\n")] + b"\n\nsans lien\n"
-    assert aw.reported(wrapped) and lab.results()[0]["reported"] == 3
+    assert not aw.reported(wrapped) and lab.results()[0]["reported"] == 3
     assert not aw.reported(b"Subject: x\r\n\r\nhttps://ailleurs.test/sensibilisation/abcdefghijkl.abcdefghijklmnopqrstuv\r\n") and not aw.reported(b"\x00\xff" * 100)
 
 
@@ -287,7 +289,7 @@ def test_reports_do_not_analyse_exercises(lab, tmp_path, monkeypatch):
 def portal(lab):
     app = portal_app.create_app(str(lab.tmp))
     app.calls = []
-    app.config["TOOL_RUNNER"] = lambda *a: app.calls.append(a) or {"ok": False}
+    app.config["TOOL_RUNNER"] = lambda *a, **k: app.calls.append((*a, k)) or {"ok": False}
     return app
 
 
@@ -299,7 +301,7 @@ def test_the_landing_page_says_it_at_once_and_asks_for_nothing(portal):
     main = html[html.index("<main"):html.index("</main>")]
     assert r.status_code == 200 and re.search(r"<h1>Ceci était un exercice</h1>", main) and main.index("exercice") < main.index("<p>") and "numéro de suivi" in main
     assert not re.search(r"<(form|input|textarea|select|button|a|iframe|script)\b", main, re.I) and "sans votre nom" in main
-    assert portal.calls[0][1] == ["click", "--token", token] and r.headers["Cache-Control"] == "no-store"
+    assert portal.calls[0][1] == ["click"] and json.loads(portal.calls[0][3]["stdin"]) == {"token": token} and r.headers["Cache-Control"] == "no-store"
     named = client.get(f"/sensibilisation/{tokens.sign(KEY, aw.models.SCOPE, ['c', 'p', 'retiré', 1], 60)}").get_data(as_text=True)
     assert "peut voir que le lien" in named and "Ce qui aurait pu vous alerter" not in named
     before = len(portal.calls)
@@ -359,5 +361,5 @@ def test_console_page(auth):  # noqa: F811
 def test_portal_may_only_report_a_click():
     sudo = (ROOT / "appliance/sudoers/spambuntu-sensibilisation").read_text(encoding="utf-8")
     portal = [line for line in sudo.splitlines() if line.startswith("spambuntu-portal")]
-    assert portal == ["spambuntu-portal ALL=(root) NOPASSWD: /usr/local/sbin/spambuntu-awareness click --token *"]
+    assert portal == ["spambuntu-portal ALL=(root) NOPASSWD: /usr/local/sbin/spambuntu-awareness click"]
     assert mailcfg.CONF_PATH == aw.mailcfg.CONF_PATH

@@ -49,10 +49,10 @@ except OSError:
     VERSION = "dev"
 
 
-def run_json_via_sudo(program: str, args: list, timeout: int = 60) -> dict:
+def run_json_via_sudo(program: str, args: list, timeout: int = 60, stdin: str | None = None) -> dict:
     """Programme root autorisé dans sudoers/spambuntu-portal. Retourne son JSON, sans jamais lever."""
     try:
-        r = subprocess.run(["sudo", "-n", TOOL_DIR + program, *args], capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(["sudo", "-n", TOOL_DIR + program, *args], capture_output=True, text=True, timeout=timeout, **({"input": stdin} if stdin is not None else {}))
         data = json.loads(r.stdout)
         return data if isinstance(data, dict) else {"ok": False, "error": "Réponse inattendue"}
     except (OSError, subprocess.TimeoutExpired, ValueError):
@@ -75,8 +75,9 @@ class PortalKit:
     def key(self) -> bytes:
         return tokens.load_key(self.conf_dir / "portal.key")
 
-    def tool(self, program: str, args: list, timeout: int = 60) -> dict:
-        return self.app.config["TOOL_RUNNER"](program, [str(a) for a in args], timeout)
+    def tool(self, program: str, args: list, timeout: int = 60, stdin: str | None = None) -> dict:
+        """`stdin` : pour ce que sudo ne doit pas écrire dans son journal avec la ligne de commande."""
+        return self.app.config["TOOL_RUNNER"](program, [str(a) for a in args], timeout, **({"stdin": stdin} if stdin is not None else {}))
 
     def page(self, template: str, status: int = 200, **ctx):
         response = self.app.make_response((render_template(template, **ctx), status))
