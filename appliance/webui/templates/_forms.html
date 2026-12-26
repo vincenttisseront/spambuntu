@@ -22,7 +22,7 @@
 <nav class="tabs" aria-label="Sections de la page">{% for key, label, href in items %}<a href="{{ href }}" {% if key == current %}class="active" aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
 {%- endmacro %}
 
-{# needed : obligatoire quand cette case est cochée ; check : domain, email, host ou network (contrôle dans l'assistant). #}
+{# needed : obligatoire quand cette case est cochée (« * » : toujours) ; check : domain, email, host, local ou network (contrôle dans l'assistant). #}
 {% macro text(name, label, value='', hint='', type='text', placeholder='', required=False, mono=False, needed='', check='', same='') -%}
 <div class="field"><label for="f-{{ name }}">{{ label }}</label>
 <input id="f-{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ value }}" autocomplete="off" spellcheck="false"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if required %} required{% endif %}{% if needed %} data-needed="{{ needed }}"{% endif %}{% if check %} data-check="{{ check }}"{% endif %}{% if same %} data-same="{{ same }}"{% endif %}{% if mono %} class="mono"{% endif %}{% if hint %} aria-describedby="h-{{ name }}"{% endif %}>
@@ -50,6 +50,12 @@
 </details>
 {%- endmacro %}
 
+{# Accord demandé après un premier envoi : dernière étape, avec le récapitulatif ; l'assistant s'ouvre dessus. #}
+{% macro confirm_step(label, title='Confirmez ce changement') -%}
+<fieldset data-step="Confirmer" data-review-step data-open><legend>{{ title }}</legend>
+<label class="check"><input type="checkbox" name="confirm" required data-review="off"> {{ label }}</label></fieldset>
+{%- endmacro %}
+
 {# choices : [(valeur, libellé)] #}
 {% macro select(name, label, choices, value, hint='') -%}
 <div class="field"><label for="f-{{ name }}">{{ label }}</label>
@@ -75,11 +81,11 @@
 {% if hint %}<p class="hint-text" id="h-{{ name }}">{{ hint }}</p>{% endif %}{% if raw %}<p class="hint-text" data-raw>{{ raw }}</p>{% endif %}</div>
 {%- endmacro %}
 
-{# Champ secret : jamais réaffiché. `stored` : nom présent dans state.secrets. #}
-{% macro secret(name, label, stored, hint='') -%}
+{# Champ secret : jamais réaffiché. `stored` : nom présent dans state.secrets. clear=False : pas de case pour l'effacer ; needed : comme f.text, tant que rien n'est enregistré. #}
+{% macro secret(name, label, stored, hint='', clear=True, needed='') -%}
 <div class="field"><label for="f-{{ name }}">{{ label }}</label>
-<input id="f-{{ name }}" name="{{ name }}" type="password" autocomplete="new-password"{% if stored %} placeholder="Valeur enregistrée : laisser vide pour la garder"{% endif %}>
-{% if stored %}<label class="check"><input type="checkbox" name="clear_{{ name }}"> Effacer la valeur enregistrée</label>{% endif %}
+<input id="f-{{ name }}" name="{{ name }}" type="password" autocomplete="new-password"{% if stored %} placeholder="Valeur enregistrée : laisser vide pour la garder"{% elif needed %} data-needed="{{ needed }}"{% endif %}>
+{% if stored and clear %}<label class="check"><input type="checkbox" name="clear_{{ name }}"> Effacer la valeur enregistrée</label>{% endif %}
 {% if hint %}<p class="hint-text">{{ hint }}</p>{% endif %}</div>
 {%- endmacro %}
 

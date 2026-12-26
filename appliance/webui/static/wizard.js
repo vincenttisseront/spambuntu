@@ -3,14 +3,15 @@
 // l'assistant n'ajoute et ne renomme aucun champ envoyé au serveur.
 //   data-wizard="create" : on avance étape par étape ; "edit" : on va directement à l'étape voulue.
 //   <textarea data-list="route|person|domain|network"> : remplacée par des lignes de champs, une case par information.
-//   Champs : data-needed="case" : obligatoire quand la case `case` est cochée (« * » : toujours) ; data-check="domain|email|host|network" ;
+//   Champs : data-needed="case" : obligatoire quand la case `case` est cochée (« * » : toujours) ; data-check="domain|email|host|local|network" ;
 //   data-above="nom" : supérieur au champ `nom` ; data-same="nom" : identique ; data-either="nom" : l'un des deux est rempli.
 //   <fieldset data-one="message"> : au moins une case cochée. data-raw : aide sur la syntaxe, masquée dès que les lignes la remplacent.
 //   data-grow="Ajouter…" [data-max] sur un tableau, ou sur un bloc de [data-line] : lignes de champs répétées, à ajouter et retirer.
 // Récapitulatif : une ligne par champ ; les cases d'un <fieldset> à légende et chaque tableau se lisent ensemble.
 //   data-review="row" réunit les champs d'un bloc, "rows" ses [data-line], "off" les écarte (sur le formulaire : pas de récapitulatif) ;
 //   data-review-name="Nom" remplace le libellé ; data-secret : jamais réaffiché.
-//   <fieldset data-step="Vérifier" data-review-step> : dernière étape propre à la page, complétée par le récapitulatif.
+//   <tr data-review-name="Nom"> : nom de la ligne quand il n'est pas dans un champ.
+//   <fieldset data-step="Vérifier" data-review-step> : dernière étape propre à la page, complétée par le récapitulatif ; data-open : étape affichée d'abord.
 (() => {
   const DOMAIN = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/i;
   const domain = (value) => DOMAIN.test(value) ? '' : 'Nom de domaine attendu, par exemple exemple.fr';
@@ -25,7 +26,8 @@
     if (/^groupe:\S+$/i.test(value)) return '';
     return party(value) && 'Adresse, domaine ou groupe attendu, par exemple marie@exemple.fr ou exemple.fr';
   };
-  const CHECKS = { domain, email, host, network };
+  const local = (value) => /[@\s]/.test(value) ? 'Partie avant le « @ » seulement, sans espace' : '';
+  const CHECKS = { domain, email, host, local, network };
   const single = (add, label, placeholder, check, more = {}) => ({ add, columns: [{ key: 'value', label, placeholder, check, unique: true, ...more }],
     parse: (line) => ({ value: line }), format: (v) => v.value });
   const PORT = { key: 'port', label: 'Port', placeholder: '25', type: 'number', min: 1, max: 65535 };
@@ -161,6 +163,30 @@
       tab: ' ; ',
       show: (line) => line.split(';').map((part) => part.trim()).filter(Boolean).join(' · '),
     },
+    member: {                                              // « groupe:adresse » : groupe de l'annuaire
+      add: 'Ajouter une adresse',
+      columns: [
+        { key: 'address', label: 'Adresse', placeholder: 'prenom.nom@exemple.fr', type: 'email', required: true, unique: true, check: email },
+        { key: 'kind', label: 'Nature', options: [['', 'Personne, boîte ou liste'], ['groupe', 'Groupe de l\'annuaire']] },
+      ],
+      parse: (line) => /^groupe:/i.test(line) ? { address: line.slice(7).trim(), kind: 'groupe' } : { address: line, kind: '' },
+      format: (v) => `${v.kind ? 'groupe:' : ''}${v.address}`,
+      show: (line) => line.replace(/^groupe:(.*)$/, '$1 (groupe de l\'annuaire)'),
+    },
+    folder: single('Ajouter un dossier', 'Dossier', 'Archives/2009', (v) => /[,#]/.test(v) ? 'Un nom qui contient « , » ou « # » ne peut pas être ignoré ici' : ''),
+    source: {                                              // compte à reprendre ; le mot de passe peut contenir des « ; » et n'est jamais relu
+      add: 'Ajouter un compte',
+      columns: [
+        { key: 'user', label: 'Identifiant sur l\'ancien serveur', placeholder: 'jean@exemple.fr', required: true, unique: true,
+          check: (v) => v.includes(';') ? 'Un identifiant ne peut pas contenir « ; »' : '' },
+        { key: 'address', label: 'Adresse sur ce nœud', placeholder: 'Vide : la même', type: 'email', check: email },
+        { key: 'password', label: 'Mot de passe', type: 'password', showIf: 'mode=password' },
+      ],
+      parse: (line) => { const [user, address = '', ...rest] = line.split(';'); return { user: user.trim(), address: address.trim(), password: rest.join(';').trim() }; },
+      format: (v) => v.password ? `${v.user} ; ${v.address} ; ${v.password}` : [v.user, v.address].filter(Boolean).join(' ; '),
+      tab: ' ; ',
+      show: (line) => { const [user, address = '', ...rest] = line.split(';').map((part) => part.trim()); return `${user}${address && address !== user ? ` → ${address}` : ''}${rest.length ? ' (mot de passe saisi)' : ''}`; },
+    },
   };
 
   const make = (tag, attributes = {}, ...children) => {
@@ -179,7 +205,8 @@
     if (area.required) { area.required = false; area.dataset.needed = '*'; }
     const box = make('div', { class: `rows cols-${kind.columns.length} rows-${area.dataset.list}` });
     const head = make('div', { class: 'rows-row rows-head', 'aria-hidden': 'true' });
-    kind.columns.forEach((column) => head.append(make('span', {}, column.label)));
+    const shownIf = (column) => column.showIf ? { 'data-show-if': column.showIf } : {};     // colonne selon un autre champ (static/form.js)
+    kind.columns.forEach((column) => head.append(make('span', shownIf(column), column.label)));
     const body = make('div');
     const add = make('button', { type: 'button', class: 'btn small-btn' }, kind.add);
     box.append(head, body, add);
@@ -194,7 +221,7 @@
       const row = make('div', { class: 'rows-row' });
       kind.columns.forEach((column) => {
         const input = column.options ? make('select', { 'data-key': column.key }, ...column.options.map(([value, text]) => make('option', { value }, text)))
-          : make('input', { type: column.type || 'text', 'data-key': column.key, placeholder: (kind.columns.length === 1 && area.placeholder.split('\n')[0]) || column.placeholder || '', autocomplete: 'off', spellcheck: 'false' });
+          : make('input', { type: column.type || 'text', 'data-key': column.key, placeholder: (kind.columns.length === 1 && area.placeholder.split('\n')[0]) || column.placeholder || '', autocomplete: column.type === 'password' ? 'new-password' : 'off', spellcheck: 'false' });
         ['min', 'max'].forEach((limit) => { if (column[limit] !== undefined) input.setAttribute(limit, column[limit]); });
         if (!column.options) input.value = values[column.key] || '';
         else if (values[column.key]) input.value = values[column.key];
@@ -210,7 +237,7 @@
           }
           return value && column.check ? column.check(value) : '';
         };
-        row.append(make('label', { class: 'cell' }, make('span', {}, column.label), input));   // libellé visible sur petit écran
+        row.append(make('label', { class: 'cell', ...shownIf(column) }, make('span', {}, column.label), input));   // libellé visible sur petit écran
       });
       const remove = make('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Retirer la ligne', title: 'Retirer' }, '✕');
       remove.addEventListener('click', () => {
@@ -221,6 +248,7 @@
       });
       row.append(remove);
       body.append(row);
+      if (kind.columns.some((column) => column.showIf)) document.dispatchEvent(new Event('change'));
       return row;
     };
     given.forEach((line) => addRow(kind.parse(line)));
@@ -411,7 +439,10 @@
           const row = field.closest('tr, [data-line]') || block;
           rows.set(row, [...(rows.get(row) || []), field]);
         });
-        const texts = [...rows.values()].map((row) => rowText(form, row)).filter(Boolean);
+        const texts = [...rows].map(([row, cells]) => {
+          const text = rowText(form, cells);
+          return text && row !== block && row.dataset.reviewName ? `${row.dataset.reviewName} : ${text}` : text;
+        }).filter(Boolean);
         return { ...line, value: (block.tagName === 'TABLE' ? shorten(texts) : texts).join('\n') || 'Aucune ligne' };
       }
       if (block.dataset.review === 'row') return { ...line, value: fields.map(valueOf).filter(Boolean).join(' · ') };
@@ -545,7 +576,7 @@
       refuse(index, firstInvalid(form, steps[index]));
     }, true);
     form.classList.add('wizard-on');
-    show(0);
+    show(Math.max(0, steps.findIndex((step) => 'open' in step.dataset)));
   }
 
   document.addEventListener('DOMContentLoaded', () => {
