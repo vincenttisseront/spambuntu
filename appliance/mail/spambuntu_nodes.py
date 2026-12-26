@@ -6,6 +6,7 @@
   spambuntu-nodes approve < JSON       accorde des domaines {"id", "domains", "actor", "ip"}
   spambuntu-nodes readdress < JSON     adopte la nouvelle adresse IP du nœud {"id", "address", "actor", "ip"}
   spambuntu-nodes revoke < JSON        rompt l'appairage {"id", "actor", "ip"}
+  spambuntu-nodes order < JSON         ordre signé à un nœud {"id", "command", "args", "ticket", "ip"} (spambuntu_nodes_orders.py)
   spambuntu-nodes sync                 root : prend en compte ce que les nœuds ont annoncé (unité spambuntu-nodes-sync)
   spambuntu-nodes init                 root : crée l'autorité interne si elle n'existe pas
 
@@ -61,7 +62,7 @@ RECIPIENTS, DOMAINS, STRIP, CLIENTS = (f"{POSTFIX}/{n}" for n in ("node_recipien
 HEAD = "# Géré par Spambuntu : ne pas modifier\n"
 UNITS = {"dovecot.service": "Lecture du courrier (Dovecot)", "postfix.service": "Transport du courrier (Postfix)", "sogo.service": "Webmail et agendas (SOGo)",
          "nginx.service": "Accès web (nginx)", "postgresql.service": "Base de données (PostgreSQL)", "spambuntu-boxes-cache.service": "Cache du webmail",
-         "spambuntu-webui.service": "Console du nœud"}
+         "spambuntu-webui.service": "Console du nœud", "spambuntu-boxes-agent.service": "Ordres de la passerelle"}
 DISKS = ("/", "/var", "/var/vmail", "/var/spool/postfix")            # ceux que le nœud annonce (boxes/spambuntu_boxes_link.py)
 UNIT_STATES = ("active", "activating", "reloading", "deactivating", "inactive", "failed")
 CERTIFICATES = {"mail": "messagerie et webmail", "console": "console"}
@@ -216,7 +217,7 @@ def simple(raw: bytes) -> bool:
     return raw.count(b"[") + raw.count(b"{") <= 100 and raw.count(b",") <= MAX_RECIPIENTS + 1000
 
 
-def spool_read(name: str, limit: int = 1 << 20):
+def spool_read(name: str, limit: int = 1 << 20, check=simple):
     """JSON déposé par le service, ou None. Fichier ordinaire, jamais un lien ni un tube, taille bornée."""
     try:
         fd = os.open(SPOOL / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -224,7 +225,7 @@ def spool_read(name: str, limit: int = 1 << 20):
             if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
                 return None
             data = fh.read(limit + 1)
-        return json.loads(data) if len(data) <= limit and simple(data) else None
+        return json.loads(data) if len(data) <= limit and check(data) else None
     except (OSError, ValueError, RecursionError):
         return None
 
@@ -420,7 +421,7 @@ def new_code(payload: dict, now: float | None = None) -> dict:
     if len(state["nodes"]) >= MAX_NODES and address not in [n["address"] for n in state["nodes"]]:
         raise NodesError(f"{MAX_NODES} nœuds sont déjà appairés : rompez d'abord un appairage")
     init()
-    code, secret = pki.new_code(pki.fingerprint((ETC / "pki" / "ca.crt").read_bytes()))
+    code, secret = pki.new_code(pki.fingerprint((ETC / "pki" / "ca.crt").read_bytes()), pki.relay_key(ETC / "pki"))     # root vient d'écrire les deux
     state["grant"] = {"hash": digest(secret), "created": now, "expires": now + CODE_TTL, "domains": domains, "address": address, "actor": str(payload.get("actor") or "root")}
     state["error"] = ""
     write_state(state)
@@ -592,9 +593,14 @@ def sync_all() -> dict:
 
 
 def purge(state: dict) -> None:
-    """Fichiers de nœuds qui ne sont plus appairés."""
+    """Fichiers de nœuds qui ne sont plus appairés ; ordres et réponses que plus personne n'attend (programme root arrêté net)."""
+    import spambuntu_nodes_orders as orders
     known = {n["id"] for n in state["nodes"]}
-    spool_drop(*(name for kind in ("report", "recipients", "confirm") for name in spool_names(kind) if name.split("-", 1)[1][:-5] not in known))
+    spool_drop(*(name for kind in ("report", "recipients", "confirm", "waiting") for name in spool_names(kind) if name.split("-", 1)[1][:-5] not in known))
+    for path in (*(SPOOL / n for n in spool_names("result")), *orders.ORDERS.glob("*.json")):
+        with contextlib.suppress(OSError):
+            if time.time() - os.lstat(path).st_mtime > 600:
+                path.unlink()
 
 
 # --------------------------------------------------------------------------- supervision
@@ -657,6 +663,7 @@ def view(now: float | None = None) -> dict:
     """Tout ce qu'affiche la page « Nœuds ». Ni empreinte de code, ni adresse de destinataire."""
     import spambuntu_config as config
     import spambuntu_dkim as dkimkeys
+    import spambuntu_nodes_orders as orders
     now, state, mail = now or time.time(), load_state(), mailcfg.load_config()
     try:
         limits = config.load("alerts")
@@ -668,7 +675,7 @@ def view(now: float | None = None) -> dict:
         domains, info = served(node, mail), live[node["id"]]
         addresses, fresh = recipients_of(node, domains, now)
         signed = dkimkeys.active_keys(domains) if domains else {}
-        out.append({**info, "domains": [{"name": d, "recipients": sum(a.endswith("@" + d) for a in addresses), "signed": d in signed} for d in domains],
+        out.append({**info, "listening": now - _int(spool_dict(f"waiting-{node['id']}.json").get("at")) <= orders.PRESENT, "domains": [{"name": d, "recipients": sum(a.endswith("@" + d) for a in addresses), "signed": d in signed} for d in domains],
                     "waiting": [{"name": d, "relay": relays.get(d, "")} for d in info["domains"] if d not in domains],
                     "absent": [d for d in node["approved"] if d not in domains and d not in info["domains"]], "fresh": fresh,
                     "moved": info["online"] and info["address_seen"] not in ("", node["address"]),
@@ -685,7 +692,11 @@ def init() -> None:
     import spambuntu_sandbox_pki as pki
     ETC.mkdir(mode=0o750, parents=True, exist_ok=True)
     try:
+        import spambuntu_nodes_orders as orders
         pki.init(ETC / "pki", ACCOUNT, SERVER_NAME, "Boites Spambuntu")
+        public = pki.signing_key(orders.KEY)                        # le service l'annonce aux nœuds, le code d'appairage la garantit
+        if pki.relay_key(ETC / "pki") != public:
+            mailcfg.write_atomic(ETC / "pki" / "relay.pub", public.decode("ascii"))
     except (pki.PkiError, OSError) as exc:
         raise NodesError(f"Autorité interne impossible à créer : {exc}") from None
     with contextlib.suppress(NodesError):                       # après une restauration ou une mise à jour
@@ -694,7 +705,7 @@ def init() -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="spambuntu-nodes", description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=("list", "pair", "approve", "readdress", "revoke", "sync", "init"))
+    ap.add_argument("cmd", choices=("list", "pair", "approve", "readdress", "revoke", "order", "sync", "init"))
     cmd = ap.parse_args(argv).cmd
     try:
         if os.geteuid() != 0:
@@ -707,6 +718,9 @@ def main(argv=None) -> int:
             elif cmd == "init":
                 init()
                 result = {"ok": True}
+            elif cmd == "order":                                    # hors du verrou de configuration : il peut attendre un nœud deux minutes
+                import spambuntu_nodes_orders as orders
+                result = orders.run(auditlog.read_stdin(orders.MAX_ORDER))
             else:
                 payload = {} if cmd == "sync" else auditlog.read_stdin()
                 with mailcfg.lock():                            # jamais pendant une application de la configuration

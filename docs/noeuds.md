@@ -23,33 +23,61 @@ Les postes et les téléphones, eux, joignent toujours le nœud Boîtes (443, 46
 `sudo spambuntu-nodes order` lit sur l'entrée standard `{"id": <nœud>, "command": …, "args": {…}, "ticket": …, "ip": …}` et répond, une fois l'ordre exécuté :
 `{"ok": true, "data": {…}}` ou `{"ok": false, "error": "…", "reason": "refused|offline|timeout|version|node"}`.
 Root vérifie le ticket et le droit du compte (`config.read` pour lire, `config.write` pour le reste), signe, dépose l'ordre, attend le résultat, inscrit les modifications au journal d'audit
-(`node.order`). `offline` : le nœud n'a pas attendu d'ordre depuis 60 secondes ; répondu tout de suite.
+(`node.order`, avant l'envoi ; `node.order_failed` en plus s'il échoue). Jamais d'empreinte ni de valeur inattendue dans ce journal.
 
-Texte signé : `b"spambuntu-ordre\n"` suivi du JSON canonique `{"actor","args","command","expires","id","issued","ip","node","serial","v":1}`. `node` est l'empreinte du certificat du nœud, `serial` croît
-strictement (retenu par le nœud), `expires` = `issued` + 120 s, avec 5 minutes de tolérance d'horloge.
+| `reason` | Sens |
+| --- | --- |
+| `refused` | demande refusée : ticket, droit, valeur, configuration que Postfix ou Dovecot n'accepte pas (l'état d'avant est remis) |
+| `offline` | le nœud n'a pas attendu d'ordre depuis 60 secondes ; répondu tout de suite |
+| `timeout` | pas de réponse : 60 s, 150 s pour `edit` ; ou un autre ordre occupe le nœud depuis 30 s. L'action a pu être faite : relire l'état avant de recommencer |
+| `version` | les deux machines ne parlent pas le même `protocol` : seules `view`, `update` et `console` passent |
+| `node` | l'exécution a échoué sur le nœud, ou sa réponse est illisible |
 
-La console rend la main au bout de 200 secondes : root répond toujours avant (30 s d'attente de son tour, 60 s pour une réponse, 150 s pour `edit`). Elle n'attend jamais plus de deux nœuds à la fois par
-processus : les autres pages restent servies.
+Comptez 200 secondes au plus (délai à donner à `kit.tool`). `error` est un texte à afficher échappé, 600 caractères au plus, qui peut venir du nœud.
+Un seul ordre à la fois par nœud ; les autres attendent leur tour. `spambuntu-nodes list` dit si un nœud attend des ordres (`listening`).
+
+### Transmettre un ordre
+Texte signé (Ed25519, clé `relay.pem`) : `b"spambuntu-ordre\n"` suivi du JSON `{"actor","args","command","expires","id","issued","ip","node","serial","v":1,"wait"}`, clés triées, ASCII, sans espace. Le
+nœud vérifie la signature sur le texte reçu, puis :
+- `node` : l'empreinte de son certificat ;
+- `serial` : strictement supérieur au dernier reçu, écrit sur le disque (fsync) **avant** l'exécution. Une réponse perdue ne fait donc jamais rejouer un ordre ;
+- `issued`, `expires` (120 s), avec 5 minutes de tolérance entre les horloges ;
+- `wait` : l'identifiant que le nœud a tiré au sort pour l'attente en cours ou la précédente. Sans lui, un service compromis pourrait garder un ordre et le livrer sept minutes
+  plus tard ; avec lui, l'ordre meurt au bout de deux attentes, soit deux minutes au plus.
+
+| Port 8446, certificat du nœud | Contenu |
+| --- | --- |
+| `POST /v1/wait` | `{"wait", "protocol"}` -> `{"id", "order", "signature"}` dès qu'un ordre arrive, ou 204 au bout de 25 s. Une attente par nœud : la nouvelle remplace l'ancienne |
+| `POST /v1/result?id=<id>` | `{"ok", "data"}` ou `{"ok": false, "reason", "error"}`, 8 Mo au plus ; accepté une fois, seulement du nœud à qui l'ordre `id` est destiné |
+
+Root dépose l'ordre dans `/run/spambuntu-nodes` (0750, lu par le service, jamais écrit par lui ; en mémoire, car un ordre peut porter une empreinte de mot de passe) et le retire dès la réponse.
+La réponse passe par le répertoire du service : root la relit champ par champ (`mail/spambuntu_nodes_orders.py`, `CLEAN`) et refuse le tout si un champ attendu est mal formé.
+
+La console n'attend jamais plus de deux nœuds à la fois par processus : les autres pages restent servies.
 
 ### Commandes (nœud, `boxes/spambuntu_boxes_orders.py`)
 | Commande | Droit | Arguments | Réponse (`data`) |
 | --- | --- | --- | --- |
-| `view` | lecture | | `config` (`public_view`, sans empreinte), `version`, `protocol`, `services`, `disk`, `backup`, `certificates` (noms non reconnus), `console` (`open`/`closed`), `link` |
-| `edit` | écriture | `name`, `args` de `spambuntu_boxes_edit` | `config` après application ; l'ordre ne se termine qu'une fois les services rechargés, ou l'état d'avant remis |
+| `view` | lecture | | voir plus bas |
+| `edit` | écriture | `name`, `args` de `spambuntu_boxes_edit` ; `settings` ne change pas `gateway` à distance | `config` après application ; l'ordre ne se termine qu'une fois les services rechargés, ou l'état d'avant remis |
 | `mobile` | lecture | `address` | `path` (`/mobile/<jeton>`), `hostname`, `expires` |
-| `migration` | écriture pour `plan` et `import`, lecture pour `show` | `action` | rapport (`boxes-migrate`), borné |
-| `backup` | écriture | | sauvegarde lancée |
-| `update` | écriture | `now` (bool), `follow` (bool, facultatif) | mise à jour vers la version de la passerelle lancée |
+| `migration` | écriture pour `plan` et `import`, lecture pour `show` | `action` | `show` : rapport de `spambuntu-boxes-migrate`, 200 comptes et 200 remarques au plus (`summary` vaut `null` sans analyse) ; sinon `running: true` |
+| `backup` | écriture | | `started` |
+| `update` | écriture | `now` (bool), `follow` (bool, facultatif) | `started`, `follow` : mise à jour vers la version de la passerelle lancée, suivi automatique |
 | `console` | écriture | `open` (bool) | `console` |
 
-Formes que la console lit (`webui/boites_noeud.py`, le reste est ignoré) : `certificates` : `"la messagerie"`, `"la console"` ; `backup` : `{"state": "ok|late|failed|never", "at", "message", "last": {"at", "size"} | null,
-"same_volume"}` ; `console` : `"open"` ou `"closed"` ; `migration` : le rapport de `spambuntu_boxes_migrate.py`, `{}` tant qu'aucune reprise n'a été lancée.
+Un argument inconnu, absent ou d'un autre type fait refuser l'ordre. `protocol` vaut 1. S'il diffère de celui de la passerelle, seule la mise à jour est proposée (`reason: version`).
 
-`protocol` vaut 1. S'il diffère de celui de la passerelle, seule la mise à jour est proposée (`reason: version`).
+`view` : `{"config": {…}, "version": "0.5.0", "protocol": 1, "services": [{"unit": "dovecot.service", "state": "active"}, …], "disk": {"total", "free" (Mo), "percent"} ou null, "backup": {"state": "ok|late|failed|never", "at",
+"message", "last": {"at", "size"} ou null, "same_volume"}, "certificates": ["la messagerie"], "console": "open|closed", "link": {"state", "ok_at", "recipients", "approved", "waiting"}}`. `config` est `public_view` (sans empreinte),
+revalidée sur la passerelle par `spambuntu_boxes.validate` ; `null` seulement si `protocol` diffère. Libellés des services : `spambuntu_nodes.UNITS`. `certificates` : ceux qu'un téléphone refuserait. La console contrôle tout une seconde fois et ne garde que ce qu'elle affiche (`webui/boites_noeud.py`, `ORDERS`).
 
 ### Console locale du nœud
 Fermée dès le premier ordre reçu de la passerelle (preuve que le canal marche) : le port 8443 n'est plus ouvert qu'en local. Rouverte par la passerelle, par `sudo spambuntu-boxes-link console open` sur le
-nœud (secours : passerelle en panne), ou dès que l'appairage est rompu. État dans `link.json` (`"console": "auto" | "open" | "closed"`). Le profil des téléphones (`/mobile/<jeton>`) passe par nginx, port 443.
+nœud (secours : passerelle en panne), ou dès que l'appairage est rompu. État dans `link.json` (`"console": "auto" | "open" | "closed"`), relu par le pare-feu. Le profil des téléphones (`/mobile/<jeton>`) passe par nginx, port 443.
+
+`auto` : ouverte, jusqu'au premier ordre valide. `open` : demandée ouverte, un ordre ne la referme pas. `closed` : fermée ; elle repasse en `auto` si la passerelle refuse le certificat du nœud (appris en
+30 secondes au plus). Un état illisible laisse la console ouverte. SSH et les connexions depuis le nœud lui-même ne sont jamais fermés : `ssh -L 8443:127.0.0.1:8443 COMPTE@NŒUD` suffit pour la joindre.
 
 ### Mises à jour
 Le nœud Boîtes prend la version de la passerelle comme un worker : `GET /v1/update` et `/v1/update/bundle` sur 8446, `updater/spambuntu_update_node.py`, même signature, même contrôle de santé, même

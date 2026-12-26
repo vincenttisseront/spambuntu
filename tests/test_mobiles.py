@@ -125,14 +125,15 @@ def test_page_needs_hostname_and_active_account(admin):  # noqa: F811
     assert admin.client.get("/comptes/inconnu@exemple.fr/mobile").status_code == 404
 
 
-def test_link_uses_configured_name_and_console_port(admin):  # noqa: F811
+def test_link_uses_configured_name_and_the_webmail_port(admin):  # noqa: F811
+    """Port 443, quel que soit celui de la console : nginx y sert cette seule adresse, même quand la console est fermée aux autres machines."""
     with admin.client.session_transaction() as s:
         opened = dict(s)
     client = admin.app.test_client()
     with client.session_transaction(base_url="https://10.0.0.5:8443") as s:
         s.update(opened)
     text = client.get(PAGE, base_url="https://10.0.0.5:8443").get_data(as_text=True)
-    assert "https://boites.exemple.fr:8443/mobile/" in text and "10.0.0.5" not in text
+    assert "https://boites.exemple.fr/mobile/" in text and "8443" not in text and "10.0.0.5" not in text
 
 
 def test_android_settings(admin):  # noqa: F811
@@ -185,13 +186,11 @@ def test_certificate_warning(admin, tmp_path, monkeypatch):  # noqa: F811
     tls.mkdir()
     admin.app.config["TLS_DIR"] = str(tls)
     host = "boites.exemple.fr"
-    assert len(mobiles.untrusted_certificates(tls, host)) == 2          # absents : signalés
+    assert mobiles.untrusted_certificates(tls, host) == ["la messagerie"]           # absent : signalé
     make_cert(tls / "mail.crt", host)
-    make_cert(tls / "console.crt", host)
-    assert "Certificat non reconnu pour la messagerie et la console" in admin.get(PAGE)
+    assert "Certificat non reconnu pour la messagerie." in admin.get(PAGE)
     # Autorité connue de la machine : OpenSSL lit SSL_CERT_FILE à la place du magasin du système.
     monkeypatch.setenv("SSL_CERT_FILE", str(tls / "mail.crt"))
-    assert mobiles.untrusted_certificates(tls, host) == ["la console"]
-    assert mobiles.untrusted_certificates(tls, "autre.exemple.fr") == ["la messagerie", "la console"]
-    monkeypatch.setattr(mobiles, "untrusted_certificates", lambda *a: [])
+    assert mobiles.untrusted_certificates(tls, host) == []
+    assert mobiles.untrusted_certificates(tls, "autre.exemple.fr") == ["la messagerie"]
     assert "Certificat non reconnu" not in admin.get(PAGE)

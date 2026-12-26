@@ -357,8 +357,9 @@ def create_blueprint(kit, remote: bool = False) -> Blueprint:
         account = find(cfg["accounts"], address)
         if mobiles.allowed_account(cfg, address):
             given = node.order("mobile", {"address": address})
-            hostname = given["hostname"]                            # nom des réglages du nœud, jamais l'en-tête Host
-            link = f"https://{hostname}{node.port()}{given['path']}"
+            # Le nom vient des réglages du nœud, jamais de l'en-tête Host. Port 443 : nginx transmet cette seule adresse à la console du nœud, qui peut
+            # être fermée aux autres machines.
+            hostname, link = given["hostname"], f"https://{given['hostname']}{given['path']}"
             shown = {"link": link, "qr": qrsvg.modules(link), "expires": given["expires"], "refused": node.bad_certificates(hostname),
                      "dav_url": f"https://{hostname}{mobiles.dav_path(address)}",
                      "ports": {"imap": mobiles.IMAP_PORT, "smtp": mobiles.SMTP_PORT}}

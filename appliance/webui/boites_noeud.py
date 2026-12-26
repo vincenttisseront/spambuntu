@@ -23,7 +23,6 @@ import re
 import threading
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from flask import current_app, g, request, session, url_for
 
@@ -40,7 +39,7 @@ MIGRATION_UNITS = {"plan": "spambuntu-boxes-migrate-plan.service", "import": "sp
 STUCK_AFTER = 20                    # secondes : une application dure bien moins ; au-delà, proposer de la relancer
 TOOL, PROTOCOL = "spambuntu-nodes", 1
 ORDER_TIMEOUT = 200                 # root répond toujours avant : 30 s d'attente de son tour, 150 s pour une modification
-CERTIFICATES = ("la messagerie", "la console")      # libellés de mobiles.untrusted_certificates
+CERTIFICATES = tuple(label for _, label in mobiles.CERTIFICATES)
 MAX_ITEMS = 200_000                 # comptes, alias : garde-fou, pas une limite d'utilisateurs
 ID_RE = re.compile(r"[0-9a-f]{12}")
 MOBILE_RE = re.compile(r"/mobile/[A-Za-z0-9._~-]{8,1000}")
@@ -217,12 +216,7 @@ class Remote:
         return f"{done}."
 
     def bad_certificates(self, hostname: str) -> list:
-        """Le téléphone ne joint le nœud que par le port 443 : seul le certificat de la messagerie compte."""
-        return [c for c in self.view()["certificates"] if c == CERTIFICATES[0]]
-
-    @staticmethod
-    def port() -> str:
-        return ""
+        return self.view()["certificates"]
 
 
 # --------------------------------------------------------------------------- console du nœud
@@ -339,15 +333,6 @@ class Local:
     @staticmethod
     def bad_certificates(hostname: str) -> list:
         return mobiles.untrusted_certificates(Path(current_app.config["TLS_DIR"]), hostname)
-
-    @staticmethod
-    def port() -> str:
-        """Port par lequel l'administrateur joint cette console : le téléphone y télécharge son profil."""
-        try:
-            port = urlsplit(request.host_url).port
-        except ValueError:
-            port = None
-        return f":{port}" if port else ""
 
 
 # --------------------------------------------------------------------------- nœud de la requête

@@ -1,9 +1,10 @@
 [Unit]
-Description=Spambuntu - surveille l'adresse de la passerelle (pare-feu du nœud Boîtes)
+Description=Spambuntu - surveille l'adresse de la passerelle et l'accès à la console (pare-feu du nœud Boîtes)
 
 [Path]
 PathChanged=/etc/spambuntu/boxes.json
 PathChanged=/etc/spambuntu/webui.env
+PathChanged=/etc/spambuntu/link/link.json
 
 [Install]
 WantedBy=paths.target

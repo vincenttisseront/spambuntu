@@ -529,3 +529,55 @@ def test_a_paired_node_sends_its_administrator_to_the_gateway(admin):  # noqa: F
     assert "Ouvrir la console de la passerelle" not in admin.get("/")
     link(gateway='"><script>')
     assert "Ouvrir la console de la passerelle" not in admin.get("/") and "<script>" not in admin.get("/reglages").split("<main")[1]
+
+
+# ------------------------------------------------------------------ bout à bout : la console, le vrai programme root, le service et l'agent du nœud
+
+from test_nodes import authority, box, gateway, join, pair, server  # noqa: E402, F401
+from test_orders import scene  # noqa: E402, F401
+
+import spambuntu_accounts as accounts  # noqa: E402
+import spambuntu_nodes as nodes  # noqa: E402
+import spambuntu_nodes_orders as orders  # noqa: E402
+
+Store = accounts.Store                      # `scene` remplace celui du module
+
+
+def test_the_whole_way_with_the_real_programs(auth, scene, monkeypatch):  # noqa: F811
+    """Rien de simulé entre le formulaire et boxes.json, sauf Postfix et Dovecot : ticket de la session, signature, TLS, agent."""
+    store = Store(Path(auth.app.config["ACCOUNTS_VIEW"]).parent, scene.store.audit)
+    monkeypatch.setattr(accounts, "Store", lambda: store)
+    programs = {"list": lambda sent: nodes.view(), "order": orders.run, "workers": lambda sent: {"ok": True, "workers": []}}
+    auth.app.config.update(NODES_VIEW=str(scene.gateway.root / "console-nodes.json"), PASSWORD_HASHER=lambda password: fake_hash("n"),
+                           TOOL_RUNNER=lambda program, args, timeout=60, stdin=None: json.loads(json.dumps(programs[args[0]](json.loads(stdin) if stdin else None))))
+    get = lambda path: html.unescape(auth.client.get(path).get_data(as_text=True))  # noqa: E731
+    post = lambda path, **data: auth.client.post(path, data={**data, "csrf_token": auth.token})  # noqa: E731
+    root = f"/boites/{scene.ident}"
+    assert "ne répond pas" in get(root + "/comptes")                                        # appairé, mais l'agent n'attend pas encore d'ordre
+    scene.start()
+    page = get("/noeuds")
+    assert f"/noeuds/{scene.ident}" in page and f'href="{root}/comptes"' in menu(page)
+    page = get(root + "/comptes")
+    assert "jean@exemple.fr" in page and "zoe@autre.fr" in page
+    r = post(root + "/comptes/nouveau", local="Marie", domain="exemple.fr", name="Élise", quota_mb="64", enabled="on", password=SECRET, password2=SECRET)
+    assert r.status_code == 302 and "Compte marie@exemple.fr créé." in get(root + "/comptes")
+    assert by_address(scene.box.config()["accounts"], "marie@exemple.fr") == {"address": "marie@exemple.fr", "name": "Élise", "quota_mb": 64, "enabled": True, "password_hash": fake_hash("n")}
+    r = post(root + "/comptes/nouveau", local="Marie", domain="exemple.fr", name="Encore", quota_mb="64", password=SECRET, password2=SECRET)
+    assert r.status_code == 422 and "en double" in r.get_data(as_text=True) and 'value="Encore"' in r.get_data(as_text=True)
+    post(root + "/alias/nouveau", local="tous", domain="exemple.fr", targets="jean@exemple.fr marie@exemple.fr")
+    assert by_address(scene.box.config()["aliases"], "tous@exemple.fr")["targets"] == ["jean@exemple.fr", "marie@exemple.fr"]
+    post(root + "/reglages", hostname="courrier.exemple.fr")
+    assert scene.box.config()["hostname"] == "courrier.exemple.fr"
+    assert "https://courrier.exemple.fr/mobile/" in get(root + "/comptes/jean@exemple.fr/mobile")
+    assert "Analyser" in get(root + "/migration")
+    post(root + "/migration/plan")
+    live = get(f"/noeuds/{scene.ident}/direct")
+    assert "Fermée" in live and "Sauvegarder maintenant" in live                            # le premier ordre a fermé la console du nœud
+    for action, data in (("sauvegarder", {}), ("suivre", {"follow": "on"}), ("mettre-a-jour", {}), ("console", {"open": "on"})):
+        assert post(f"/noeuds/{scene.ident}/{action}", **data).status_code == 302
+        assert 'class="banner success"' in get(f"/noeuds/{scene.ident}"), action
+    assert "Ouverte" in get(f"/noeuds/{scene.ident}/direct")
+    started = [c[-1] for c in scene.calls if c[:3] == ["systemctl", "start", "--no-block"]]
+    assert started == ["spambuntu-boxes-migrate-plan.service", "spambuntu-boxes-backup.service", "spambuntu-boxes-update.service"]
+    done = [e for e in scene.gateway.events() if e[0] == "node.order"]
+    assert {e[1] for e in done} == {"admin"} and len(done) == 9 and "très" not in json.dumps(scene.gateway.events(), ensure_ascii=False)

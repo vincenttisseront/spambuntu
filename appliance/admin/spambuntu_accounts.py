@@ -418,6 +418,14 @@ class Store:
         role = self.roles(data).get(account.get("role"))
         return set(role["permissions"]) | ALWAYS if role and account.get("enabled") else set()
 
+    def holder(self, ticket, permission: str, now: float | None = None) -> str:
+        """Compte au nom de qui un autre programme root va agir : ticket valable, et droit que son rôle lui donne aujourd'hui. AccountError sinon."""
+        with self.open() as data:
+            user = self._verify(data, "ticket", ticket, now or time.time())["u"]
+            if permission not in self.permissions_of(data, user):
+                raise AccountError(f"Votre compte n'a pas ce droit : {PERMISSIONS[permission].lower()}", "forbidden")
+        return user
+
     def _is_main(self, data: dict, user: str) -> bool:
         account = data["accounts"].get(user)
         return bool(account and account["enabled"] and account["role"] == MAIN_ROLE and account["source"] == "local")

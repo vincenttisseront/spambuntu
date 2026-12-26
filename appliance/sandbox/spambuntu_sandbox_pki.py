@@ -105,6 +105,44 @@ def verify_relay(key: Path) -> None:
         raise PkiError("La clé qui signe les versions transmises aux workers est illisible") from None
 
 
+def signing_key(path: Path) -> bytes:
+    """Clé Ed25519 de root : elle signe les versions transmises aux autres machines et les ordres aux nœuds Boîtes. Créée si elle manque ; renvoie
+    sa partie publique (PEM)."""
+    if not path.is_file():
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent)                 # 0600
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(_openssl("genpkey", "-algorithm", "ED25519"))
+                fh.flush()
+                os.fsync(fh.fileno())
+            with contextlib.suppress(FileExistsError):              # deux programmes à la fois : la première clé posée reste
+                os.link(tmp, path)
+        finally:
+            os.unlink(tmp)
+    return _openssl("pkey", "-in", str(path), "-pubout")
+
+
+def sign_text(key: Path, text: bytes) -> str:
+    """Signature Ed25519 en base64 : même texte, même signature."""
+    with tempfile.TemporaryDirectory(prefix="spambuntu-signe-") as tmp:         # openssl ne signe en Ed25519 que ce qui est dans un fichier
+        source, signature = Path(tmp) / "s", Path(tmp) / "s.sig"
+        source.write_bytes(text)
+        _openssl("pkeyutl", "-sign", "-rawin", "-inkey", str(key), "-in", str(source), "-out", str(signature))
+        return base64.b64encode(signature.read_bytes()).decode("ascii")
+
+
+def verify_text(public: Path, text: bytes, signature: str) -> bool:
+    with tempfile.TemporaryDirectory(prefix="spambuntu-signe-") as tmp:
+        source, sig = Path(tmp) / "s", Path(tmp) / "s.sig"
+        source.write_bytes(text)
+        try:
+            sig.write_bytes(base64.b64decode(signature, validate=True))
+            return b"Verified" in _openssl("pkeyutl", "-verify", "-pubin", "-inkey", str(public), "-rawin", "-in", str(source), "-sigfile", str(sig))
+        except (PkiError, ValueError):
+            return False
+
+
 def sign(public_key: bytes, subject: str, extensions: str, directory: Path = DIRECTORY) -> bytes:
     """Certificat (PEM) pour une clé publique ; sujet et extensions choisis ici, jamais par le demandeur."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -136,7 +174,8 @@ def _encode(value: int, count: int) -> str:
 
 
 def relay_key(directory: Path = DIRECTORY) -> bytes:
-    """Clé publique qui vérifie les versions transmises aux workers, écrite par root ; vide si la passerelle n'en a pas encore."""
+    """Clé publique qui vérifie les versions transmises aux autres machines, et les ordres aux nœuds Boîtes. Écrite par root ; vide si la passerelle
+    n'en a pas encore."""
     try:
         return (directory / "relay.pub").read_bytes()
     except FileNotFoundError:
