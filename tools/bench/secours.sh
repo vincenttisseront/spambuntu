@@ -2,7 +2,7 @@
 # Passerelle de secours : relie deux bancs (principale, secours) et un serveur de messagerie final, chacun dans son espace réseau.
 #   tools/bench/bench.sh up secp ; tools/bench/bench.sh up secs
 #   tools/bench/secours.sh net [secp secs]     principale 10.77.0.1, secours 10.77.0.2, serveur final 10.77.0.9:25, expéditeur externe 198.18.77.50
-#   tools/bench/secours.sh serve | halt        démarre ou arrête le serveur final (messages dans /srv/bench/sec-final/inbox)
+#   tools/bench/secours.sh serve [refus] | halt  (« refus » : il refuse la passerelle de secours, comme un Exchange mal réglé) démarre ou arrête le serveur final (messages dans /srv/bench/sec-final/inbox)
 #   tools/bench/secours.sh send IP [options]   envoie un message (send.py) à la passerelle IP (198.18.77.1 ou .2) depuis 198.18.77.50
 #   tools/bench/secours.sh recette             appairage, pannes, retour : chaque message est livré une fois, les inconnus sont refusés
 #   tools/bench/secours.sh clean               supprime le réseau
@@ -28,6 +28,7 @@ case "${1:-}" in
     serve)
         mkdir -p "$FINAL/inbox"
         sed -e "s#^INBOX, LOCK = .*#INBOX, LOCK = '$FINAL/inbox', threading.Lock()#" -e 's#("127.0.0.1", 2525)#("10.77.0.9", 25)#' "$HERE/fakesmtp.py" > "$FINAL/final.py"
+        [ "${2:-}" != refus ] || sed -i 's/^\( *\)sender, rcpts = cmd\[10:\].*/&\n\1if self.client_address[0] == "10.77.0.2": self.say("530 5.7.57 Client was not authenticated"); continue/' "$FINAL/final.py"
         setsid nsenter -t "$(holder)" -n python3 "$FINAL/final.py" > "$FINAL/log" 2>&1 < /dev/null & echo $! > "$FINAL/pid"; sleep 1 ;;
     halt) kill "$(cat "$FINAL/pid")" ;;
     send)

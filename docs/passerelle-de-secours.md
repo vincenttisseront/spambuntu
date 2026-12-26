@@ -24,14 +24,14 @@ exemple.fr.  IN MX 20 mx2.exemple.fr.
 | seconde → serveurs de messagerie, port 25 | livrer, et vérifier les destinataires |
 
 Un nœud Boîtes appairé à la principale ouvre lui-même son port 25 à la seconde dans les cinq minutes. Un autre serveur (Exchange…) doit accepter son adresse comme celle de la principale.
-**Si la seconde ne peut pas joindre vos serveurs, elle garde le courrier au lieu de le livrer** : la page de la principale le signale.
+**Si la seconde ne peut pas joindre vos serveurs, elle garde le courrier au lieu de le livrer. S'ils répondent mais la refusent (« 530 », « 550 5.7.x »), elle diffère (450) : l'expéditeur garde le message et réessaie.** La page de la principale signale les deux cas.
 
 ## Ce qui est recopié
-De la principale vers la seconde, en deux minutes au plus, jamais dans l'autre sens : domaines et destinations, seuils, règles, listes de l'organisation et personnelles, groupes et annuaire
+De la principale vers la seconde, en deux minutes au plus (dix pour les adresses vérifiées auprès de vos serveurs), jamais dans l'autre sens : domaines et destinations, seuils, règles, listes de l'organisation et personnelles, groupes et annuaire
 synchronisé, authentification, pièces jointes, antivirus et YARA, liens, bannières, réputation, sandbox, menaces, IA, contrôles SMTP, politiques TLS, conservation de la quarantaine, alertes.
 
 Restent propres à chaque machine : nom d'hôte, certificats, relais sortant, portail et résumé, comptes de la console, sauvegardes, export SIEM, clés DKIM, rapports DMARC. Les réseaux de confiance ne
-sont pas recopiés, et ceux de la seconde sont retirés.
+sont pas recopiés, et ceux de la seconde sont retirés. Elle ne tient pas non plus les adresses privées (10.x, 192.168.x…) pour internes : leur courrier est filtré comme celui d'internet.
 
 La console de la seconde refuse de modifier un réglage recopié. Changé par un autre moyen, il est remis à la minute suivante.
 
@@ -57,6 +57,8 @@ La mise en relais ne dépend pas de ce contrôle : ce sont les expéditeurs qui 
 | la principale ne répond plus, relais pris | la seconde ; la principale aussi si seul son port 25 est touché |
 | la seconde est muette depuis 15 minutes, ou ne joint pas un serveur | la principale |
 | réglages non recopiés ou refusés | les deux |
+| un serveur refuse le courrier de la seconde | les deux |
+| la principale répond sans confirmer ses réglages depuis 15 minutes | la seconde |
 
 ## Ses messages
 **Voir ses messages**, sur la principale : les 100 derniers retenus et analysés, mis à jour toutes les cinq minutes, en lecture seule. Pour libérer un message, ouvrez la console de la seconde.
@@ -78,9 +80,11 @@ Rompu depuis la principale, la seconde n'est plus mise à jour ; elle filtre enc
 
 ## Sécurité
 - La principale ne fait confiance à la seconde pour rien : aucun courrier ni réglage n'en vient, seulement un état et une liste de messages, bornés et nettoyés.
-- La seconde obéit à la principale et reçoit ses secrets de filtrage (jeton du serveur d'IA, clé Spamhaus, mot de passe d'un proxy, adresse du webhook) : protégez-la autant. Ni le mot de passe de l'annuaire, ni celui du relais sortant, ni les clés DKIM ne lui sont transmis.
+- La seconde obéit à la principale et reçoit ses secrets de filtrage (jeton du serveur d'IA, clé Spamhaus, mot de passe d'un proxy, adresse du webhook, clé de signature des liens réécrits) : protégez-la autant. Ni le mot de passe de l'annuaire, ni celui du relais sortant, ni les clés DKIM ne lui sont transmis.
 - Le service du port 8447 (compte `spambuntu-secours`, sans privilège) transmet un contenu chiffré pour la seconde et signé par root : il ne peut ni le lire, ni le changer, ni rejouer une version plus
-  ancienne. Exception : l'appairage lui-même passe par lui ; compromis à ce moment-là, il pourrait se substituer à l'une des deux machines.
+  ancienne, ni taire un changement plus de 15 minutes sans alerte sur la seconde (root signe l'état publié chaque minute). Exception : l'appairage lui-même passe par lui ; compromis à ce moment-là, il pourrait se substituer à l'une des deux machines.
+- Qui peut créer un code (droit de modifier la configuration, ou console compromise) peut appairer sa propre machine et recevoir ces secrets : l'appairage est inscrit au journal d'audit.
+- L'adresse annoncée aux nœuds Boîtes passe par le service du port 8446 : compromis, il pourrait leur faire ouvrir le port 25 à une autre adresse, dont le courrier arriverait sans filtrage.
 - Code valable 15 minutes, une fois, 60 bits de secret et 100 bits de l'empreinte de l'autorité ; TLS 1.3 avec certificats des deux côtés ; mêmes limites de connexions que pour les nœuds Boîtes.
 
 ## Pour les développeurs
