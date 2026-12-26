@@ -7,6 +7,7 @@
 #   tools/bench/vm.sh sandbox                 worker (sans image de détonation)
 #   tools/bench/vm.sh boxes --passerelle BANC nœud Boîtes (Ubuntu 26.04) relié à une passerelle de bench.sh : appairage, ordres, redémarrage (vm_noeud.sh)
 #   tools/bench/vm.sh gateway --boites BANC   l'inverse : la passerelle en machine virtuelle, le nœud Boîtes dans un banc (vm_principal.sh)
+#   tools/bench/vm.sh gateway|boxes --depuis ARCHIVE.tar.gz   installe une version publiée, puis passe à celle du dépôt comme le ferait la console (vm_version.sh)
 #   tools/bench/vm.sh gateway --maj           mise à jour par une branche, puis coupure de courant en pleine installation (vm_maj.sh)
 set -euo pipefail
 BASE="${BENCH_BASE:-/srv/bench}"; REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -15,6 +16,7 @@ NET=user; ICI=10.77.0.2; LA=10.77.0.1
 [ "${2:-}" != --boites ] || { ESSAI=vm_principal.sh; NET=tap,ifname=vm0,script=no,downscript=no; PID="$(cat "$BASE/run/$3/pid")"; ICI=10.77.0.1; LA=10.77.0.2; }
 [ "${2:-}" != --passerelle ] || { BOOTS=2; ESSAI=vm_noeud.sh; NET=tap,ifname=vm0,script=no,downscript=no; PID="$(cat "$BASE/run/$3/pid")"; }
 [ "${2:-}" != --maj ] || { BOOTS=2; ESSAI=vm_maj.sh; }
+[ "${2:-}" != --depuis ] || { BOOTS=2; ESSAI=vm_version.sh; ARCHIVE="$(realpath "$3")"; }
 W="$BASE/vm/$ROLE"; R="$W/racine"; SYSTEME=base; MODELE="$BASE/vm/modele"
 [ "$ROLE" != boxes ] || { SYSTEME=base-boxes; MODELE="$BASE/vm/modele-boxes"; }
 [ "$(id -u)" -eq 0 ] || { echo "à lancer en root" >&2; exit 1; }
@@ -58,7 +60,9 @@ mkdir -p "$R/etc/netplan" "$R/etc/cloud/cloud.cfg.d"
 printf 'network:\n  version: 2\n  ethernets:\n    tout:\n      match: {name: "e*"}\n      %s\n' "$([ "$NET" = user ] && echo 'dhcp4: true' || echo "addresses: [$ICI/24]")" > "$R/etc/netplan/50-vm.yaml"; chmod 600 "$R/etc/netplan/50-vm.yaml"
 printf 'datasource_list: [None]\nnetwork: {config: disabled}\npackage_update: false\npackage_upgrade: false\ncloud_init_modules: []\ncloud_config_modules: []\ncloud_final_modules: []\n' > "$R/etc/cloud/cloud.cfg.d/99-vm.cfg"
 : > "$R/etc/machine-id"
-mkdir -p "$R/root/spambuntu-install" "$R/bench/inbox"; cp -a "$REPO/appliance/." "$R/root/spambuntu-install/"; cp "$REPO/VERSION" "$R/root/spambuntu-install/VERSION"
+mkdir -p "$R/root/spambuntu-install" "$R/bench/inbox"; 
+if [ "$ESSAI" = vm_version.sh ]; then tar -xzf "$ARCHIVE" -C "$R/root/spambuntu-install" --strip-components=1
+else cp -a "$REPO/appliance/." "$R/root/spambuntu-install/"; cp "$REPO/VERSION" "$R/root/spambuntu-install/VERSION"; fi
 find "$R/root/spambuntu-install" -name __pycache__ -prune -exec rm -rf {} +
 cp "$REPO"/tools/bench/*.py "$REPO"/tools/bench/*.json "$REPO"/tools/bench/vm_*.sh "$R/bench/"; chmod -R a+rX "$R/bench"; chmod 1777 "$R/bench/inbox"
 echo "== Installation (comme l'ISO)"
@@ -91,6 +95,15 @@ if [ "$ESSAI" = vm_maj.sh ]; then       # deux versions servies par un faux GitH
         "${G[@]}" commit -q --allow-empty -am "Version $nom"
     done
     "$REPO/tools/bench/github.py" - --racine "$R" --depot "$T/depot" --branche bonne --branche coupee; rm -rf "${T:?}"
+fi
+if [ "$ESSAI" = vm_version.sh ]; then   # la version du dépôt, signée avec une clé d'essai et servie comme une release GitHub
+    T="$(mktemp -d)"; "$REPO/tools/build-bundle.sh" "$T" >/dev/null; A="$(ls "$T"/spambuntu-*.tar.gz)"
+    openssl genpkey -algorithm ED25519 -out "$T/cle.pem"; openssl pkeyutl -sign -inkey "$T/cle.pem" -rawin -in "$A" -out "$A.sig"
+    openssl pkey -in "$T/cle.pem" -pubout -out "$R/etc/spambuntu/update-pubkey.pem"
+    sed -i 's/^health_timeout *=.*/health_timeout = 900/' "$R/etc/spambuntu/update.conf"        # émulation : tout est vingt fois plus lent
+    in_root dpkg --purge --force-depends python3-argon2 python3-argon2-cffi-bindings 2>/dev/null | tail -n 1          # paquet que la 0.4.0 n'installait pas
+    [ "$ROLE" != boxes ] || touch "$R/etc/cloud/cloud-init.disabled"        # sans quoi la 0.4.0 se fige au démarrage
+    "$REPO/tools/bench/github.py" - --racine "$R" --release "$A"; rm -rf "${T:?}"
 fi
 in_root systemctl enable vm-essai.service 2>/dev/null; in_root systemctl set-default graphical.target 2>/dev/null
 truncate -s 8G "$W/disque.img"; mkfs.ext4 -q -F -d "$R" "$W/disque.img"; rm -rf "${R:?}"

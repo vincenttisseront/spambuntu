@@ -3,7 +3,18 @@
 Le contenu de la section d'une version est publié comme notes de release et affiché dans la
 console web de l'appliance au moment de proposer la mise à jour.
 
-## [Non publié]
+## [0.5.0] - 2026-12-26
+
+La passerelle devient le nœud principal : toutes les machines s'administrent et se mettent à jour depuis sa console. Les boîtes d'un serveur
+grommunio se reprennent, et les mises à jour ne demandent plus d'ISO.
+
+### À lire avant la mise à jour
+- **Ordre** : la passerelle d'abord, puis le nœud Boîtes depuis sa propre console, une dernière fois. Reliez-les ensuite dans **Nœuds > Ajouter un nœud** : les mises à jour
+  suivantes partent de la passerelle. Un nœud Boîtes déjà réglé à la main continue de marcher tant que vous ne l'appairez pas.
+- **Sandbox déjà installé** : il ne sait pas encore se mettre à jour seul. Une mise à niveau à la main, puis un nouvel appairage : voir « Workers installés avant cette fonction »
+  dans `docs/sandbox.md`.
+- La passerelle installe un paquet Ubuntu de plus (`python3-argon2`) : elle doit joindre les dépôts.
+- **ISO Boîtes 0.4.0 : ne l'utilisez plus**, la machine peut rester figée au démarrage. Si c'est votre cas, voir « Nœud Boîtes » ci-dessous.
 
 ### Console unique
 - **Toutes les machines s'administrent depuis la passerelle.** Page « Nœuds » : la passerelle, les nœuds Boîtes et les sandbox, avec leur version et leur état. « Ajouter un nœud » donne la commande à taper sur la
@@ -12,7 +23,6 @@ console web de l'appliance au moment de proposer la mise à jour.
 - La page d'un nœud lance sa sauvegarde et sa mise à jour, et ouvre ou ferme sa propre console, qui sert de secours.
 - Gérer les boîtes aux lettres est un **droit à part** (« Gérer les boîtes aux lettres et leurs mots de passe »), que seul le rôle Administrateur a d'origine : changer le mot de passe
   d'une boîte permet de la lire. Créez un rôle pour le confier à quelqu'un d'autre. Sauvegarde, mise à jour et console d'un nœud demandent le droit de mettre à jour la passerelle.
-- La mise à jour de la passerelle installe un paquet Ubuntu de plus : `python3-argon2`.
 
 ### Mises à jour sans ISO
 - La console peut suivre **les dernières modifications d'une branche du dépôt** : liste des modifications, installation en un clic,
@@ -22,11 +32,10 @@ console web de l'appliance au moment de proposer la mise à jour.
 - Le **nœud Boîtes** la suit aussi, quand vous le demandez ou de lui-même.
 - Après une coupure de courant en pleine installation, la version précédente est rétablie au démarrage.
 - `tools/publier.ps1` publie une version signée depuis Windows, sans GitHub Actions.
-- Une appliance plus ancienne passe à cette version sans ISO : voir « Appliance déjà installée » dans le README.
 
 ### Nœud Boîtes
 - **Démarrage** : la machine pouvait rester figée au démarrage, le réseau, le pare-feu et cloud-init s'attendant l'un l'autre. L'ISO Boîtes de la 0.4.0 est concernée : utilisez celle
-  de cette version. Machine déjà figée : au menu de démarrage, touche `e`, ajoutez `cloud-init=disabled` à la fin de la ligne `linux`, puis Ctrl+X. Une fois connecté, tapez
+  de la 0.5.0. Machine déjà figée : au menu de démarrage, touche `e`, ajoutez `cloud-init=disabled` à la fin de la ligne `linux`, puis Ctrl+X. Une fois connecté, tapez
   `sudo touch /etc/cloud/cloud-init.disabled` pour les démarrages suivants.
 - **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
   repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les
@@ -38,6 +47,7 @@ console web de l'appliance au moment de proposer la mise à jour.
   n'envoie qu'au nom de ces domaines (voir `docs/noeuds-boites.md`).
 - **Supervision du nœud dans la passerelle** : services, file d'attente, disques, sauvegarde, certificats, version, avec les alertes existantes.
   Aucune donnée de messagerie n'est transmise.
+- **Redirections** (filtres d'une boîte) : elles partent au nom du compte qui les a demandées, et non plus de l'auteur du message.
 
 ### Sécurité
 - **Appairage d'un nœud sandbox** : une machine placée entre le nœud et la passerelle pouvait se faire passer pour elle en joignant sa propre autorité à

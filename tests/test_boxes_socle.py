@@ -230,6 +230,7 @@ def test_dovecot_accepts_only_the_generated_accounts():
     assert active.count("/etc/dovecot/spambuntu/users") == 2
     assert "ssl = required" in active and "auth_allow_cleartext = no" in active
     assert active.lstrip().startswith("dovecot_config_version = 2.4")       # exigé en tête par Dovecot 2.4
+    assert "sieve_redirect_envelope_from = recipient" in active             # sinon la passerelle appairée refuse la redirection (550)
     # Restes de la syntaxe 2.3 : refusés, ou ignorés sans bruit, par la 2.4.
     assert not re.search(r"%[A-Za-z]{1,2}\b|\bplugin \{|quota_rule|mail_location|service_count|= <", active)
 

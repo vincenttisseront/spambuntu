@@ -141,7 +141,9 @@ Seul un administrateur change la source, et le programme root vérifie sa sessio
 
 ### Appliance déjà installée (0.4.0 ou plus ancienne)
 
-Ces versions ne connaissent que les releases signées. Pour suivre une branche sans refaire d'ISO, lancez une fois sur la machine (passerelle ou nœud Boîtes) :
+Passez à la dernière version publiée dans la console, page **Mises à jour** : la passerelle d'abord, puis le nœud Boîtes depuis la sienne. Rien d'autre à faire.
+
+Pour suivre une branche avant qu'une version soit publiée, lancez une fois sur la machine (passerelle ou nœud Boîtes) :
 
 ```bash
 cd "$(mktemp -d)"
@@ -179,15 +181,15 @@ Décrivez les changements dans `CHANGELOG.md`, section `## [Non publié]` : la c
 
 ```powershell
 .\tools\publier.ps1 -Essai             # construit et signe, n'envoie rien
-.\tools\publier.ps1 -Version 0.5.0     # change VERSION, committe, pousse la branche, signe et publie la release
+.\tools\publier.ps1 -Version 0.6.0     # change VERSION, committe, pousse la branche, signe et publie la release
 ```
 
 La clé de signature reste sur votre poste (`~/.spambuntu-signing`). La release n'est visible qu'une fois ses fichiers envoyés et
 vérifiés. Derrière un proxy qui inspecte le HTTPS, ajoutez `-CaCert C:\chemin\proxy.pem`.
 
-**Avec GitHub Actions** (secret `UPDATE_SIGNING_KEY`) : `tools/release.sh 0.5.0`, puis `git push origin main --follow-tags`.
+**Avec GitHub Actions** (secret `UPDATE_SIGNING_KEY`) : `tools/release.sh 0.6.0`, puis `git push origin main --follow-tags`.
 
-Une préversion (`0.5.0-rc.1`) n'est proposée qu'aux appliances où « Proposer aussi les préversions » est coché (`channel = beta`).
+Une préversion (`0.6.0-rc.1`) n'est proposée qu'aux appliances où « Proposer aussi les préversions » est coché (`channel = beta`).
 Pour obliger les appliances à passer par une version intermédiaire (migration lourde), mettez-la dans `MIN_FROM_VERSION` avant de publier.
 
 ## Sécurité
