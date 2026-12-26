@@ -151,6 +151,12 @@ def register(app, kit):
 {% endblock %}
 ```
 
+* **Tout formulaire où l'on saisit au moins deux informations est un assistant** (`static/wizard.js`) : `<form class="card form"
+  data-wizard="create|edit">`, une étape par `{% call f.step('Nom court', 'Titre', 'Explication') %}`, puis `f.save()`. `create` : première
+  saisie, étape par étape ; `edit` : réglage existant, on va droit à l'étape voulue. Les noms des champs ne changent pas et la page
+  reste utilisable sans JavaScript. Une liste (une ligne par élément dans une zone de texte) se déclare `list='route|person|domain|network'`
+  (ou un nouveau genre dans `wizard.js`) ; `above='champ'` impose un nombre supérieur à un autre. Boutons d'action, recherche, filtres,
+  ajout d'un seul champ et connexion restent des formulaires simples.
 * CSP stricte : aucun script ni style en ligne (`style=`, `onclick=` interdits). Graphiques : SVG générés côté serveur.
   Affichage conditionnel : `data-show-if="champ=valeur"`.
 * Classes CSS propres à une page : préfixe de deux lettres (`mn-`, `rg-`, `li-`, `dg-`, `sm-`, `ad-`, `pj-`, `sb-`, `au-`). Une classe sans

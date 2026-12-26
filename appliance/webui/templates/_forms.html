@@ -28,10 +28,18 @@
 {% if hint %}<p class="hint-text" id="h-{{ name }}">{{ hint }}</p>{% endif %}</div>
 {%- endmacro %}
 
-{% macro number(name, label, value, min=0, max=100, step=1, unit='', hint='') -%}
+{% macro number(name, label, value, min=0, max=100, step=1, unit='', hint='', above='') -%}
 <div class="field"><label for="f-{{ name }}">{{ label }}</label>
-<div class="with-unit"><input id="f-{{ name }}" name="{{ name }}" type="number" min="{{ min }}" max="{{ max }}" step="{{ step }}" value="{{ value }}"{% if hint %} aria-describedby="h-{{ name }}"{% endif %}>{% if unit %}<span class="unit">{{ unit }}</span>{% endif %}</div>
+<div class="with-unit"><input id="f-{{ name }}" name="{{ name }}" type="number" min="{{ min }}" max="{{ max }}" step="{{ step }}" value="{{ value }}"{% if above %} data-above="{{ above }}"{% endif %}{% if hint %} aria-describedby="h-{{ name }}"{% endif %}>{% if unit %}<span class="unit">{{ unit }}</span>{% endif %}</div>
 {% if hint %}<p class="hint-text" id="h-{{ name }}">{{ hint }}</p>{% endif %}</div>
+{%- endmacro %}
+
+{# Étape d'un assistant (static/wizard.js) : {% call f.step('Nom court', 'Titre', 'Explication') %}…{% endcall %} dans un
+   <form data-wizard="create|edit" class="card form"> qui se termine par f.save(). #}
+{% macro step(short, title, intro='') -%}
+<fieldset data-step="{{ short }}"><legend>{{ title }}</legend>{% if intro %}<p class="muted wizard-intro">{{ intro }}</p>{% endif %}
+{{ caller() }}
+</fieldset>
 {%- endmacro %}
 
 {# choices : [(valeur, libellé)] #}
@@ -51,9 +59,9 @@
 <label class="check"><input type="checkbox" name="{{ name }}" value="{{ value }}"{% if checked %} checked{% endif %}> {{ label }}</label>
 {%- endmacro %}
 
-{% macro lines(name, label, value, hint='', rows=4, placeholder='') -%}
+{% macro lines(name, label, value, hint='', rows=4, placeholder='', list='') -%}
 <div class="field"><label for="f-{{ name }}">{{ label }}</label>
-<textarea id="f-{{ name }}" name="{{ name }}" rows="{{ rows }}" spellcheck="false" autocomplete="off"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if hint %} aria-describedby="h-{{ name }}"{% endif %}>{{ value if value is string else value|join('\n') }}</textarea>
+<textarea id="f-{{ name }}" name="{{ name }}" rows="{{ rows }}"{% if list %} data-list="{{ list }}"{% endif %} spellcheck="false" autocomplete="off"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if hint %} aria-describedby="h-{{ name }}"{% endif %}>{{ value if value is string else value|join('\n') }}</textarea>
 {% if hint %}<p class="hint-text" id="h-{{ name }}">{{ hint }}</p>{% endif %}</div>
 {%- endmacro %}
 

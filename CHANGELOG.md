@@ -5,6 +5,11 @@ console web de l'appliance au moment de proposer la mise à jour.
 
 ## [Non publié]
 
+### Console
+- **Texte plus compact** : toute la console est 17 % plus petite, et suit toujours la taille de police réglée dans votre navigateur.
+- **Réglages en assistant** : les formulaires se remplissent étape par étape, avec une case par information, une vérification à chaque étape
+  et un récapitulatif avant l'enregistrement. Les domaines, les personnes à protéger et les réseaux s'ajoutent ligne par ligne.
+
 ### Protection
 - **IBAN des correspondants** : la passerelle retient, sous forme d'empreintes, les IBAN que chaque correspondant a envoyés (texte, PDF, Word, Excel).
   Un IBAN différent, ou envoyé par une adresse qui imite un correspondant, est signalé : journal, bannière ou quarantaine, à choisir dans

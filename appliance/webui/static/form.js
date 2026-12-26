@@ -8,7 +8,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const first = document.querySelector('[data-autofocus]');
   if (first) first.focus();
   document.querySelectorAll('form').forEach((form) => {
-    form.addEventListener('submit', () => {
+    form.addEventListener('submit', (event) => {
+      if (event.defaultPrevented) return;                   // saisie refusée avant l'envoi : le bouton reste utilisable
       const button = form.querySelector('button.primary[type=submit]');
       if (button) { button.setAttribute('aria-busy', 'true'); setTimeout(() => { button.disabled = true; }, 0); }
     });
