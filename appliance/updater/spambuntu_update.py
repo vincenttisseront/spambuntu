@@ -29,7 +29,6 @@ Principes de sécurité :
 from __future__ import annotations
 
 import argparse
-import base64
 import configparser
 import contextlib
 import fcntl
@@ -1261,14 +1260,14 @@ def pack_release(release: Path, version: str) -> bytes:
     return gzip.compress(raw.getvalue(), 6, mtime=0)
 
 
-def _openssl(*args) -> bytes:
+def _signer(name: str, *args):
+    """Clé de root et signature, communes avec les ordres aux nœuds Boîtes (sandbox/spambuntu_sandbox_pki.py)."""
+    sys.path.append(str(Path(__file__).resolve().parent.parent / "sandbox"))
+    import spambuntu_sandbox_pki as pki
     try:
-        r = subprocess.run(["openssl", *map(str, args)], capture_output=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise UpdateError(f"openssl : {exc}") from None
-    if r.returncode:
-        raise UpdateError(f"openssl {args[0]} a échoué")
-    return r.stdout
+        return getattr(pki, name)(*args)
+    except (pki.PkiError, OSError, subprocess.TimeoutExpired) as exc:
+        raise UpdateError(f"Clé des versions : {exc}") from None
 
 
 def publish_relay(cfg: Config, pub: Path = RELAY_PUB) -> dict:
@@ -1279,10 +1278,7 @@ def publish_relay(cfg: Config, pub: Path = RELAY_PUB) -> dict:
         raise UpdateError("Aucune version installée")
     key, folder = cfg.config_dir / RELAY_KEY, cfg.relay_dir
     folder.mkdir(parents=True, exist_ok=True)
-    if not key.is_file():
-        key.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        write_bytes_atomic(key, _openssl("genpkey", "-algorithm", "ED25519"), 0o600)
-    public = _openssl("pkey", "-in", key, "-pubout")
+    public = _signer("signing_key", key)
     if not pub.is_file() or pub.read_bytes() != public:
         write_bytes_atomic(pub, public)
     data = pack_release(here, version)
@@ -1295,11 +1291,7 @@ def publish_relay(cfg: Config, pub: Path = RELAY_PUB) -> dict:
     serial = said.get("serial", 0)
     facts["serial"] = serial if serial and {**facts, "serial": serial} == said else max(int(time.time()), serial + 1)
     statement = json.dumps(facts, sort_keys=True, separators=(",", ":"))
-    with tempfile.TemporaryDirectory(prefix="spambuntu-relay-") as work:
-        text, sig = Path(work, "s"), Path(work, "s.sig")
-        text.write_text(statement, encoding="ascii")
-        _openssl("pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", text, "-out", sig)     # Ed25519 : même texte, même signature
-        signature = base64.b64encode(sig.read_bytes()).decode("ascii")
+    signature = _signer("sign_text", key, statement.encode("ascii"))
     name = f"{digest[:24]}.tar.gz"
     if read_json(folder / "relay.json", None) != {"statement": statement, "signature": signature, "file": name} or not (folder / name).is_file():
         write_bytes_atomic(folder / name, data)

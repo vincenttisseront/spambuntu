@@ -303,9 +303,9 @@ class Audit:
                     "last": previous and {"n": previous["n"], "t": previous["t"], "hash": previous["hash"]}}
 
 
-def read_stdin() -> dict:
-    raw = sys.stdin.buffer.read(MAX_INPUT + 1)
-    if len(raw) > MAX_INPUT:
+def read_stdin(limit: int = MAX_INPUT) -> dict:
+    raw = sys.stdin.buffer.read(limit + 1)
+    if len(raw) > limit:
         raise AuditError("Demande trop longue")
     try:
         data = json.loads(raw or b"{}")
