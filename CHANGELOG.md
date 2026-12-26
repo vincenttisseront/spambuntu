@@ -11,6 +11,11 @@ console web de l'appliance au moment de proposer la mise à jour.
   contacts. L'analyse préalable ne modifie rien ; l'import se relance sans écraser ce qui a changé sur le nœud.
 - Non repris, listé dans le rapport : règles, transferts, réponses d'absence, partages et dossiers publics
   (voir `docs/migration-grommunio.md`).
+- **Appairage avec la passerelle** en une étape : un code à usage unique règle les deux machines (domaines, destination, destinataires valides,
+  courrier sortant). Les comptes créés ou supprimés sont transmis en quelques secondes. Le nœud n'obtient que les domaines accordés sur la passerelle et
+  n'envoie qu'au nom de ces domaines (voir `docs/noeuds-boites.md`).
+- **Supervision du nœud dans la passerelle** : services, file d'attente, disques, sauvegarde, certificats, version, avec les alertes existantes.
+  Aucune donnée de messagerie n'est transmise.
 
 ## [0.4.0] - 2026-12-25
 

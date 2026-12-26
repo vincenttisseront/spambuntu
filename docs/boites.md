@@ -3,7 +3,7 @@
 Pile : Dovecot (IMAP, LMTP, Sieve, quotas), Postfix (réception depuis la passerelle, soumission 465/587), SOGo
 (webmail, CalDAV, CardDAV). Paquets Ubuntu 26.04 LTS uniquement. Aucune limite d'utilisateurs, aucune licence tierce.
 ActiveSync (sogo-activesync) n'est pas installé. Le nœud Boîtes est une VM distincte de la passerelle, avec sa propre
-console (pilotage depuis la passerelle : plus tard).
+console.
 
 Base : le nœud Boîtes est en Ubuntu 26.04 (SOGo a été retiré de la 24.04) ; la passerelle et le sandbox restent en 24.04.
 `install.sh --role boxes` refuse un autre système. Le bundle de mise à jour est unique : le code commun (console, mises à
@@ -12,6 +12,8 @@ jour) doit fonctionner avec Python 3.12 et 3.14. Un nœud Boîtes installé en 2
 Flux : Internet -> passerelle -> Boîtes (port 25, réservé à la passerelle). Sortant : client -> Boîtes (465/587,
 authentifié) -> relayhost = passerelle, qui signe avec la clé DKIM active du domaine (page Authentification) puis remet aux
 destinataires. Condition : l'IP du nœud Boîtes est dans les réseaux de confiance de la passerelle ; sans elle, ni relais ni signature.
+
+Appairage avec la passerelle et supervision du nœud : [nœuds Boîtes](noeuds-boites.md). Il fait ces réglages des deux côtés.
 
 Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md).
 
@@ -116,7 +118,7 @@ Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md).
 - `webui/boites.py` (blueprint `boites`, gabarits `boites_*.html`) n'est chargé que si le rôle vaut `boxes`, avec les pages communes de
   `BOXES_PAGES` (app.py) : Administrateurs (rôles, double authentification, règles d'accès), Journal d'audit, Mon compte, Mises à jour.
   Les autres pages de la passerelle n'y sont pas chargées. Une nouvelle page du nœud va dans ce blueprint, avec `kit.require`.
-- Connexion par annuaire LDAP, jetons d'API, supervision, alertes et export SIEM n'existent pas sur ce nœud.
+- Connexion par annuaire LDAP, jetons d'API, alertes et export SIEM n'existent pas sur ce nœud ; son état est transmis à la passerelle s'il est appairé.
 - Chaque modification est inscrite au journal d'audit : adresse du compte, de l'alias ou nom du domaine, jamais de mot de passe ni d'empreinte.
 - Toute modification passe par `change(edit)` : verrou, demande en attente ou configuration installée, validation, dépôt en
   0600, démarrage de l'unité. Une configuration illisible bloque les modifications (elle n'est jamais prise pour vide).
