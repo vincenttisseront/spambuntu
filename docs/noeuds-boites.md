@@ -18,6 +18,9 @@ traduction d'adresses entre les deux (la passerelle livre à l'adresse d'où vie
 | Passerelle | adresse du nœud dans les réseaux de confiance, avec une restriction : il n'envoie qu'au nom de ces domaines |
 | Nœud | passerelle déclarée : port 25 ouvert pour elle seule, courrier sortant remis à elle |
 
+Avec une passerelle de secours (`docs/passerelle-de-secours.md`), la passerelle annonce son adresse au nœud, qui lui ouvre aussi le port 25 : elle ne peut que livrer. Le
+courrier sortant du nœud passe toujours par la principale. Le nœud doit avoir la même version.
+
 Un compte ajouté ou supprimé est transmis en quelques secondes, au plus tard à l'annonce suivante (cinq minutes). Un domaine ajouté sur le nœud attend votre accord dans la page
 « Nœuds Boîtes », sauf si vous l'aviez accordé d'avance.
 

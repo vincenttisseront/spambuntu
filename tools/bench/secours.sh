@@ -4,6 +4,7 @@
 #   tools/bench/secours.sh net [secp secs]     principale 10.77.0.1, secours 10.77.0.2, serveur final 10.77.0.9:25, expéditeur externe 198.18.77.50
 #   tools/bench/secours.sh serve | halt        démarre ou arrête le serveur final (messages dans /srv/bench/sec-final/inbox)
 #   tools/bench/secours.sh send IP [options]   envoie un message (send.py) à la passerelle IP (198.18.77.1 ou .2) depuis 198.18.77.50
+#   tools/bench/secours.sh recette             appairage, pannes, retour : chaque message est livré une fois, les inconnus sont refusés
 #   tools/bench/secours.sh clean               supprime le réseau
 # Dans un banc, systemd est simulé : aucune minuterie ne tourne. Lancez « spambuntu-secours tick » vous-même (la vraie unité le fait chaque minute).
 set -euo pipefail
@@ -33,6 +34,7 @@ case "${1:-}" in
         to="$2"; shift 2
         sed -e "s/smtplib.SMTP(\"127.0.0.1\"/smtplib.SMTP(\"$to\"/" "$HERE/send.py" > "$FINAL/send.py"
         inns "$(holder)" python3 "$FINAL/send.py" --ip 198.18.77.50 "$@" ;;
+    recette) exec python3 "$HERE/secours_recette.py" ;;
     clean) [ ! -f "$FINAL/pid" ] || kill "$(cat "$FINAL/pid")" 2>/dev/null || true; kill "$(holder)"; rm -rf "${FINAL:?}" ;;
-    *) sed -n '2,9p' "$0"; exit 2 ;;
+    *) sed -n '2,10p' "$0"; exit 2 ;;
 esac

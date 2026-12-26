@@ -2,13 +2,14 @@
 
 ## Aujourd'hui (0.4.0)
 
-Quatre rôles peuvent être sur des machines différentes.
+Ces rôles peuvent être sur des machines différentes.
 
 | Rôle | Ce qui y tourne | Liaison avec la passerelle |
 | --- | --- | --- |
 | Passerelle et gestion | Postfix, Rspamd, Redis, ClamAV, moteurs Spambuntu, console, portail, quarantaine, journaux | |
 | Sandbox | worker de détonation, une microVM jetable par fichier | le worker appelle la passerelle, port 8444, TLS avec certificats des deux côtés, appairage par code depuis la console |
 | Boîtes | Dovecot, SOGo, Postfix : comptes, webmail, agendas, contacts, avec sa propre console (Ubuntu 26.04, ISO distincte) | la passerelle lui livre le courrier (port 25) ; il envoie par elle, et elle signe ; appairage par code, port 8446 (voir `docs/noeuds-boites.md`) |
+| Passerelle de secours | une seconde passerelle complète, publiée comme second MX, qui recopie les réglages de la première | elle appelle la principale, port 8447, TLS avec certificats des deux côtés, appairage par code ; elle livre directement aux serveurs de messagerie (voir `docs/passerelle-de-secours.md`) |
 | IA | un serveur Ollama installé par vous | la passerelle appelle le serveur en HTTPS, avec jeton et autorité de certification privée au besoin |
 
 Un worker peut être ajouté ou retiré sans interruption : plusieurs se partagent la file d'analyse.

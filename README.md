@@ -28,6 +28,7 @@ Internet ───► Postfix ───► Rspamd + moteurs Spambuntu ───�
 | Réputation | listes DNS, âge des domaines, premier contact, pays, apprentissage | [réputation](docs/reputation.md) |
 | Analyse IA | lecture par un modèle Ollama, contexte de l'expéditeur, évaluation | [IA](docs/analyse-ia.md) |
 | Digest et portail | résumé envoyé aux destinataires, listes personnelles, préférences | [digest](docs/digest-et-portail.md) |
+| Passerelle de secours | second MX qui recopie les réglages, filtre et garde le courrier pendant une panne | [passerelle de secours](docs/passerelle-de-secours.md) |
 | Connexion SMTP, Annuaire | limites, routage, TLS, MTA-STS, certificats, LDAP et Active Directory | [connexion](docs/connexion-smtp.md), [annuaire](docs/annuaire.md) |
 | Administrateurs, Audit, Supervision, Alertes, Sauvegarde | rôles, double authentification, journal d'audit chaîné, SIEM | [administration](docs/administration.md) |
 
