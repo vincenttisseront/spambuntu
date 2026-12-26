@@ -59,10 +59,10 @@ class Refusal(Exception):
 
 # --------------------------------------------------------------------------- outils des commandes
 
-def _exact(args: dict, **kinds) -> None:
+def _exact(given: dict, /, **kinds) -> None:
     """Les arguments attendus, du bon type, et aucun autre. Un type entre crochets est facultatif."""
     needed = {k: v for k, v in kinds.items() if not isinstance(v, list)}
-    if set(needed) - set(args) or set(args) - set(kinds) or any(type(v) is not (kinds[k][0] if isinstance(kinds[k], list) else kinds[k]) for k, v in args.items()):
+    if set(needed) - set(given) or set(given) - set(kinds) or any(type(v) is not (kinds[k][0] if isinstance(kinds[k], list) else kinds[k]) for k, v in given.items()):
         raise Refusal("Demande mal formée")
 
 
