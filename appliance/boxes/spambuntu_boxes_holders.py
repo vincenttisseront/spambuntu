@@ -255,6 +255,10 @@ def decide(address, choice, p=Path, run=None, psql=None, group: str | None = "sp
         else:
             where = put_aside(address, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now)), p, run, psql)
             entries.pop(address, None)
+            source = identity.load_source(p)
+            if source["owners"].get(address):           # entrée de l'annuaire qui a eu cette boîte : la prochaine synchronisation la donne à la suivante
+                boxes.write_atomic(p(identity.SOURCE_PATH), json.dumps({**source, "owners": {**source["owners"], address: ""}}, ensure_ascii=False,
+                                                                       separators=(",", ":")) + "\n", 0o640, group)
             message = f"{address} est libre. L'ancien courrier est gardé dans {where} : à supprimer quand il ne servira plus"
         boxes.write_atomic(p(PATH), dump(entries), 0o640, group)
     return {"ok": True, "message": message}

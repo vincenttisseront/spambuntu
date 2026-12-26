@@ -25,8 +25,8 @@ son mot de passe d'annuaire : IMAP, envoi (465, 587), webmail, CalDAV, CardDAV. 
 - Un compte ou un alias **créé dans la console l'emporte** sur l'annuaire. « Rattacher les comptes de même adresse » lui donne le mot de passe de
   l'annuaire en gardant son quota et ses messages : utile après une migration.
 - Une boîte appartient à la première entrée de l'annuaire qui a porté son adresse (`objectGUID`, `entryUUID`). Si l'adresse est réattribuée à
-  quelqu'un d'autre, elle ne lui ouvre pas le courrier du précédent : la page le signale, et `spambuntu-boxes-identity release ADRESSE` la
-  libère. Il en va de même quand l'adresse était celle d'un compte supprimé dans la console, dont les messages sont encore là. En revanche, si l'annuaire
+  quelqu'un d'autre, elle ne lui ouvre pas le courrier du précédent : la page le signale. `spambuntu-boxes-holder decide ADRESSE --other` met l'ancien
+  courrier de côté et lui ouvre une boîte vide ; `spambuntu-boxes-identity release ADRESSE` lui donne la boîte **avec l'ancien courrier**. Dans les deux cas, synchronisez ensuite. Il en va de même quand l'adresse était celle d'un compte supprimé dans la console, dont les messages sont encore là. En revanche, si l'annuaire
   porte l'adresse d'un compte de la console **encore en service**, supprimer ce compte la donne aussitôt à l'entrée de l'annuaire, courrier compris. Si deux entrées portent la même
   adresse, celle qui a déjà la boîte la garde ; sinon aucune ne l'obtient. Une personne qui change d'adresse garde sa boîte et son identifiant ; la nouvelle adresse y mène.
 - Si l'annuaire a été reconstruit, toutes les entrées changent : la synchronisation est retenue. `release --all` puis une synchronisation.

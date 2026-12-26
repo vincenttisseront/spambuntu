@@ -304,6 +304,11 @@ def leftovers(owners: dict, local: dict) -> set:
     return {address for path in VMAIL.glob("[!.]*/*") if (address := f"{path.name}@{path.parent.name}") not in known}
 
 
+def hand_over(address: str) -> str:
+    return (f"Pour ouvrir une boîte vide à cette personne : spambuntu-boxes-holder decide {address} --other. Pour lui donner aussi l'ancien courrier : "
+            f"spambuntu-boxes-identity release {address}")
+
+
 def accept_users(found: dict, owners: dict, orphans=frozenset()) -> tuple:
     """(utilisateurs, propriétaires, remarques). Une boîte appartient à la première entrée de l'annuaire qui a porté son adresse : une
     adresse réattribuée à quelqu'un d'autre ne lui ouvre pas le courrier du précédent, et une personne qui change d'adresse garde sa boîte.
@@ -327,10 +332,10 @@ def accept_users(found: dict, owners: dict, orphans=frozenset()) -> tuple:
             notes.append(f"{address} : la boîte garde son adresse d'origine, {old} ; la nouvelle adresse y mène")
             address = old
         elif address in orphans:
-            notes.append(f"{address} : des messages d'un compte supprimé sont encore là. Pour les donner à cette personne : spambuntu-boxes-identity release {address}")
+            notes.append(f"{address} : des messages d'un compte supprimé sont encore là. {hand_over(address)}")
             continue
         elif owners.get(address) not in (None, "", user["id"]):
-            notes.append(f"{address} : cette boîte appartenait à une autre entrée de l'annuaire. Si c'est voulu : spambuntu-boxes-identity release {address}")
+            notes.append(f"{address} : cette boîte appartenait à une autre entrée de l'annuaire. {hand_over(address)}")
             continue
         owners[address] = user["id"]
         users[address] = user

@@ -180,6 +180,22 @@ def test_directory_holders_follow_the_entry(tree):
     assert apply(tree)[MARIE]["id"] == NEW
 
 
+def test_reassigned_directory_address_can_start_empty(tree):
+    with_directory(tree, {MARIE: user(OLD)})
+    apply(tree)
+    box = tree.p("/var/vmail/exemple.fr/marie/Maildir")
+    box.mkdir(parents=True)
+    with pytest.raises(boxes.BoxesError, match="en service"):
+        decide(tree, MARIE, "other")
+    with_directory(tree, {}, {MARIE: OLD})
+    apply(tree)
+    _, _, notes = identity.accept_users({MARIE: user(NEW)}, identity.load_source()["owners"])
+    assert "--other" in notes[0] and "release" in notes[0]
+    decide(tree, MARIE, "other")
+    assert not box.exists() and boxes.directory_known() == {MARIE}          # les alias qui la visent restent valables
+    assert identity.accept_users({MARIE: user(NEW)}, identity.load_source()["owners"])[0][MARIE]["id"] == NEW
+
+
 # ------------------------------------------------------------------ restauration d'une partie
 
 def write(site, name, data):  # noqa: F811

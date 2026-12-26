@@ -7,6 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_boxes_identity import DIRECTORY, LOCAL, source, tree, user  # noqa: E402,F401
+from test_nodes import authority, box, gateway, pair, server  # noqa: E402,F401
 
 import spambuntu_boxes as boxes  # noqa: E402
 import spambuntu_boxes_identity as identity  # noqa: E402
@@ -37,3 +38,17 @@ def test_unreadable_directory_sends_no_truncated_list(tree):
 def test_a_directory_sync_triggers_a_new_announcement():
     unit = (ROOT / "appliance/systemd/spambuntu-boxes-link.path").read_text()
     assert f"PathChanged={identity.SOURCE_PATH.as_posix()}\n" in unit
+
+
+def test_exercises_and_internal_mail_reach_directory_accounts(gateway, box, pair, monkeypatch):  # noqa: F811
+    """Appairage réel (boucle locale) : la passerelle connaît Marie, qui n'existe que dans l'annuaire du nœud."""
+    import spambuntu_awareness as awareness
+    import spambuntu_users as users
+    for name in ("SETTINGS_PATH", "SOURCE_PATH"):
+        monkeypatch.setattr(identity, name, box.root / getattr(identity, name).name)
+    identity.SETTINGS_PATH.write_text(json.dumps(identity.validate({"directory": DIRECTORY})))
+    identity.SOURCE_PATH.write_text(json.dumps(source({"marie@exemple.fr": user()})))
+    monkeypatch.setattr(users, "directory", lambda: {"users": {}})
+    pair("exemple.fr")
+    assert "marie@exemple.fr" in awareness.known_people()
+    assert isinstance(box.status()["served"], list) and "marie@exemple.fr" not in box.status()["served"]       # des domaines, pas des comptes
