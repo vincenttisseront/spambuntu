@@ -117,24 +117,24 @@ def test_release_script(repo_copy, tmp_path):
     run(["git", "commit", "-q", "-m", "init"], cwd=repo_copy, env=GIT_ENV)
     release = [str(repo_copy / "tools" / "release.sh")]
 
-    r = run(release + ["0.5.0"], cwd=repo_copy, env=GIT_ENV, check=False)
+    r = run(release + ["98.0.0"], cwd=repo_copy, env=GIT_ENV, check=False)          # toujours plus grand que VERSION
     assert r.returncode != 0 and "CHANGELOG" in r.stderr           # notes obligatoires
     for bad in ("abc", "0.0.9", "0.2.0"):
         assert run(release + [bad], cwd=repo_copy, env=GIT_ENV, check=False).returncode != 0
 
     changelog = repo_copy / "CHANGELOG.md"
-    changelog.write_text(changelog.read_text() + "\n## [0.5.0] - 2026-12-01\n\n- Nouveauté\n")
+    changelog.write_text(changelog.read_text() + "\n## [98.0.0] - 2026-12-01\n\n- Nouveauté\n")
     run(["git", "commit", "-qam", "notes"], cwd=repo_copy, env=GIT_ENV)
-    run(release + ["0.5.0"], cwd=repo_copy, env=GIT_ENV)
-    assert (repo_copy / "VERSION").read_text().strip() == "0.5.0"
-    assert "v0.5.0" in run(["git", "tag"], cwd=repo_copy).stdout
-    assert run(release + ["0.5.0"], cwd=repo_copy, env=GIT_ENV, check=False).returncode != 0  # tag déjà là
+    run(release + ["98.0.0"], cwd=repo_copy, env=GIT_ENV)
+    assert (repo_copy / "VERSION").read_text().strip() == "98.0.0"
+    assert "v98.0.0" in run(["git", "tag"], cwd=repo_copy).stdout
+    assert run(release + ["98.0.0"], cwd=repo_copy, env=GIT_ENV, check=False).returncode != 0  # tag déjà là
 
     (repo_copy / "appliance" / "etc" / "update-pubkey.pem").unlink()
     run(["git", "commit", "-qam", "sans clé"], cwd=repo_copy, env=GIT_ENV)
-    changelog.write_text(changelog.read_text() + "\n## [0.6.0] - 2026-12-02\n\n- Autre\n")
+    changelog.write_text(changelog.read_text() + "\n## [99.0.0] - 2026-12-02\n\n- Autre\n")
     run(["git", "commit", "-qam", "notes 0.4"], cwd=repo_copy, env=GIT_ENV)
-    r = run(release + ["0.6.0"], cwd=repo_copy, env=GIT_ENV, check=False)
+    r = run(release + ["99.0.0"], cwd=repo_copy, env=GIT_ENV, check=False)
     assert r.returncode != 0 and "clé publique" in r.stderr
 
 
