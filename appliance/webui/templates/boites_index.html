@@ -53,7 +53,7 @@
     <dl class="facts">
       <dt>Version</dt><dd>{{ version }}</dd>
       <dt>Nom d'hôte</dt><dd>{{ cfg.hostname or 'non renseigné' }}</dd>
-      <dt>Passerelle</dt><dd>{{ cfg.gateway or 'non renseignée' }}</dd>
+      <dt>Passerelle</dt><dd>{{ cfg.gateway or 'non renseignée' }}{% if link %} ({{ {'ok': 'appairée', 'refused': 'appairage rompu'}.get(link.state, 'appairée, sans réponse') }}){% endif %}</dd>
       {% if disk %}<dt>Espace libre</dt><dd>{{ disk.free|quota }} sur {{ disk.total|quota }}</dd>{% endif %}
     </dl>
     {% if disk and disk.percent >= 90 %}<p class="banner warning">Le disque des messages est plein à {{ disk.percent }} %.</p>{% endif %}

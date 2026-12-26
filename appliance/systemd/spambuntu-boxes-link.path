@@ -1,0 +1,8 @@
+[Unit]
+Description=Spambuntu - transmet à la passerelle les comptes ajoutés ou supprimés
+
+[Path]
+PathChanged=/etc/spambuntu/boxes.json
+
+[Install]
+WantedBy=paths.target

@@ -145,7 +145,10 @@ def render(cfg: dict, ctx) -> Plan:
     })
     files[SENDERS_FILE] = File(head + "".join(f"{d} reject_plaintext_session\n.{d} reject_plaintext_session\n" for d in cfg["require_from"]))
     senders = ctx.postconf.get("smtpd_sender_restrictions", "permit_mynetworks")
-    post["smtpd_sender_restrictions"] = f"permit_mynetworks, check_sender_access texthash:{SENDERS_FILE}, {senders}" if cfg["require_from"] else senders
+    if cfg["require_from"]:                                     # le contrôle des nœuds Boîtes (section « smtp ») reste avant « permit_mynetworks »
+        first, trusted, rest = senders.partition("permit_mynetworks")
+        senders = f"{first}permit_mynetworks, check_sender_access texthash:{SENDERS_FILE}, {trusted}{rest}"
+    post["smtpd_sender_restrictions"] = senders
 
     # --- remise : politique du domaine, puis MTA-STS, puis niveau général
     dns = ctx.sections.get("reputation", {}).get("dns", {})

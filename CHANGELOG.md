@@ -3,6 +3,24 @@
 Le contenu de la section d'une version est publié comme notes de release et affiché dans la
 console web de l'appliance au moment de proposer la mise à jour.
 
+## [Non publié]
+
+### Nœud Boîtes
+- **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
+  repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les
+  contacts. L'analyse préalable ne modifie rien ; l'import se relance sans écraser ce qui a changé sur le nœud.
+- Non repris, listé dans le rapport : règles, transferts, réponses d'absence, partages et dossiers publics
+  (voir `docs/migration-grommunio.md`).
+- **Appairage avec la passerelle** en une étape : un code à usage unique règle les deux machines (domaines, destination, destinataires valides,
+  courrier sortant). Les comptes créés ou supprimés sont transmis en quelques secondes. Le nœud n'obtient que les domaines accordés sur la passerelle et
+  n'envoie qu'au nom de ces domaines (voir `docs/noeuds-boites.md`).
+- **Supervision du nœud dans la passerelle** : services, file d'attente, disques, sauvegarde, certificats, version, avec les alertes existantes.
+  Aucune donnée de messagerie n'est transmise.
+
+### Sécurité
+- **Appairage d'un nœud sandbox** : une machine placée entre le nœud et la passerelle pouvait se faire passer pour elle en joignant sa propre autorité à
+  la vraie. Le nœud n'accepte plus qu'un seul certificat, celui dont le code contient l'empreinte. Les nœuds déjà appairés ne sont pas à réappairer si leur réseau était sûr.
+
 ## [0.4.0] - 2026-12-25
 
 Cette version transforme le filtre en passerelle complète : neuf moteurs, un sandbox sur machine dédiée, un portail pour les

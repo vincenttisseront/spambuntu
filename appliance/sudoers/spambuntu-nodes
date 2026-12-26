@@ -1,0 +1,8 @@
+# Nœuds Boîtes : ce que la console peut demander. Aucun argument libre : spambuntu-nodes valide la demande reçue sur l'entrée standard.
+Cmnd_Alias SPAMBUNTU_NODES = \
+    /usr/local/sbin/spambuntu-nodes list, \
+    /usr/local/sbin/spambuntu-nodes pair, \
+    /usr/local/sbin/spambuntu-nodes approve, \
+    /usr/local/sbin/spambuntu-nodes readdress, \
+    /usr/local/sbin/spambuntu-nodes revoke
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_NODES

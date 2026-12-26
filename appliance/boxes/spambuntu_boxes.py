@@ -10,8 +10,10 @@ La console web n'écrit jamais dans /etc : elle dépose une demande JSON, qu'une
 (à nouveau, intégralement) avant de l'installer. Toute valeur injectée dans la configuration de
 Postfix ou de Dovecot passe d'abord par les validateurs de ce module.
 
-Mots de passe : seule l'empreinte ARGON2ID circule (demande, configuration, passwd-file). La console
-l'obtient avec hash_password(), voir les contraintes de privilèges dans la documentation de cette fonction.
+Mots de passe : seule l'empreinte circule (demande, configuration, passwd-file). La console l'obtient, en
+ARGON2ID, avec hash_password() : voir les contraintes de privilèges dans la documentation de cette fonction.
+Les comptes repris d'un serveur grommunio gardent leur empreinte SHA512-CRYPT jusqu'au prochain changement de mot
+de passe (voir spambuntu_boxes_migrate.py).
 """
 from __future__ import annotations
 
@@ -74,6 +76,10 @@ HASH_RE = re.compile(r"\{ARGON2ID\}\$argon2id\$v=19\$m=(\d{1,7}),t=(\d{1,2}),p=1
 # Mémoire (Kio) : le plafond évite qu'une empreinte forgée n'épuise le processus d'authentification de Dovecot.
 HASH_MEMORY = (19456, 131072)
 HASH_ROUNDS = (2, 10)
+# Empreinte reprise de grommunio : sha512crypt (« $6$ »). Le nombre de tours est plafonné pour la même raison que la
+# mémoire d'ARGON2ID ; absent, il vaut 5000.
+CRYPT_HASH_RE = re.compile(r"\{SHA512-CRYPT\}\$6\$(?:rounds=([1-9]\d{3,5})\$)?[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{86}")
+CRYPT_MAX_ROUNDS = 500_000
 # Empreinte bien formée dont le condensat est nul : aucun mot de passe connu n'y correspond. Voir render_users().
 LOCKED_HASH = "{ARGON2ID}$argon2id$v=19$m=65536,t=2,p=1$" + "A" * 22 + "$" + "A" * 43
 
@@ -130,10 +136,16 @@ def _address(value, what: str, domains: set) -> str:
 
 
 def valid_hash(value) -> bool:
-    """Vrai si `value` est une empreinte ARGON2ID au format Dovecot, avec un coût raisonnable."""
-    m = HASH_RE.fullmatch(value) if isinstance(value, str) and value.isascii() else None
-    return bool(m and HASH_MEMORY[0] <= int(m.group(1)) <= HASH_MEMORY[1]
+    """Vrai si `value` est une empreinte au format Dovecot (ARGON2ID, ou SHA512-CRYPT reprise d'un autre serveur),
+    avec un coût raisonnable."""
+    if not isinstance(value, str) or not value.isascii():
+        return False
+    m = HASH_RE.fullmatch(value)
+    if m:
+        return (HASH_MEMORY[0] <= int(m.group(1)) <= HASH_MEMORY[1]
                 and HASH_ROUNDS[0] <= int(m.group(2)) <= HASH_ROUNDS[1])
+    m = CRYPT_HASH_RE.fullmatch(value)
+    return bool(m and int(m.group(1) or 5000) <= CRYPT_MAX_ROUNDS)
 
 
 def _accounts(value, domains: set) -> list:
@@ -153,7 +165,7 @@ def _accounts(value, domains: set) -> list:
             raise BoxesError(f"Nom affiché invalide pour {address}")
         # La valeur refusée n'est jamais citée : ce pourrait être un mot de passe en clair envoyé par erreur.
         if not valid_hash(item.get("password_hash")):
-            raise BoxesError(f"Empreinte de mot de passe invalide pour {address} (ARGON2ID au format Dovecot attendu)")
+            raise BoxesError(f"Empreinte de mot de passe invalide pour {address} (format Dovecot attendu)")
         quota = item.get("quota_mb", DEFAULT_QUOTA_MB)
         if isinstance(quota, bool) or not isinstance(quota, int) or not 1 <= quota <= MAX_QUOTA_MB:
             raise BoxesError(f"Quota invalide pour {address} : nombre entier de Mo entre 1 et {MAX_QUOTA_MB}")
@@ -263,7 +275,7 @@ def hash_password(password: str, run=_run) -> str:
     except (OSError, subprocess.SubprocessError):
         raise BoxesError("Calcul de l'empreinte impossible : doveadm ne répond pas") from None
     digest = res.stdout.strip()
-    if res.returncode != 0 or not valid_hash(digest):
+    if res.returncode != 0 or not (digest.startswith("{ARGON2ID}") and valid_hash(digest)):
         raise BoxesError(f"Calcul de l'empreinte impossible (doveadm, code {res.returncode})")
     return digest
 

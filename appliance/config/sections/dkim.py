@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import spambuntu_dkim as dkimkeys
-from spambuntu_config import File, Plan, as_bool, as_int, merge_defaults, ucl_string
+import spambuntu_nodes as nodes
+from spambuntu_config import ConfigError, File, Plan, as_bool, as_int, merge_defaults, ucl_string
 
 NAME, TITLE = "dkim", "Signature DKIM"
 ORDER = 41
@@ -31,20 +32,37 @@ def validate(raw):
 CHOOSER = """return function(task)
   local signed = { %s }
   local from = task:get_from('mime')
-  local domain = ((from and from[1] and from[1].domain) or ''):lower()
+%s  local domain = ((from and from[1] and from[1].domain) or ''):lower()
   while domain and domain ~= '' do
-    if signed[domain] then return domain end
+    if signed[domain] then return %s end
     domain = %s
   end
   return nil
 end"""
 
 
+# Nœud Boîtes appairé : la passerelle ne signe pour lui que les domaines qui lui sont accordés.
+LIMITS = """  local limits = { %s }
+  local ip = task:get_from_ip()
+  local limit = ip and ip:is_valid() and limits[ip:to_string()]
+"""
+
+
+def limits_of(ctx) -> str:
+    try:
+        found = nodes.signing_limits(ctx.mail, nodes.load_state())
+    except nodes.NodesError as exc:
+        raise ConfigError(str(exc)) from None
+    return LIMITS % ", ".join("['%s'] = { %s }" % (ip, ", ".join(f"['{d}'] = true" for d in domains)) for ip, domains in found.items()) if found else ""
+
+
 def render(cfg, ctx):
     keys = dkimkeys.active_keys(ctx.domains) if cfg["enabled"] else {}
     if not keys:
         return Plan()
-    chooser = CHOOSER % (", ".join(f"['{d}'] = true" for d in keys), "domain:match('^[^.]+%.(.+)$')" if cfg["sign_subdomains"] else "nil")
+    limits = limits_of(ctx)
+    chooser = CHOOSER % (", ".join(f"['{d}'] = true" for d in keys), limits, "(not limit or limit[domain]) and domain or nil" if limits else "domain",
+                         "domain:match('^[^.]+%.(.+)$')" if cfg["sign_subdomains"] else "nil")
     networks = ["127.0.0.0/8", "::1", *ctx.mail["trusted_networks"]]
     lines = ["# Géré par Spambuntu : ne pas modifier", "enabled = true;",
              "# Seulement le courrier des réseaux de confiance et des comptes authentifiés.",

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 
+import spambuntu_nodes as nodes
 from spambuntu_config import (ConfigError, File, Plan, as_bool, as_choice, as_email, as_host, as_int, as_list, as_network, as_number,
                               as_text, mailcfg, merge_defaults)
 
@@ -333,10 +334,13 @@ def render(cfg: dict, ctx) -> Plan:
         client.append("reject_unknown_client_hostname" if mode["rdns_mismatch"] == mode["rdns_missing"] else "reject_unknown_reverse_client_hostname")
         if mode["rdns_missing"] == "refuse" and mode["rdns_mismatch"] == "defer":
             client.append("check_client_access inline:{{unknown=450 4.7.25 Reverse host name does not match}}")
+    # Nœuds Boîtes appairés : seuls clients de confiance qui n'envoient pas au nom de n'importe qui. Leur contrôle passe donc avant « permit_mynetworks ».
+    linked = "smtpd_restriction_classes" in ctx.postconf        # posé par la section « nodes »
+    from_node = f"check_client_access cidr:{nodes.CLIENTS}, " if linked else ""
     post.update({
         "smtpd_client_restrictions": ", ".join(client),
         "smtpd_helo_restrictions": f"{trusted}, check_helo_access regexp:{POSTFIX}/helo.regexp",
-        "smtpd_sender_restrictions": trusted + (", reject_unknown_sender_domain" if mode["sender_domain"] in BLOCKING else ""),
+        "smtpd_sender_restrictions": from_node + trusted + (", reject_unknown_sender_domain" if mode["sender_domain"] in BLOCKING else ""),
         "smtpd_helo_required": "yes" if mode["helo_missing"] == "refuse" else "no",
         "unknown_client_reject_code": "550" if mode["rdns_missing"] == "refuse" else "450",
         "unknown_address_reject_code": "550" if mode["sender_domain"] == "refuse" else "450",
@@ -348,16 +352,20 @@ def render(cfg: dict, ctx) -> Plan:
     wanted, recipient = recipient_mode(cfg, ctx.mail), ["permit_mynetworks", "reject_non_fqdn_recipient", "reject_unauth_destination"]
     harvest = cfg["harvest"]
     policy = "check_policy_service { inet:127.0.0.1:%d, timeout=2s, try_limit=1, default_action=DUNNO, policy_context=%s }"
+    if linked:                                           # destinataire connu d'un nœud Boîtes : accepté sans interroger personne
+        recipient.append(f"check_recipient_access {nodes.KNOWN_MAP}")
     if wanted == "both":                                 # adresse connue de l'annuaire : acceptée d'emblée, elle ne compte pas comme un essai
         recipient.append(f"check_recipient_access texthash:{POSTFIX}/recipients_ok")
     if harvest["mode"] != "off":
         recipient.append(policy % (POLICY_PORT, "before"))
+    if linked:                                           # inconnu d'un domaine dont la liste est à jour : refusé, et compté comme un essai
+        recipient.append(f"check_recipient_access regexp:{nodes.DOMAINS}")
     if wanted in ("server", "both"):
         recipient.append("reject_unverified_recipient")
     if harvest["mode"] != "off":
         recipient += ["reject_unlisted_recipient", policy % (POLICY_PORT, "after")]
     post["smtpd_recipient_restrictions"] = ", ".join(recipient)
-    post["relay_recipient_maps"] = f"texthash:{POSTFIX}/recipients" if wanted == "directory" else ""
+    post["relay_recipient_maps"] = (f"texthash:{POSTFIX}/recipients" + (f", {nodes.KNOWN_MAP}" if linked else "")) if wanted == "directory" else ""
     files[HARVEST_JSON] = File(json.dumps(harvest) + "\n", 0o644)
 
     # --- limites à la connexion
