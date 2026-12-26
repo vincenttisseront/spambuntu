@@ -78,8 +78,11 @@ revalidée sur la passerelle par `spambuntu_boxes.validate` ; `null` seulement s
 Fermée dès le premier ordre reçu de la passerelle (preuve que le canal marche) : le port 8443 n'est plus ouvert qu'en local. Rouverte par la passerelle, par `sudo spambuntu-boxes-link console open` sur le
 nœud (secours : passerelle en panne), ou dès que l'appairage est rompu. État dans `link.json` (`"console": "auto" | "open" | "closed"`), relu par le pare-feu. Le profil des téléphones (`/mobile/<jeton>`) passe par nginx, port 443.
 
+**Coupure pendant une modification** : l'ordre n'est pas rejoué, mais la configuration écrite sur le nœud est appliquée de nouveau au démarrage de l'agent (ou celle d'avant si Postfix ou
+Dovecot la refuse) : ce que la console affiche est ce que les services appliquent.
+
 `auto` : ouverte, jusqu'au premier ordre valide. `open` : demandée ouverte, un ordre ne la referme pas. `closed` : fermée ; elle repasse en `auto` si la passerelle refuse le certificat du nœud (appris en
-30 secondes au plus). Un état illisible laisse la console ouverte. SSH et les connexions depuis le nœud lui-même ne sont jamais fermés : `ssh -L 8443:127.0.0.1:8443 COMPTE@NŒUD` suffit pour la joindre.
+30 secondes au plus). Un état ou une liaison illisible laisse la console ouverte. SSH et les connexions depuis le nœud lui-même ne sont jamais fermés : `ssh -L 8443:127.0.0.1:8443 COMPTE@NŒUD` suffit pour la joindre.
 
 ### Mises à jour
 Le nœud Boîtes prend la version de la passerelle comme un worker : `GET /v1/update` et `/v1/update/bundle` sur 8446, `updater/spambuntu_update_node.py`, même signature, même contrôle de santé, même
