@@ -52,7 +52,7 @@ LABELS = {
     "account.imported": "Compte repris de la configuration existante", "account.rescue": "Compte réparé en ligne de commande",
     "role.save": "Rôle enregistré", "role.delete": "Rôle supprimé", "policy.update": "Règles d'accès modifiées",
     "token.create": "Jeton d'API créé", "token.delete": "Jeton d'API révoqué",
-    "config.update": "Réglages modifiés", "quarantine.release": "Message libéré", "quarantine.delete": "Message supprimé",
+    "config.update": "Réglages modifiés", "boxes.migration": "Migration grommunio lancée", "quarantine.release": "Message libéré", "quarantine.delete": "Message supprimé",
     "console.action": "Action dans la console", "service.start": "Tâche système lancée", "service.restart": "Service redémarré",
     "queue.flush": "File d'attente relancée", "queue.retry": "Messages en attente relancés", "queue.hold": "Messages en attente retenus",
     "queue.release": "Messages en attente relâchés", "queue.delete": "Messages en attente supprimés",

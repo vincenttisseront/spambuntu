@@ -3,6 +3,15 @@
 Le contenu de la section d'une version est publié comme notes de release et affiché dans la
 console web de l'appliance au moment de proposer la mise à jour.
 
+## [Non publié]
+
+### Nœud Boîtes
+- **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
+  repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les
+  contacts. L'analyse préalable ne modifie rien ; l'import se relance sans écraser ce qui a changé sur le nœud.
+- Non repris, listé dans le rapport : règles, transferts, réponses d'absence, partages et dossiers publics
+  (voir `docs/migration-grommunio.md`).
+
 ## [0.4.0] - 2026-12-25
 
 Cette version transforme le filtre en passerelle complète : neuf moteurs, un sandbox sur machine dédiée, un portail pour les

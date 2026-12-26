@@ -1,0 +1,14 @@
+[Unit]
+Description=Spambuntu - import du paquet grommunio
+# Démarrée par la console web via sudo (voir sudoers), sans argument libre : le paquet est lu dans son répertoire réservé à root.
+Wants=postgresql.service
+After=postgresql.service dovecot.service sogo.service
+ConditionPathExists=/opt/spambuntu/current/boxes/spambuntu_boxes_migrate.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-boxes-migrate import
+# La durée dépend du volume des messages.
+TimeoutStartSec=infinity
+Nice=10
+UMask=0077

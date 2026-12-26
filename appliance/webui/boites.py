@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 from flask import Blueprint, abort, current_app, make_response, redirect, render_template, request, url_for
 
+import boites_migration
 import listing
 import mobiles
 import qrsvg
@@ -226,6 +227,7 @@ def register(app, kit) -> None:
     kit.nav("Courrier", "aliases", "Alias", "link", "boites.aliases_page", order=20)
     kit.nav("Courrier", "domains", "Domaines", "globe", "boites.domains_page", order=30)
     kit.nav("Configuration", "settings", "Réglages", "settings", "boites.settings_page", order=10)
+    kit.nav("Configuration", "migration", "Migration", "download", "boites.migration_page", order=20)
 
     @app.get("/")
     @kit.require("dashboard.read")
@@ -520,4 +522,5 @@ def create_blueprint(kit) -> Blueprint:
         attempt(lambda cfg: cfg.update(values), "Réglages envoyés : application en cours…")
         return redirect(url_for("boites.settings_page"))
 
+    boites_migration.routes(bp, kit)
     return bp

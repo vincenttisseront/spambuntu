@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Migration · Spambuntu{% endblock %}
+{% block head %}{% if status.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h1>Migration depuis grommunio</h1>
+
+<section class="card">
+  <h2>1. Exporter depuis le serveur grommunio</h2>
+  <p>Copiez le script sur le serveur grommunio et lancez-le en root. Il ne modifie rien sur ce serveur et ne demande aucun mot de passe d'utilisateur.</p>
+  <p><a class="btn" href="{{ url_for('boites.migration_script') }}">{{ icon('download') }} Télécharger grommunio_export.py</a></p>
+  <pre class="preview">python3 grommunio_export.py --out /var/tmp/export-grommunio</pre>
+  <h2>2. Transférer le paquet sur ce nœud</h2>
+  <p>Depuis le serveur grommunio, envoyez-le par SSH avec le compte créé à l'installation de ce nœud :</p>
+  <pre class="preview">tar -C /var/tmp/export-grommunio -cf - . | ssh COMPTE@CE-NOEUD 'cat > export-grommunio.tar'</pre>
+  <p>Puis, sur ce nœud, placez-le dans le dossier réservé à root :</p>
+  <pre class="preview">sudo tar -C {{ package }} --no-same-owner -xf export-grommunio.tar
+rm export-grommunio.tar</pre>
+  <p class="muted small">Le paquet contient le courrier et les empreintes des mots de passe : supprimez-le des deux machines une fois la migration terminée.</p>
+</section>
+
+<section class="card">
+  <h2>3. Analyser puis importer</h2>
+  <p>L'analyse ne modifie rien. L'import crée les domaines, comptes et alias manquants, puis copie courrier, agendas, tâches et contacts.
+    Relancez l'export puis l'import pour reprendre ce qui a changé : ce qui a été modifié sur ce nœud n'est jamais écrasé.</p>
+  <div class="actions">
+    <form method="post" action="{{ url_for('boites.migration_start', action='plan') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" {% if status.running %}disabled{% endif %}>Analyser</button>
+    </form>
+    <form method="post" action="{{ url_for('boites.migration_start', action='import') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="primary" {% if status.running %}disabled{% endif %}>Importer</button>
+    </form>
+  </div>
+</section>
+
+{% if status %}
+{% set kind = 'Analyse' if status.action == 'plan' else 'Import' %}
+{% if status.running %}
+<div class="banner warning" role="status">{{ kind }} en cours{% if status.progress %} ({{ status.progress }} boîte(s)){% endif %}. La page se recharge seule.</div>
+{% elif status.ok %}
+<div class="banner success" role="status">{{ kind }} terminé{{ 'e' if status.action == 'plan' else '' }} le {{ finished }}.</div>
+{% else %}
+<div class="banner error" role="alert">{{ kind }} en échec ({{ finished }}) : {{ status.message }}</div>
+{% endif %}
+{% endif %}
+
+{% if summary %}
+<section class="card">
+  <h2>Contenu du paquet</h2>
+  <p class="muted small">Exporté de {{ status.source }} ({{ status.created }}).</p>
+  <ul>
+    <li>{{ summary.mailboxes }} boîte(s), {{ summary.mail }} message(s), {{ (summary.bytes / 1048576) | round(1) }} Mo</li>
+    <li>{{ summary.event }} événement(s), {{ summary.task }} tâche(s), {{ summary.contact }} contact(s)</li>
+    <li>Domaines à ajouter : {{ summary.domains | join(', ') or 'aucun' }}</li>
+    <li>Comptes à créer : {{ summary.created | length }} ; déjà présents : {{ summary.existing | length }} ; alias à créer : {{ summary.aliases | length }}</li>
+    {% if summary.locked %}<li>Sans mot de passe, à définir dans <a href="{{ url_for('boites.accounts_page') }}">Comptes</a> : {{ summary.locked | join(', ') }}</li>{% endif %}
+  </ul>
+</section>
+{% endif %}
+
+{% if accounts %}
+<div class="card tablecard scroll">
+  <table class="list">
+    <thead><tr><th>Compte</th><th>Messages ajoutés</th><th>Mis à jour</th><th>Agendas et contacts ajoutés</th><th>Mis à jour</th><th>Résultat</th></tr></thead>
+    <tbody>
+    {% for a in accounts %}
+      <tr>
+        <td class="addr">{{ a.address }}</td>
+        <td class="num">{{ a.mail.added if a.mail else '–' }}</td><td class="num">{{ a.mail.updated if a.mail else '–' }}</td>
+        <td class="num">{{ a.sogo.added if a.sogo else '–' }}</td><td class="num">{{ a.sogo.updated if a.sogo else '–' }}</td>
+        <td>{% if a.error %}<span class="pill">Erreur</span> {{ a.error }}{% else %}Repris{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% if notes %}
+<section class="card">
+  <h2>À vérifier</h2>
+  <ul>{% for n in notes %}<li>{{ n }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}
