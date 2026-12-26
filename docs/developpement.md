@@ -82,14 +82,14 @@ au moindre refus, tout est restauré.
   refusé par nftables (`admin/spambuntu_local.py`). Un nouveau client d'un port s'y ajoute, sinon il reçoit « connexion refusée ».
   Ports pris : 11332 à 11334 (Rspamd), 11340 (IA), 11341 (sandbox), 11342 (fichiers : YARA, politique), 11343 (liens et
   réécriture), 11344 à 11346 (réputation et contrôles SMTP), 8443 (console), 8444 (worker sandbox → passerelle), 8445 (portail),
-  8446 (nœuds Boîtes → passerelle).
+  8446 (nœuds Boîtes → passerelle), 11347 (archivage).
 * **Événements** : `common/spambuntu_events.py`, `emit("moteur", "genre", qid=…, verdict=…, threat=…)`, dans
   `/var/log/spambuntu/<moteur>/events.jsonl` (répertoire déclaré dans le manifeste : `install.sh` en tire aussi la rotation, faite avec le compte
   propriétaire). Jamais de contenu ni de secret. La console et le portail masquent les jetons de leurs journaux (`common/spambuntu_weblog.py`) : une
   nouvelle adresse qui porte un jeton s'ajoute à `PATHS`.
 * **Lua** : LuaJIT dans Rspamd 3.8.1. Les options d'un symbole identiques entre elles sont **dédoublonnées** par Rspamd :
   ne pas compter sur leur position si deux valeurs peuvent être égales, et les nommer (`folder:spam`, `spam:22`).
-* **Ordre des post-filtres** : analyses lentes (8, 9), règles (20), rétention du sandbox (25), réécriture (30), signature DKIM et
+* **Ordre des post-filtres** : analyses lentes (8, 9), règles (20), rétention du sandbox (25), copie vers l'archive (28), réécriture (30), signature DKIM et
   ARC (40, toujours la dernière à toucher au message). Un post-filtre placé après les règles demande
   `flags = "nostat,ignore_passthrough"`, sinon Rspamd le saute dès qu'une règle a décidé.
 * **Délai** : Rspamd abandonne un message au bout de 8 s par défaut, **sans appliquer les règles**. La section `threats` porte ce délai à 200 s,
@@ -158,6 +158,7 @@ def register(app, kit):
 * Couleurs : jetons de `style.css` seulement, thème clair et sombre. Icônes : `_icons.html`.
 * Textes : français, voix active, ce que l'utilisateur obtient ; une action garde le même nom de bout en bout ; une erreur
   dit ce qui s'est passé et quoi faire. Champ = libellé visible + aide reliée. Pas de `alert()` ni de `confirm()`.
+* Droit réservé (`RESERVED` dans `spambuntu_accounts.py`) : le rôle Administrateur ne l'a pas d'office, il peut le donner. Pour lire le courrier d'autrui.
 * Lecture ou action privilégiée : `kit.tool("spambuntu-xxx", [...])`, programme root qui valide ses arguments et répond en JSON,
   autorisé sous-commande par sous-commande dans `sudoers/<composant>`.
 * Chaque page est vérifiée par une capture à 1440 px et 390 px, claire et sombre (`tools/bench/shot.py`).
@@ -181,7 +182,7 @@ tools/bench/bench.sh down monbanc
 
 Le `systemctl` d'un banc est simulé. Avant une version, `tools/bench/vm.sh gateway --boots 2` puis `tools/bench/vm.sh sandbox` démarrent l'appliance
 dans une vraie machine virtuelle (noyau et systemd d'Ubuntu, cloud-init, AppArmor, installation comme l'ISO) et y rejouent les recettes. Comptez une
-heure sans KVM. Autres scénarios d'un banc : `parcours.py` (résumé et portail), `fraude.py` (IBAN et échanges détournés), `rejeu.py` (le rejeu décide-t-il comme Rspamd ?), `dmarc.py` (assistant DMARC), `verif_pj.py`, `verif_liens.py`, `regles.py`, `scenario_admin.py`,
+heure sans KVM. Autres scénarios d'un banc : `parcours.py` (résumé et portail), `fraude.py` (IBAN et échanges détournés), `rejeu.py` (le rejeu décide-t-il comme Rspamd ?), `archive.py` (archivage), `dmarc.py` (assistant DMARC), `verif_pj.py`, `verif_liens.py`, `regles.py`, `scenario_admin.py`,
 `cloisonnement.py`.
 
 Un moteur a : des tests unitaires (cas nominal, limites, entrées hostiles, service absent) et une vérification sur le banc.

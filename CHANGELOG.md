@@ -22,6 +22,15 @@ console web de l'appliance au moment de proposer la mise à jour.
 - Un nouvel IBAN est désormais signalé pendant 30 jours au lieu de 7, et n'est retenu que d'un message authentifié et livré sans marquage.
 - Correction : l'effacement de la base des expéditeurs figure dans le journal d'audit, et le service en tient compte sans redémarrage.
 
+### Archivage du courrier (désactivé par défaut)
+- **Copie chiffrée de chaque message accepté**, reçu ou envoyé, dans une chaîne d'empreintes qui révèle une copie modifiée, retirée ou ajoutée. Périmètre,
+  personnes exclues, durée de conservation et place se règlent dans la page « Archivage ». Horodatage par un tiers (RFC 3161) en option.
+- **Le courrier passe toujours** : archive en panne ou pleine, les messages sont livrés sans copie, la page et une alerte disent lesquels.
+- **Consultation réservée** à un nouveau droit, que même le rôle Administrateur n'a pas d'office (nouveau rôle « Archiviste ») : motif obligatoire, chaque
+  recherche, lecture et export au journal d'audit. Export vérifiable sans l'appliance. Gels juridiques.
+- Aucune conformité légale n'est revendiquée : `docs/archivage.md` dit ce que l'archive prouve, ce qu'elle ne prouve pas, et ce que votre organisation doit traiter (RGPD).
+- Sauvegarde : ajoutez « Clés de l'archive » à vos sauvegardes manuelles. Sans ces clés, l'archive est illisible.
+
 ### Nœud Boîtes
 - **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
   repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les

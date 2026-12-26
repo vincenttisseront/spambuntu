@@ -9,15 +9,16 @@ console refuse de toute façon une requête forgée.
 
 | Rôle | Peut |
 | --- | --- |
-| Administrateur | tout, y compris les comptes et le journal d'audit |
+| Administrateur | tout, y compris les comptes et le journal d'audit ; pas la lecture du courrier archivé, qu'il peut se faire donner ou donner (c'est tracé) |
 | Sécurité | quarantaine complète, menaces, règles et réglages ; voir l'état du système |
 | Assistance | quarantaine ordinaire et journal. Un message dangereux reste visible, mais ne peut être ni libéré ni supprimé |
 | Lecture seule | voir sans rien modifier |
+| Archiviste | l'archive du courrier seulement, avec un motif à chaque consultation ([archivage](archivage.md)) |
 
 Une page que le rôle peut seulement consulter reste lisible, avec ses formulaires inactifs et sans bouton. Un nouveau composant en profite sans
 rien prévoir : l'affichage est déduit du droit demandé par chaque vue.
 
-Des rôles personnalisés se composent droit par droit. Personne ne peut donner un droit qu'il n'a pas, et le dernier administrateur
+Des rôles personnalisés se composent droit par droit. Personne ne peut donner un droit qu'il n'a pas (seule exception : la lecture de l'archive, donnée par un administrateur), et le dernier administrateur
 local ne peut être ni supprimé, ni désactivé, ni rétrogradé.
 
 * **Création et réinitialisation** : la console affiche une seule fois un mot de passe provisoire, à changer à la première connexion.
