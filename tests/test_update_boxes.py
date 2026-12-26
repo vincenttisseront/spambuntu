@@ -338,6 +338,7 @@ def test_a_broken_version_is_undone_and_not_retried(scene, fault, expected):
     assert nodes.connections()[0]["state"] == "warn" and "Mise à jour en échec" in nodes.connections()[0]["detail"]
     before = (scene.tmp / "hooks.log").read_text()
     assert scene.run() == 0 and (scene.tmp / "hooks.log").read_text() == before                                       # pas en boucle
+    time.sleep(1)                                                                                                    # la copie de la configuration porte l'heure, à la seconde
     assert scene.run(now=True) == 1 and (scene.tmp / "hooks.log").read_text() != before and scene.state()["failures"] == 2
     scene.put("1.2.0")                                                                                               # version réparée : tout de suite
     assert scene.run() == 0 and scene.current() == "1.2.0"
