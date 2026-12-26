@@ -46,4 +46,5 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body.encode())
 
 
-http.server.HTTPServer(("10.77.0.1", 8098), Handler).serve_forever()
+if __name__ == "__main__":
+    http.server.HTTPServer(("10.77.0.1", 8098), Handler).serve_forever()

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Exécuté DANS la machine virtuelle de « vm.sh gateway --maj ». Démarrage 1 : mise à jour par une branche, demandée comme le fait la console,
 # puis une seconde coupée net pendant l'installation. Démarrage 2 : la machine doit être revenue seule à la version d'avant.
+[ -f /etc/systemd/system/vm-essai.service ] || { echo "à lancer seulement dans la machine virtuelle : ce script l'éteint" >&2; exit 1; }
 bad=0; ko() { echo "ÉCHEC $*"; bad=$((bad + 1)); }
 echo; echo "=== DEBUT ($(uptime -p))"
 for _ in $(seq 120); do [ "$(systemctl list-jobs --no-legend | grep -vc 'vm-essai\|graphical\|systemd-update-utmp-runlevel')" -gt 0 ] || break; sleep 5; done

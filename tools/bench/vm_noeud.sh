@@ -1,6 +1,7 @@
 #!/bin/bash
 # Exécuté DANS la machine virtuelle de « vm.sh boxes --passerelle ». Démarrage 1 : compte, appairage, ordres de la passerelle. Démarrage 2 : l'agent
 # doit s'être rebranché tout seul, et la console locale être restée fermée.
+[ -f /etc/systemd/system/vm-essai.service ] || { echo "à lancer seulement dans la machine virtuelle : ce script l'éteint" >&2; exit 1; }
 bad=0; ko() { echo "ÉCHEC $*"; bad=$((bad + 1)); }
 echo; echo "=== DEBUT ($(uptime -p))"
 for _ in $(seq 120); do [ "$(systemctl list-jobs --no-legend | grep -vc 'vm-essai\|graphical\|systemd-update-utmp-runlevel')" -gt 0 ] || break; sleep 5; done

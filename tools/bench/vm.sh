@@ -6,11 +6,14 @@
 #   tools/bench/vm.sh gateway [--boots 2]     passerelle ; --boots : nombre de démarrages successifs
 #   tools/bench/vm.sh sandbox                 worker (sans image de détonation)
 #   tools/bench/vm.sh boxes --passerelle BANC nœud Boîtes (Ubuntu 26.04) relié à une passerelle de bench.sh : appairage, ordres, redémarrage (vm_noeud.sh)
+#   tools/bench/vm.sh gateway --boites BANC   l'inverse : la passerelle en machine virtuelle, le nœud Boîtes dans un banc (vm_principal.sh)
 #   tools/bench/vm.sh gateway --maj           mise à jour par une branche, puis coupure de courant en pleine installation (vm_maj.sh)
 set -euo pipefail
 BASE="${BENCH_BASE:-/srv/bench}"; REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ROLE="${1:?gateway ou sandbox}"; BOOTS=1; ESSAI=vm_essai.sh; [ "${2:-}" != --boots ] || BOOTS="$3"
-NET=user; [ "${2:-}" != --passerelle ] || { BOOTS=2; ESSAI=vm_noeud.sh; NET=tap,ifname=vm0,script=no,downscript=no; PID="$(cat "$BASE/run/$3/pid")"; }
+NET=user; ICI=10.77.0.2; LA=10.77.0.1
+[ "${2:-}" != --boites ] || { ESSAI=vm_principal.sh; NET=tap,ifname=vm0,script=no,downscript=no; PID="$(cat "$BASE/run/$3/pid")"; ICI=10.77.0.1; LA=10.77.0.2; }
+[ "${2:-}" != --passerelle ] || { BOOTS=2; ESSAI=vm_noeud.sh; NET=tap,ifname=vm0,script=no,downscript=no; PID="$(cat "$BASE/run/$3/pid")"; }
 [ "${2:-}" != --maj ] || { BOOTS=2; ESSAI=vm_maj.sh; }
 W="$BASE/vm/$ROLE"; R="$W/racine"; SYSTEME=base; MODELE="$BASE/vm/modele"
 [ "$ROLE" != boxes ] || { SYSTEME=base-boxes; MODELE="$BASE/vm/modele-boxes"; }
@@ -45,7 +48,7 @@ rm -f "$R/usr/sbin/policy-rc.d" "$R/etc/resolv.conf"; ln -s ../run/systemd/resol
 echo "vm-$ROLE" > "$R/etc/hostname"; printf '127.0.0.1 localhost\n127.0.1.1 vm-%s.exemple.test vm-%s\n' "$ROLE" "$ROLE" > "$R/etc/hosts"
 echo '/dev/vda / ext4 defaults 0 1' > "$R/etc/fstab"
 mkdir -p "$R/etc/netplan" "$R/etc/cloud/cloud.cfg.d"
-printf 'network:\n  version: 2\n  ethernets:\n    tout:\n      match: {name: "e*"}\n      %s\n' "$([ "$NET" = user ] && echo 'dhcp4: true' || echo 'addresses: [10.77.0.2/24]')" > "$R/etc/netplan/50-vm.yaml"; chmod 600 "$R/etc/netplan/50-vm.yaml"
+printf 'network:\n  version: 2\n  ethernets:\n    tout:\n      match: {name: "e*"}\n      %s\n' "$([ "$NET" = user ] && echo 'dhcp4: true' || echo "addresses: [$ICI/24]")" > "$R/etc/netplan/50-vm.yaml"; chmod 600 "$R/etc/netplan/50-vm.yaml"
 printf 'datasource_list: [None]\nnetwork: {config: disabled}\npackage_update: false\npackage_upgrade: false\ncloud_init_modules: []\ncloud_config_modules: []\ncloud_final_modules: []\n' > "$R/etc/cloud/cloud.cfg.d/99-vm.cfg"
 : > "$R/etc/machine-id"
 mkdir -p "$R/root/spambuntu-install" "$R/bench/inbox"; cp -a "$REPO/appliance/." "$R/root/spambuntu-install/"; cp "$REPO/VERSION" "$R/root/spambuntu-install/VERSION"
@@ -87,8 +90,15 @@ truncate -s 8G "$W/disque.img"; mkfs.ext4 -q -F -d "$R" "$W/disque.img"; rm -rf 
 dans=()
 if [ "$NET" != user ]; then           # la machine virtuelle est branchée sur le réseau du banc de la passerelle
     dans=(nsenter -t "$PID" -n)
-    "${dans[@]}" sh -c 'ip link del vm0 2>/dev/null; ip tuntap add vm0 mode tap && ip addr add 10.77.0.1/24 dev vm0 && ip link set vm0 up'
-    "$REPO/tools/bench/bench.sh" exec "$3" sh -c 'nc -z 10.77.0.1 8098 || setsid python3 /bench/vm_passerelle.py > /bench/vm_passerelle.out 2>&1 < /dev/null &'
+    "${dans[@]}" sh -c "ip link del vm0 2>/dev/null; ip tuntap add vm0 mode tap && ip addr add $LA/24 dev vm0 && ip link set vm0 up"
+    [ "$2" = --boites ] || "$REPO/tools/bench/bench.sh" exec "$3" sh -c 'nc -z 10.77.0.1 8098 || setsid python3 /bench/vm_passerelle.py > /bench/vm_passerelle.out 2>&1 < /dev/null &'
+fi
+if [ "${2:-}" = --boites ]; then      # le nœud attend le code que la machine virtuelle écrit sur sa console série
+    ( for _ in $(seq 1500); do
+        code="$(tr -d '\r' < "$W/serie-1.log" 2>/dev/null | sed -n 's/^CODE //p' | head -1)"
+        if [ -n "$code" ]; then "$REPO/tools/bench/bench.sh" exec "$3" spambuntu-boxes-link pair --gateway 10.77.0.1 --code "$code"; break; fi
+        sleep 2
+    done ) &
 fi
 accel=tcg,thread=multi; cpu=max; [ ! -w /dev/kvm ] || { accel=kvm; cpu=host; }
 code=0
