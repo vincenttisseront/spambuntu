@@ -5,6 +5,7 @@ les valide, les applique et répond en JSON. Les routes rejoignent le blueprint 
 """
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from kit import changed_fields, form_bool, form_text
 
 TOOL = "spambuntu-boxes-identity"
 SHOWN = 100
+MAX_KEYTAB = 64 * 1024
 
 
 def path_of(path) -> Path:
@@ -90,7 +92,10 @@ def routes(bp, kit, working_config) -> None:
 
     def sso_page_for(section: dict, error=None, status=200, **extra):
         hostname = working_config()["hostname"]
-        return render_template("boites_sso.html", active="sso", cfg=section, error=error, hostname=hostname, stored=stored_secrets(),
+        settings = identity.load(path_of)
+        about = upd.read_json(path_of(identity.SETTINGS_PATH), {}).get("keytab")
+        return render_template("boites_sso.html", active="sso", cfg=section, windows=extra.pop("windows", settings["kerberos"]), keytab=about if isinstance(about, dict) else None,
+                               directory=settings["directory"]["enabled"], error=error, hostname=hostname, stored=stored_secrets(),
                                redirect_uri=identity.redirect_uri(hostname or "NOM-D-HÔTE"), **extra), status
 
     @bp.get("/connexion-unique")
@@ -115,6 +120,27 @@ def routes(bp, kit, working_config) -> None:
         if not result.get("ok"):
             return sso_page_for(checked["oidc"], str(result.get("error") or "Réglages refusés"), 422)
         current_app.extensions["spambuntu"].audit("config.update", section="connexion-unique", fields=changed_fields(current["oidc"], checked["oidc"]))
+        kit.flash("success", "Réglages appliqués. Le webmail redémarre : comptez une vingtaine de secondes.")
+        return redirect(url_for("boites.sso_page"))
+
+    @bp.post("/connexion-unique/windows")
+    @kit.require("config.write")
+    def windows_save():
+        current = identity.load(path_of)
+        raw = {"enabled": form_bool(request.form, "enabled"), "networks": [n for _, n in lines(request.form, "networks")]}
+        upload = request.files.get("keytab")
+        data = upload.read(MAX_KEYTAB + 1) if upload and upload.filename else b""
+        error = "Keytab : 64 Ko au plus" if len(data) > MAX_KEYTAB else None
+        if error is None:
+            try:
+                checked = identity.validate({**current, "kerberos": raw})
+                result = submit("apply", checked, {"keytab": base64.b64encode(data).decode()} if data else {})
+                error = None if result.get("ok") else str(result.get("error") or "Réglages refusés")
+            except boxcfg.BoxesError as exc:
+                error = str(exc)
+        if error:
+            return sso_page_for(current["oidc"], error, 422, windows=raw)
+        current_app.extensions["spambuntu"].audit("config.update", section="connexion-windows", fields=[*changed_fields(current["kerberos"], checked["kerberos"]), *(["keytab"] if data else [])])
         kit.flash("success", "Réglages appliqués. Le webmail redémarre : comptez une vingtaine de secondes.")
         return redirect(url_for("boites.sso_page"))
 

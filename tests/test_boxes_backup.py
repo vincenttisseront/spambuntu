@@ -107,7 +107,7 @@ def test_backup_is_private_and_complete(site):
         assert tar.extractfile("etc/spambuntu/tls/mail.crt").read() == b"certificat"        # le contenu, pas le lien
         assert tar.getmember(f"{VMAIL_USER}/.dovecot.sieve").linkname == "sieve/f.sieve"
     assert MSG in names and f"{VMAIL_USER}/Maildir/tmp" in names and f"{VMAIL_USER}/Maildir/tmp/partiel" not in names
-    assert "runuser -u postgres -- pg_dump -Fc sogo" in site.runner.calls
+    assert "runuser -u postgres -- pg_dump -Fc --exclude-table-data=sogo_openid sogo" in site.runner.calls
 
 
 def test_vmail_content_cannot_pull_in_other_files(site, tmp_path):

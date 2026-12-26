@@ -20,15 +20,16 @@
   <p class="ou"><a href="/sso/connexion">Revenir à la connexion</a></p>
   {% else %}
   {% if provider %}<a class="bouton" href="/sso/fournisseur">{{ provider }}</a>{% endif %}
+  {% if windows %}<a class="bouton{% if provider %} second{% endif %}" href="/sso/windows">Utiliser ma session Windows</a>{% endif %}
   {% if provider_logout %}<a class="bouton second" href="{{ provider_logout }}">Fermer aussi la session de l'entreprise</a>{% endif %}
-  {% if passwords %}{% if provider %}<p class="ou">ou avec un mot de passe</p>{% endif %}
+  {% if passwords %}{% if provider or windows %}<p class="ou">ou avec un mot de passe</p>{% endif %}
   <form method="post" action="/sso/connexion">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label for="adresse">Adresse électronique</label>
     <input id="adresse" name="adresse" value="{{ name }}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required{% if not name %} autofocus{% endif %}>
     <label for="motdepasse">Mot de passe</label>
     <input id="motdepasse" name="motdepasse" type="password" autocomplete="current-password" maxlength="256" required{% if name %} autofocus{% endif %}>
-    <button type="submit"{% if provider %} class="second"{% endif %}>Se connecter</button>
+    <button type="submit"{% if provider or windows %} class="second"{% endif %}>Se connecter</button>
   </form>
   {% endif %}
   {% endif %}

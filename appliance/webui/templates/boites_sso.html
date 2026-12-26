@@ -48,4 +48,20 @@
   {{ f.toggle('client_tokens', 'Accepter les jetons des logiciels de messagerie', cfg.client_tokens, 'IMAP et envoi par XOAUTH2 ou OAUTHBEARER, avec un jeton destiné à ce client. Outlook classique ne sait pas le faire avec votre fournisseur : il utilise l\'adresse et le mot de passe du compte.') }}
   <div class="actions form-actions"><button type="submit" class="primary">Appliquer</button><button type="submit" name="test" value="1">{{ icon('plug') }}Tester sans enregistrer</button></div>
 </form>
+
+<form method="post" action="{{ url_for('boites.windows_save') }}" class="card form" enctype="multipart/form-data">
+  <h2>Session Windows (Active Directory seul)</h2>{{ f.csrf() }}
+  {% if not directory %}<p class="banner info" role="status">Activez d'abord l'<a href="{{ url_for('boites.directory_page') }}">annuaire</a> : il dit à quelle boîte correspond chaque identifiant Windows.</p>{% endif %}
+  {{ f.toggle('enabled', 'Ouvrir le webmail avec la session Windows', windows.enabled, 'Kerberos, sans autre serveur : une personne connectée à son poste du domaine ouvre son webmail sans rien saisir.') }}
+  {{ f.lines('networks', 'Réseaux des postes du domaine', windows.networks, 'Un par ligne. Ces postes sont connectés d\'office ; ailleurs, la page propose un bouton.', 3, '10.0.0.0/8') }}
+  <div class="field"><label for="f-keytab">Keytab du compte de service</label>
+    <input id="f-keytab" name="keytab" type="file" aria-describedby="h-keytab">
+    <p class="hint-text" id="h-keytab">{% if keytab %}Enregistré : {{ keytab.principal }}@{{ keytab.realm }}, version {{ keytab.version }} ({{ keytab.enctypes|join(', ') }}). La console ne peut pas le relire.
+      {% else %}Créez-le sur un contrôleur de domaine avec les commandes ci-dessous. Seules ses clés AES pour ce nœud sont gardées.{% endif %}</p></div>
+  <details><summary>Commandes à lancer sur le contrôleur de domaine</summary>
+  <pre class="preview">New-ADUser svc-messagerie -Enabled $true -PasswordNeverExpires $true -KerberosEncryptionType AES256 -AccountPassword (Read-Host -AsSecureString)
+ktpass /out messagerie.keytab /princ HTTP/{{ hostname or 'NOM-D-HÔTE' }}@CORP.EXEMPLE.FR /mapuser CORP\svc-messagerie /crypto AES256-SHA1 /ptype KRB5_NT_PRINCIPAL /pass *</pre>
+  <p class="muted small">Remplacez CORP.EXEMPLE.FR par votre domaine, en majuscules. Le nom d'hôte doit être un enregistrement DNS de type A, et le webmail se trouver dans la zone Intranet local des postes.</p></details>
+  {{ f.save() }}
+</form>
 {% endblock %}

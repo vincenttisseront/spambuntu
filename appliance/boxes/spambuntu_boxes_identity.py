@@ -25,6 +25,7 @@ import base64
 import contextlib
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -70,6 +71,8 @@ DEFAULTS = {
     # Fournisseur OpenID Connect : Keycloak, Authentik, AD FS.
     "oidc": {"enabled": False, "issuer": "", "client_id": "", "private_ca": "", "scopes": "openid email profile", "claim": "email", "require_verified": True,
              "label": "Connexion de l'entreprise", "auto": True, "password_form": True, "client_tokens": False},
+    # Postes d'un domaine Active Directory, sans autre serveur (Negotiate).
+    "kerberos": {"enabled": False, "networks": []},
 }
 SECRET_NAMES = ("bind_password", "client_secret")
 # Un secret enregistré n'est réutilisé que vers la même destination : sinon un essai suffirait à l'envoyer ailleurs.
@@ -150,14 +153,29 @@ def _oidc(raw: dict) -> dict:
     return cfg
 
 
+def _kerberos(raw: dict, directory: dict) -> dict:
+    cfg = _section(raw, "kerberos")
+    _flag(cfg, "enabled")
+    if not isinstance(cfg["networks"], list) or len(cfg["networks"]) > 50:
+        raise IdentityError("Connexion Windows : 50 réseaux au plus")
+    try:
+        cfg["networks"] = list(dict.fromkeys(str(ipaddress.ip_network(n.strip(), strict=False)) for n in cfg["networks"]))
+    except (ValueError, AttributeError):
+        raise IdentityError("Connexion Windows : réseau invalide (exemple : 10.0.0.0/8)") from None
+    if cfg["enabled"] and not directory["enabled"]:
+        raise IdentityError("Connexion Windows : activez d'abord l'annuaire, qui dit à quelle boîte correspond chaque identifiant")
+    return cfg
+
+
 def redirect_uri(hostname: str) -> str:
     return f"https://{hostname}/sso/retour"
 
 
 def validate(raw) -> dict:
-    if not isinstance(raw, dict) or set(raw) - set(DEFAULTS) - {"stored"}:
+    if not isinstance(raw, dict) or set(raw) - set(DEFAULTS) - {"stored", "keytab"}:
         raise IdentityError("Réglages mal formés")
-    return {"directory": _directory(raw), "oidc": _oidc(raw)}
+    directory = _directory(raw)
+    return {"directory": directory, "oidc": _oidc(raw), "kerberos": _kerberos(raw, directory)}
 
 
 def active(settings: dict) -> bool:
@@ -193,6 +211,18 @@ def load_source(p=Path) -> dict:
     if not isinstance(users, dict) or not isinstance(owners, dict):
         raise IdentityError(f"Comptes de l'annuaire illisibles ({SOURCE_PATH})")
     return {"synced_at": 0, "groups": {}, **data, "users": users, "owners": owners}
+
+
+def read_keytab(text: str, hostname: str) -> tuple:
+    import spambuntu_boxes_kerberos as kerberos
+    if not hostname:
+        raise IdentityError("Connexion Windows : renseignez d'abord le nom d'hôte de messagerie (page Réglages)")
+    if not text:
+        raise IdentityError("Connexion Windows : déposez le keytab du compte de service")
+    try:
+        return kerberos.read_keytab(text, hostname)
+    except kerberos.KerberosError as exc:
+        raise IdentityError(f"Connexion Windows : {exc}") from None
 
 
 def merge_secrets(raw: dict, new: dict, settings: dict, before: dict, stored: dict) -> dict:
@@ -454,8 +484,12 @@ def plan(cfg: dict, p=Path) -> tuple:
     oidc = settings["oidc"]
     if oidc["enabled"] and not cfg["hostname"]:
         raise IdentityError("Connexion unique : renseignez d'abord le nom d'hôte de messagerie (page Réglages)")
+    keytab = None
+    if settings["kerberos"]["enabled"]:
+        keytab = read_keytab(stored.get("keytab", ""), cfg["hostname"])
     config = {"hostname": cfg["hostname"], "relay_secret": stored["relay_secret"],
               "oidc": {**oidc, "client_secret": stored.get("client_secret", "")} if oidc["enabled"] else None,
+              "kerberos": {"networks": settings["kerberos"]["networks"], "keytab": keytab[0], "realm": keytab[1]["realm"]} if keytab else None,
               "directory": {**{k: directory[k] for k in CONNECTION}, "verify": True, "bind_password": stored.get("bind_password", "")} if directory["enabled"] else None}
     dovecot = DOVECOT_TEMPLATE.replace("@INTROSPECTION@", textwrap.indent(INTROSPECTION, "  "))
     if directory["enabled"]:
@@ -542,11 +576,16 @@ def _apply(payload: dict) -> dict:
     settings = validate(payload.get("settings"))
     merged = merge_secrets(payload, payload.get("secrets") or {}, settings, before, stored)
     local = boxes.load_config()
+    keytab, about = (payload.get("secrets") or {}).get("keytab") or stored.get("keytab", ""), None
+    if keytab and isinstance(keytab, str) and (settings["kerberos"]["enabled"] or keytab != stored.get("keytab")):
+        merged["keytab"], about = read_keytab(keytab, local["hostname"])        # réduit aux seules clés utiles
+    elif keytab:
+        merged["keytab"], about = keytab, _read(SETTINGS_PATH, "Réglages de l'annuaire").get("keytab")
     if payload.get("confirm") is not True:
         lost = {a["address"] for a in effective(local, before, source)[0]["accounts"]} - {a["address"] for a in effective(local, settings, source)[0]["accounts"]}
         if lost:
             raise IdentityError(f"{len(lost)} compte(s) de l'annuaire n'existeraient plus sur ce nœud et leur courrier serait refusé : cochez la confirmation si c'est voulu")
-    files = {SETTINGS_PATH: (json.dumps({**settings, "stored": sorted(k for k in merged if k in SECRET_NAMES)}, indent=2, ensure_ascii=False) + "\n", 0o640, "spambuntu"),
+    files = {SETTINGS_PATH: (json.dumps({**settings, "stored": sorted(k for k in merged if k in SECRET_NAMES), **({"keytab": about} if about else {})}, indent=2, ensure_ascii=False) + "\n", 0o640, "spambuntu"),
              SECRETS_PATH: (json.dumps(merged) + "\n", 0o600, None)}
     previous = {path: path.read_text(encoding="utf-8") if path.is_file() else None for path in files}
     try:

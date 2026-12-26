@@ -417,3 +417,15 @@ def test_sso_page(directory):
 @pytest.mark.parametrize("change", [{"issuer": "http://sso.exemple.fr"}, {"issuer": "https://u:p@sso.exemple.fr"}, {"client_id": ""}, {"scopes": "email"}, {"claim": "a b"}, {"label": "<b>"}, {"private_ca": "x"}])
 def test_sso_settings_refused(directory, change):
     assert directory.post("/connexion-unique", **{**SSO, **change}, client_secret="x").status_code == 422 and not directory.calls
+
+
+def test_windows_session_settings(directory):
+    import io
+    directory.enable({})
+    assert "ktpass" in directory.get("/connexion-unique")
+    answer = directory.post("/connexion-unique/windows", enabled="on", networks="10.0.0.0/8\n192.168.1.0/24", keytab=(io.BytesIO(b"\x05\x02cle"), "x.keytab"))
+    sent = directory.calls[-1][2]
+    assert answer.status_code == 302 and sent["secrets"] == {"keytab": "BQJjbGU="} and sent["settings"]["kerberos"] == {"enabled": True, "networks": ["10.0.0.0/8", "192.168.1.0/24"]}
+    before = len(directory.calls)
+    assert directory.post("/connexion-unique/windows", enabled="on", networks="<x>").status_code == 422
+    assert directory.post("/connexion-unique/windows", enabled="on", keytab=(io.BytesIO(b"x" * 70000), "x")).status_code == 422 and len(directory.calls) == before

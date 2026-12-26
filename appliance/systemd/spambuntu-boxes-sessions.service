@@ -6,3 +6,5 @@ After=sogo.service
 Type=oneshot
 User=sogo
 ExecStart=/usr/sbin/sogo-tool expire-sessions 720
+# Copie des jetons du service de connexion, que SOGo note à chaque requête et ne relit pas. Échoue sans effet si ce service est inactif.
+ExecStart=-/usr/sbin/sogo-tool clean-openid-sessions

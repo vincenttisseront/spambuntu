@@ -81,6 +81,35 @@ comptes n'en ouvre aucun.
 - **Logiciels capables de XOAUTH2 ou OAUTHBEARER** : « Accepter les jetons des logiciels de messagerie ». Le jeton (JWT) doit être destiné à ce client (`aud` ou `azp`) ;
   il est aussi présenté à l'introspection du fournisseur. Une connexion IMAP déjà ouverte dure jusqu'à ce que le logiciel la ferme.
 
+## Active Directory seul : session Windows
+
+Sans Keycloak ni Entra, une personne connectée à son poste du domaine peut ouvrir le **webmail** sans rien saisir (Kerberos, SPNEGO). L'annuaire doit être activé.
+
+1. Sur un contrôleur de domaine, créez un compte de service et son keytab, avec les commandes affichées dans la page **Connexion unique**. AES seulement : un keytab
+   RC4 est refusé. Le mot de passe du compte ne doit plus changer ensuite, sinon refaites le keytab.
+2. Déposez le keytab, indiquez les réseaux des postes du domaine, appliquez.
+3. Par stratégie de groupe, placez `https://<nom d'hôte>` dans la zone **Intranet local** (Edge et Chrome la suivent ; sinon `AuthServerAllowlist`). Firefox :
+   `network.negotiate-auth.trusted-uris`.
+
+Le nom d'hôte doit être un enregistrement DNS de type A (avec un CNAME, le navigateur demande un ticket pour un autre nom), et l'heure du nœud juste à 5 minutes près.
+Un poste sans ticket reçoit la page de connexion ordinaire. Hors des réseaux indiqués, la page propose seulement un bouton, parce qu'un navigateur hors du domaine
+afficherait une fenêtre de mot de passe.
+
+- Le ticket est vérifié par le service de connexion lui-même (`python3-gssapi`), pas par un module de nginx : aucune identité ne circule dans un en-tête qu'un client pourrait
+  imiter. Le keytab, réduit aux clés AES de ce nœud, n'est lisible que par ce service.
+- Seuls les comptes du domaine Kerberos du keytab sont admis ; un domaine approuvé est refusé (le même identifiant y désigne quelqu'un d'autre).
+- Un ticket reste valable des heures après la désactivation du compte : l'annuaire est donc interrogé à chaque ouverture.
+
+Ce que cela ne couvre pas :
+
+| Usage | Avec Active Directory seul |
+| --- | --- |
+| Webmail | sans ressaisie (Kerberos) |
+| Outlook classique (IMAP, SMTP), CalDAV et CardDAV, mobiles | adresse et mot de passe Windows, vérifiés en LDAPS ; Outlook peut le mémoriser |
+
+Pour Outlook classique, la voie possible serait le mécanisme GSSAPI de Dovecot (`dovecot-gssapi`, SPN `imap/` et `smtp/`). Elle n'est pas livrée : nous n'avons pas pu vérifier
+qu'Outlook sait l'utiliser en IMAP. Après un changement de mot de passe Windows, Outlook redemande le nouveau.
+
 ## Service de connexion
 
 `spambuntu-boxes-sso.service` (127.0.0.1:11350, compte `spambuntu-sso`) tourne dès que l'annuaire ou la connexion unique sont activés. Il vérifie les mots de

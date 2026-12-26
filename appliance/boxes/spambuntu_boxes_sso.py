@@ -25,6 +25,7 @@ import contextlib
 import hashlib
 import hmac
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -43,6 +44,7 @@ HERE = Path(os.path.abspath(__file__)).parent
 sys.path[:0] = [str(HERE)] + [p for p in (str(HERE.parent / d) for d in ("mail", "config", "common")) if p not in sys.path]
 
 import spambuntu_boxes_identity as identity  # noqa: E402
+import spambuntu_boxes_kerberos as krb  # noqa: E402
 import spambuntu_boxes_oidc as oidc  # noqa: E402
 
 CONFIG_DIR = Path("/etc/spambuntu-sso")
@@ -226,6 +228,19 @@ class Directory:
         self.down_until = time.monotonic() + DOWN_TTL
         raise Unavailable("annuaire injoignable")
 
+    def present(self, account: dict) -> bool:
+        """L'entrée existe-t-elle encore, active ?"""
+        import spambuntu_ldap as ldapdir
+        if time.monotonic() < self.down_until:
+            raise Unavailable("annuaire injoignable")
+        for host in self.cfg["servers"]:
+            try:
+                return bool(self._current_dn(ldapdir, host, account))
+            except Exception as exc:                            # noqa: BLE001
+                print(f"Annuaire {host} : {ldapdir._explain(exc)}", file=sys.stderr)
+        self.down_until = time.monotonic() + DOWN_TTL
+        raise Unavailable("annuaire injoignable")
+
     def _current_dn(self, ldapdir, host: str, account: dict) -> str:
         """DN actuel de l'entrée, ou "" si elle a disparu ou est désactivée depuis la dernière synchronisation."""
         wanted = self._filter(account["id"])
@@ -374,6 +389,9 @@ class Service:
         self.store = Store(state_dir / "sessions.db")
         self.directory = Directory(self.config["directory"]) if self.config.get("directory") else None
         self.provider = oidc.Provider(self.config["oidc"]) if self.config.get("oidc") else None
+        windows = self.config.get("kerberos")
+        self.kerberos = krb.Acceptor(windows["keytab"], windows["realm"], state_dir) if windows else None
+        self.networks = [ipaddress.ip_network(n) for n in windows["networks"]] if windows else []
         self.bearers: dict = {}
         self.rechecks: dict = {}
         self.clients = Limiter(MAX_CLIENT_FAILURES, FAILURE_WINDOW)
@@ -396,6 +414,28 @@ class Service:
 
     def internal(self, address: str, account: dict) -> str:
         return identity.dav_secret(self.config["relay_secret"], address, account["stamp"])
+
+    def inside(self, client: str) -> bool:
+        """Poste d'un réseau interne : lui seul est interrogé d'office. Ailleurs, un navigateur afficherait une fenêtre de mot de passe."""
+        try:
+            address = ipaddress.ip_address(client)
+        except ValueError:
+            return False
+        return any(address in network for network in self.networks)
+
+    def windows_login(self, token: str) -> tuple:
+        """(adresse du compte ou None, réponse Kerberos)."""
+        name, answer = self.kerberos.login(token)
+        address = self.accounts.login_name(name)
+        account = self.accounts.get(address) if address else None
+        if account is None or self.directory is None:
+            print(f"Connexion Windows : aucun compte actif pour {name[:200]!r}", file=sys.stderr)
+            return None, answer
+        try:
+            # Un ticket reste valable des heures après la désactivation du compte : l'annuaire est interrogé.
+            return (address if self.directory.present(account) else None), answer
+        except Unavailable:
+            return address, answer                  # l'état de la dernière synchronisation vient d'être vérifié
 
     def form_login(self, name: str, password: str, client: str) -> str | None:
         """Adresse du compte, ou None. Réponse identique quel que soit le motif du refus."""
@@ -518,7 +558,7 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
 
     def form(error: str = "", name: str = "", status: int = 200, signed_out: bool = False, ask_code: bool = False, provider_logout: str = ""):
         value = browser() or secrets.token_urlsafe(32)
-        page = render_template("connexion.html", error=error, name=name, csrf=csrf(value), signed_out=signed_out, ask_code=ask_code, passwords=passwords_allowed(),
+        page = render_template("connexion.html", error=error, name=name, csrf=csrf(value), signed_out=signed_out, ask_code=ask_code, windows=service.kerberos is not None, passwords=passwords_allowed(),
                                provider=service.config["oidc"]["label"] if service.provider else "", provider_logout=provider_logout)
         return with_browser(app.make_response((page, status)), value)
 
@@ -557,9 +597,35 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
     @app.get("/sso/ouvrir")
     def start():
         """SOGo envoie ici toute personne sans session."""
+        if service.kerberos and service.inside(client()):
+            return with_windows()
         if service.provider and service.config["oidc"]["auto"]:
             return to_provider()
         return form()
+
+    @app.get("/sso/windows")
+    def with_windows():
+        """Session Windows (Kerberos). Sans ticket, le navigateur affiche la page qui accompagne le refus : la page de connexion ordinaire."""
+        if service.kerberos is None:
+            return form(status=404)
+        if request.host != service.config["hostname"]:          # le ticket est demandé pour le nom affiché dans la barre d'adresse
+            return redirect(f"https://{service.config['hostname']}/sso/windows", 302)
+        scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+        if scheme.lower() != "negotiate" or not token.strip():
+            page = form(status=401)
+            page.headers["WWW-Authenticate"] = "Negotiate"
+            return page
+        try:
+            address, answer = service.windows_login(token.strip())
+        except krb.KerberosError as exc:
+            print(f"Connexion Windows refusée : {exc}", file=sys.stderr)
+            return form("Votre session Windows n'a pas été acceptée. Connectez-vous avec votre adresse et votre mot de passe.", status=403)
+        if address is None:
+            return form("Votre session Windows est reconnue, mais aucune boîte aux lettres active ne lui correspond sur ce serveur.", status=403)
+        response = app.make_response(enter(address, "windows"))
+        if answer:
+            response.headers["WWW-Authenticate"] = f"Negotiate {answer}"
+        return response
 
     @app.get("/sso/fournisseur")
     def to_provider():
