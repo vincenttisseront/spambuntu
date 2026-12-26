@@ -32,6 +32,7 @@ if [ -z "$D" ]; then sievec "$DOVECOT/spambuntu/sieve/avant.sieve"; fi
 install -d -m 0755 "$POSTFIX" "$POSTFIX/spambuntu"
 install -m 0644 "$HERE/postfix/sender_self.regexp" "$POSTFIX/spambuntu/sender_self.regexp"
 install -m 0644 "$HERE/postfix/gateway_status.regexp" "$POSTFIX/spambuntu/gateway_status.regexp"
+install -m 0644 "$HERE/postfix/submission_commands.regexp" "$POSTFIX/spambuntu/submission_commands.regexp"
 # Tables générées par « spambuntu-boxes apply » : vides au départ, donc aucun domaine accepté (jamais de relais ouvert).
 # « held » : comptes dont les envois attendent (spambuntu-boxes-guard).
 for table in vmailbox_domains vmailbox virtual held; do
@@ -54,6 +55,7 @@ if [ -f "$POSTFIX/main.cf" ] && command -v postconf >/dev/null 2>&1; then
             "syslog_name=postfix/$name" \
             'content_filter=$spambuntu_internal_filter' \
             "smtpd_sasl_auth_enable=yes" \
+            "smtpd_command_filter=regexp:/etc/postfix/spambuntu/submission_commands.regexp" \
             "message_size_limit=52428800" \
             "smtpd_client_restrictions=permit_sasl_authenticated,reject" \
             "smtpd_sender_restrictions=check_sasl_access,texthash:/etc/postfix/spambuntu/held,reject_sender_login_mismatch" \

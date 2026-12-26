@@ -1,5 +1,6 @@
 """Courrier interne d'un nœud Boîtes : quand il passe par la passerelle, ce qui se passe quand elle se tait, réglages et avis à l'administrateur."""
 import json
+import re
 import smtplib
 import subprocess
 
@@ -285,3 +286,21 @@ def test_protection_page(admin, tmp_path):  # noqa: F811
     assert "attendent" not in admin.get("/")
     conf.write_text("{")
     assert "illisibles" in admin.get("/protection")
+
+
+def test_submission_and_redirections():
+    """Une redirection Sieve part au nom du compte : la passerelle refuserait l'expéditeur d'origine. AUTH= et les HELO démesurés n'arrivent pas au journal."""
+    conf = (ROOT / "appliance/boxes/dovecot/dovecot.conf").read_text()
+    assert "\nsieve_redirect_envelope_from = recipient\n" in conf
+    assert "smtpd_command_filter=regexp:/etc/postfix/spambuntu/submission_commands.regexp" in (ROOT / "appliance/boxes/configure.sh").read_text()
+    table = (ROOT / "appliance/boxes/postfix/submission_commands.regexp").read_text()
+    rules = [(re.compile(line[1:].rpartition("/")[0].replace("[[:space:]]", r"\s"), re.I), line.rpartition("/ ")[2]) for line in table.splitlines() if line.startswith("/")]
+
+    def seen(command):
+        for pattern, result in rules:
+            if m := pattern.search(command):
+                return result.replace("$1", m[1])
+        return command
+    assert seen('mail from:<a@x.fr> SIZE=5 AUTH="x, sasl_username=b@x.fr') == "mail from:<a@x.fr> SIZE=5"
+    assert seen("MAIL FROM:<auth=x@x.fr> BODY=8BITMIME") == "MAIL FROM:<auth=x@x.fr> BODY=8BITMIME"
+    assert seen("EHLO " + "a" * 300) == "EHLO nom-trop-long.invalid" and seen("EHLO poste") == "EHLO poste"
