@@ -701,7 +701,7 @@ def install(payload: dict, apply=None) -> None:
         ai_cfg = aicfg.validate(ai["config"])
         if ai_cfg["ca_file"] not in ("", str(aicfg.CA_PATH)) or ai["ca"] and not aicfg.PEM_RE.fullmatch(ai["ca"].strip()) or ai["token"] and not aicfg.TOKEN_RE.fullmatch(ai["token"]):
             raise ValueError
-        people = ldapdir.merge(payload["directory"], [])
+        people = ldapdir.merge({k: payload["directory"][k] for k in ("users", "groups")}, [])
         lists = {str(a).lower(): {k: [str(e) for e in v.get(k, [])] for k in users.KINDS} for a, v in payload["lists"].items() if users.ADDRESS_RE.fullmatch(str(a).lower())}
         links_key = _match(HEX64, payload["links_key"]) if payload["links_key"] else ""
 
@@ -887,8 +887,9 @@ def settle(current: dict, now: float, apply=None) -> bool:
     if not mark or not isinstance(payload, dict):
         return False
     try:
-        here = digest(shared_config())
-    except (SecoursError, mailcfg.MailError, Exception):    # noqa: BLE001 - réglages abîmés sur place : ceux de la principale les remplacent
+        # Un réseau de confiance ajouté sur place échapperait aux contrôles de connexion : il est retiré comme le reste.
+        here = "" if mailcfg.load_config()["trusted_networks"] else digest(shared_config())
+    except Exception:                                       # noqa: BLE001 - réglages abîmés sur place : ceux de la principale les remplacent
         here = ""
     if conf.get("digest") == mark and conf.get("local") == here:
         conf.update(at=int(now), error="")
@@ -1063,7 +1064,7 @@ def leave(payload: dict, apply=None, resolver=None) -> dict:
         users.publish_lists()
     audit("secours.leave", payload, principale=state["primary"]["host"], keep=keep, told=not told)
     done = ("Cette passerelle garde les réglages recopiés et devient autonome. Reste à faire ici : les réseaux de confiance (page Messagerie), l'annuaire, les clés DKIM, l'adresse du portail "
-            "et l'appairage des nœuds Boîtes. Les destinataires sont maintenant vérifiés auprès du serveur de messagerie."
+            "et l'appairage des nœuds Boîtes."
             if keep else "Appairage rompu : les réglages d'avant sont revenus. Les messages en quarantaine restent consultables ici.")
     return {"ok": True, "message": done + told}
 
@@ -1169,7 +1170,8 @@ def view(now: float | None = None) -> dict:
         current = live()
         out.update(primary=state["primary"], relay_since=current.get("relay_since", 0), primary_ok=current.get("primary_ok", 0), link_ok=current.get("link_ok", 0), refused=bool(current.get("refused")),
                    link_error=current.get("link_error", ""), config={k: current.get("config", {}).get(k) for k in ("at", "error")}, takeovers=list(reversed(current.get("takeovers", []))),
-                   relays=[{"relay": r, **v} for r, v in sorted(current.get("relays", {}).items())], restorable=(ETC / "avant.json").is_file())
+                   relays=[{"relay": r, **v} for r, v in sorted(current.get("relays", {}).items())], restorable=(ETC / "avant.json").is_file(),
+                   lifetime=config.load("smtp")["queue"]["lifetime"])
     if state["role"] == "principal":
         seen, address, report = last_report(now)
         published = mailcfg.read_json(STATE_DIR / "published.json", {}) or {}

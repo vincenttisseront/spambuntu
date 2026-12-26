@@ -188,7 +188,7 @@ def test_a_code_serves_once_for_fifteen_minutes(gateway, server, box, pair):
 
 def test_code_reserved_to_an_address(gateway):
     secret = pki.read_code(gateway.code("exemple.fr", address="10.0.0.6"))[0]
-    with pytest.raises(gw.StoreError, match="réservé au nœud 10.0.0.6"):
+    with pytest.raises(gw.StoreError, match="réservé à la machine 10.0.0.6"):
         gw.Pairing().use(secret, NODE_IP, time.time())
 
 

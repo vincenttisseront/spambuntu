@@ -111,7 +111,7 @@
     <dt>Principale vue pour la dernière fois</dt><dd>{{ data.primary_ok|timestamp if data.primary_ok else 'jamais' }}</dd>
     <dt>Dernier échange de réglages</dt><dd>{{ data.link_ok|timestamp if data.link_ok else 'jamais' }}</dd>
     <dt>Réglages conformes au</dt><dd>{{ data.config['at']|timestamp if data.config['at'] else 'jamais' }}</dd>
-    <dt>Courrier non livré gardé</dt><dd>selon la principale, page Connexion SMTP, File d'attente</dd>
+    <dt>Courrier non livré gardé</dt><dd>{{ data.lifetime }} jours</dd>
     <dt>Appairée le</dt><dd>{{ data.primary.paired_at|timestamp }}</dd>
   </dl>
   <p class="muted small">Restent propres à cette machine : son nom, ses certificats, son relais sortant, son portail et son résumé, ses comptes d'administration, ses sauvegardes. L'apprentissage du filtre n'est pas recopié.</p>
@@ -124,10 +124,10 @@
   {% call f.step('Ensuite', 'Que devient cette passerelle ?') %}
   {{ f.select('after', 'Réglages', [('restore', 'Remettre ceux d\'avant l\'appairage')] + [('keep', 'Garder ceux de la principale, pour la remplacer')] if data.restorable else [('keep', 'Garder ceux de la principale, pour la remplacer')], 'restore' if data.restorable else 'keep', 'Gardez-les si la principale est perdue : cette passerelle devient autonome et continue de recevoir votre courrier.') }}
   {% endcall %}
-  {% call f.step('Vérifier', 'Avant de rompre', 'En remettant les réglages d\'avant, cette passerelle refuse vos domaines. Retirez donc d\'abord son enregistrement MX et laissez partir le courrier en attente.') %}
+  <fieldset data-step="Vérifier" data-review-step><legend>Avant de rompre</legend><p class="muted wizard-intro">En remettant les réglages d'avant, cette passerelle refuse vos domaines. Retirez donc d'abord son enregistrement MX et laissez partir le courrier en attente.</p>
   {{ f.toggle('force', 'Rompre quand même', False, 'Même si un MX désigne encore cette passerelle ou si des messages attendent. À n\'utiliser que si vous savez pourquoi.') }}
   <label class="check"><input type="checkbox" name="confirm" required> Je confirme la rupture de l'appairage</label>
-  {% endcall %}
+  </fieldset>
   {{ f.save('Rompre l\'appairage') }}
 </form>
 {% endcall %}
@@ -160,9 +160,9 @@
   {% call f.step('Code', 'Code d\'appairage') %}
   {{ f.text('code', 'Code affiché par la principale', '', 'Tirets et minuscules sont sans importance.', required=True, mono=True) }}
   {% endcall %}
-  {% call f.step('Vérifier', 'Ce qui va changer ici', 'Domaines, règles, listes et réglages de filtrage de cette passerelle seront remplacés par ceux de la principale. Les réglages actuels sont gardés et reviennent si vous rompez l\'appairage.') %}
+  <fieldset data-step="Vérifier" data-review-step><legend>Ce qui va changer ici</legend><p class="muted wizard-intro">Domaines, règles, listes et réglages de filtrage de cette passerelle seront remplacés par ceux de la principale. Les réglages actuels sont gardés et reviennent si vous rompez l'appairage.</p>
   <label class="check"><input type="checkbox" name="confirm" required> Remplacer les réglages de cette passerelle</label>
-  {% endcall %}
+  </fieldset>
   {{ f.save('Appairer') }}
 </form>
 {% endcall %}
