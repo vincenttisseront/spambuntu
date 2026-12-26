@@ -66,24 +66,28 @@ def new_key(path: Path, mode: int = 0o600) -> None:
 
 
 def init(directory: Path = DIRECTORY, group: str = "spambuntu-sandbox-gw", server_name: str = SERVER_NAME, label: str = "Sandbox Spambuntu") -> bool:
-    """Crée l'autorité et le certificat de la passerelle s'ils n'existent pas. Renvoie True s'ils viennent d'être créés."""
-    if all((directory / n).is_file() for n in ("ca.crt", "ca.key", "passerelle.crt", "passerelle.key")):
-        return False
-    directory.mkdir(parents=True, exist_ok=True)
-    os.chmod(directory, 0o750)
-    if not (directory / "ca.crt").is_file():
-        new_key(directory / "ca.key", 0o640)
-        _openssl("req", "-x509", "-new", "-key", str(directory / "ca.key"), "-days", DAYS, "-subj", f"/O=Spambuntu/CN={label} " + secrets.token_hex(4),
-                 "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-out", str(directory / "ca.crt"))
-    new_key(directory / "passerelle.key", 0o640)
-    public = _openssl("pkey", "-in", str(directory / "passerelle.key"), "-pubout")
-    (directory / "passerelle.crt").write_bytes(sign(public, "/O=Spambuntu/CN=passerelle", f"subjectAltName=DNS:{server_name}\nextendedKeyUsage=serverAuth", directory))
-    with contextlib.suppress(KeyError, PermissionError, ImportError):
+    """Crée l'autorité et le certificat de la passerelle s'ils n'existent pas. Renvoie True s'ils viennent d'être créés. Les droits sont remis à
+    chaque fois : l'unité systemd qui lance ce programme restreint ceux des nouveaux fichiers (UMask), et le service ne lirait pas les siens."""
+    files = [directory / n for n in ("ca.crt", "ca.key", "passerelle.crt", "passerelle.key")]
+    created = not all(f.is_file() for f in files)
+    if created:
+        directory.mkdir(parents=True, exist_ok=True)
+        if not (directory / "ca.crt").is_file():
+            new_key(directory / "ca.key")
+            _openssl("req", "-x509", "-new", "-key", str(directory / "ca.key"), "-days", DAYS, "-subj", f"/O=Spambuntu/CN={label} " + secrets.token_hex(4),
+                     "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-out", str(directory / "ca.crt"))
+        new_key(directory / "passerelle.key")
+        public = _openssl("pkey", "-in", str(directory / "passerelle.key"), "-pubout")
+        (directory / "passerelle.crt").write_bytes(sign(public, "/O=Spambuntu/CN=passerelle", f"subjectAltName=DNS:{server_name}\nextendedKeyUsage=serverAuth", directory))
+    gid = -1
+    with contextlib.suppress(KeyError, ImportError):
         import grp
         gid = grp.getgrnam(group).gr_gid
-        for path in (directory, *directory.iterdir()):
+    for path in (directory, *files):
+        with contextlib.suppress(PermissionError):
             os.chown(path, 0, gid)
-    return True
+        os.chmod(path, 0o750 if path == directory else 0o640)
+    return created
 
 
 def verify(directory: Path = DIRECTORY) -> None:

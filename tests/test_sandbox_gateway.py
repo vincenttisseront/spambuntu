@@ -894,3 +894,17 @@ def test_ssl_context_refuses_old_protocols(authority, store):
     srv = gw.Server(("127.0.0.1", 0), store, authority)
     assert srv.context.minimum_version == ssl.TLSVersion.TLSv1_3
     srv.server_close()
+
+
+def test_the_service_can_read_its_authority_whatever_the_umask_of_its_unit(tmp_path):
+    """spambuntu-nodes.service lance « init » avec UMask=0077 : les certificats naissaient en 0600 root, et le port restait fermé."""
+    names, before = ("ca.crt", "ca.key", "passerelle.crt", "passerelle.key"), os.umask(0o077)
+    try:
+        assert pki.init(tmp_path / "pki") is True
+        modes = {n: (tmp_path / "pki" / n).stat().st_mode & 0o777 for n in names}
+        os.chmod(tmp_path / "pki" / "ca.crt", 0o600)                    # déjà posée avec de mauvais droits : réparée au démarrage suivant
+        assert pki.init(tmp_path / "pki") is False
+    finally:
+        os.umask(before)
+    assert set(modes.values()) == {0o640} and (tmp_path / "pki").stat().st_mode & 0o777 == 0o750
+    assert (tmp_path / "pki" / "ca.crt").stat().st_mode & 0o777 == 0o640
