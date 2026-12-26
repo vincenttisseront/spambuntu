@@ -298,7 +298,10 @@ function Get-Associations {
 }
 
 function Test-Contenu([string]$Adresse, [string]$Composant, [hashtable]$Acces) {
-    $document = Invoke-Dav $Adresse 'REPORT' '1' ($CorpsElements -f $Composant) @Acces
+    # Un agenda partagé qui répond mal ne doit pas empêcher de relier les autres. Un mot de passe refusé, si.
+    try { $document = Invoke-Dav $Adresse 'REPORT' '1' ($CorpsElements -f $Composant) @Acces }
+    catch [UnauthorizedAccessException] { throw }
+    catch { Write-Attention "Contenu non vérifié : $Adresse. $($_.Exception.Message)"; return $Composant -eq 'VEVENT' }
     return $null -ne $document.SelectSingleNode('/d:multistatus/d:response', (Get-Espaces $document))
 }
 
@@ -455,18 +458,28 @@ function New-Synchronisation {
     return , $options
 }
 
+function Test-MemeAdresse([string]$Une, [string]$Autre) {
+    # « %40 » ou « @ », barre finale, majuscules du nom d'hôte : la même collection. Une synchronisation saisie à la main doit être
+    # reconnue, sinon le même agenda serait synchronisé deux fois.
+    $a = $null; $b = $null
+    if (-not [Uri]::TryCreate($Une, [UriKind]::Absolute, [ref]$a) -or -not [Uri]::TryCreate($Autre, [UriKind]::Absolute, [ref]$b)) { return $false }
+    if ($a.Scheme -notin 'http', 'https' -or $a.Host -ne $b.Host) { return $false }
+    if ($a.Port -ne $b.Port -and -not ($a.IsDefaultPort -and $b.IsDefaultPort)) { return $false }
+    return [Uri]::UnescapeDataString($a.AbsolutePath).TrimEnd('/') -ceq [Uri]::UnescapeDataString($b.AbsolutePath).TrimEnd('/')
+}
+
 function Find-Synchronisation([Xml.XmlDocument]$Document, $Association) {
     foreach ($options in $Document.DocumentElement.SelectNodes('Options')) {
         $adresse = $options.SelectSingleNode('CalenderUrl')
         $correspondance = $options.SelectSingleNode('MappingConfiguration')
-        if ($null -ne $adresse -and $null -ne $correspondance -and $adresse.InnerText -ceq $Association.Adresse -and
+        if ($null -ne $adresse -and $null -ne $correspondance -and (Test-MemeAdresse $adresse.InnerText $Association.Adresse) -and
             $correspondance.GetAttribute('type', 'http://www.w3.org/2001/XMLSchema-instance') -ceq $Genres[$Association.Genre].Type) { return , $options }
     }
     return $null
 }
 
 function Save-Synchronisations {
-    # Ajoute ce qui manque ; pour une synchronisation déjà là, ne change que le dossier et le mot de passe.
+    # Ajoute ce qui manque ; pour une synchronisation déjà là, ne change que le dossier, le mot de passe et une adresse non chiffrée.
     param([string]$Fichier, [object[]]$Associations, [string]$Utilisateur, [Security.SecureString]$Secret, [int]$Jours)
     $document = Read-Tableau $Fichier 'ArrayOfOptions'
     $ajouts = 0
@@ -476,6 +489,15 @@ function Save-Synchronisations {
             $options = New-Synchronisation $document $association $Utilisateur $Jours
             [void]$document.DocumentElement.AppendChild($options)
             $ajouts++
+        }
+        $ancienne = [string]$options.SelectSingleNode('CalenderUrl').InnerText
+        $dossiers = foreach ($nom in 'OutlookFolderEntryId', 'OutlookFolderStoreId') { $noeud = $options.SelectSingleNode($nom); if ($null -ne $noeud) { $noeud.InnerText } else { '' } }
+        $chiffree = $ancienne -match '\Ahttps://'
+        if (-not $chiffree) { Set-Champ $options 'CalenderUrl' $association.Adresse }        # jamais de mot de passe en clair
+        if (-not $chiffree -or $dossiers[0] -cne $association.EntryId -or $dossiers[1] -cne $association.StoreId) {
+            # Le connecteur range sous cet identifiant la liste des éléments déjà vus. Gardée avec un autre dossier, elle lui ferait
+            # croire que tout a été supprimé dans Outlook, et il viderait l'agenda du serveur. Un nouvel identifiant repart de zéro.
+            Set-Champ $options 'Id' ([Guid]::NewGuid().ToString())
         }
         $protege = Protect-Secret $Secret
         Set-Champ $options 'OutlookFolderEntryId' $association.EntryId
@@ -487,6 +509,12 @@ function Save-Synchronisations {
     }
     Write-Tableau $document $Fichier
     return $ajouts
+}
+
+function Test-CertificatIgnore {
+    # Réglage du connecteur, commun à toutes ses synchronisations : il accepte alors n'importe quel certificat.
+    $cle = Get-Item -LiteralPath 'HKCU:\Software\CalDavSynchronizer' -ErrorAction SilentlyContinue
+    return $null -ne $cle -and [int]$cle.GetValue('DisableCertificateValidation', 0) -ne 0
 }
 
 function Set-OptionsGenerales {
@@ -741,14 +769,15 @@ function Get-DossierParDefaut($Session, $Magasin, [int]$Numero) {
 }
 
 function Get-SousDossier($Parent, [string]$Nom, [int]$Numero, [int]$Element, [hashtable]$Pris) {
-    # Sous-dossier du bon type portant ce nom, créé au besoin. Deux collections de même nom ont deux dossiers.
+    # Sous-dossier vide du bon type portant ce nom, créé au besoin. Deux collections de même nom ont deux dossiers. Un dossier déjà
+    # rempli n'est jamais repris : son contenu partirait sur le serveur ou, pour un agenda en lecture seule, serait effacé.
     for ($rang = 1; $rang -le 50; $rang++) {
         $candidat = $Nom
         if ($rang -gt 1) { $candidat = "$Nom ($rang)" }
         $trouve = $null
         foreach ($dossier in $Parent.Folders) { if ([string]$dossier.Name -eq $candidat) { $trouve = $dossier; break } }
         if ($null -eq $trouve) { return $Parent.Folders.Add($candidat, $Numero) }
-        if ($trouve.DefaultItemType -eq $Element -and -not $Pris.ContainsKey([string]$trouve.EntryID)) { return $trouve }
+        if ($trouve.DefaultItemType -eq $Element -and $trouve.Items.Count -eq 0 -and -not $Pris.ContainsKey([string]$trouve.EntryID)) { return $trouve }
     }
     throw "Impossible de créer le dossier « $Nom » dans Outlook."
 }
@@ -761,7 +790,11 @@ function Join-Dossiers($Acces, [object[]]$Associations, [string]$FichierOptions)
     }
     $pris = @{}
     $document = $null
-    if ($FichierOptions -and (Test-Path -LiteralPath $FichierOptions)) { $document = Read-Tableau $FichierOptions 'ArrayOfOptions' }
+    if ($FichierOptions -and (Test-Path -LiteralPath $FichierOptions)) {
+        $document = Read-Tableau $FichierOptions 'ArrayOfOptions'
+        # Dossiers déjà reliés, à ce serveur ou à un autre : y relier une seconde collection mélangerait les deux.
+        foreach ($noeud in $document.DocumentElement.SelectNodes('Options/OutlookFolderEntryId')) { if ($noeud.InnerText) { $pris[$noeud.InnerText] = $true } }
+    }
     $restantes = @()
     foreach ($association in $Associations) {
         $connue = $null
@@ -779,7 +812,7 @@ function Join-Dossiers($Acces, [object[]]$Associations, [string]$FichierOptions)
         $genre = $Genres[$association.Genre]
         $defaut = Get-DossierParDefaut $Acces.Session $magasin $genre.Dossier
         $dossier = $defaut
-        if (-not $association.Personnel -or $pris.ContainsKey([string]$defaut.EntryID)) {
+        if (-not $association.Personnel -or $association.LectureSeule -or $pris.ContainsKey([string]$defaut.EntryID)) {
             $dossier = Get-SousDossier $defaut $association.Nom $genre.Dossier $genre.Element $pris
         } elseif ($defaut.Items.Count -gt 0) {
             # Un dossier déjà rempli serait envoyé au serveur : c'est à l'utilisateur de le dire.
@@ -810,6 +843,10 @@ function Read-Identifiants([string]$NomServeur, [string]$Valeur) {
 
 function Invoke-Configuration([string]$NomServeur, [string]$Valeur) {
     if (Test-Administrateur) { Write-Attention "Outil lancé en administrateur : Outlook doit l'être aussi, sinon ils ne pourront pas se parler." }
+    Clear-ReglagesTemporaires                               # restes d'un lancement interrompu, même si celui-ci échoue plus loin
+    if (Test-CertificatIgnore) {
+        throw "Le connecteur est réglé pour ne pas vérifier les certificats : votre mot de passe pourrait être envoyé à un autre serveur. Ruban « CalDav Synchronizer », General Options : décochez « Disable Certificate Validation », puis relancez."
+    }
     $chemin = Get-CheminOutlook
     $branche = Get-BranchesOutlook $chemin
     Write-Etape 'Votre compte'

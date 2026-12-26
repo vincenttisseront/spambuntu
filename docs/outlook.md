@@ -71,10 +71,13 @@ la sauvegarde du nœud : redéposez-le après une restauration sur une machine n
   différence et rien n'est lancé. Le connecteur ne cherche plus lui-même ses mises à jour : elles suivent celles de Spambuntu.
 - **Synchronisations** : `%LOCALAPPDATA%\CalDavSynchronizer\profiles.xml` et `<GUID>\options.xml`. Les synchronisations d'autres serveurs sont gardées ; l'original est
   copié en `.avant-spambuntu.bak`. Le mot de passe y est chiffré par Windows (DPAPI) pour cet utilisateur, au format du connecteur.
+- **Dossiers d'Outlook** : l'outil ne relie jamais un sous-dossier déjà rempli ni un dossier déjà synchronisé, même avec un autre serveur ; il en crée un à côté.
+  Si le dossier d'une synchronisation a disparu, elle repart de zéro dans un nouveau dossier : rien n'est effacé sur le serveur.
 - **Registre, provisoirement** : `Outlook\AutoDiscover\ExcludeExplicitO365Endpoint` et `Outlook\setup\DisableOffice365SimplifiedAccountCreation`, sous
   `HKCU\Software\Microsoft\Office\<version>`. Documentés par Microsoft ([Autodiscover](https://support.microsoft.com/en-US/Outlook/outlook-2016-implementation-of-autodiscover),
   [assistant simplifié](https://support.microsoft.com/en-ca/help/3189194/how-to-disable-simplified-account-creation-in-outlook)), ils font passer Outlook par votre serveur plutôt que par
   Microsoft 365. Posés le temps d'ajouter le compte, puis retirés ; une valeur déjà présente n'est pas touchée.
+  Si la fenêtre de l'outil est fermée brutalement, ils restent jusqu'au lancement suivant, qui les retire en premier.
 - **Compte de courrier** : l'outil n'écrit pas dans les profils d'Outlook, dont le format n'est pas documenté. L'utilisateur ajoute le compte, Outlook lit les réglages.
 
 ### Sécurité
@@ -82,6 +85,8 @@ la sauvegarde du nœud : redéposez-le après une restauration sur une machine n
   le nom du nœud et les domaines : la réponse est la même que l'adresse existe ou non. On peut en revanche savoir qu'un domaine est hébergé ici.
 - XML reçu : 8 Ko au plus, DOCTYPE et entités refusés, 10 demandes par seconde et par adresse IP (rafale de 40). Sans TLS, seulement une redirection vers le nom du nœud.
 - Le script est identique sur tous les nœuds. Le nom du serveur est dans `reglages.json`, lu comme une donnée et refusé s'il n'est pas un nom d'hôte.
+- L'outil s'arrête si le connecteur est réglé pour ne pas vérifier les certificats (« Disable Certificate Validation »).
+- Le connecteur, lui, suit les redirections du serveur en renvoyant le mot de passe : n'ajoutez pas de redirection de `/SOGo/dav/` vers un autre serveur.
 - `Installer.cmd` lève la politique d'exécution pour ce seul lancement. Le script n'est pas signé.
 
 ### Fonctionnement

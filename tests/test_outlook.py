@@ -6,11 +6,14 @@ import os
 import re
 import shutil
 import socket
+import ssl
 import struct
 import subprocess
 import sys
 import threading
+import time
 import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -257,7 +260,101 @@ def test_powershell_tool(tmp_path):
     assert "passe" not in "".join(p.read_text() for p in tmp_path.rglob("outlook.log"))
 
 
+class FakeDav(BaseHTTPRequestHandler):
+    """SOGo réduit à ce que l'outil demande. Une adresse « detourne » est redirigée ; un agenda partagé refuse les recherches."""
+    def do_PROPFIND(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.seen.append((self.command, self.path, self.headers.get("Authorization")))
+        if "/vol/" in self.path or "detourne" in self.path:
+            return self.answer(302, b"", "/vol/")
+        if "refuse" in self.path:
+            return self.answer(401, b"")
+        if self.command == "REPORT":
+            return self.answer(403, b"")
+        kind = "C:calendar" if "/Calendar/" in self.path else "R:addressbook"
+        rows = "".join(f"<D:response><D:href>{self.path}{name}/</D:href><D:propstat><D:status>HTTP/1.1 200 OK</D:status><D:prop><D:resourcetype><{kind}/></D:resourcetype>"
+                       f"<D:displayname>{name}</D:displayname></D:prop></D:propstat></D:response>" for name in ("personal", "partage"))
+        self.answer(207, ('<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:R="urn:ietf:params:xml:ns:carddav">'
+                          f"{rows}</D:multistatus>").encode())
+    do_REPORT = do_PROPFIND
+
+    def answer(self, code, body, location=""):
+        self.send_response(code)
+        if location:
+            self.send_header("Location", f"https://localhost:{self.server.server_port}{location}")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+
+@pytest.mark.skipif(not PWSH or not shutil.which("openssl"), reason="PowerShell ou openssl absent")
+def test_powershell_password_only_goes_to_the_verified_server(tmp_path):
+    cert, key = tmp_path / "c.pem", tmp_path / "k.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-days", "2", "-subj", "/CN=localhost",
+                    "-addext", "subjectAltName=DNS:localhost"], check=True, capture_output=True)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    with ThreadingHTTPServer(("127.0.0.1", 0), FakeDav) as server:
+        server.seen, server.handle_error = [], lambda *_: None
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        def run(trusted):
+            env = {**{k: v for k, v in os.environ.items() if "proxy" not in k.lower() and not k.startswith("SSL_CERT")}, "HOME": str(tmp_path),
+                   "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1", "POWERSHELL_TELEMETRY_OPTOUT": "1", **({"SSL_CERT_FILE": str(cert)} if trusted else {})}
+            server.seen.clear()
+            r = subprocess.run([PWSH, "-NoProfile", "-File", str(ROOT / "tests/data/outlook_reseau.ps1"), "-Outil", str(TOOL), "-Hote",
+                                f"localhost:{server.server_port}"], capture_output=True, text=True, timeout=120, env=env)
+            assert r.returncode == 0 and "secret-de-labo" not in r.stdout + r.stderr, r.stdout + r.stderr
+            return r.stdout
+        try:
+            out = run(True)
+            assert "jean@exemple.fr : evenements=personal ; taches=personal ; evenements=partage ; contacts=personal ; contacts=partage" in out
+            assert "detourne@exemple.fr : " in out and "code 302" in out and not [s for s in server.seen if "/vol/" in s[1]]
+            assert "refuse@exemple.fr : UnauthorizedAccessException" in out
+            assert all(s[2].startswith("Basic ") for s in server.seen) and server.seen
+            assert run(False).count("certificat du serveur n'est pas reconnu") == 3 and not server.seen
+        finally:
+            server.shutdown()
+
+
 # ------------------------------------------------------------------ DNS
+
+def test_dns_over_tcp_has_a_total_deadline(monkeypatch):
+    """Serveur DNS hostile qui envoie un octet de temps en temps : la console n'attend pas la fin."""
+    monkeypatch.setattr(clientsdns, "TIMEOUT", 0.5)
+    here, there = socket.socketpair()
+    monkeypatch.setattr(clientsdns.socket, "create_connection", lambda *_a, **_k: here)
+    stop = threading.Event()
+
+    def drip():
+        there.sendall(b"\xff\xff")
+        while not stop.wait(0.1):
+            try:
+                there.sendall(b"x")
+            except OSError:
+                return
+    thread = threading.Thread(target=drip, daemon=True)
+    thread.start()
+    start = time.monotonic()
+    try:
+        with pytest.raises(OSError):
+            clientsdns.Client("192.0.2.1")._tcp("192.0.2.1", b"q")
+        assert time.monotonic() - start < 2
+    finally:
+        stop.set()
+        thread.join()
+        there.close()
+    here, there = socket.socketpair()
+    monkeypatch.setattr(clientsdns.socket, "create_connection", lambda *_a, **_k: here)
+    there.sendall(b"\0\3ab")
+    threading.Timer(0.1, there.sendall, (b"c",)).start()
+    assert clientsdns.Client("192.0.2.1")._tcp("192.0.2.1", b"q") == b"abc"
+    there.close()
+
 
 def reply(name, rtype, answers, ident=7, flags=0x8180, asked=None):
     out = struct.pack(">6H", ident, flags, 1, len(answers), 0, 0) + clientsdns.encode_name(asked or name) + struct.pack(">2H", rtype, 1)

@@ -151,7 +151,22 @@ $associations[0].EntryId = 'E-neuf'
 Assert ((Save-Synchronisations $fichier $associations 'jean@exemple.fr' $nouveau 90) -eq 0) 'aucun ajout'
 $encore = [Relecture]::Options([IO.File]::ReadAllText($fichier))
 Assert ($encore.Count -eq 5 -and $encore[4].Name -ceq 'Autre serveur' -and -not $encore[4].ProtectedPassword) 'synchronisation étrangère intacte'
-Assert ($encore[0].Id -eq $agenda.Id -and $encore[0].SynchronizationIntervalInMinutes -eq 60 -and $encore[0].OutlookFolderEntryId -ceq 'E-neuf') 'réglages gardés'
+Assert ($encore[0].SynchronizationIntervalInMinutes -eq 60 -and $encore[0].OutlookFolderEntryId -ceq 'E-neuf') 'réglages gardés'
+# Le connecteur garde par identifiant la liste des éléments vus : avec un autre dossier, il effacerait ceux du serveur.
+Assert ($encore[0].Id -ne $agenda.Id) 'dossier changé : nouvel identifiant'
+Assert ($encore[1].Id -eq $taches.Id -and $encore[2].Id -eq $carnet.Id -and $encore[3].Id -eq $partage.Id) 'dossier inchangé : même identifiant'
+# Synchronisation saisie à la main : même collection écrite autrement.
+Assert (Test-MemeAdresse 'https://COURRIER.exemple.fr:443/SOGo/dav/jean%40exemple.fr/Calendar/personal' "${base}personal/") 'même collection'
+foreach ($autre in 'https://autre.fr/SOGo/dav/jean@exemple.fr/Calendar/personal/', "${base}zoe/", 'https://courrier.exemple.fr:8443/SOGo/dav/jean@exemple.fr/Calendar/personal/',
+    'file:///SOGo/dav/jean@exemple.fr/Calendar/personal/', 'x', '') { Assert (-not (Test-MemeAdresse $autre "${base}personal/")) "autre collection : $autre" }
+$document = Read-Tableau $fichier 'ArrayOfOptions'
+$document.SelectSingleNode('/ArrayOfOptions/Options[1]/CalenderUrl').InnerText = 'https://courrier.exemple.fr/SOGo/dav/jean%40exemple.fr/Calendar/personal'
+$document.SelectSingleNode('/ArrayOfOptions/Options[2]/CalenderUrl').InnerText = 'http://courrier.exemple.fr/SOGo/dav/jean%40exemple.fr/Calendar/personal/'
+Write-Tableau $document $fichier
+Assert ((Save-Synchronisations $fichier $associations 'jean@exemple.fr' $nouveau 0) -eq 0) 'saisie à la main reconnue : aucun doublon'
+$manuel = [Relecture]::Options([IO.File]::ReadAllText($fichier))
+Assert ($manuel[0].Id -eq $encore[0].Id -and $manuel[0].CalenderUrl -match 'jean%40') 'adresse équivalente laissée telle quelle'
+Assert ($manuel[1].CalenderUrl -ceq "${base}personal/" -and $manuel[1].Id -ne $encore[1].Id) 'adresse sans TLS remplacée'
 Assert ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($encore[0].ProtectedPassword)) -ceq 'nouveau') 'mot de passe remplacé'
 [IO.File]::WriteAllText($fichier, 'cassé')
 Assert-Refus { Save-Synchronisations $fichier $associations 'jean@exemple.fr' $secret 0 } 'laissé tel quel'
@@ -177,6 +192,42 @@ Assert ($script:Questions -eq 1) 'question posée pour le dossier déjà rempli'
 Assert ($associations[0].EntryId -cne $dossiers[9].EntryID -and $dossiers[9].Folders.Count -eq 2) 'dossier séparé et agenda partagé créés'
 Assert ($associations[1].EntryId -ceq $dossiers[13].EntryID -and $associations[2].EntryId -ceq $dossiers[10].EntryID) 'dossiers par défaut'
 Assert (@($associations | ForEach-Object { $_.EntryId } | Select-Object -Unique).Count -eq 4) 'un dossier par association'
+
+# Un sous-dossier déjà rempli n'est jamais repris (son contenu serait envoyé, ou effacé par un agenda en lecture seule).
+$local = $dossiers[9].Folders.Add('Fériés', 9)
+$local.Items.Count = 7
+$feries = New-Essai 'evenements' 'Fériés' 'feries' $true
+Join-Dossiers $faux @($feries) ''
+Assert ($feries.EntryId -cne $local.EntryID -and $dossiers[9].Folders[-1].Name -ceq 'Fériés (2)') 'dossier local rempli laissé de côté'
+$rang = $dossiers[9].Folders.Count
+Join-Dossiers $faux @($feries) ''
+Assert ($dossiers[9].Folders.Count -eq $rang) 'dossier vide repris après une interruption'
+function Read-Accord([string]$Question) { $script:Questions++; return $true }
+$script:Questions = 0
+$seul = New-Essai 'evenements' 'Agenda' 'personal' $true
+Join-Dossiers $faux @($seul) ''
+Assert ($script:Questions -eq 0 -and $seul.EntryId -cne $dossiers[9].EntryID) 'lecture seule : jamais le dossier par défaut'
+# Dossier par défaut déjà relié à un autre serveur.
+$pre = Join-Path $Travail 'pre.xml'
+$document = Read-Tableau $pre 'ArrayOfOptions'
+$etranger = $document.DocumentElement.AppendChild($document.CreateElement('Options'))
+Add-Champs $etranger @(@('CalenderUrl', 'https://autre.exemple/'), @('OutlookFolderEntryId', $dossiers[10].EntryID))
+Write-Tableau $document $pre
+$carnet = New-Essai 'contacts' 'Carnet' 'personal' $false
+Join-Dossiers $faux @($carnet) $pre
+Assert ($carnet.EntryId -cne $dossiers[10].EntryID -and $script:Questions -eq 0) 'dossier d''un autre serveur laissé seul'
+
+# --- Un lancement qui échoue retire d'abord les réglages temporaires du précédent ; certificats ignorés par le connecteur ---
+$script:Retraits = 0; $script:Ignore = 0
+function Clear-ReglagesTemporaires { $script:Retraits++ }
+function Test-Administrateur { return $false }
+function Get-CheminOutlook { throw 'pas d''Outlook' }
+function Get-Item([string]$LiteralPath, $ErrorAction) { New-Object PSObject | Add-Member -PassThru -MemberType ScriptMethod -Name GetValue -Value { param($n, $d) $script:Ignore } }
+Assert-Refus { Invoke-Configuration 'courrier.exemple.fr' 'jean@exemple.fr' } 'pas d''Outlook'
+Assert ($script:Retraits -eq 1) 'réglages temporaires retirés avant tout échec'
+$script:Ignore = 1
+Assert-Refus { Invoke-Configuration 'courrier.exemple.fr' 'jean@exemple.fr' } 'ne pas vérifier les certificats'
+Remove-Item Function:Get-Item
 
 # --- Comptes d'Outlook ---
 $comptes = @((New-Object PSObject -Property @{ SmtpAddress = 'JEAN@exemple.fr'; AccountType = 0 }))
