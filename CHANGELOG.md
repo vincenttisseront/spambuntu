@@ -9,6 +9,8 @@ console web de l'appliance au moment de proposer la mise à jour.
 - **Courrier interne filtré** : les messages entre deux boîtes du nœud passent par la passerelle appairée, qui arrête programmes malveillants et hameçonnage
   envoyés par un compte piraté. Des règles propres au courrier interne évitent de le traiter comme un message d'Internet. Passerelle arrêtée : il attend, rien n'est
   perdu, et l'administrateur est prévenu. Activé par un nouvel appairage ; sur un nœud déjà appairé, activez-le dans la page Protection.
+- **Retrait après livraison** : un message reconnu dangereux trop tard est retiré des boîtes du nœud, sur votre décision ou, si vous l'activez, dès le verdict du
+  sandbox ou d'un lien ouvert. Il est mis de côté, jamais détruit, et peut être remis à sa place. Un expéditeur ne peut pas faire retirer le message d'un autre.
 
 ### Protection
 - **IBAN des correspondants** : la passerelle retient, sous forme d'empreintes, les IBAN que chaque correspondant a envoyés (texte, PDF, Word, Excel).

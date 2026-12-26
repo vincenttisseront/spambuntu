@@ -1,0 +1,19 @@
+{# Retrait d'un message livré : état des demandes et formulaire. `m` : qid, ts, sender, mid. #}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+
+{% macro outcome(r) -%}
+{% if r.state in ('asked', 'restoring') %}Le nœud {{ r.node_name }} vient chercher la demande chaque minute.
+{% elif r.state == 'refused' %}Le nœud {{ r.node_name }} n'accepte pas les retraits : activez-les dans sa console, page « Protection ».
+{% elif r.state == 'gone' %}Le nœud {{ r.node_name }} n'a pas répondu en sept jours : est-il à jour ?
+{% elif r.state == 'restored' %}{{ r.moved }} exemplaire(s) remis dans les boîtes.
+{% elif not r.moved %}{{ 'Pas encore trouvé dans les boîtes : le nœud cherche pendant un jour.' if r.state == 'searching' else 'Introuvable dans les boîtes : supprimé, ou déplacé hors du nœud, par son destinataire.' }}
+{% else %}{{ r.moved }} exemplaire(s) retiré(s), dont {{ r.read }} déjà lu(s).{% if r.state == 'searching' %} Le nœud cherche encore pendant un jour les exemplaires en retard.{% endif %}{% endif %}{% if r.note %} {{ r.note }}.{% endif %}
+{%- endmacro %}
+
+{% macro ask(m) -%}
+<form method="post" action="{{ url_for('threat_recall') }}" class="revoke">{{ f.csrf() }}
+  <input type="hidden" name="qid" value="{{ m.qid }}"><input type="hidden" name="ts" value="{{ m.ts }}"><input type="hidden" name="sender" value="{{ m.sender or '' }}"><input type="hidden" name="mid" value="{{ m.mid or '' }}">
+  <label class="check"><input type="checkbox" name="confirm" required> Déplacer ce message hors des boîtes ; il pourra y être remis</label>
+  <button type="submit" class="danger">{{ icon('archive') }}Retirer des boîtes</button></form>
+{%- endmacro %}

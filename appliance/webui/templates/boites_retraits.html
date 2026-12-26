@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Messages retirés · Protection · Spambuntu{% endblock %}
+{% block content %}
+<h1>Messages retirés</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}
+<form method="post" action="{{ url_for('boites.recalls_save') }}" class="card form">{{ f.csrf() }}
+  <h2>Retraits demandés par la passerelle</h2>
+  <p>Un message peut se révéler dangereux après sa livraison : pièce jugée trop tard, page piégée ensuite. La passerelle demande alors de le retirer.</p>
+  {{ f.toggle('recall', 'Accepter ces demandes', cfg.recall, 'La passerelle ne peut désigner que des messages qu\'elle a elle-même remis à ce nœud. Elle ne lit aucune boîte et ne peut rien détruire : le message est mis de côté ici.') }}
+  {% if not linked %}<p class="muted small">Sans effet tant que ce nœud n'est pas <a href="{{ url_for('boites.settings_page') }}">appairé avec la passerelle</a>.</p>{% endif %}
+  {% if can('config.write') %}{{ f.save() }}{% endif %}
+</form>
+{% for r in recalls %}
+<section class="card">
+  <h2>Demande du {{ r.first|timestamp }} <span class="pill {{ {'done': 'ok', 'restored': 'off', 'searching': 'warn'}.get(r.state, 'error') }}">{{ r.label }}</span></h2>
+  {% if r.error %}<div class="banner error" role="alert">{{ r.error }}</div>{% endif %}
+  {% if r['items'] %}<div class="scroll"><table class="list"><thead><tr><th>Compte</th><th>Dossier</th><th>Reçu le</th><th>Taille</th><th>État</th></tr></thead><tbody>
+    {% for i in r['items'] %}<tr><td class="addr">{{ i.account }}</td><td>{{ 'Boîte de réception' if i.mailbox == 'INBOX' else i.mailbox }}</td><td>{{ i.received|timestamp }}</td><td class="num">{{ i.size|size }}</td>
+      <td>{{ 'remis' if i.restored else 'mis de côté' if i.moved else 'encore dans la boîte' }}{% if i.read %}, lu avant le retrait{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% elif r.state == 'refused' %}<p class="muted">Les retraits étaient désactivés : rien n'a été touché.</p>
+  {% else %}<p class="muted">{{ 'Pas encore trouvé : nouvelle recherche dans la journée.' if r.state == 'searching' else 'Aucun exemplaire trouvé.' }} Destinataires : {{ r.recipients|join(', ') }}.</p>{% endif %}
+  {% if r.restorable and can('config.write') %}<form method="post" action="{{ url_for('boites.recalls_restore') }}" class="revoke">{{ f.csrf() }}<input type="hidden" name="id" value="{{ r.id }}">
+    <label class="check"><input type="checkbox" name="confirm" required> Ce message est sans danger</label>
+    <button type="submit">{{ icon('inbox') }}Remettre dans les boîtes</button></form>{% endif %}
+</section>
+{% else %}{% if not error %}<section class="card empty">{{ icon('archive') }}<p>Aucun message retiré.</p></section>{% endif %}{% endfor %}
+{% endblock %}

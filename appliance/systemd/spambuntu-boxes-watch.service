@@ -11,6 +11,7 @@ StartLimitIntervalSec=0
 Type=oneshot
 # « - » : l'échec de l'une n'empêche pas les autres.
 ExecStart=-/usr/local/sbin/spambuntu-boxes-flow watch
+ExecStart=-/usr/local/sbin/spambuntu-boxes-recall run
 TimeoutStartSec=10min
 Nice=5
 UMask=0077

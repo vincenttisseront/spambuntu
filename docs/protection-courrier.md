@@ -29,3 +29,28 @@ sur place. Après cinq jours sans passerelle, les auteurs reçoivent un avis de 
 
 **Conditions.** La passerelle doit confier au nœud tout le courrier de **tous** ses domaines. Un domaine non accordé, dirigé ailleurs ou partagé entre plusieurs serveurs (page Connexion SMTP) suspend le
 filtrage de tout le courrier interne, et la page Protection dit lequel. Un message plus gros que la limite de la passerelle est refusé même entre collègues.
+
+## Retirer un message déjà livré
+Un message peut se révéler dangereux après sa livraison. Avec un nœud appairé, la passerelle le fait retirer des boîtes.
+
+* **Vous décidez** : console de la passerelle, fiche d'un message (depuis le journal) ou Menaces, « Alertes après livraison », bouton **Retirer des boîtes**.
+* **Automatique, si vous l'activez** (Menaces, « Retraits », désactivé au départ) : verdict « dangereux » du sandbox arrivé trop tard, ou page d'un lien qui se révèle dangereuse quand un destinataire
+  l'ouvre. 50 retraits par heure au plus ; au-delà, l'alerte vous attend. Un message que vous avez remis n'est pas repris.
+
+Le nœud vient chercher les demandes chaque minute par la liaison d'appairage (port 8446) ; la passerelle n'ouvre aucune connexion vers lui. Il cherche dans tous les dossiers des destinataires, alias et
+redirections locales compris, puis de nouveau pendant un jour, au cas où un exemplaire attendait dans une file. Il indique combien ont été retirés et combien étaient déjà lus.
+
+**Rien n'est détruit.** Le message est copié dans `/var/vmail/<domaine>/<utilisateur>/retraits/`, invisible en IMAP et repris par la sauvegarde, puis ôté du dossier. **Remettre dans les boîtes** (sur la passerelle, ou sur
+le nœud, page Protection, « Messages retirés ») le replace dans son dossier, avec sa date et ses marques. Les copies ne sont jamais purgées ; elles ne comptent pas dans le quota.
+
+**Accord du nœud.** « Accepter ces demandes » (page Protection du nœud) est activé par un nouvel appairage, désactivé sur un nœud déjà appairé avant cette version.
+
+**Ce qu'on ne peut pas faire dire à la passerelle.** Chaque message qu'elle remet à un nœud reçoit un en-tête `X-Spambuntu-Id` tiré au hasard ; celui de l'expéditeur est retiré. Une demande ne porte que ce
+repère. Le Message-ID ne désigne rien : un expéditeur qui copie celui d'un autre message ne fait retirer que le sien. Le nœud vérifie en plus que le repère se trouve sous la ligne « Received » écrite pour la
+passerelle : recopié dans un message écrit sur le nœud, il est ignoré. Une passerelle compromise pourrait donc faire mettre de côté des messages qu'elle a remis (200 par heure au plus), pas lire une boîte
+ni détruire quoi que ce soit.
+
+Limites : un message livré avant cette version n'a pas de repère. Un exemplaire déjà copié sur un poste ou un téléphone disparaît à la prochaine synchronisation, pas avant. Une copie transférée à l'extérieur est hors
+d'atteinte. Un domaine qui n'est pas sur un nœud Boîtes n'est pas concerné.
+
+Journal d'audit : les deux consoles inscrivent la demande, le résultat et la remise.

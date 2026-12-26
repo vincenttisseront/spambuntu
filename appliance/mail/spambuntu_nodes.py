@@ -574,6 +574,8 @@ def sync(now: float | None = None, apply=None, run=mailcfg._run) -> dict:
             done.append(state["error"])
     if refresh_tables(run):
         done.append("Destinataires mis à jour")
+    import spambuntu_recall as recall                           # retraits de messages : réponses des nœuds
+    recall.answers(now)
     purge(load_state())
     return {"ok": True, "message": " ; ".join(done) or "Rien de nouveau"}
 
@@ -596,7 +598,7 @@ def sync_all() -> dict:
 def purge(state: dict) -> None:
     """Fichiers de nœuds qui ne sont plus appairés."""
     known = {n["id"] for n in state["nodes"]}
-    spool_drop(*(name for kind in ("report", "recipients", "confirm") for name in spool_names(kind) if name.split("-", 1)[1][:-5] not in known))
+    spool_drop(*(name for kind in ("report", "recipients", "confirm", "recall") for name in spool_names(kind) if name.split("-", 1)[1][:-5] not in known))
 
 
 # --------------------------------------------------------------------------- supervision

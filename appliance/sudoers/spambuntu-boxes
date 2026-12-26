@@ -21,5 +21,7 @@ Cmnd_Alias SPAMBUNTU_LINK = \
     /usr/local/sbin/spambuntu-boxes-link pair, \
     /usr/local/sbin/spambuntu-boxes-link unpair
 Cmnd_Alias SPAMBUNTU_COURRIER = \
-    /usr/local/sbin/spambuntu-boxes-flow set
+    /usr/local/sbin/spambuntu-boxes-flow set, \
+    /usr/local/sbin/spambuntu-boxes-recall list, \
+    /usr/local/sbin/spambuntu-boxes-recall restore
 spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_UPDATE, SPAMBUNTU_BOXES, SPAMBUNTU_ACCOUNTS, SPAMBUNTU_LINK, SPAMBUNTU_COURRIER

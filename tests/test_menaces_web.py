@@ -44,7 +44,7 @@ def site(mailweb, tmp_path, box, monkeypatch):  # noqa: F811
         CONSOLE_DIR=str(tmp_path / "console"),
         CONF_DIR=str(tmp_path / "conf.d"),
     )
-    mailweb.calls = []
+    mailweb.calls, mailweb.recalls = [], {"ok": True, "paired": False, "recalls": []}
     canned = {
         "models": {"ok": True, "models": [{"name": "petit", "size": 2 * 10**9, "parameters": "3B"}, {"name": "gros", "size": 9 * 10**9, "parameters": "14B"}]},
         "example": {"ok": True, **ai.example(ai.validate({}), {"domains": ["exemple.fr"], "vip": []})},
@@ -84,8 +84,10 @@ def site(mailweb, tmp_path, box, monkeypatch):  # noqa: F811
         "forget": {"ok": True},
     }
 
-    def runner(program, args, timeout=60):
-        mailweb.calls.append((program, args))
+    def runner(program, args, timeout=60, stdin=None):
+        mailweb.calls.append((program, args) if stdin is None else (program, args, json.loads(stdin)))
+        if program == "spambuntu-recall":
+            return mailweb.recalls if args == ["list"] else {"ok": True, "message": "Fait"}
         if program == "spambuntu-ai":
             return canned[args[0]]
         out = io.StringIO()
@@ -131,7 +133,7 @@ def test_dashboard_shows_what_to_do_and_engine_states(site):
 
 def test_dashboard_survives_a_broken_tool(site):
     site.app.config["TOOL_RUNNER"] = lambda *a, **k: {"ok": False, "error": "base abîmée"}
-    for path in ("/", "/menaces", "/menaces/campagnes", "/menaces/alertes", "/signalements", "/ia/qualite", "/ia/evaluation", "/ia/expediteurs", "/ia/confidentialite"):
+    for path in ("/", "/menaces", "/menaces/campagnes", "/menaces/alertes", "/menaces/retraits", "/signalements", "/ia/qualite", "/ia/evaluation", "/ia/expediteurs", "/ia/confidentialite"):
         get(site, path)
     assert "base abîmée" in get(site, "/")
 
@@ -332,3 +334,39 @@ def test_chart_geometry():
     assert [charts.ceiling(n) for n in (0, 1, 3, 9, 17, 101, 1700)] == [2, 2, 4, 10, 20, 120, 2000]
     assert charts.trend(10, 0) is None and charts.trend(10, 20)["text"] == "−50 %" and charts.trend(20, 10, False) is None
     assert charts.number(1234567) == "1\u202f234\u202f567" and charts.ago(0) == "jamais"
+
+
+# ------------------------------------------------------------------ retraits après livraison
+
+def test_withdrawals(site):
+    fill(site)
+    message = "/menaces/message?ident=OKAAAA1"
+    assert "Retrait des boîtes" not in get(site, message) and "nœud Boîtes appairé" in get(site, "/menaces/retraits")       # aucun nœud : rien à proposer
+    row = {"id": "1" * 16, "node_name": "boites", "state": "done", "label": "Terminé", "created": 5, "actor": "admin", "reason": EVIL, "answered_at": 6, "found": 2, "moved": 2, "read": 1,
+           "note": "", "qid": "AUTRE001", "mid": "x@y", "sender": EVIL, "auto": False, "ts": 5, "recipients": ["jean@exemple.fr"], "count": 3}
+    site.recalls = {"ok": True, "paired": True, "recalls": [row]}
+    html = get(site, "/menaces/retraits")
+    assert "2 exemplaire(s) retiré(s), dont 1 déjà lu(s)" in html and "et 2 autre(s)" in html
+    html = get(site, message)
+    form = dict(re.findall(r'<input type="hidden" name="(qid|ts|mid)" value="([^"]*)"', html.split("Retrait des boîtes")[1]))
+    assert form["qid"] == "OKAAAA1"
+    site.calls.clear()
+    post(site, "/menaces/retraits", **form, sender="x@y")
+    assert not [c for c in site.calls if len(c) == 3]                             # confirmation exigée
+    post(site, "/menaces/retraits", **form, sender="x@y", confirm="on")
+    program, args, sent = next(c for c in site.calls if len(c) == 3)
+    assert (program, args) == ("spambuntu-recall", ["request"]) and sent["qid"] == "OKAAAA1" and sent["ts"] == int(form["ts"]) and sent["actor"] == "admin"
+    post(site, "/menaces/retraits", qid="x", ts="²", sender="", mid="", confirm="on")
+    assert [c for c in site.calls if c[1] == ["request"]][-1][2]["ts"] == 0
+    post(site, f"/menaces/retraits/{'1' * 16}/remettre", confirm="on")
+    assert [c for c in site.calls if c[1] == ["restore"]][0][2]["id"] == "1" * 16
+    post(site, "/menaces/retraits/reglages", auto="on")
+    assert json.loads((site.console / "recall-request.json").read_text()) == {"auto": True}
+    row.update(qid="OKAAAA1", mid=form["mid"])
+    html = get(site, message)
+    assert "Terminé" in html and 'action="/menaces/retraits"' not in html         # déjà demandé
+    row["state"] = "restored"
+    assert 'action="/menaces/retraits"' in get(site, message)
+    site.recalls = {"ok": False, "error": "panne"}
+    get(site, message)
+    assert "panne" in get(site, "/menaces/retraits")

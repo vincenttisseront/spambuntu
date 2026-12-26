@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_forms.html" as f with context %}
+{% from "_retraits.html" import outcome with context %}
+{% block title %}Retraits · Menaces · Spambuntu{% endblock %}
+{% block content %}
+<h1>Retraits</h1>
+{{ f.tabs(tabs, tab) }}
+{% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+{% if not paired and not error %}<section class="card empty">{{ icon('server') }}<p>Retirer un message déjà livré demande un nœud Boîtes appairé (page <a href="{{ url_for('nodes_page') }}">Nœuds Boîtes</a>). Avec un autre serveur de messagerie, la suppression se fait dans ce serveur.</p></section>{% endif %}
+{% if paired %}
+<form method="post" action="{{ url_for('threat_recall_settings') }}" class="card form">{{ f.csrf() }}
+  <h2>Après un verdict tardif</h2>{{ f.config_state(state) }}
+  {{ f.toggle('auto', 'Retirer sans attendre ma décision', cfg.auto, 'Quand le sandbox ou la page d\'un lien ouvert se révèle dangereux après la livraison, le message est retiré aussitôt. Sinon, une alerte vous attend et vous décidez. 50 retraits par heure au plus.') }}
+  {% if can('config.write') %}{{ f.save() }}{% endif %}
+</form>
+<section class="card">
+  <h2>Messages retirés</h2>
+  <p class="muted small">Un message retiré n'est jamais détruit : le nœud le garde à part, hors de portée de l'utilisateur. Pour en retirer un, ouvrez sa fiche depuis le <a href="{{ url_for('journal_page') }}">journal</a> ou une alerte après livraison.</p>
+  {% if recalls %}<ul class="feed">{% for r in recalls %}<li>
+    <span class="feed-when num">{{ r.created|shortdate }}</span>
+    <span class="feed-main wrap-main">{% if r.qid %}<a href="{{ url_for('threat_message', ident=r.qid) }}">{{ r.sender or '(expéditeur vide)' }}</a>{% else %}(message ancien){% endif %} <span class="pill {{ r.level }}">{{ r.label }}</span>
+      <span>{{ outcome(r) }}</span>
+      <span class="muted small">{{ r.reason }} · {{ 'automatique' if r.auto else 'demandé par ' ~ r.actor }} · à {{ r.recipients|join(', ') }}{% if r.count > r.recipients|length %} et {{ r.count - r.recipients|length }} autre(s){% endif %}</span></span>
+    {% if r.state in ('searching', 'done') and r.moved and can('quarantine.act') %}<form method="post" action="{{ url_for('threat_recall_restore', ident=r.id) }}" class="feed-act">{{ f.csrf() }}<label class="check"><input type="checkbox" name="confirm" required> Il est sans danger</label><button type="submit">{{ icon('inbox') }}Remettre dans les boîtes</button></form>{% endif %}</li>{% endfor %}</ul>
+  {% else %}<p class="muted">Aucun message retiré.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

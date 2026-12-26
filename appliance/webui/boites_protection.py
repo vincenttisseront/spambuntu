@@ -1,4 +1,4 @@
-"""Nœud Boîtes, page « Protection » : courrier interne filtré par la passerelle. Les réglages sont écrits et appliqués par le programme root
+"""Nœud Boîtes, page « Protection » : courrier interne filtré par la passerelle, messages retirés après livraison. Les réglages sont écrits et appliqués par le programme root
 spambuntu-boxes-flow, qui les revalide et les inscrit au journal d'audit ; la console ne lit que des états sans contenu de message."""
 from __future__ import annotations
 
@@ -51,7 +51,13 @@ def register(app, kit) -> None:
     kit.nav("Protection", "protection", "Protection", "shield-check", "boites.protection_page", order=10)
 
 
+TABS = (("internal", "Courrier interne", "boites.protection_page"), ("recalls", "Messages retirés", "boites.recalls_page"))
+
+
 def routes(bp, kit, working_config) -> None:
+    def show(template: str, tab: str, **data):
+        return render_template(template, active="protection", tab=tab, tabs=[(key, label, url_for(endpoint)) for key, label, endpoint in TABS], **data)
+
     def run(program: str, command: str, payload: dict, back: str):
         g.audited = True                        # inscrit par le programme root, réussite comprise ; un refus est signalé ici
         result = kit.tool(program, [command], 240, stdin=json.dumps({**payload, "actor": kit.actor(), "ip": request.remote_addr or ""}))
@@ -65,7 +71,7 @@ def routes(bp, kit, working_config) -> None:
     def protection_page():
         cfg, error = settings()
         boxes = working_config()
-        return render_template("boites_protection.html", active="protection", cfg=cfg, error=error, inside=internal_state(cfg, boxes["domains"]),
+        return show("boites_protection.html", "internal", cfg=cfg, error=error, inside=internal_state(cfg, boxes["domains"]),
                                choices=[(a, a) for a in sorted(a["address"] for a in boxes["accounts"] if a["enabled"])])
 
     @bp.post("/protection")
@@ -73,3 +79,26 @@ def routes(bp, kit, working_config) -> None:
     def protection_save():
         return run("spambuntu-boxes-flow", "set", {"internal": request.form.get("internal") == "on", "notify": (request.form.get("notify") or "").strip()[:320]},
                    "boites.protection_page")
+
+    # ------------------------------------------------------------------ messages retirés
+
+    @bp.get("/protection/retraits")
+    @kit.require("config.read")
+    def recalls_page():
+        cfg, error = settings()
+        data = kit.tool("spambuntu-boxes-recall", ["list"])
+        return show("boites_retraits.html", "recalls", cfg=cfg, error=error or (None if data.get("ok") else data.get("error")), recalls=data.get("recalls", []),
+                    linked=bool(state("link-status.json").get("gateway")))
+
+    @bp.post("/protection/retraits/reglages")
+    @kit.require("config.write")
+    def recalls_save():
+        return run("spambuntu-boxes-flow", "set", {"recall": request.form.get("recall") == "on"}, "boites.recalls_page")
+
+    @bp.post("/protection/retraits/remettre")
+    @kit.require("config.write")
+    def recalls_restore():
+        if request.form.get("confirm") != "on":
+            kit.flash("error", "Cochez la case de confirmation pour remettre le message")
+            return redirect(url_for("boites.recalls_page"))
+        return run("spambuntu-boxes-recall", "restore", {"id": (request.form.get("id") or "")[:40]}, "boites.recalls_page")

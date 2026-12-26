@@ -3,6 +3,7 @@
 {% block title %}Protection · Spambuntu{% endblock %}
 {% block content %}
 <h1>Protection</h1>
+{{ f.tabs(tabs, tab) }}
 {{ f.form_error(error) }}
 <section class="card">
   <h2>Courrier interne <span class="pill {{ {'active': 'ok', 'off': 'warn'}.get(inside.state, 'error') }}">{{ 'Filtré' if inside.state == 'active' else 'Non filtré' }}</span></h2>

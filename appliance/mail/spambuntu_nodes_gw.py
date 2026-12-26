@@ -9,6 +9,7 @@ l'apprendre. Les nœuds appellent la passerelle ; elle ne les joint que pour liv
   avec certificat   POST /v1/status      {report} -> {approved, waiting, filter} : supervision, domaines hébergés, domaines dont le
                                          courrier interne peut passer par ici
                     POST /v1/recipients  {hash} -> {need}, puis {addresses} : destinataires valides des domaines accordés
+                    POST /v1/recalls     {results} -> {requests} : messages à retirer des boîtes ou à y remettre
                     POST /v1/leave       le nœud rompt l'appairage
 
 Ce service ne fait que déposer ces annonces dans son répertoire. Ce qu'elles changent est décidé par spambuntu-nodes, en root, d'après
@@ -29,6 +30,7 @@ HERE = Path(os.path.abspath(__file__)).parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "sandbox")]            # exécuté avec python3 -I
 import spambuntu_mail as mailcfg  # noqa: E402
 import spambuntu_nodes as nodes  # noqa: E402
+import spambuntu_recall as recall  # noqa: E402
 import spambuntu_sandbox_gw as base  # noqa: E402
 import spambuntu_sandbox_pki as pki  # noqa: E402
 from spambuntu_sandbox_store import StoreError  # noqa: E402
@@ -122,7 +124,7 @@ class Handler(base.Handler):
         try:
             if self.path == "/v1/pair":
                 return self.pair()
-            if self.path not in ("/v1/status", "/v1/recipients", "/v1/leave"):
+            if self.path not in ("/v1/status", "/v1/recipients", "/v1/recalls", "/v1/leave"):
                 return self.reply(404, {"error": "Inconnu"})
             node = self.node()
             if node is None:
@@ -180,6 +182,14 @@ class Handler(base.Handler):
             save(f"confirm-{node['id']}.json", {"hash": mark, "at": now})
         wake()
         return self.reply(200, {"need": False, "count": len(addresses)})
+
+    def on_recalls(self, node: dict, data: dict):
+        results = recall.clean_results(data.get("results"))
+        if results != recall.clean_results(nodes.spool_dict(f"recall-{node['id']}.json").get("results")):
+            save(f"recall-{node['id']}.json", {"at": int(time.time()), "results": results})
+            if self.server.may_wake(("recalls", node["id"])):
+                wake()                                          # sinon, le passage suivant s'en charge
+        return self.reply(200, {"requests": recall.todo_of(node)})
 
     def on_leave(self, node: dict, _data: dict):
         save(f"leave-{node['id']}.json", {"at": int(time.time())})
