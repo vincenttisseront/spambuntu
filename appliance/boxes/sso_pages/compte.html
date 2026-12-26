@@ -1,0 +1,58 @@
+{% extends "cadre.html" %}
+{% macro preuve(ident) %}
+{% if since %}<div><label for="{{ ident }}">Code de vérification</label><input id="{{ ident }}" name="preuve" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="40" required></div>
+{% elif method == 'motdepasse' %}<div><label for="{{ ident }}">Votre mot de passe</label><input id="{{ ident }}" name="preuve" type="password" autocomplete="current-password" maxlength="256" required></div>{% endif %}
+{% endmacro %}
+{% macro action(nom) %}<form method="post" action="/sso/compte/{{ nom }}"><input type="hidden" name="csrf" value="{{ csrf }}">{{ caller() }}</form>{% endmacro %}
+{% block titre %}sécurité de mon compte{% endblock %}
+{% block largeur %}large{% endblock %}
+{% block corps %}
+<div class="entete"><h1>Sécurité de mon compte</h1>
+  <div><form method="post" action="/sso/webmail"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="petit">Ouvrir le webmail</button></form><a href="/sso/fin">Se déconnecter</a></div></div>
+<p class="discret">{{ address }}</p>
+{% if error %}<p class="erreur" role="alert">{{ error }}{% if 'reconnectez-vous' in error %} <a href="/sso/reconnexion">Se reconnecter</a>{% endif %}</p>{% endif %}
+{% if notice %}<p class="note" role="status">{{ notice }}</p>{% endif %}
+{% if created %}
+<section class="note" role="status">
+  <p><strong>Mot de passe de « {{ created_label }} »</strong>, à saisir à la place de votre mot de passe habituel. Il ne sera plus affiché.</p>
+  <output class="secret">{{ created }}</output>
+  <p class="discret">Identifiant : {{ address }}. Avec ou sans les tirets.</p>
+</section>
+{% endif %}
+
+{% if available %}
+<h2>Double authentification</h2>
+{% if since %}
+<p>Active depuis le {{ when(since) }}. Codes de secours restants : {{ codes_left }}.</p>
+<details><summary>Créer de nouveaux codes de secours</summary>{% call action('codes') %}<div class="ligne">{{ preuve('p-codes') }}<button type="submit" class="second">Remplacer mes codes</button></div>{% endcall %}</details>
+{% if required %}<p class="discret">Votre administrateur l'exige : elle ne peut pas être arrêtée. Pour changer de téléphone, demandez-lui de la réinitialiser.</p>
+{% else %}<details><summary>Arrêter ou changer de téléphone</summary><p class="discret">Arrêtez-la, puis activez-la de nouveau avec l'autre téléphone. Vos mots de passe d'application sont supprimés.</p>
+{% call action('arreter') %}<div class="ligne">{{ preuve('p-arreter') }}<button type="submit" class="second">Arrêter</button></div>{% endcall %}</details>{% endif %}
+{% else %}
+<p>{% if method == 'oidc' %}Le service de connexion de votre entreprise vérifie déjà votre identité. {% endif %}Un code de votre téléphone, en plus du mot de passe : quelqu'un qui découvre votre mot de passe ne peut pas lire votre courrier.</p>
+<p class="discret">Ensuite, Outlook, votre téléphone et vos agendas demanderont chacun un mot de passe d'application, à créer sur cette page.</p>
+{% call action('activer') %}<div class="ligne">{{ preuve('p-activer') }}<button type="submit">Activer</button></div>{% endcall %}
+{% endif %}
+
+{% if protected %}
+<h2>Mots de passe d'application</h2>
+<p>Pour Outlook, un téléphone ou un agenda, qui ne savent pas demander un code. Un par appareil : s'il est perdu, retirez le sien.</p>
+{% if apps %}<div class="tableau"><table><thead><tr><th>Appareil ou logiciel</th><th>Créé</th><th>Dernière utilisation</th><th></th></tr></thead><tbody>
+{% for a in apps %}<tr><td>{{ a.label }}{% if a.by == 'administrateur' %} <span class="discret">(créé par l'administrateur)</span>{% endif %}</td><td>{{ when(a.created) }}</td><td>{{ when(a.used) if a.used else 'Jamais' }}</td>
+<td>{% call action('retirer') %}<input type="hidden" name="id" value="{{ a.id }}"><button type="submit" class="second petit" aria-label="Retirer {{ a.label }}">Retirer</button>{% endcall %}</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
+<h3>Nouveau mot de passe d'application</h3>
+{% call action('creer') %}<div class="ligne"><div><label for="nom">Appareil ou logiciel</label><input id="nom" name="nom" value="{{ label or '' }}" maxlength="60" placeholder="Outlook du bureau" required></div>{{ preuve('p-creer') }}<button type="submit">Créer</button></div>{% endcall %}
+{% endif %}
+<h2>Sessions</h2>
+{% call action('fermer') %}<button type="submit" class="second">Fermer toutes mes sessions</button>{% endcall %}
+<p class="discret">Webmail et logiciels de courrier, y compris ici. Les logiciels qui ont un bon mot de passe se reconnectent seuls.</p>
+{% endif %}
+
+<h2>Dernières connexions</h2>
+{% if recent %}<div class="tableau"><table><thead><tr><th>Date</th><th>Service</th><th>Adresse IP</th><th>Résultat</th></tr></thead><tbody>
+{% for r in recent %}<tr><td>{{ when(r.fin) }}</td><td>{{ services.get(r.service, 'Autre') }}</td><td>{{ r.ip }}</td><td>{{ 'Réussie' if r.ok else 'Refusée' }}{% if r.nombre > 1 %} ({{ r.nombre }} fois){% endif %}{% if r.nouveau %}, nouveau réseau{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="discret">Si une connexion réussie ne vous dit rien, prévenez votre administrateur.</p>
+{% else %}<p class="discret">Aucune connexion enregistrée pour le moment.</p>{% endif %}
+{% endblock %}

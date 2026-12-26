@@ -56,6 +56,10 @@ class Sentinel:
         self._call("POST", "/evenement", {"service": service, "remote": ip, "login": login, "success": ok, "method": method, "policy_reject": rejected,
                                           "pwhash": self.mark(login, password) if password is not None else ""})
 
+    def changed(self, kind: str, ip: str, login: str) -> None:
+        """Second facteur modifié : la personne en est avertie par courriel."""
+        self._call("POST", "/avis", {"kind": kind, "remote": ip, "login": login})
+
     def recent(self, login: str) -> list:
         answer = self._call("GET", "/journal?user=" + login)
         rows = answer.get("rows") if answer else None

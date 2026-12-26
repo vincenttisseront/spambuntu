@@ -1,0 +1,22 @@
+{% extends "cadre.html" %}
+{% block titre %}double authentification{% endblock %}
+{% block largeur %}moyen{% endblock %}
+{% block corps %}
+<h1>Activer la double authentification</h1>
+{% if error %}<p class="erreur" role="alert">{{ error }}</p>{% endif %}
+{% if forced %}<p>Votre administrateur demande un second facteur pour ouvrir votre messagerie. Comptez deux minutes.</p>{% endif %}
+<ol>
+  <li>Installez une application d'authentification sur votre téléphone, si vous n'en avez pas déjà une.</li>
+  <li>Dans l'application, ajoutez un compte et photographiez ce code :
+    {% if qr %}<svg class="qr" viewBox="0 0 {{ qr.size }} {{ qr.size }}" role="img" aria-label="QR code à lire avec l'application"><path d="{{ qr.path }}" fill="#000"/></svg>{% endif %}
+    <details{% if not qr %} open{% endif %}><summary>Saisir la clé à la main</summary><p>Compte : {{ address }}<br>Clé : <span class="cle">{{ secret }}</span><br>Type : basée sur l'heure, 6 chiffres</p></details></li>
+  <li>Recopiez le code à 6 chiffres que l'application affiche.</li>
+</ol>
+<form method="post" action="/sso/enrolement">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="code">Code à 6 chiffres</label>
+  <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required autofocus>
+  <button type="submit">Activer</button>
+</form>
+<p class="ou"><a href="{{ '/sso/connexion' if forced else '/sso/compte' }}">Annuler</a></p>
+{% endblock %}

@@ -77,7 +77,8 @@ comptes n'en ouvre aucun. Avec un champ autre que `email`, vérifiez que les per
   est toléré une heure. S'il ne délivre pas de jeton de renouvellement, la session dure 4 heures.
 - **Déconnexion** : ferme le webmail ; un bouton ferme aussi la session de l'entreprise.
 - **Double authentification** : si le fournisseur l'impose, décochez « Permettre aussi l'adresse et le mot de passe », sinon le mot de passe d'annuaire seul ouvre
-  encore le webmail. IMAP, envoi et CalDAV utilisent toujours le mot de passe.
+  encore le webmail. IMAP, envoi et CalDAV utilisent toujours le mot de passe, ou un mot de passe d'application si le compte est
+  [protégé](boites-acces.md#double-authentification-du-webmail).
 - **Outlook classique, iPhone, clients CalDAV** : ils ne savent pas utiliser votre fournisseur. Ils se connectent avec l'adresse et le mot de passe, celui de l'annuaire ou
   celui du compte local. Avec un fournisseur seul, sans annuaire, donnez donc un mot de passe local à ces personnes.
 - **Logiciels capables de XOAUTH2 ou OAUTHBEARER** : « Accepter les jetons des logiciels de messagerie ». Le jeton (JWT) doit être destiné à ce client (`aud` ou `azp`) ;
@@ -115,7 +116,7 @@ qu'Outlook sait l'utiliser en IMAP. Après un changement de mot de passe Windows
 
 ## Service de connexion
 
-`spambuntu-boxes-sso.service` (127.0.0.1:11350, compte `spambuntu-sso`) tourne dès que l'annuaire ou la connexion unique sont activés. Il vérifie les mots de
+`spambuntu-boxes-sso.service` (127.0.0.1:11350, compte `spambuntu-sso`) tourne dès que l'annuaire, la connexion unique ou la [protection des accès](boites-acces.md) sont activés. Il vérifie les mots de
 passe de l'annuaire et remplace la page de connexion de SOGo par la sienne (`/sso/`), y compris pour les comptes locaux (vérifiés par Dovecot).
 
 ```

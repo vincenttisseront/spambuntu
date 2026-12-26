@@ -1,0 +1,12 @@
+[Unit]
+Description=Spambuntu - applique les seconds facteurs activés ou retirés par les personnes (nœud Boîtes)
+After=postgresql.service spambuntu-boxes-sso.service
+ConditionPathExists=/etc/spambuntu/access.json
+# Une rafale de changements : la minuterie reprend ceux que systemd aurait refusés.
+StartLimitIntervalSec=60
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-boxes-access converge
+TimeoutStartSec=5min

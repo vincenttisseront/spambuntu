@@ -15,6 +15,11 @@ SOGo ne reçoit ici que des jetons opaques, créés et révoqués sur cette mach
 la session sans jeton anti-CSRF et sans la double authentification du webmail. Une fois l'identité prouvée, ce service se connecte à SOGo comme le
 fait sa propre page (POST /SOGo/connect), le jeton servant de mot de passe, et remet au navigateur les cookies reçus.
 
+Double authentification (spambuntu_boxes_twofactor.py) : pour un compte protégé, le mot de passe principal ne suffit nulle part. Ici, il mène à la
+demande d'un code ; en IMAP, à l'envoi, en CalDAV et CardDAV, seul un mot de passe d'application est accepté, et un mot de passe d'application n'ouvre
+ni le webmail ni /sso/compte, le portail où la personne gère tout cela. OpenID Connect : le second facteur est celui du fournisseur. Kerberos : un ticket
+s'obtient avec le seul mot de passe Windows, le code est donc demandé aussi.
+
 Les comptes viennent de comptes.json, relu dès qu'il change : un compte désactivé ou dont le mot de passe a changé perd aussitôt ses jetons.
 """
 from __future__ import annotations
@@ -42,16 +47,20 @@ from flask import Flask, Response, jsonify, redirect, render_template, request
 
 HERE = Path(os.path.abspath(__file__)).parent
 sys.path[:0] = [str(HERE)] + [p for p in (str(HERE.parent / d) for d in ("mail", "config", "common")) if p not in sys.path]
+sys.path.append(str(HERE.parent / "webui"))         # qrsvg ; en dernier : ses autres modules ne doivent rien masquer
 
+import qrsvg  # noqa: E402
 import spambuntu_boxes_identity as identity  # noqa: E402
 import spambuntu_boxes_kerberos as krb  # noqa: E402
 import spambuntu_boxes_oidc as oidc  # noqa: E402
+import spambuntu_boxes_twofactor as twofactor  # noqa: E402
 import spambuntu_sentinel as sentinel  # noqa: E402
 
 CONFIG_DIR = Path("/etc/spambuntu-sso")
 STATE_DIR = Path("/run/spambuntu-boxes-sso")
 DOVECOT_SOCKET = Path("/run/dovecot/auth-sso")
 COOKIE = "__Host-spambuntu-sso"
+DESTINATION = "__Host-spambuntu-suite"      # « compte » : revenir au portail, pas au webmail, après la connexion
 PENDING_TTL = 300                   # délai pour saisir le code de double authentification du webmail
 IDLE_TTL, SESSION_TTL = 12 * 3600, 7 * 86400
 RECENT_TTL = 120                    # un mot de passe vérifié n'est pas revérifié pendant ce délai (CalDAV l'envoie à chaque requête)
@@ -66,12 +75,19 @@ MAX_PASSWORD = 256
 RECHECK_EVERY, RECHECK_LIMIT = 300, 3600        # le fournisseur d'identité est réinterrogé ; injoignable, il l'est encore pendant une heure au plus
 WITHOUT_REFRESH = 4 * 3600          # durée d'une session quand le fournisseur ne permet pas de le réinterroger
 BEARER_TTL = 60
+STEP_TTL, MAX_STEPS = 900, 10000    # entre le mot de passe et le code ; l'enrôlement demande d'installer une application
+RECENT_PROOF = 600                  # connexion assez récente pour changer un réglage sans autre preuve (fournisseur d'identité, session Windows)
+MAX_CODES, CODES_WINDOW = 20, 1800  # codes faux par compte, depuis des réseaux d'où la personne n'est jamais entrée
 SLOW_SLOTS, SLOT_WAIT = 12, 5       # attentes simultanées par destination (annuaire, Dovecot, fournisseur, SOGo) : une rafale de mauvais mots de passe,
                                     # que Dovecot fait patienter, ne doit pas occuper tout le service et fermer le webmail des autres
 
 
 class Unavailable(Exception):
     """L'annuaire ou Dovecot ne répond pas : ni oui, ni non."""
+
+
+class TooMany(Exception):
+    """Trop de codes faux."""
 
 
 class Slots:
@@ -373,7 +389,7 @@ class Store:
 
     SCHEMA = """
     CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, address TEXT NOT NULL, stamp TEXT NOT NULL, browser TEXT NOT NULL,
-        method TEXT NOT NULL, upstream TEXT NOT NULL, created REAL NOT NULL, seen REAL NOT NULL, checked REAL NOT NULL);
+        method TEXT NOT NULL, upstream TEXT NOT NULL, created REAL NOT NULL, seen REAL NOT NULL, checked REAL NOT NULL, factor INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS flows (state TEXT PRIMARY KEY, browser TEXT NOT NULL, nonce TEXT NOT NULL, verifier TEXT NOT NULL, created REAL NOT NULL);
     """
 
@@ -382,6 +398,8 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(self.SCHEMA)
+        if "factor" not in [c["name"] for c in self.db.execute("PRAGMA table_info(sessions)")]:       # sessions gardées par une mise à jour
+            self.db.execute("ALTER TABLE sessions ADD COLUMN factor INTEGER NOT NULL DEFAULT 0")
         self.cleaned = 0.0
 
     def run(self, sql: str, *args) -> sqlite3.Cursor:
@@ -396,15 +414,25 @@ class Store:
         self.run("DELETE FROM flows WHERE created < ?", now - 600)
         self.run("DELETE FROM sessions WHERE seen < ? OR created < ?", now - IDLE_TTL, now - SESSION_TTL)
 
-    def open(self, address: str, stamp: str, browser: str, method: str, upstream: dict) -> str:
+    def open(self, address: str, stamp: str, browser: str, method: str, upstream: dict, factor: bool = False) -> str:
         self.clean()
         token, now = secrets.token_urlsafe(32), time.time()
-        self.run("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?)", digest(token), address, stamp, digest(browser), method, json.dumps(upstream), now, now, now)
+        self.run("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?)", digest(token), address, stamp, digest(browser), method, json.dumps(upstream), now, now, now, int(factor))
         return token
 
     def session(self, token: str) -> sqlite3.Row | None:
+        return self.alive(self.run("SELECT * FROM sessions WHERE token = ?", digest(token)).fetchone())
+
+    def of_browser(self, browser: str) -> list:
+        rows = self.run("SELECT * FROM sessions WHERE browser = ? ORDER BY created DESC", digest(browser)).fetchall()
+        return [row for row in rows if self.alive(row)]
+
+    def strengthen(self, browser: str, address: str) -> None:
+        """La personne vient de donner un bon code dans ce navigateur."""
+        self.run("UPDATE sessions SET factor = 1 WHERE browser = ? AND address = ?", digest(browser), address)
+
+    def alive(self, row: sqlite3.Row | None) -> sqlite3.Row | None:
         now = time.time()
-        row = self.run("SELECT * FROM sessions WHERE token = ?", digest(token)).fetchone()
         if row is None:
             return None
         if row["seen"] < now - IDLE_TTL or row["created"] < now - SESSION_TTL:
@@ -442,8 +470,34 @@ class Store:
 
 # --------------------------------------------------------------------------- service
 
+class Steps:
+    """Connexions arrêtées entre le mot de passe et le code, par navigateur. En mémoire, bornées."""
+
+    def __init__(self):
+        self.lock, self.data = threading.Lock(), {}
+
+    def put(self, browser: str, step: dict) -> None:
+        now = time.monotonic()
+        with self.lock:
+            self.data = {k: v for k, v in self.data.items() if v["until"] > now}
+            while len(self.data) >= MAX_STEPS:
+                self.data.pop(next(iter(self.data)))
+            self.data[digest(browser)] = {**step, "until": now + STEP_TTL}
+
+    def get(self, browser: str) -> dict | None:
+        with self.lock:
+            step = self.data.get(digest(browser)) if browser else None
+        return step if step and step["until"] > time.monotonic() else None
+
+    def pop(self, browser: str) -> dict | None:
+        """À usage unique : deux envois du même formulaire n'ouvrent pas deux sessions."""
+        with self.lock:
+            step = self.data.pop(digest(browser), None) if browser else None
+        return step if step and step["until"] > time.monotonic() else None
+
+
 class Service:
-    def __init__(self, config_dir: Path, state_dir: Path):
+    def __init__(self, config_dir: Path, state_dir: Path, data_dir: Path):
         self.config = json.loads((config_dir / "config.json").read_text(encoding="utf-8"))
         self.accounts = Accounts(config_dir / "comptes.json")
         self.store = Store(state_dir / "sessions.db")
@@ -462,6 +516,10 @@ class Service:
         guard = self.config.get("guard") or {}
         self.sentinel = sentinel.Sentinel(bool(guard), guard.get("nonce", ""), guard.get("port", sentinel.PORT))
         self.watched = bool(guard.get("enabled"))       # blocages actifs
+        self.factors = twofactor.Factors(data_dir) if self.config.get("two_factor") else None
+        self.steps = Steps()
+        self.own_codes, self.all_codes = Limiter(MAX_FAILURES, FAILURE_WINDOW), Limiter(MAX_CODES, CODES_WINDOW)
+        self.repeats = Limiter(1, FAILURE_WINDOW)       # le même mauvais mot de passe d'un téléphone oublié n'est compté qu'une fois
         self.local_ok: dict = {}                        # comptes locaux vérifiés pour CalDAV et CardDAV
         self.pending: dict = {}             # navigateur -> identité prouvée qui attend le code de double authentification
         self.lock = threading.Lock()
@@ -469,13 +527,57 @@ class Service:
     # ------------------------------------------------------------------ mots de passe
 
     def directory_password(self, address: str, password: str) -> bool:
+        """IMAP, envoi, CalDAV, CardDAV. Compte protégé : mot de passe d'application seulement."""
         account = self.accounts.get(address)
-        if account is None or not account["directory"] or self.directory is None:
+        protected = account is not None and self.protected(address)
+        if account is None or not (protected or account["directory"]):
             return False
         # Invitation envoyée par SOGo au nom d'un client CalDAV : il présente à Postfix le mot de passe interne reçu de dav().
-        if password.startswith("dav.") and hmac.compare_digest(password.encode("utf-8", "surrogatepass"), self.internal(address, account).encode()):
+        if self.is_internal(address, account, password):
             return True
-        return self.directory.verify(address, account, password)
+        if protected:
+            return self.factors.check_app(address, twofactor.holder_of(account), password)
+        return self.main_password(address, account, password)
+
+    def main_password(self, address: str, account: dict, password: str) -> bool:
+        """Mot de passe d'annuaire. Dans le webmail, un second facteur peut encore être demandé ensuite."""
+        return account["directory"] and self.directory is not None and self.directory.verify(address, account, password)
+
+    # ------------------------------------------------------------------ second facteur
+
+    def protected(self, address: str) -> bool:
+        """`protected` dans comptes.json : exigé par l'administrateur, ou activé par la personne et connu de root. Une base perdue ne rouvre donc rien."""
+        account = self.accounts.get(address)
+        return self.factors is not None and account is not None and (bool(account.get("protected")) or self.enrolled(address))
+
+    def enrolled(self, address: str) -> bool:
+        account = self.accounts.get(address)
+        return self.factors is not None and account is not None and self.factors.factor(address, twofactor.holder_of(account)) is not None
+
+    def check_code(self, address: str, code: str, client: str) -> str:
+        """« code », « secours » ou « ». Lève TooMany. Celui qui essaie des codes ailleurs ne ferme pas la porte à la personne : les réseaux d'où elle est
+        déjà entrée ont leur propre compteur."""
+        account, place = self.accounts.get(address), visitor(client)
+        if account is None or self.factors is None:
+            return ""
+        own, usual = f"{address}|{place}", self.factors.place(address, place)
+        if self.own_codes.blocked(own) or (not usual and self.all_codes.blocked(address)):
+            raise TooMany
+        self.own_codes.fail(own)                # compté avant la vérification : des essais simultanés ne passent pas au travers
+        if not usual:
+            self.all_codes.fail(address)
+        kind = self.factors.verify(address, twofactor.holder_of(account), code[:40])
+        if not kind:
+            self.sentinel.tell("webmail", client, address, False, method="code")
+            return ""
+        self.own_codes.clear(own)
+        self.factors.remember(address, place)
+        if kind == "secours":
+            self.sentinel.changed("secours", client, address)
+        return kind
+
+    def is_internal(self, address: str, account: dict, password: str) -> bool:
+        return password.startswith("dav.") and hmac.compare_digest(password.encode("utf-8", "surrogatepass"), self.internal(address, account).encode())
 
     def internal(self, address: str, account: dict) -> str:
         return identity.dav_secret(self.config["relay_secret"], address, account["stamp"])
@@ -517,7 +619,9 @@ class Service:
         # L'adresse d'abord : c'est le mot de passe qui prouve l'identité, une ambiguïté ne doit pas empêcher son titulaire d'entrer.
         address = identity.fold(name) if self.accounts.get(identity.fold(name)) else self.accounts.resolve(name)
         account = self.accounts.get(address) if address else None
-        if account and account["directory"]:
+        if account and self.protected(address) and (self.factors.check_app(address, twofactor.holder_of(account), password) or self.is_internal(address, account, password)):
+            ok = False                          # Dovecot dirait oui : un mot de passe d'application n'ouvre pas le webmail
+        elif account and account["directory"]:
             ok = self.watch_password("webmail", address, password, client)
         else:
             # Compte inconnu : Dovecot est interrogé quand même, pour que la durée de la réponse n'apprenne rien.
@@ -537,7 +641,8 @@ class Service:
         if self.watched and not self.sentinel.allow(service, client, address, password):
             self.sentinel.tell(service, client, address, False, password, rejected=True)
             return False
-        ok = self.directory_password(address, password)
+        account = self.accounts.get(address)
+        ok = self.main_password(address, account, password) if service == "webmail" and account else self.directory_password(address, password)
         # Webmail : la réussite est annoncée quand la session s'ouvre vraiment.
         if not ok or service != "webmail":
             self.sentinel.tell(service, client, address, ok, password)
@@ -567,14 +672,18 @@ class Service:
         row = self.store.session(token)
         if row is None:
             return self.bearer(token) if token.count(".") == 2 else None
-        account = self.accounts.get(row["address"])
-        if account is None or not hmac.compare_digest(account["stamp"], row["stamp"]):
+        return row["address"] if self.valid(row) else None
+
+    def valid(self, row) -> bool:
+        """Session encore permise ; sinon elle est retirée."""
+        address, account = row["address"], self.accounts.get(row["address"])
+        ok = (account is not None and hmac.compare_digest(account["stamp"], row["stamp"])
+              and (bool(row["factor"]) or not self.protected(address))              # ouverte avant que le second facteur soit exigé
+              and (self.factors is None or row["created"] > self.factors.cut_at(address))
+              and (row["method"] != "oidc" or self.recheck(row)))
+        if not ok:
             self.store.drop(row["token"])
-            return None
-        if row["method"] == "oidc" and not self.recheck(row):
-            self.store.drop(row["token"])
-            return None
-        return row["address"]
+        return ok
 
     def recheck(self, row) -> bool:
         """La personne est-elle toujours autorisée par le fournisseur ? Une question toutes les cinq minutes, posée par une seule requête à la fois : un
@@ -631,15 +740,16 @@ class Service:
         return self.accounts.resolve(name)
 
 
+SERVICES = {"imap": "Courrier (IMAP)", "smtp": "Envoi", "webmail": "Webmail", "dav": "Agendas, contacts"}
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"}
 
 
-def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Flask:
+def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR, data_dir: Path = twofactor.DATA_DIR) -> Flask:
     app = Flask(__name__, template_folder=str(HERE / "sso_pages"), static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
-    service = app.extensions["sso"] = Service(Path(config_dir), Path(state_dir))
+    service = app.extensions["sso"] = Service(Path(config_dir), Path(state_dir), Path(data_dir))
 
     @app.after_request
     def headers(response):
@@ -669,20 +779,55 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
     def form(error: str = "", name: str = "", status: int = 200, signed_out: bool = False, ask_code: bool = False, provider_logout: str = ""):
         value = browser() or secrets.token_urlsafe(32)
         page = render_template("connexion.html", error=error, name=name, csrf=csrf(value), signed_out=signed_out, ask_code=ask_code, windows=service.kerberos is not None, passwords=passwords_allowed(),
-                               provider=service.config["oidc"]["label"] if service.provider else "", provider_logout=provider_logout)
+                               provider=service.config["oidc"]["label"] if service.provider else "", provider_logout=provider_logout, account_link=portal_open())
         return with_browser(app.make_response((page, status)), value)
 
     def passwords_allowed() -> bool:
         return service.provider is None or service.config["oidc"]["password_form"]
 
-    def enter(address: str, method: str, upstream: dict | None = None, code: str = ""):
+    def admit(address: str, method: str, upstream: dict | None = None):
+        """Première preuve acceptée. Compte protégé : le code, ou l'enrôlement s'il n'a pas encore de second facteur."""
+        if method == "oidc" or not service.protected(address):
+            return arrive(address, method, upstream or {}, method == "oidc")
+        enrolled = service.enrolled(address)
+        value = secrets.token_urlsafe(32)           # nouveau témoin : celui d'avant a pu être fixé par un tiers
+        service.steps.put(value, {"address": address, "method": method, "upstream": upstream or {}, "secret": "" if enrolled else twofactor.new_secret(), "done": False})
+        return ask_factor(value)
+
+    def ask_factor(value: str, error: str = "", status: int = 200):
+        step = service.steps.get(value)
+        if step is None:
+            return form("La page avait expiré : recommencez.", status=400)
+        if step["secret"]:
+            return page("enrolement.html", value, status, error=error, address=step["address"], secret=step["secret"], forced=not step.get("portal"),
+                        qr=qrsvg.modules(twofactor.otpauth(step["address"], step["secret"], service.config["hostname"])))
+        return page("code.html", value, status, error=error)
+
+    def page(template: str, value: str, status: int = 200, **context):
+        return with_browser(app.make_response((render_template(template, csrf=csrf(value), **context), status)), value)
+
+    def arrive(address: str, method: str, upstream: dict, factor: bool):
+        """Toutes les preuves sont là : le webmail, ou le portail si c'est lui qui a demandé la connexion."""
+        if request.cookies.get(DESTINATION) != "compte":
+            return enter(address, method, upstream, factor)
+        account = service.accounts.get(address)
+        if account is None:
+            return form("Ce compte n'a pas de boîte aux lettres active sur ce serveur.", status=403)
+        value = secrets.token_urlsafe(32)
+        service.store.open(address, account["stamp"], value, method, upstream, factor)
+        service.sentinel.tell("webmail", client(), address, True, method=method)
+        response = with_browser(redirect("/sso/compte", 303), value)
+        response.delete_cookie(DESTINATION, secure=True, httponly=True, samesite="Lax", path="/")
+        return response
+
+    def enter(address: str, method: str, upstream: dict | None = None, factor: bool = False, code: str = ""):
         """Identité prouvée : ouvre la session dans SOGo et remet ses cookies à ce navigateur."""
         account = service.accounts.get(address)
         if account is None:
             return form("Ce compte n'a pas de boîte aux lettres active sur ce serveur.", status=403)
         # Un nouveau témoin de navigateur à chaque connexion : celui d'avant a pu être fixé par un tiers.
         value = secrets.token_urlsafe(32)
-        token = service.store.open(address, account["stamp"], value, method, upstream or {})
+        token = service.store.open(address, account["stamp"], value, method, upstream or {}, factor)
         try:
             with service.sogo_slots:
                 status, data, cookies = service.sogo(address, token, request.host, client(), code)
@@ -701,7 +846,7 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
             now = time.monotonic()
             with service.lock:
                 service.pending = {k: v for k, v in service.pending.items() if v[0] > now}
-                service.pending.setdefault(digest(current), (now + PENDING_TTL, address, method, upstream or {}))
+                service.pending.setdefault(digest(current), (now + PENDING_TTL, address, method, upstream or {}, factor))
             return with_browser(form("Code refusé." if "totpInvalidKey" in data else "", status=403 if "totpInvalidKey" in data else 200, ask_code=True), current)
         print(f"SOGo a refusé la session (HTTP {status})", file=sys.stderr)
         return form("Le webmail a refusé d'ouvrir la session. Réessayez, puis prévenez votre administrateur.", address, 502)
@@ -737,7 +882,7 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
             return form("Votre session Windows n'a pas été acceptée. Connectez-vous avec votre adresse et votre mot de passe.", status=403)
         if address is None:
             return form("Votre session Windows est reconnue, mais aucune boîte aux lettres active ne lui correspond sur ce serveur.", status=403)
-        response = app.make_response(enter(address, "windows"))
+        response = app.make_response(admit(address, "windows"))
         if answer:
             response.headers["WWW-Authenticate"] = f"Negotiate {answer}"
         return response
@@ -780,7 +925,7 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
         if address is None or service.gone(address):
             print(f"Connexion unique : aucun compte actif pour {name[:200]!r}", file=sys.stderr)
             return form("Votre identité est reconnue, mais aucune boîte aux lettres active ne lui correspond sur ce serveur.", status=403)
-        return enter(address, "oidc", upstream)
+        return admit(address, "oidc", upstream)
 
     @app.get("/sso/connexion")
     def login_page():
@@ -800,7 +945,181 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
             return form("La vérification des mots de passe est momentanément indisponible. Réessayez dans une minute.", name, 503)
         if address is None:
             return form("Adresse ou mot de passe refusé. Après plusieurs échecs, attendez une demi-heure.", name, 403)
-        return enter(address, "motdepasse")
+        return admit(address, "motdepasse")
+
+    @app.post("/sso/verification")
+    def factor_code():
+        """Second facteur d'un compte protégé, après le mot de passe ou la session Windows."""
+        value = browser()
+        if not value or not same(request.form.get("csrf", ""), csrf(value)):
+            return form("La page avait expiré : recommencez.", status=400)
+        step = service.steps.get(value)
+        if step is None or step["secret"]:
+            return form("La page avait expiré : recommencez.", status=400)
+        try:
+            kind = service.check_code(step["address"], request.form.get("code", ""), client())
+        except TooMany:
+            return ask_factor(value, "Trop de codes refusés. Attendez une demi-heure.", 429)
+        if not kind:
+            return ask_factor(value, "Code refusé. Attendez le code suivant, et vérifiez l'heure de votre téléphone.", 403)
+        if service.steps.pop(value) is None:
+            return form("La page avait expiré : recommencez.", status=400)
+        return arrive(step["address"], step["method"], step["upstream"], True)
+
+    @app.post("/sso/enrolement")
+    def enrol():
+        """Premier code : il prouve que l'application du téléphone est bien réglée. Les codes de secours ne sont montrés qu'ici."""
+        value = browser()
+        if not value or not same(request.form.get("csrf", ""), csrf(value)):
+            return form("La page avait expiré : recommencez.", status=400)
+        step = service.steps.get(value)
+        account = service.accounts.get(step["address"]) if step else None
+        if step is None or account is None or not step["secret"] or step["done"]:
+            return form("La page avait expiré : recommencez.", status=400)
+        address = step["address"]
+        try:
+            codes = service.factors.enrol(address, twofactor.holder_of(account), step["secret"], request.form.get("code", "")[:40])
+        except twofactor.FactorError as exc:                    # activée entre-temps dans un autre navigateur
+            service.steps.pop(value)
+            return form(f"{exc} : reconnectez-vous.", address, 409)
+        if codes is None:
+            return ask_factor(value, "Code refusé. Attendez le code suivant, et vérifiez l'heure de votre téléphone.", 403)
+        service.factors.remember(address, visitor(client()))
+        service.sentinel.changed("activation", client(), address)
+        service.steps.put(value, {**step, "secret": "", "done": True})
+        if step.get("portal"):
+            service.store.strengthen(value, address)
+        return page("codes.html", value, codes=codes, target="/sso/compte" if step.get("portal") else "", passwords=True)
+
+    @app.post("/sso/continuer")
+    def after_codes():
+        value = browser()
+        if not value or not same(request.form.get("csrf", ""), csrf(value)):
+            return form("La page avait expiré : recommencez.", status=400)
+        step = service.steps.pop(value)
+        if step is None or not step["done"]:
+            return form("Votre second facteur est enregistré : reconnectez-vous.", status=400)
+        return arrive(step["address"], step["method"], step["upstream"], True)
+
+    # ------------------------------------------------------------------ portail de la personne
+
+    def me():
+        """Session de ce navigateur, ouverte par le webmail ou par le portail."""
+        value = browser()
+        return next((row for row in service.store.of_browser(value) if service.valid(row)), None) if value else None
+
+    def portal_open() -> bool:
+        return service.factors is not None or service.watched
+
+    def portal(row, error: str = "", status: int = 200, notice: str = "", **shown):
+        address = row["address"]
+        account = service.accounts.get(address)
+        if account is None:
+            return form("Votre session est terminée : reconnectez-vous.", status=403)
+        holder = twofactor.holder_of(account)
+        factor = service.factors.factor(address, holder) if service.factors else None
+        return page("compte.html", browser(), status, address=address, error=error, notice=notice, available=service.factors is not None,
+                    since=factor["depuis"] if factor else 0, codes_left=len(json.loads(factor["secours"])) if factor else 0,
+                    protected=service.protected(address), required=bool(account.get("required")), method=row["method"],
+                    apps=service.factors.apps(address, holder) if service.factors else [], recent=service.sentinel.recent(address)[:15], hostname=service.config["hostname"],
+                    services=SERVICES, when=lambda at: time.strftime("%d/%m/%Y à %H:%M", time.localtime(at)), **shown)
+
+    def proven(row) -> str:
+        """Une session ouverte ne suffit pas pour changer un réglage : une page piégée du webmail, ou un poste laissé ouvert, en aurait autant. Renvoie le motif du refus."""
+        address, given = row["address"], request.form.get("preuve", "")
+        if service.enrolled(address):
+            try:
+                return "" if service.check_code(address, given, client()) else "Code refusé. Un code ne sert qu'une fois : attendez le suivant."
+            except TooMany:
+                return "Trop de codes refusés. Attendez une demi-heure."
+        if row["method"] == "motdepasse":
+            try:
+                return "" if service.form_login(address, given, client()) == address else "Mot de passe refusé."
+            except Unavailable:
+                return "La vérification des mots de passe est momentanément indisponible. Réessayez dans une minute."
+        return "" if time.time() - row["created"] < RECENT_PROOF else "Par sécurité, reconnectez-vous avant ce changement."
+
+    @app.get("/sso/compte")
+    def account_page():
+        if not portal_open():
+            return form(status=404)
+        row = me()
+        if row is not None:
+            return portal(row)
+        response = app.make_response(start())
+        response.set_cookie(DESTINATION, "compte", max_age=900, secure=True, httponly=True, samesite="Lax", path="/")
+        return response
+
+    @app.get("/sso/reconnexion")
+    def again():
+        """Nouvelle preuve d'identité, puis retour au portail."""
+        response = app.make_response(start())
+        response.set_cookie(DESTINATION, "compte", max_age=900, secure=True, httponly=True, samesite="Lax", path="/")
+        return response
+
+    @app.post("/sso/webmail")
+    def to_webmail():
+        """Du portail au webmail, avec la même preuve. La session du portail est remplacée : un jeton de renouvellement ne sert qu'à une."""
+        value = browser()
+        row = me() if value and same(request.form.get("csrf", ""), csrf(value)) else None
+        if row is None:
+            return form("Votre session est terminée : reconnectez-vous.", status=403)
+        service.store.drop(row["token"])
+        return enter(row["address"], row["method"], json.loads(row["upstream"]), bool(row["factor"]))
+
+    @app.post("/sso/compte/<action>")
+    def account_change(action: str):
+        value = browser()
+        if not portal_open() or not value or not same(request.form.get("csrf", ""), csrf(value)):
+            return form("La page avait expiré : recommencez.", status=400)
+        row = me()
+        if row is None:
+            return form("Votre session est terminée : reconnectez-vous.", status=403)
+        address = row["address"]
+        account = service.accounts.get(address)
+        if account is None or service.factors is None:
+            return form(status=404)
+        holder = twofactor.holder_of(account)
+        if action == "retirer":                                 # restreindre un accès ne demande pas d'autre preuve
+            ident = request.form.get("id", "")
+            done = bool(re.fullmatch(r"[0-9]{1,15}", ident)) and service.factors.revoke_app(address, int(ident))
+            return portal(row, notice="Mot de passe d'application retiré : le logiciel qui l'utilisait est déconnecté." if done else "", error="" if done else "Ce mot de passe d'application n'existe plus.")
+        if action == "fermer":
+            service.factors.publish_kick(address)
+            service.factors.cut(address)
+            return form("Toutes vos sessions sont fermées.", address)
+        if action not in ("activer", "arreter", "codes", "creer"):
+            return form(status=404)
+        if action == "activer" and service.enrolled(address) or action in ("arreter", "codes") and not service.enrolled(address):
+            return portal(row, "La page n'était plus à jour.", 409)
+        if action == "arreter" and account.get("required"):
+            return portal(row, "Votre administrateur exige la double authentification.", 403)
+        if action == "creer" and not service.protected(address):
+            return portal(row, "Activez d'abord la double authentification : sans elle, votre mot de passe habituel convient.", 409)
+        try:
+            label = twofactor.label_of(request.form.get("nom")) if action == "creer" else ""
+        except twofactor.FactorError as exc:
+            return portal(row, str(exc), 422)
+        refused = proven(row)
+        if refused:
+            return portal(row, refused, 403, label=request.form.get("nom", "")[:60])
+        if action == "activer":
+            service.steps.put(value, {"address": address, "method": row["method"], "upstream": {}, "secret": twofactor.new_secret(), "done": False, "portal": True})
+            return ask_factor(value)
+        if action == "arreter":
+            service.factors.remove(address)
+            service.sentinel.changed("retrait", client(), address)
+            return portal(row, notice="Double authentification arrêtée. Votre mot de passe habituel fonctionne de nouveau partout, dans une minute.")
+        if action == "codes":
+            codes = service.factors.new_codes(address)
+            service.sentinel.changed("codes", client(), address)
+            return page("codes.html", value, codes=codes, target="/sso/compte", passwords=False)
+        try:
+            password = service.factors.add_app(address, holder, label)
+        except twofactor.FactorError as exc:
+            return portal(row, str(exc), 422)
+        service.sentinel.changed("application", client(), address)
+        return portal(row, created=password, created_label=label)
 
     @app.post("/sso/code")
     def second_factor():
@@ -850,7 +1169,7 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
         address = identity.fold(name.replace("%40", "@").strip())
         account = service.accounts.get(address)
         refused = Response(status=401, headers={"WWW-Authenticate": 'Basic realm="SOGo"'})
-        if not sep or account is None or not account["directory"]:
+        if not sep or account is None or not (account["directory"] or service.protected(address)):
             if not service.watched or not sep:
                 return untouched
             if service.crowded(client()):
@@ -869,7 +1188,10 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
             return refused
         try:
             if not service.watch_password("dav", address, password, client()):
-                service.clients.fail(visitor(client()))
+                seen = digest(f"{address}|{password}")
+                if service.factors is None or not service.repeats.blocked(seen):
+                    service.clients.fail(visitor(client()))
+                service.repeats.fail(seen)
                 return refused
         except Unavailable:
             return "", 503

@@ -31,7 +31,7 @@
         <li>{% if qr %}Scannez le QR code avec l'appareil photo, puis ouvrez le lien dans Safari.{% else %}Ouvrez ce lien dans Safari (QR code indisponible : paquet <code>python3-qrcode</code> absent).{% endif %}</li>
         <li>Autorisez le téléchargement du profil.</li>
         <li>Dans Réglages, touchez « Profil téléchargé », puis « Installer ».</li>
-        <li>Saisissez le mot de passe du compte quand l'iPhone le demande, au besoin plusieurs fois.</li>
+        <li>Saisissez le mot de passe du compte quand l'iPhone le demande, au besoin plusieurs fois. Si le webmail demande un code de vérification : un mot de passe d'application, créé dans « Sécurité de mon compte ».</li>
       </ol>
       <p class="muted small">Lien valable jusqu'au {{ expires|timestamp }} ; rechargez la page pour en obtenir un autre. Il ne contient aucun
         mot de passe. Le téléphone doit pouvoir joindre {{ hostname }}. iOS indique « Non signé » : c'est attendu,
@@ -44,7 +44,7 @@
 <section class="card">
   <h2>Android</h2>
   <h3>Courrier, avec Thunderbird</h3>
-  <p>Ajoutez un compte avec l'adresse et le mot de passe, puis choisissez la configuration manuelle.</p>
+  <p>Ajoutez un compte avec l'adresse et le mot de passe (ou un mot de passe d'application, si le webmail demande un code), puis choisissez la configuration manuelle.</p>
   <dl class="facts">
     <dt>Réception</dt><dd>IMAP, {{ hostname }}, port {{ ports.imap }}, SSL/TLS</dd>
     <dt>Envoi</dt><dd>SMTP, {{ hostname }}, port {{ ports.smtp }}, SSL/TLS</dd>

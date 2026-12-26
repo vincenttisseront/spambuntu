@@ -37,6 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))        # « python3 -I » n'ajoute pas le dossier du script
 import spambuntu_boxes as boxes  # noqa: E402
+import spambuntu_boxes_access as access  # noqa: E402
 
 CONF_PATH = Path("/etc/spambuntu/backup.conf")
 STATUS_NAME = "backup-status.json"              # dans STATE_DIR (root) : la console ne fait que le lire
@@ -548,6 +549,7 @@ class Backup:
         os.mkdir(partial, 0o700)
         try:
             check_private(partial)
+            access.export_factors(self.p)               # seconds facteurs : leur base appartient à un autre compte
             files = {DUMP: self.dump(partial / DUMP)}
             check_private(partial / DUMP)
             with secure_create(partial / FILES) as fh:
@@ -576,6 +578,8 @@ class Backup:
         except BaseException:
             shutil.rmtree(partial, ignore_errors=True)
             raise
+        finally:
+            self.p(access.EXPORT_PATH).unlink(missing_ok=True)
         for item in writer.skipped[:20]:
             print(f"Ignoré (lien ou fichier spécial) : /{item!r}", file=sys.stderr)
         size = sum(f["size"] for f in files.values())
@@ -715,6 +719,10 @@ class Backup:
         if restore_dump:
             self.pg_restore(restore_dump)
         (self.p(boxes.STATE_DIR) / "user" / boxes.REQUEST_NAME).unlink(missing_ok=True)     # demande d'avant
+        try:
+            access.import_factors(self.p)
+        except (boxes.BoxesError, OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise BackupError(f"Seconds facteurs non restaurés ({exc})") from None
         # Régénère les fichiers de Dovecot et de Postfix, démarre les deux, remplace les comptes du webmail.
         self.check([sys.executable, "-I", str(Path(boxes.__file__).resolve()), "apply"], "Application de la configuration impossible")
 
@@ -727,6 +735,8 @@ class Backup:
             old_dump.unlink(missing_ok=True)
             have_old = False
             print(f"Base actuelle du webmail non conservée ({exc})", file=sys.stderr)
+        with contextlib.suppress(boxes.BoxesError, OSError, ValueError, subprocess.SubprocessError):
+            access.export_factors(self.p)       # part avec l'ancien /etc/spambuntu : un échec remet aussi les seconds facteurs d'avant
         moved: list = []
         try:
             print("Remplacement des données")

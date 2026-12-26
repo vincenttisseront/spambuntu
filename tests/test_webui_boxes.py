@@ -464,4 +464,34 @@ def test_access_journal(protected):
     protected.settings(guard={"enabled": True})
     page = protected.get("/acces/connexions?compte=Jean@exemple.fr&echecs=1&page=2")
     assert protected.calls[-1][2] == {"what": "journal", "user": "jean@exemple.fr", "failed": True, "page": 2}
-    assert "Nouveau réseau" in page and "Plus anciennes" in page and "style=" not in page
+    assert "Nouveau réseau" in page and "Plus anciennes" in page and "style=" not in page and "Tableau de bord" in page
+
+
+def test_two_factor_page(protected):
+    protected.answers["read"] = {"ok": True, "accounts": {"jean@exemple.fr": {"since": 1800000000, "codes": 9, "apps": [{"id": 4, "label": "<b>Outlook", "created": 1, "used": 0, "by": "personne"}]}}}
+    assert "Réinitialiser" not in protected.get("/acces/double") and not protected.calls
+    form = {"enabled": "on", "required": "list", "accounts": "jean@exemple.fr"}
+    assert protected.post("/acces/double", **form).status_code == 302
+    sent = protected.calls[-1][2]
+    assert sent["settings"]["two_factor"] == {"enabled": True, "required": "list", "accounts": ["jean@exemple.fr"]} and sent["confirm"] is False
+    protected.answers["apply"] = {"ok": False, "error": "1 compte(s) : cochez la confirmation si c'est voulu"}
+    assert 'name="confirm"' in protected.post("/acces/double", **form).get_data(as_text=True)
+    assert protected.post("/acces/double", **{**form, "accounts": ""}).status_code == 422
+    protected.settings(two_factor={"enabled": True, "required": "list", "accounts": ["jean@exemple.fr"]})
+    page = protected.get("/acces/double")
+    assert "&lt;b&gt;Outlook" in page and "zoe@exemple.fr" not in page and "style=" not in page
+
+
+def test_two_factor_actions(protected):
+    protected.settings(two_factor={"enabled": True})
+    protected.answers["read"] = {"ok": True, "accounts": {}}
+    events = []
+    protected.app.config["AUDIT_HOOK"] = lambda event, actor, detail: events.append((event, detail))
+    protected.answers["act"] = {"ok": True, "password": "abcd-efgh"}
+    page = protected.post("/acces/double/creer", address="jean@exemple.fr", label="Copieur")
+    assert "abcd-efgh" in page.get_data(as_text=True) and "abcd-efgh" not in protected.get("/acces/double")
+    protected.post("/acces/double/reinitialiser", address="jean@exemple.fr", apps="on")
+    assert {"action": "reset", "apps": True, "address": "jean@exemple.fr"} in [c[2] for c in protected.calls]
+    before = len(protected.calls)
+    assert protected.post("/acces/double/autre", address="x").status_code == 302 and len(protected.calls) == before
+    assert [e for e, _ in events if e != "console.action"] == ["boxes.app_create", "boxes.factor_reset"] and "abcd" not in json.dumps(events)

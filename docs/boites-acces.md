@@ -48,6 +48,57 @@ parfois un mot de passe tapé dans la mauvaise case. Les adresses IP sont des do
 L'avis arrive dans la boîte concernée, donc aussi chez un intrus : indiquez une adresse d'administrateur. Il n'y a pas de pays : les bases gratuites
 de localisation ne sont ni à jour ni dans les dépôts Ubuntu.
 
+## Double authentification du webmail
+
+Onglet **Double authentification**. Un code à 6 chiffres, donné par une application du téléphone (TOTP : toutes conviennent), s'ajoute au mot de passe pour ouvrir le
+webmail. Vous choisissez : personne n'y est obligé, certains comptes, ou tous.
+
+Chaque personne la règle à `https://<nom d'hôte>/sso/compte` (lien « Sécurité de mon compte » sous la page de connexion) : activation avec un QR code, dix codes de
+secours, mots de passe d'application, dernières connexions, fermeture de toutes les sessions. Un courriel la prévient de chaque changement.
+
+| | Compte sans second facteur | Compte protégé (activé, ou exigé) |
+| --- | --- | --- |
+| Webmail et `/sso/compte` | mot de passe | mot de passe **et** code |
+| Outlook classique, CalDav Synchronizer, téléphones (IMAP, SMTP, CalDAV, CardDAV) | mot de passe | **mot de passe d'application seulement** |
+| Webmail avec un mot de passe d'application | | refusé |
+
+- **Rendre obligatoire** coupe aussitôt Outlook et les téléphones des comptes concernés, jusqu'à ce que la personne ait créé un mot de passe d'application :
+  prévenez-la avant. La console demande une confirmation. À la connexion suivante au webmail, l'activation est imposée.
+- Entre l'obligation et l'activation, celui qui connaît le mot de passe peut enregistrer **son** téléphone à la place de la personne. Elle en est avertie par courriel, et la page
+  compte ceux qui ne l'ont pas encore fait : demandez-leur de le faire sans attendre.
+- Quand une personne l'active elle-même, son mot de passe habituel cesse de fonctionner en IMAP et à l'envoi en quelques secondes (4 s constatées).
+- Copieurs, logiciels métier : créez-leur un mot de passe d'application dans la console.
+- **Téléphone perdu** : code de secours, sinon bouton **Réinitialiser** (ou `sudo spambuntu-boxes-access reset ADRESSE`). Vérifiez l'identité de la personne : la connexion
+  suivante n'a besoin que du mot de passe. Toutes ses sessions sont fermées ; ses mots de passe d'application aussi sont retirés, sauf si vous décochez la case.
+- **Compte compromis** : changez le mot de passe **et** réinitialisez. Changer le mot de passe seul ne retire pas les mots de passe d'application.
+- Un mot de passe d'application ouvre le courrier, l'envoi, les agendas et les contacts, sans distinction. Un par appareil, 20 au plus.
+- Un compte supprimé, ou une adresse attribuée à une autre personne de l'annuaire, perd second facteur et mots de passe d'application.
+- Si vous désactivez toute la fonction, chacun revient à son mot de passe habituel partout, et les mots de passe d'application cessent de fonctionner. Ils reviennent si vous la
+  réactivez.
+
+### Avec la connexion unique
+
+- **OpenID Connect** : le second facteur est celui du fournisseur ; le nœud ne demande pas de code à qui passe par lui. Imposez-le donc chez le fournisseur : le nœud ne vérifie pas
+  qu'il l'a fait. L'adresse et le mot de passe, s'ils restent permis, demandent le code du nœud. Pour Outlook et les téléphones, la personne crée ses mots de passe
+  d'application dans `/sso/compte`.
+- **Session Windows (Kerberos)** : le code est demandé aussi. Un ticket s'obtient avec le seul mot de passe Windows, depuis n'importe quel poste qui joint le domaine : ce n'est pas
+  un second facteur.
+- La double authentification que SOGo propose dans ses préférences continue d'exister à part, pour le webmail seulement. Elle ne protège ni IMAP ni l'envoi. Un compte qui a les deux
+  donne deux codes : arrêtez celle de SOGo.
+
+### Choix de sécurité
+
+- Codes : 5 essais en 10 minutes par adresse, et 20 en 30 minutes pour l'ensemble des réseaux d'où la personne n'est jamais entrée. Un attaquant qui connaît le mot de passe
+  n'empêche donc pas la personne d'entrer depuis chez elle. Un code ne sert qu'une fois.
+- Une session ouverte ne suffit pas pour créer un mot de passe d'application ou arrêter la double authentification : il faut un code (mot de passe avant l'activation ; connexion de
+  moins de 10 minutes avec un fournisseur d'identité).
+- Il n'y a pas de « se souvenir de ce navigateur » : le code est demandé à chaque connexion. Une session dure 7 jours, 12 heures sans activité.
+- Le mot de passe principal d'un compte protégé quitte le fichier de Dovecot qui sert à IMAP et à l'envoi, et la table de SOGo ; il n'est plus que dans
+  `/etc/dovecot/spambuntu/webmail.principal`, lu pour la seule page de connexion. Si la base des seconds facteurs est perdue, rien ne se rouvre : l'activation est redemandée.
+- Base : `/var/lib/spambuntu/sso/acces.db` (compte du service de connexion, 0600). Mots de passe d'application et codes de secours : empreintes seulement. Secrets TOTP : en clair, il
+  faut les connaître pour vérifier un code. La sauvegarde les contient : protégez-la.
+- Service de connexion arrêté : les comptes protégés n'entrent plus nulle part ; les comptes locaux non protégés gardent IMAP et l'envoi.
+
 ## Fonctionnement
 
 ```
@@ -62,12 +113,14 @@ console (spambuntu-accounts, root) ───────────────
 - **Il ne peut pas couper la messagerie** : arrêté ou muet, Dovecot et le webmail continuent sans lui et les blocages sont levés.
 - Son compte (`spambuntu-guard`) n'a qu'un droit particulier, `CAP_NET_ADMIN`, pour ses règles de pare-feu. Ce droit porte sur tout le réseau de la machine : c'est le point à
   surveiller si ce programme change. Il ne lit ni les messages, ni les secrets.
+- Un changement de réglage relance Dovecot (quelques secondes) : la version 2.4.2 s'arrête net si un simple rechargement change ses points d'écoute.
 - Compteurs en mémoire ; adresses connues, blocages et journal dans `/var/lib/spambuntu/guard/journal.db`, non sauvegardé.
 
-Fichiers : `/etc/spambuntu/access.json` (réglages, repris par la sauvegarde) ; `/etc/spambuntu-guard/`, regénéré par `spambuntu-boxes apply`.
+Fichiers : `/etc/spambuntu/access.json` (réglages) et `access-enrolled.json` (comptes qui ont activé un second facteur), repris par la sauvegarde ; `/etc/spambuntu-guard/`, regénéré par `spambuntu-boxes apply`.
 
 ```bash
 sudo spambuntu-boxes-access status
-sudo spambuntu-boxes-access unblock ADRESSE
+sudo spambuntu-boxes-access unblock ADRESSE-IP
+sudo spambuntu-boxes-access reset ADRESSE
 journalctl -u spambuntu-boxes-guard
 ```

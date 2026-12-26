@@ -39,7 +39,7 @@ def tree(tmp_path, monkeypatch):
 
     def p(path):
         return tmp_path / str(path).lstrip("/")
-    for module, names in ((identity, ("SETTINGS_PATH", "SECRETS_PATH", "SOURCE_PATH", "STATE_DIR", "VMAIL")), (access, ("SETTINGS_PATH",)), (boxes, ("CONF_PATH", "DIRECTORY_PATH", "STATE_DIR"))):
+    for module, names in ((identity, ("SETTINGS_PATH", "SECRETS_PATH", "SOURCE_PATH", "STATE_DIR", "VMAIL")), (access, ("SETTINGS_PATH", "ENROLLED_PATH", "EXPORT_PATH")), (boxes, ("CONF_PATH", "DIRECTORY_PATH", "STATE_DIR"))):
         for name in names:
             monkeypatch.setattr(module, name, p(getattr(module, name)))
     run = lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")      # noqa: E731
@@ -373,3 +373,84 @@ def test_refused_protection_settings_change_nothing(tree):
     access.SETTINGS_PATH.write_text("{")
     with pytest.raises(boxes.BoxesError):                                   # illisible : jamais pris pour « désactivé »
         identity.plan(boxes.load_config())
+
+
+@pytest.fixture
+def factors(tree, monkeypatch):
+    """Programme des seconds facteurs, remplacé par son état."""
+    state = {"enrolled": [], "cuts": {}}
+    monkeypatch.setattr(access, "ask_factors", lambda command, data=None, run=None: tree.calls.append(["factors", command, data]) or {"ok": True, **state, "accounts": {}, "password": "p", "data": {"format": 1}})
+    monkeypatch.setattr(sogo, "flush_cache", lambda *a: True)
+    tree.state = state
+    return tree
+
+
+def test_required_factor_locks_the_main_password_everywhere_but_the_webmail(factors):
+    boxes.Applier().apply(boxes.load_config())
+    settings = {"settings": {"two_factor": {"enabled": True, "required": "all"}}}
+    with pytest.raises(access.AccessError, match="confirmation"):
+        access.cmd_apply(settings)
+    assert not access.SETTINGS_PATH.exists()
+    assert access.cmd_apply({**settings, "confirm": True}) == {"ok": True}
+    users, webmail = factors.read(boxes.USERS_PATH), factors.read(access.WEBMAIL_USERS)
+    assert HASH not in users and HASH in webmail and webmail.startswith("jean@exemple.fr:")
+    dovecot = factors.read(identity.DOVECOT_CONF)
+    assert "%{protocol}.principal" in dovecot and "grant_url" in dovecot and "auth_policy" not in dovecot
+    assert dovecot.index("passdb principal") < dovecot.index("passdb oauth2")
+    known = json.loads(factors.read(identity.SSO_DIR / "comptes.json"))["accounts"]["jean@exemple.fr"]
+    assert known["protected"] and known["required"]
+    table = identity.sogo_passwords()                                       # SOGo non plus n'accepte plus le mot de passe principal
+    assert table["jean@exemple.fr"].startswith("{SSHA512.b64}") and HASH not in sogo.users_sql(identity.load_effective(), table)
+    assert HASH in boxes.CONF_PATH.read_text() and ["doveadm", "kick", "jean@exemple.fr"] in factors.calls
+    assert access.cmd_apply({"settings": {}}) == {"ok": True}
+    assert HASH in factors.read(boxes.USERS_PATH) and not factors.p(access.WEBMAIL_USERS).exists()
+
+
+def test_converge_follows_people_and_fails_closed(factors):
+    access.cmd_apply({"settings": {"two_factor": {"enabled": True}}})
+    assert HASH in factors.read(boxes.USERS_PATH) and access.cmd_converge() == {"ok": True, "changed": False, "closed": 0}
+    factors.state.update(enrolled=["jean@exemple.fr", "* ; inconnu"], cuts={"imap:jean@exemple.fr": 5.0, "*": 6.0})
+    factors.calls.clear()
+    assert access.cmd_converge() == {"ok": True, "changed": True, "closed": 1}
+    assert HASH not in factors.read(boxes.USERS_PATH) and json.loads(access.ENROLLED_PATH.read_text()) == ["jean@exemple.fr"]
+    assert [c for c in factors.calls if c[:2] == ["doveadm", "kick"]] == [["doveadm", "kick", "jean@exemple.fr"]] * 2
+    factors.calls.clear()
+    assert access.cmd_converge() == {"ok": True, "changed": False, "closed": 0} and not [c for c in factors.calls if c[0] in ("systemctl", "doveadm")]
+    access.ENROLLED_PATH.write_text("{")
+    with pytest.raises(boxes.BoxesError):                                   # illisible : on ne rouvre pas
+        access.cmd_converge()
+    assert HASH not in factors.read(boxes.USERS_PATH)
+
+
+def test_failed_converge_keeps_the_former_state(factors):
+    access.cmd_apply({"settings": {"two_factor": {"enabled": True}}})
+    factors.state["enrolled"], factors.broken = ["jean@exemple.fr"], True
+    with pytest.raises(boxes.BoxesError):
+        access.cmd_converge()
+    assert not access.ENROLLED_PATH.exists() and HASH in factors.read(boxes.USERS_PATH)     # et la minuterie recommence
+
+
+def test_deleted_account_takes_its_factors_along(factors):
+    access.cmd_apply({"settings": {"two_factor": {"enabled": True}}})
+    factors.calls.clear()
+    boxes.Applier().apply(boxes.validate({**LOCAL, "accounts": [], "aliases": []}))
+    purges = [c for c in factors.calls if c[:2] == ["factors", "purge"]]
+    assert len(purges) == 1
+
+
+def test_administrator_actions(factors):
+    with pytest.raises(access.AccessError):
+        access.cmd_act({"action": "reset", "address": "jean@exemple.fr"})   # désactivée
+    access.cmd_apply({"settings": {"two_factor": {"enabled": True}}})
+    for bad in ({"action": "reset", "address": "absent@exemple.fr"}, {"action": "app", "address": "jean@exemple.fr", "label": "x"}, {"action": "revoke", "address": "jean@exemple.fr", "id": "x"}, {"action": "?", "address": "jean@exemple.fr"}):
+        with pytest.raises(access.AccessError):
+            access.cmd_act(bad)
+    assert access.cmd_act({"action": "reset", "address": " Jean@exemple.fr"})["ok"]
+    assert ["factors", "reset", {"address": "jean@exemple.fr", "holder": "local", "apps": True}] in factors.calls
+
+
+def test_factors_travel_with_the_backup(factors):
+    assert not access.export_factors() and not access.import_factors()
+    access.cmd_apply({"settings": {"two_factor": {"enabled": True}}})
+    assert access.export_factors() and oct(access.EXPORT_PATH.stat().st_mode & 0o777) == "0o600"
+    assert access.import_factors() and not access.EXPORT_PATH.exists() and factors.calls[-1][1] == "import"

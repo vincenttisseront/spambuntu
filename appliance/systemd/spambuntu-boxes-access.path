@@ -1,0 +1,10 @@
+[Unit]
+Description=Spambuntu - surveille les seconds facteurs (nœud Boîtes)
+
+[Path]
+PathChanged=/var/lib/spambuntu/sso/changement
+TriggerLimitIntervalSec=10
+TriggerLimitBurst=20
+
+[Install]
+WantedBy=paths.target

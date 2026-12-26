@@ -490,6 +490,7 @@ class Applier:
             raise
         if self.reload:
             self._kick(before["users"] or "", plan["files"]["users"])
+            identity.access.after_apply()
 
     def _restore(self, saved: dict, before: dict) -> list:
         """Remet l'état précédent. Retourne les fichiers qui n'ont pas pu l'être."""

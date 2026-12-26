@@ -61,7 +61,8 @@ def test_boxes_role_installs_only_its_parts(boxes):
                      "spambuntu-boxes-sso.service", "spambuntu-boxes-sso.socket", "spambuntu-boxes-directory.service",
                      "spambuntu-boxes-directory-check.service", "spambuntu-boxes-directory-check.timer",
                      "spambuntu-boxes-guard.service", "spambuntu-boxes-guard.socket", "spambuntu-boxes-guard-mail.service",
-                     "spambuntu-boxes-guard-mail.path", "spambuntu-boxes-guard-mail.timer"}
+                     "spambuntu-boxes-guard-mail.path", "spambuntu-boxes-guard-mail.timer",
+                     "spambuntu-boxes-access.service", "spambuntu-boxes-access.path", "spambuntu-boxes-access.timer"}
     wrappers = {p.name for p in (dest / "usr/local/sbin").iterdir()}
     assert wrappers == {"spambuntu-update", "spambuntu-passwd", "spambuntu-boxes", "spambuntu-boxes-firewall",
                         "spambuntu-boxes-backup", "spambuntu-boxes-migrate", "spambuntu-boxes-link", "spambuntu-boxes-clients",

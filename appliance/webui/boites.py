@@ -546,7 +546,7 @@ def create_blueprint(kit) -> Blueprint:
         return redirect(url_for("boites.settings_page"))
 
     boites_identite.routes(bp, kit, working_config)
-    boites_acces.routes(bp, kit)
+    boites_acces.routes(bp, kit, service_config)
     boites_migration.routes(bp, kit)
     boites_liaison.routes(bp, kit)
     boites_outlook.routes(bp, kit, working_config, apply_state, service_config)

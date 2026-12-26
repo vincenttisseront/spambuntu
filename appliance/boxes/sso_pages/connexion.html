@@ -32,6 +32,7 @@
     <button type="submit"{% if provider or windows %} class="second"{% endif %}>Se connecter</button>
   </form>
   {% endif %}
+  {% if account_link %}<p class="ou"><a href="/sso/compte">Sécurité de mon compte</a></p>{% endif %}
   {% endif %}
 </main>
 </body>

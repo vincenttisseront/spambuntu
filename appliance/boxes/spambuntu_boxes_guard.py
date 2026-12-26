@@ -3,6 +3,7 @@
 
   /politique      Dovecot (IMAP, envoi, mots de passe locaux du webmail et des agendas) : annonce de chaque essai, avant et après
   /evenement      service de connexion et console : ce que Dovecot ne voit pas
+  /avis           service de connexion et root : un changement de second facteur dont la personne doit être prévenue
   /blocages, /deblocage, /journal     console (par spambuntu-boxes-access, root) et portail de l'utilisateur
   spambuntu_boxes_guard.py mail       envoie les avis en attente (spambuntu-boxes-guard-mail.service)
 
@@ -46,6 +47,7 @@ MAX_BLOCK = DAY
 MAX_ROWS = 500000
 PAGE = 100
 GUESSED = 5                     # mots de passe différents refusés avant une réussite depuis un réseau inconnu : sans doute deviné
+CODES = 3                       # codes faux après le BON mot de passe, depuis un réseau inconnu : le mot de passe a fui
 TARGETED = 60                   # mots de passe différents refusés pour un compte en une heure, toutes adresses confondues
 SPOOL_MAX = 1000
 SERVICES = {"imap": "imap", "smtp": "smtp", "submission": "smtp", "webmail": "webmail", "dav": "dav", "sieve": "imap", "console": "console"}
@@ -373,6 +375,16 @@ def moment(now: float) -> str:
     return time.strftime("le %d/%m/%Y à %H:%M", time.localtime(now))
 
 
+CHANGES = {
+    "activation": ("Double authentification activée", "Un code de vérification est maintenant demandé à l'ouverture de votre messagerie. Votre mot de passe habituel ne fonctionne plus dans Outlook, sur "
+                   "un téléphone ou dans un agenda : créez-y un mot de passe d'application."),
+    "retrait": ("Double authentification retirée", "Aucun code de vérification n'est plus attaché à votre messagerie."),
+    "application": ("Mot de passe d'application créé", "Un nouveau mot de passe d'application ouvre votre messagerie, vos agendas et vos contacts, sans code de vérification."),
+    "secours": ("Code de secours utilisé", "Votre messagerie a été ouverte avec un code de secours, qui ne peut plus servir."),
+    "codes": ("Codes de secours renouvelés", "De nouveaux codes de secours ont été créés. Les anciens ne fonctionnent plus."),
+}
+
+
 def compose(kind: str, fields: dict, for_user: bool) -> tuple:
     """(objet, texte). `fields` ne contient que des valeurs contrôlées par ce programme : date, adresse IP, compte connu, nombres."""
     where = f"Service : {LABELS.get(fields.get('service'), 'autre')}\nAdresse IP : {fields.get('ip', '')}\nDate : {moment(fields['at'])} (heure du serveur)\n"
@@ -383,6 +395,14 @@ def compose(kind: str, fields: dict, for_user: bool) -> tuple:
         head = "Votre messagerie" if for_user else f"La boîte {fields['user']}"
         text = f"{head} vient d'être ouverte depuis un réseau inconnu, après {fields['count']} mots de passe refusés. Le mot de passe a peut-être été deviné.\n\n{where}\n"
         return "Connexion suspecte", text + (act if for_user else "Vérifiez auprès de la personne ; dans le doute, désactivez le compte puis changez son mot de passe.\n")
+    if kind == "code":
+        head = "votre messagerie" if for_user else f"la boîte {fields['user']}"
+        return "Mot de passe connu d'un tiers ?", (f"Quelqu'un a donné le bon mot de passe pour {head}, puis plusieurs codes de vérification faux. La messagerie n'a pas été ouverte.\n\n{where}\n"
+                                                    "Si ce n'est pas la personne elle-même, son mot de passe est connu : changez-le.\n")
+    if kind in CHANGES:
+        subject, text = CHANGES[kind]
+        who = "Opération faite par votre administrateur." if fields.get("by") == "administrateur" else f"Adresse IP : {fields.get('ip') or 'inconnue'}"
+        return subject, f"{text}\n\n{who}\nDate : {moment(fields['at'])} (heure du serveur)\n\nSi vous n'y êtes pour rien, prévenez tout de suite votre administrateur.\n"
     if kind == "blocage":
         return "Adresse bloquée", (f"L'adresse {fields['network']} a essayé trop de mots de passe : elle est bloquée {fields['minutes']} minutes.\n\nDernier service visé : "
                                    f"{LABELS.get(fields.get('service'), 'autre')}\nDate : {moment(fields['at'])} (heure du serveur)\n\nLes autres blocages de l'heure qui vient ne feront pas l'objet d'un message. "
@@ -518,6 +538,8 @@ class Guard:
             if rejected:
                 return
             result = self.judge.failed(found, user, mark, now)
+            if method == "code" and exists and self.judge.guesses(found, user, now) >= CODES and not self.journal.seen(user, surroundings(found)) and not self.judge.exempt(visitor(found)):
+                self.notify("code", {"at": now, "ip": str(found), "service": service, "user": user}, user, True, DAY)
             if "block" in result:
                 network, seconds = result["block"]
                 self.firewall.add(network, seconds, self.judge.blocks, now)
@@ -539,6 +561,13 @@ class Guard:
         for to, for_user in targets:
             if self.journal.once(f"{kind}|{key or user}|{to}", delay, fields["at"]):
                 self.mailbag.put(to, *compose(kind, fields, for_user))
+
+    def changed(self, kind: str, user: str, ip: str, by: str) -> bool:
+        """Changement de second facteur : la personne est toujours prévenue, quels que soient les réglages des avis."""
+        if kind not in CHANGES or not self.account(user):
+            return False
+        found = address(ip)
+        return self.mailbag.put(user, *compose(kind, {"at": time.time(), "ip": str(found) if found else "", "by": by}, True))
 
     def blocks(self) -> list:
         now = time.time()
@@ -614,6 +643,11 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR, backg
         guard.event(text(data, "service", 20), login(data), text(data, "remote", 60), data.get("success") is True, text(data, "pwhash", 16), text(data, "method", 20),
                     data.get("policy_reject") is True)
         return jsonify(ok=True)
+
+    @app.post("/avis")
+    def notice():
+        data = body()
+        return jsonify(ok=guard.changed(text(data, "kind", 20), login(data), text(data, "remote", 60), text(data, "by", 20)))
 
     @app.get("/blocages")
     def blocks():

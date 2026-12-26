@@ -28,6 +28,10 @@ console web de l'appliance au moment de proposer la mise à jour.
   mot de passe n'est pas pris pour un attaquant, et la passerelle est toujours épargnée. Exceptions réglables (voir `docs/boites-acces.md`).
 - **Journal des connexions et avis** : la personne est prévenue quand sa boîte s'ouvre depuis un réseau jamais utilisé ; l'administrateur, des
   blocages et des connexions suspectes.
+- **Double authentification du webmail** (désactivée par défaut) : code du téléphone, codes de secours, et portail `/sso/compte` où chacun gère ses accès. Libre,
+  ou obligatoire pour certains comptes ou tous. Le mot de passe d'un compte protégé n'ouvre plus ni IMAP, ni l'envoi, ni les agendas.
+- **Mots de passe d'application** pour Outlook, les téléphones et les agendas : un par appareil, retiré en un clic. L'administrateur peut en créer, et réinitialiser un second facteur.
+- Correction : changer les réglages de l'annuaire ou de la connexion unique relance Dovecot au lieu de le recharger ; un rechargement pouvait l'arrêter.
 - **Annuaire** : les comptes, les alias et les mots de passe peuvent venir d'Active Directory ou d'OpenLDAP (LDAPS ou StartTLS, certificat toujours
   vérifié), pour l'IMAP, l'envoi, le webmail, les agendas et les contacts. Les comptes créés dans la console continuent de fonctionner. Page
   « Annuaire », désactivée par défaut (voir `docs/boites-annuaire.md`). La mise à jour installe `python3-ldap3` et `python3-jwt`.

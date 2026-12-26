@@ -9,7 +9,7 @@
 {% else %}
 <form method="get" class="card form">
   <div class="grid">
-    <div class="field"><label for="f-compte">Compte</label><input id="f-compte" name="compte" type="search" value="{{ user }}" placeholder="prenom.nom@exemple.fr" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="f-compte">Compte</label><input id="f-compte" name="compte" type="search" value="{{ mailbox }}" placeholder="prenom.nom@exemple.fr" autocomplete="off" spellcheck="false"></div>
   </div>
   {{ f.check('echecs', 'Échecs seulement', failed) }}
   <div class="actions form-actions"><button type="submit" class="primary">{{ icon('search') }}Rechercher</button></div>
@@ -22,12 +22,12 @@
   <div class="scroll"><table class="list activity"><thead><tr><th>Dernière</th><th>Compte</th><th>Service</th><th>Adresse IP</th><th>Résultat</th><th>Nombre</th></tr></thead><tbody>
   {% for r in found.rows %}<tr><td data-label="Dernière">{{ r.fin|timestamp }}</td><td data-label="Compte">{{ r.compte or ('Administration' if r.service == 'console' else 'Compte inconnu') }}</td>
     <td data-label="Service">{{ services.get(r.service, 'Autre') }}</td><td data-label="Adresse IP" class="mono">{{ r.ip }}</td>
-    <td data-label="Résultat">{{ 'Réussie' if r.ok else 'Refusée' }}{% if r.methode %}<span class="muted small"> ({{ methods.get(r.methode, r.methode) }})</span>{% endif %}{% if r.nouveau %} <strong>Nouveau réseau</strong>{% endif %}</td>
+    <td data-label="Résultat"><div>{{ 'Réussie' if r.ok else 'Refusée' }}{% if r.methode %}<span class="muted small"> ({{ methods.get(r.methode, r.methode) }})</span>{% endif %}{% if r.nouveau %} <strong>Nouveau réseau</strong>{% endif %}</div></td>
     <td data-label="Nombre">{{ r.nombre }}</td></tr>{% endfor %}
   </tbody></table></div>
   <nav class="pager" aria-label="Pagination">
-    {% if number > 1 %}<a class="btn small-btn" href="{{ url_for('boites.access_journal', compte=user or None, echecs='1' if failed else None, page=number - 1) }}">{{ icon('chev-left') }}Plus récentes</a>{% endif %}
-    {% if found.more %}<a class="btn small-btn" href="{{ url_for('boites.access_journal', compte=user or None, echecs='1' if failed else None, page=number + 1) }}">Plus anciennes{{ icon('chev-right') }}</a>{% endif %}
+    {% if number > 1 %}<a class="btn small-btn" href="{{ url_for('boites.access_journal', compte=mailbox or None, echecs='1' if failed else None, page=number - 1) }}">{{ icon('chev-left') }}Plus récentes</a>{% endif %}
+    {% if found.more %}<a class="btn small-btn" href="{{ url_for('boites.access_journal', compte=mailbox or None, echecs='1' if failed else None, page=number + 1) }}">Plus anciennes{{ icon('chev-right') }}</a>{% endif %}
   </nav>
   <p class="muted small">Une ligne par heure, compte, service et adresse.</p>{% endif %}
 </section>

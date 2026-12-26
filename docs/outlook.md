@@ -10,7 +10,8 @@ Outlook » et Outlook pour Mac n'acceptent pas le connecteur : utilisez le webma
 1. Ouvrez l'adresse donnée par votre administrateur, par exemple `https://courrier.exemple.fr/outlook/`, et téléchargez l'outil.
 2. Ouvrez le fichier téléchargé, choisissez « Extraire tout », puis ouvrez « Installer » dans le dossier extrait. Windows peut
    demander une confirmation, puis une autorisation d'administrateur pour installer le connecteur.
-3. Saisissez votre adresse et votre mot de passe dans la fenêtre de l'outil.
+3. Saisissez votre adresse et votre mot de passe dans la fenêtre de l'outil. Si votre webmail vous demande un code de vérification, créez d'abord un
+   mot de passe d'application dans « Sécurité de mon compte » (`https://<serveur>/sso/compte`) et saisissez celui-là, ici et dans Outlook.
 4. Si le compte n'est pas encore dans Outlook, l'outil l'ouvre : ajoutez votre compte (menu Fichier, « Ajouter un compte »). Si Outlook
    demande d'autoriser votre serveur à configurer le compte, vérifiez son nom, puis acceptez.
 5. Quand votre courrier s'affiche, revenez à l'outil et appuyez sur Entrée. Outlook redémarre : agendas, contacts et tâches arrivent en
