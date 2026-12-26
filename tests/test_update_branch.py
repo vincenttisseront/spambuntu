@@ -8,6 +8,7 @@ import tarfile
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -378,3 +379,11 @@ def test_workers_are_listed_with_untrusted_text_bounded(auth):
     auth.app.config["TOOL_RUNNER"] = lambda program, args, timeout, stdin=None: {"ok": True, "workers": rows}
     nodes = auth.client.get("/api/update/nodes").get_json()["nodes"]
     assert [n["state"] for n in nodes] == ["À jour", "Échec", "Ne répond pas"] and len(nodes[1]["name"]) == 60 and len(nodes[1]["message"]) == 300
+
+
+def test_the_rollback_button_says_what_an_older_version_cannot_keep():
+    from jinja2 import Environment
+    page = (Path(__file__).resolve().parents[1] / "appliance/webui/templates/update.html").read_text(encoding="utf-8")
+    card = page[page.index('id="rollback-card"'):page.index("btn-rollback")]
+    said = {role: Environment().from_string("<section " + card.partition("<div")[0]).render(role=role) for role in ("gateway", "boxes")}
+    assert "rompez d'abord l'appairage" in said["gateway"] and "migration grommunio" in said["boxes"] and "si cette version les accepte" in said["boxes"]

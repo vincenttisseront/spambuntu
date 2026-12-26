@@ -5,25 +5,6 @@ console web de l'appliance au moment de proposer la mise à jour.
 
 ## [Non publié]
 
-### Console unique
-- **Toutes les machines s'administrent depuis la passerelle.** Page « Nœuds » : la passerelle, les nœuds Boîtes et les sandbox, avec leur version et leur état. « Ajouter un nœud » donne la commande à taper sur la
-  nouvelle machine et annonce son arrivée.
-- Rubrique « Boîtes aux lettres » dès qu'un nœud est appairé : comptes, alias, domaines, réglages, mobiles et migration, comme sur le nœud. Un mot de passe est haché sur la passerelle : il ne va jamais sur le nœud.
-- La page d'un nœud lance sa sauvegarde et sa mise à jour, et ouvre ou ferme sa propre console, qui sert de secours.
-- Gérer les boîtes aux lettres est un **droit à part** (« Gérer les boîtes aux lettres et leurs mots de passe »), que seul le rôle Administrateur a d'origine : changer le mot de passe
-  d'une boîte permet de la lire. Créez un rôle pour le confier à quelqu'un d'autre. Sauvegarde, mise à jour et console d'un nœud demandent le droit de mettre à jour la passerelle.
-- La mise à jour de la passerelle installe un paquet Ubuntu de plus : `python3-argon2`.
-
-### Mises à jour sans ISO
-- La console peut suivre **les dernières modifications d'une branche du dépôt** : liste des modifications, installation en un clic,
-  retour automatique si la nouvelle version ne démarre pas. Ce code n'est pas signé : le choix est désactivé d'origine et réservé
-  aux administrateurs. Les versions publiées et signées restent le réglage par défaut.
-- Les **workers du sandbox** suivent la version de la passerelle : ils la reçoivent par leur canal chiffré, sans accès à internet.
-- Le **nœud Boîtes** la suit aussi, quand vous le demandez ou de lui-même.
-- Après une coupure de courant en pleine installation, la version précédente est rétablie au démarrage.
-- `tools/publier.ps1` publie une version signée depuis Windows, sans GitHub Actions.
-- Une appliance plus ancienne passe à cette version sans ISO : voir « Appliance déjà installée » dans le README.
-
 ### Passerelle de secours
 - **Second MX** : une seconde passerelle, appairée avec un code (page « Passerelle de secours »), recopie domaines, règles, listes et réglages de la principale, filtre de la
   même façon et livre directement à vos serveurs. Si la principale s'arrête, elle prend le relais ; si vos serveurs s'arrêtent aussi, elle garde le courrier 14 jours (réglable).
@@ -80,9 +61,6 @@ console web de l'appliance au moment de proposer la mise à jour.
 - Garde-fous fixés dans le code et contrôlés pour chaque message : destinataires et expéditeur dans vos domaines, ni texte libre, ni pièce jointe, ni autre lien (voir `docs/sensibilisation.md`).
 
 ### Nœud Boîtes
-- **Démarrage** : la machine pouvait rester figée au démarrage, le réseau, le pare-feu et cloud-init s'attendant l'un l'autre. L'ISO Boîtes de la 0.4.0 est concernée : utilisez celle
-  de cette version. Machine déjà figée : au menu de démarrage, touche `e`, ajoutez `cloud-init=disabled` à la fin de la ligne `linux`, puis Ctrl+X. Une fois connecté, tapez
-  `sudo touch /etc/cloud/cloud-init.disabled` pour les démarrages suivants.
 - **Protection contre la force brute** (page « Protection des accès », désactivée par défaut) : une adresse inconnue qui essaie des mots de passe est coupée par le
   pare-feu, en IMAP, à l'envoi, sur le webmail, les agendas et la console. L'adresse d'un bureau n'est jamais coupée, un logiciel resté sur l'ancien
   mot de passe n'est pas pris pour un attaquant, et la passerelle est toujours épargnée. Exceptions réglables (voir `docs/boites-acces.md`).
@@ -111,13 +89,9 @@ console web de l'appliance au moment de proposer la mise à jour.
 - **Adresse qui change de titulaire** : recréer un compte supprimé demande maintenant si c'est la même personne. Sinon, l'ancien courrier est mis de côté avant que le
   suivant n'arrive ; il lui était rendu jusqu'ici. Restaurer une sauvegarde faite du temps de l'ancien titulaire exige votre accord.
   Second facteur, mots de passe d'application et sessions de l'ancien titulaire ne passent jamais au suivant.
-- **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
-  repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les
-  contacts. L'analyse préalable ne modifie rien ; l'import se relance sans écraser ce qui a changé sur le nœud.
-- La reprise comprend les boîtes partagées et leurs membres, les partages de dossiers, d'agendas et de carnets, l'envoi « de la part de » et les listes de diffusion avec
+- **Reprise grommunio** : elle comprend désormais les boîtes partagées et leurs membres, les partages de dossiers, d'agendas et de carnets, l'envoi « de la part de » et les listes de diffusion avec
   leurs expéditeurs autorisés. Personne n'obtient plus de droits qu'avant ; ce qui n'a pas d'équivalent est nommé dans le rapport.
-- Non repris, listé dans le rapport : règles, transferts, réponses d'absence et dossiers publics
-  (voir `docs/migration-grommunio.md`).
+- Restent non repris, et listés dans le rapport : règles, transferts, réponses d'absence et dossiers publics (voir `docs/migration-grommunio.md`).
 - **Boîtes partagées** : contact@ s'ouvre à plusieurs personnes avec leur propre mot de passe, dans le webmail et en IMAP, avec son agenda et son carnet. Seuls les membres
   choisis envoient en son nom. Membres ou groupes de l'annuaire se gèrent dans la page « Partage et listes » ; un membre retiré est coupé tout de suite
   (voir `docs/boites-partage.md`). Désactivé par défaut.
@@ -128,15 +102,63 @@ console web de l'appliance au moment de proposer la mise à jour.
 - Supprimer un compte efface les partages qu'il avait donnés et reçus.
 - Sécurité : une réponse d'absence ne part plus qu'au nom de son titulaire. Un filtre modifié pouvait la faire partir au nom d'un collègue.
 - Sécurité : sur le nœud, seuls root, les filtres et les listes déposent un message sans mot de passe (`sendmail`, port 25 local). La console, le webmail et nginx ne le peuvent plus.
+- **Outlook classique (Windows)** : un outil à télécharger depuis le nœud installe le connecteur libre Outlook CalDav Synchronizer, dont il
+  vérifie l'empreinte et la signature, puis relie agendas, contacts et tâches. Nouvelle page « Outlook » et mode d'emploi `docs/outlook.md`.
+- **Configuration automatique du courrier** pour Outlook (Autodiscover) et Thunderbird (autoconfig), avec les enregistrements DNS à créer et
+  leur contrôle. Désactivée tant que vous ne l'activez pas dans la page « Outlook ».
+
+## [0.5.0] - 2026-12-26
+
+La passerelle devient le nœud principal : toutes les machines s'administrent et se mettent à jour depuis sa console. Les boîtes d'un serveur
+grommunio se reprennent, et les mises à jour ne demandent plus d'ISO.
+
+### À lire avant la mise à jour
+Depuis la 0.4.0, mettez à jour les machines dans cet ordre :
+1. **La passerelle**, depuis sa console, page « Mises à jour ». Elle ajoute un paquet Ubuntu, `python3-argon2` ; si elle ne joint pas les dépôts d'Ubuntu, l'installation s'arrête sans rien changer.
+2. **Le nœud Boîtes**, depuis sa propre console, page « Mises à jour ». Relié à la main, il continue de marcher sans rien faire. Pour l'administrer depuis la passerelle, appairez-le
+   ensuite (« Nœuds », « Ajouter un nœud ») en indiquant **tous** ses domaines : le courrier sortant d'un domaine non accordé est refusé.
+3. **Les workers du sandbox** : ils continuent d'analyser en 0.4.0. Pour qu'ils suivent ensuite la passerelle, une mise à jour à la main et un nouvel appairage, une seule fois
+   (`docs/sandbox.md`, « Workers installés avant cette fonction »).
+
+Ensuite :
+- Une machine installée avec une ISO 0.4.0 s'appaire seulement après son passage à cette version.
+- **Retour à la 0.4.0** : rompez d'abord, sur la passerelle, l'appairage des nœuds Boîtes. Sur un nœud Boîtes, n'y revenez pas après une migration grommunio : les comptes repris disparaîtraient.
+- **ISO Boîtes 0.4.0 : ne l'utilisez plus**, la machine peut rester figée au démarrage. Machine déjà figée : voir « Nœud Boîtes » plus bas.
+
+### Console unique
+- **Toutes les machines s'administrent depuis la passerelle.** Page « Nœuds » : la passerelle, les nœuds Boîtes et les sandbox, avec leur version et leur état. « Ajouter un nœud » donne la commande à taper sur la
+  nouvelle machine et annonce son arrivée.
+- Rubrique « Boîtes aux lettres » dès qu'un nœud est appairé : comptes, alias, domaines, réglages, mobiles et migration, comme sur le nœud. Un mot de passe est haché sur la passerelle : il ne va jamais sur le nœud.
+- La page d'un nœud lance sa sauvegarde et sa mise à jour, et ouvre ou ferme sa propre console, qui sert de secours.
+- Gérer les boîtes aux lettres est un **droit à part** (« Gérer les boîtes aux lettres et leurs mots de passe »), que seul le rôle Administrateur a d'origine : changer le mot de passe
+  d'une boîte permet de la lire. Créez un rôle pour le confier à quelqu'un d'autre : sur un nœud Boîtes déjà en service, les autres rôles qui géraient les comptes perdent ce droit.
+  Sauvegarde, mise à jour et console d'un nœud demandent le droit de mettre à jour la passerelle.
+
+### Mises à jour sans ISO
+- La console peut suivre **les dernières modifications d'une branche du dépôt** : liste des modifications, installation en un clic,
+  retour automatique si la nouvelle version ne démarre pas. Ce code n'est pas signé : le choix est désactivé d'origine et réservé
+  aux administrateurs. Les versions publiées et signées restent le réglage par défaut.
+- Les **workers du sandbox** suivent la version de la passerelle : ils la reçoivent par leur canal chiffré, sans accès à internet. Ceux de la 0.4.0 : voir plus haut.
+- Le **nœud Boîtes** la suit aussi, quand vous le demandez ou de lui-même.
+- Après une coupure de courant en pleine installation, la version précédente est rétablie au démarrage (à partir de la prochaine mise à jour).
+- `tools/publier.ps1` publie une version signée depuis Windows, sans GitHub Actions.
+- Suivre une branche depuis une 0.4.0, sans passer par une version publiée : voir « Appliance déjà installée » dans le README.
+
+### Nœud Boîtes
+- **Démarrage** : la machine pouvait rester figée au démarrage, le réseau, le pare-feu et cloud-init s'attendant l'un l'autre. L'ISO Boîtes de la 0.4.0 est concernée : utilisez celle
+  de la 0.5.0. Machine déjà figée : au menu de démarrage, touche `e`, ajoutez `cloud-init=disabled` à la fin de la ligne `linux`, puis Ctrl+X. Une fois connecté, tapez
+  `sudo touch /etc/cloud/cloud-init.disabled` pour les démarrages suivants.
+- **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
+  repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les
+  contacts. L'analyse préalable ne modifie rien ; l'import se relance sans écraser ce qui a changé sur le nœud.
+- Non repris, listé dans le rapport : règles, transferts, réponses d'absence, partages et dossiers publics
+  (voir `docs/migration-grommunio.md`).
 - **Appairage avec la passerelle** en une étape : un code à usage unique règle les deux machines (domaines, destination, destinataires valides,
   courrier sortant). Les comptes créés ou supprimés sont transmis en quelques secondes. Le nœud n'obtient que les domaines accordés sur la passerelle et
   n'envoie qu'au nom de ces domaines (voir `docs/noeuds-boites.md`).
 - **Supervision du nœud dans la passerelle** : services, file d'attente, disques, sauvegarde, certificats, version, avec les alertes existantes.
   Aucune donnée de messagerie n'est transmise.
-- **Outlook classique (Windows)** : un outil à télécharger depuis le nœud installe le connecteur libre Outlook CalDav Synchronizer, dont il
-  vérifie l'empreinte et la signature, puis relie agendas, contacts et tâches. Nouvelle page « Outlook » et mode d'emploi `docs/outlook.md`.
-- **Configuration automatique du courrier** pour Outlook (Autodiscover) et Thunderbird (autoconfig), avec les enregistrements DNS à créer et
-  leur contrôle. Désactivée tant que vous ne l'activez pas dans la page « Outlook ».
+- **Redirections** (filtres d'une boîte) : elles partent au nom du compte qui les a demandées, et non plus de l'auteur du message.
 
 ### Sécurité
 - **Appairage d'un nœud sandbox** : une machine placée entre le nœud et la passerelle pouvait se faire passer pour elle en joignant sa propre autorité à

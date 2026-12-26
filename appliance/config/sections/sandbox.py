@@ -11,6 +11,7 @@ from spambuntu_config import ConfigError, File, Plan  # noqa: E402
 NAME, TITLE = "sandbox", "Sandbox"
 DEFAULTS = {k: list(v) if isinstance(v, list) else v for k, v in sb.DEFAULTS.items()}
 MANAGED = (sb.CONFIG_PATH,)
+RECENT = ("workers_follow",)                        # ajouté par la 0.5.0
 
 
 def validate(raw):

@@ -201,6 +201,22 @@ def test_migration_from_030_makes_the_existing_account_an_administrator(store):
     assert events(store) == ["account.imported", "login.ok"]
 
 
+def test_rights_added_by_a_new_version_reach_sessions_already_open(store):
+    """La vue écrite par la 0.4.0 ne connaît pas « boxes.write » : l'administrateur resterait sans ce droit jusqu'à sa prochaine connexion."""
+    ticket(store)
+    view = json.loads(store.public_path.read_text())
+    view["roles"]["admin"]["permissions"].remove("boxes.write")
+    store.public_path.write_text(json.dumps(view))
+    before = store.path.read_bytes()
+    assert acc.dispatch(store, "sync", {}) == {"ok": True}
+    assert "boxes.write" in json.loads(store.public_path.read_text())["roles"]["admin"]["permissions"]
+    assert store.path.read_bytes() == before
+    mark = store.public_path.stat().st_ino
+    acc.dispatch(store, "sync", {})
+    assert store.public_path.stat().st_ino == mark                                          # à jour : rien n'est réécrit
+    assert "spambuntu-accounts sync" in (ROOT / "appliance/hooks/post-update.sh").read_text()
+
+
 def test_a_password_changed_by_an_older_version_is_taken_over(store):
     ticket(store)
     conf = json.loads(store.webui_path.read_text())

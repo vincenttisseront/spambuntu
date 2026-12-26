@@ -29,6 +29,7 @@ Portail :8445 (utilisateur spambuntu-portal) ── jetons signés ─► progra
 | `SECRETS` | champs jamais lisibles par la console (rangés à part en 0600). `validate` doit les accepter vides |
 | `SECRET_TARGETS` | `{secret: (champs…)}` : où ce secret est envoyé. Si l'un de ces champs change, le secret enregistré n'est pas réutilisé : il faut le ressaisir |
 | `MANAGED` | fichiers que la section peut produire : supprimés quand elle ne les produit plus |
+| `RECENT` | réglages ajoutés par la version en préparation : écrits seulement s'ils diffèrent de leur valeur d'origine, pour qu'un retour à la version précédente garde ce fichier |
 | `after_apply(cfg)` | facultatif : message complémentaire (test de connexion…) |
 
 ```python

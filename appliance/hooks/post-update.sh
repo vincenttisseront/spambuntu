@@ -18,6 +18,8 @@ start_version() {
         boxes) /usr/local/sbin/spambuntu-boxes init --no-reload ;;
         *) /usr/local/sbin/spambuntu-config apply --no-reload ;;
     esac
+    # Droits des rôles fournis, tels que cette version les définit : sans cela, une session déjà ouverte garderait ceux de l'ancienne.
+    [ "$role" = sandbox ] || /usr/local/sbin/spambuntu-accounts sync > /dev/null || echo "AVERTISSEMENT : droits de la console non relus" >&2
     bash "$NEW/install.sh" --services
 }
 

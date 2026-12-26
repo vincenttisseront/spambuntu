@@ -23,6 +23,10 @@ traduction d'adresses entre les deux (la passerelle livre à l'adresse d'où vie
 Avec une passerelle de secours (`docs/passerelle-de-secours.md`), la passerelle annonce son adresse au nœud, qui lui ouvre aussi le port 25 : elle ne peut que livrer. Le
 courrier sortant du nœud passe toujours par la principale. Le nœud doit avoir la même version.
 
+**Nœud déjà relié à la main** (0.4.0 : domaine dirigé vers son adresse, adresse dans les réseaux de confiance) : il continue de marcher sans appairage. Pour l'appairer,
+indiquez **tous** ses domaines en générant le code. Le courrier reçu n'est jamais interrompu, mais dès l'appairage le courrier sortant d'un domaine qui n'est pas accordé est
+refusé (550) : l'expéditeur reçoit un avis de non-remise.
+
 Un compte ajouté ou supprimé est transmis en quelques secondes, au plus tard à l'annonce suivante (cinq minutes). Un domaine ajouté sur le nœud attend votre accord dans la page
 « Nœuds », puis le nœud, sauf si vous l'aviez accordé d'avance.
 

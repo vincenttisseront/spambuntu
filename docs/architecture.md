@@ -1,6 +1,6 @@
 # Architecture
 
-## Aujourd'hui (0.4.0)
+## Aujourd'hui (0.5.0)
 
 Ces rôles peuvent être sur des machines différentes.
 

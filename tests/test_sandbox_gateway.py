@@ -879,6 +879,17 @@ def test_the_section_writes_the_file_read_by_the_services():
         module.validate({"mode": "x"})
 
 
+def test_settings_saved_here_stay_readable_by_the_previous_version(tmp_path):
+    """Un réglage inconnu ferait refuser toute la configuration par la 0.4.0 lors d'un retour arrière : domaines et règles ajoutés depuis seraient perdus."""
+    module = config.get("sandbox")
+    config.store("sandbox", module.validate({"mode": "enforce"}), tmp_path, tmp_path)
+    saved = json.loads((tmp_path / "sandbox.json").read_text())
+    assert saved["mode"] == "enforce" and "workers_follow" not in saved
+    assert config.load("sandbox", tmp_path)["workers_follow"] is True
+    config.store("sandbox", module.validate({"mode": "enforce", "workers_follow": False}), tmp_path, tmp_path)
+    assert config.load("sandbox", tmp_path)["workers_follow"] is False
+
+
 def test_units_are_confined():
     from conftest import ROOT
     units = ROOT / "appliance/systemd"
@@ -908,3 +919,12 @@ def test_the_service_can_read_its_authority_whatever_the_umask_of_its_unit(tmp_p
         os.umask(before)
     assert set(modes.values()) == {0o640} and (tmp_path / "pki").stat().st_mode & 0o777 == 0o750
     assert (tmp_path / "pki" / "ca.crt").stat().st_mode & 0o777 == 0o640
+
+
+def test_a_second_authority_cannot_ride_behind_the_real_one(authority):
+    """OpenSSL ferait confiance aux deux : l'empreinte doit refuser tout ce qui n'est pas un certificat seul."""
+    real = (authority / "ca.crt").read_bytes()
+    for bad in (real + real, real + b"x\n", b"x\n" + real, b"-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"):
+        with pytest.raises(pki.PkiError, match="Certificat"):
+            pki.fingerprint(bad)
+    assert pki.fingerprint(real) == pki.fingerprint(ssl.PEM_cert_to_DER_cert(real.decode("ascii")))
