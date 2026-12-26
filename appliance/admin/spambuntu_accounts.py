@@ -51,6 +51,7 @@ PERMISSIONS = {
     "journal.read": "Rechercher dans le journal",
     "config.read": "Voir les réglages",
     "config.write": "Modifier les réglages",
+    "boxes.write": "Gérer les boîtes aux lettres et leurs mots de passe",
     "system.read": "Voir l'état du système",
     "system.write": "Mettre à jour, sauvegarder, redémarrer",
     "admin.users": "Gérer les administrateurs et le journal d'audit",
@@ -58,10 +59,10 @@ PERMISSIONS = {
 }
 ALWAYS = {"account.self"}                       # accordé à tout compte connecté
 IMPLIES = {"quarantine.act": {"quarantine.read"}, "quarantine.danger": {"quarantine.act", "quarantine.read"},
-           "config.write": {"config.read"}, "system.write": {"system.read"}}
+           "config.write": {"config.read"}, "boxes.write": {"config.read"}, "system.write": {"system.read"}}
 ROLES = {
     "admin": ("Administrateur", "Tous les droits, y compris les comptes et le journal d'audit.", tuple(PERMISSIONS)),
-    "security": ("Sécurité", "Quarantaine complète, menaces, règles et réglages de filtrage. Ni comptes, ni redémarrage.",
+    "security": ("Sécurité", "Quarantaine complète, menaces, règles et réglages de filtrage. Ni comptes, ni boîtes aux lettres, ni redémarrage.",
                  ("dashboard.read", "quarantine.read", "quarantine.act", "quarantine.danger", "journal.read", "config.read",
                   "config.write", "system.read")),
     "support": ("Assistance", "Quarantaine ordinaire et journal, pour répondre aux utilisateurs. Aucun réglage.",

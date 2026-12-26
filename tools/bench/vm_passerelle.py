@@ -1,7 +1,7 @@
 """Côté passerelle de « vm.sh boxes --passerelle » (dans le banc) : donne un code d'appairage à la machine virtuelle et lui envoie des ordres."""
 import http.server, json, subprocess, sys, time
 
-sys.path[:0] = [f"/opt/spambuntu/current/{d}" for d in ("admin", "common", "config", "mail")]
+sys.path[:0] = [f"/opt/spambuntu/current/{d}" for d in ("admin", "common", "config", "mail", "boxes")]
 
 
 def tool(*args, **payload):
@@ -25,8 +25,8 @@ def order(command, **args):
 
 def trials():
     """Une ligne par ordre : « OK » ou « ÉCHEC », la durée, puis l'essentiel de la réponse."""
-    import argon2
-    mark = "{ARGON2ID}" + argon2.PasswordHasher(time_cost=3, memory_cost=65536, parallelism=1).hash("motdepasse-de-paul")
+    import spambuntu_boxes
+    mark = spambuntu_boxes.hash_password_here("motdepasse-de-paul")
     for command, args in (("view", {}), ("edit", {"name": "account.add", "args": {"address": f"p{int(time.time())}@boites.test", "name": "Paul", "quota_mb": 100, "enabled": True, "password_hash": mark}}),
                           ("mobile", {"address": "jean@boites.test"}), ("backup", {}), ("console", {"open": True}), ("console", {"open": False}),
                           ("edit", {"name": "account.delete", "args": {"address": "jean@ailleurs.test"}})):

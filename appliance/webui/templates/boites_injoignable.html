@@ -22,8 +22,8 @@
   <p>Ses comptes et son courrier continuent de fonctionner. Une fois à la version {{ version }}, celle de la passerelle, ses pages s'ouvriront ici.</p>
   {% endif %}
   <div class="actions">
-    {% if reason == 'version' and can('config.write') %}
-    <form method="post" action="{{ url_for('nodes_action', ident=noeud.id, action='mettre-a-jour') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if reason == 'version' and can('system.write') %}
+    <form method="post" action="{{ url_for('nodes_order', ident=noeud.id, action='mettre-a-jour') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit" class="primary">{{ icon('update') }}Mettre à jour ce nœud</button></form>
     {% elif reason not in ('version', 'gone') and request.method == 'GET' %}<a class="btn primary" href="{{ request.path }}">{{ icon('refresh') }}Réessayer</a>{% endif %}
     {% if noeud.name %}<a class="btn" href="{{ url_for('nodes_detail', ident=noeud.id) }}">{{ icon('server') }}État du nœud {{ noeud.name }}</a>{% else %}<a class="btn" href="{{ url_for('nodes_page') }}">{{ icon('server') }}Voir les nœuds</a>{% endif %}

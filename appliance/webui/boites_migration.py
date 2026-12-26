@@ -32,7 +32,7 @@ def routes(bp, kit) -> None:
                                accounts=status.get("accounts", [])[:SHOWN], notes=status.get("notes", [])[:SHOWN])
 
     @bp.post("/migration/<action>")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def migration_start(action):
         if action not in STARTED:
             abort(404)

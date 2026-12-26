@@ -39,8 +39,9 @@ ANSWER = {"edit": 150}                                      # attente de la rép
 ANSWER_DEFAULT = 60
 MAX_ORDER = 256 * 1024                                      # un alias de mille destinataires
 MAX_RESULT = 8 * 1024 * 1024                                # des dizaines de milliers de comptes
-READ, WRITE = "config.read", "config.write"
-COMMANDS = {"view": READ, "mobile": READ, "edit": WRITE, "migration": WRITE, "backup": WRITE, "update": WRITE, "console": WRITE}
+# Changer le mot de passe d'une boîte permet de la lire : c'est un droit à part. Le reste suit les droits de la même action sur la passerelle.
+READ, BOXES, SYSTEM = "config.read", "boxes.write", "system.write"
+COMMANDS = {"view": READ, "mobile": READ, "edit": BOXES, "migration": BOXES, "backup": SYSTEM, "update": SYSTEM, "console": SYSTEM}
 ANY_PROTOCOL = ("view", "update", "console")                # comprises d'une version à l'autre : elles servent à remettre un nœud à niveau
 REASONS = ("refused", "version", "node")                    # motifs que peut donner un nœud ; « offline » et « timeout » viennent d'ici
 SERVICE_CERTIFICATES = ("la messagerie", "la console")      # libellés de webui/mobiles.py
@@ -249,13 +250,13 @@ def order(payload: dict) -> dict:
         except pki.PkiError:
             raise OrderError("node", "La clé de la passerelle qui signe les ordres est absente ou illisible") from None
         trace = {"actor": actor, "ip": ip}
-        if right == WRITE:                                      # avant le dépôt : un ordre parti laisse une trace, même si ce programme est arrêté
+        if right != READ:                                      # avant le dépôt : un ordre parti laisse une trace, même si ce programme est arrêté
             nodes.audit("node.order", trace, **told(node, command, args))
         try:
             deposit(path, {"id": ident, "order": text, "signature": signature})
             return read_answer(answered(ident, command), command, node["fingerprint"], ident)
         except OrderError as exc:
-            if right == WRITE:
+            if right != READ:
                 nodes.audit("node.order_failed", trace, **told(node, command, args), reason=exc.reason, error=str(exc)[:200])
             raise
         finally:

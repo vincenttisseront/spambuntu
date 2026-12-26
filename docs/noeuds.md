@@ -32,7 +32,7 @@ Les postes et les téléphones, eux, joignent toujours le nœud Boîtes (443, 46
 ### Demander un ordre (passerelle)
 `sudo spambuntu-nodes order` lit sur l'entrée standard `{"id": <nœud>, "command": …, "args": {…}, "ticket": …, "ip": …}` et répond, une fois l'ordre exécuté :
 `{"ok": true, "data": {…}}` ou `{"ok": false, "error": "…", "reason": "refused|offline|timeout|version|node"}`.
-Root vérifie le ticket et le droit du compte (`config.read` pour lire, `config.write` pour le reste), signe, dépose l'ordre, attend le résultat, inscrit les modifications au journal d'audit
+Root vérifie le ticket et le droit du compte (`config.read` pour lire, `boxes.write` pour les boîtes, `system.write` pour la machine), signe, dépose l'ordre, attend le résultat, inscrit les modifications au journal d'audit
 (`node.order`, avant l'envoi ; `node.order_failed` en plus s'il échoue). Jamais d'empreinte ni de valeur inattendue dans ce journal.
 
 | `reason` | Sens |
@@ -71,12 +71,12 @@ La console n'attend jamais plus de deux nœuds à la fois par processus : les au
 | Commande | Droit | Arguments | Réponse (`data`) |
 | --- | --- | --- | --- |
 | `view` | lecture | | voir plus bas |
-| `edit` | écriture | `name`, `args` de `spambuntu_boxes_edit` ; `settings` ne change pas `gateway` à distance | `config` après application ; l'ordre ne se termine qu'une fois les services rechargés, ou l'état d'avant remis |
+| `edit` | `boxes.write` | `name`, `args` de `spambuntu_boxes_edit` ; `settings` ne change pas `gateway` à distance | `config` après application ; l'ordre ne se termine qu'une fois les services rechargés, ou l'état d'avant remis |
 | `mobile` | lecture | `address` | `path` (`/mobile/<jeton>`), `hostname`, `expires` |
-| `migration` | écriture pour `plan` et `import`, lecture pour `show` | `action` | `show` : rapport de `spambuntu-boxes-migrate`, 200 comptes et 200 remarques au plus (`summary` vaut `null` sans analyse) ; sinon `running: true` |
-| `backup` | écriture | | `started` |
-| `update` | écriture | `now` (bool), `follow` (bool, facultatif) | `started`, `follow` : mise à jour vers la version de la passerelle lancée, suivi automatique |
-| `console` | écriture | `open` (bool) | `console` |
+| `migration` | `boxes.write` pour `plan` et `import`, lecture pour `show` | `action` | `show` : rapport de `spambuntu-boxes-migrate`, 200 comptes et 200 remarques au plus (`summary` vaut `null` sans analyse) ; sinon `running: true` |
+| `backup` | `system.write` | | `started` |
+| `update` | `system.write` | `now` (bool), `follow` (bool, facultatif) | `started`, `follow` : mise à jour vers la version de la passerelle lancée, suivi automatique |
+| `console` | `system.write` | `open` (bool) | `console` |
 
 Un argument inconnu, absent ou d'un autre type fait refuser l'ordre. `protocol` vaut 1. S'il diffère de celui de la passerelle, seule la mise à jour est proposée (`reason: version`).
 

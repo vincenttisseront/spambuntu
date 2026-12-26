@@ -37,12 +37,12 @@
   {% if update.state == 'updating' %}<p>Le nœud installe la version {{ gateway_version }}. La page se recharge seule.</p>
   {% elif update.state != 'current' %}
   <p>La passerelle lui fournit sa version, sans accès à internet. L'opération dure quelques minutes&nbsp;: le courrier attend, et les utilisateurs du webmail devront se reconnecter.</p>
-  {% if can('config.write') %}<form method="post" action="{{ url_for('nodes_action', ident=n.id, action='mettre-a-jour') }}">{{ f.csrf() }}
+  {% if can('system.write') %}<form method="post" action="{{ url_for('nodes_order', ident=n.id, action='mettre-a-jour') }}">{{ f.csrf() }}
     <div class="actions"><button type="submit" class="primary"{% if not n.online %} disabled{% endif %}>{{ icon('update') }}{{ 'Réessayer la mise à jour' if update.state == 'failed' else 'Mettre à jour ce nœud' }}</button></div></form>{% endif %}
   {% endif %}
-  <form method="post" action="{{ url_for('nodes_action', ident=n.id, action='suivre') }}" class="form">{{ f.csrf() }}
+  <form method="post" action="{{ url_for('nodes_order', ident=n.id, action='suivre') }}" class="form">{{ f.csrf() }}
     {{ f.toggle('follow', 'Suivre automatiquement la passerelle', update.follow, 'Le nœud se met à jour de lui-même quand la passerelle change de version. Sinon, il attend votre demande.') }}
-    {% if can('config.write') %}<div class="actions"><button type="submit"{% if not n.online %} disabled{% endif %}>Enregistrer ce choix</button></div>{% endif %}
+    {% if can('system.write') %}<div class="actions"><button type="submit"{% if not n.online %} disabled{% endif %}>Enregistrer ce choix</button></div>{% endif %}
   </form>
 </section>
 </div>

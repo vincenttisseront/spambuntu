@@ -43,7 +43,7 @@ def scene(gateway, server, box, pair, tmp_path, monkeypatch):  # noqa: F811
     store = real(etc, auditlog_at(gateway.root))
     monkeypatch.setattr(accounts, "Store", lambda: store)
     with store.open() as data:
-        for user, role in (("chef", "admin"), ("lecteur", "reader"), ("accueil", "support")):
+        for user, role in (("chef", "admin"), ("lecteur", "reader"), ("accueil", "support"), ("vigie", "security")):
             data["accounts"][user] = store._new_account("", "", role, "x", "essai")
         tickets = {user: store._ticket(data, user, time.time())["ticket"] for user in data["accounts"]}
     applied, calls, reloads = [], [], []
@@ -170,7 +170,8 @@ def test_two_orders_at_the_same_time(scene):
 
 @pytest.mark.parametrize("who, command, args, ok", [
     ("lecteur", "view", {}, True), ("lecteur", "edit", ZOE, False), ("lecteur", "backup", {}, False), ("lecteur", "console", {"open": True}, False), ("lecteur", "migration", {"action": "plan"}, False),
-    ("lecteur", "update", {"now": True}, False), ("accueil", "view", {}, False), ("inconnu", "view", {}, False)])
+    ("lecteur", "update", {"now": True}, False), ("vigie", "view", {}, True), ("vigie", "edit", ZOE, False), ("vigie", "migration", {"action": "import"}, False),
+    ("vigie", "update", {"now": True}, False), ("vigie", "console", {"open": True}, False), ("accueil", "view", {}, False), ("inconnu", "view", {}, False)])
 def test_rights(scene, who, command, args, ok):
     scene.start()
     result = scene.order(command, args, who=who)

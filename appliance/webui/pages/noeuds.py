@@ -193,16 +193,22 @@ def register(app, kit):
     @app.post("/noeuds/<ident>/<action>")
     @kit.require("config.write")
     def nodes_action(ident, action):
-        if action not in (*ACTIONS, "sauvegarder", "mettre-a-jour", "suivre", "console") or not nodes.ID_RE.fullmatch(ident):
+        if action not in ACTIONS or not nodes.ID_RE.fullmatch(ident):
             abort(404)
         back = redirect(url_for("nodes_detail", ident=ident))
-        if action in ("adresse", "rompre") and request.form.get("confirm") != "on":
+        if action != "accorder" and request.form.get("confirm") != "on":
             kit.flash("error", "Cochez la case de confirmation")
             return back
-        if action in ACTIONS:
-            result = run(ACTIONS[action], {"id": ident, "domains": request.form.getlist("domains"), "address": form_text(request.form, "address")})
-            kit.flash("success" if result.get("ok") else "error", str(result.get("message") or result.get("error") or "Échec"))
-            return redirect(url_for("nodes_page")) if action == "rompre" and result.get("ok") else back
+        result = run(ACTIONS[action], {"id": ident, "domains": request.form.getlist("domains"), "address": form_text(request.form, "address")})
+        kit.flash("success" if result.get("ok") else "error", str(result.get("message") or result.get("error") or "Échec"))
+        return redirect(url_for("nodes_page")) if action == "rompre" and result.get("ok") else back
+
+    @app.post("/noeuds/<ident>/machine/<action>")
+    @kit.require("system.write")
+    def nodes_order(ident, action):
+        """Ce qui touche la machine elle-même demande le même droit que sur la passerelle."""
+        if action not in ("sauvegarder", "mettre-a-jour", "suivre", "console") or not nodes.ID_RE.fullmatch(ident):
+            abort(404)
         node = paired(ident)
         command, values, done = order(node, action)
         try:
@@ -210,4 +216,4 @@ def register(app, kit):
             kit.flash("success", done)
         except noeud.NodeError as exc:
             kit.flash("error", noeud.refusal(exc).replace("Modification refusée", "Demande refusée", 1))
-        return back
+        return redirect(url_for("nodes_detail", ident=ident))

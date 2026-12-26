@@ -340,7 +340,7 @@ def test_a_malformed_configuration_is_refused_as_a_whole(one, config):
 def test_another_protocol_only_offers_the_update(one, protocol):
     one.node["view"] = {"protocol": protocol}
     page = html.unescape(one.get(at("/comptes")))
-    assert "doit être mis à jour" in page and f"/noeuds/{ONE}/mettre-a-jour" in page and "jean@exemple.fr" not in page
+    assert "doit être mis à jour" in page and f"/noeuds/{ONE}/machine/mettre-a-jour" in page and "jean@exemple.fr" not in page
 
 
 @pytest.mark.parametrize("answer", [[], "texte", None, {"ok": 1}, {"ok": True}, {"ok": True, "data": EVIL}, {"ok": False, "error": EVIL * 200, "reason": ["x"]}, {"ok": False, "error": {"a": 1}, "reason": "node"}])
@@ -389,12 +389,25 @@ def test_a_reader_sees_everything_and_changes_nothing(one):
     assert "Sauvegarder maintenant" not in client.get(f"/noeuds/{ONE}/direct").get_data(as_text=True)
     assert "Ajouter un nœud</a>" not in client.get("/noeuds").get_data(as_text=True)
     one.machines.calls.clear()
-    for path in (at("/comptes/nouveau"), at("/domaines"), at("/reglages"), at("/migration/import"), "/noeuds/code", f"/noeuds/{ONE}/rompre", f"/noeuds/{ONE}/console", f"/noeuds/{ONE}/mettre-a-jour"):
+    for path in (at("/comptes/nouveau"), at("/domaines"), at("/reglages"), at("/migration/import"), "/noeuds/code", f"/noeuds/{ONE}/rompre", f"/noeuds/{ONE}/machine/console", f"/noeuds/{ONE}/machine/mettre-a-jour"):
         assert client.post(path, data={"csrf_token": token, "confirm": "on"}).status_code == 403, path
     client, _ = account(one, "assistance", "support")
     for path in (at("/comptes"), "/noeuds", f"/noeuds/{ONE}", f"/noeuds/{ONE}/direct", "/api/noeuds/arrivee/boites?depuis=1"):
         assert client.get(path).status_code == 403, path
     assert not one.machines.calls and "Boîtes aux lettres" not in client.get("/").get_data(as_text=True)
+
+
+def test_the_security_role_cannot_open_a_mailbox_nor_touch_a_machine(one):
+    """Il modifie les réglages de filtrage ; changer le mot de passe d'une boîte permettrait de la lire."""
+    client, token = account(one, "vigie", "security")
+    page = client.get(at("/comptes/jean@exemple.fr/modifier")).get_data(as_text=True)
+    assert "Votre rôle permet de consulter" in page and "<fieldset disabled" in page.split('name="password"')[0].rsplit("<form", 1)[1]
+    machine = client.get(f"/noeuds/{ONE}").get_data(as_text=True)
+    assert "Mettre à jour ce nœud" not in machine and "Rompre l'appairage" in html.unescape(machine)
+    one.machines.calls.clear()
+    for path in (at("/comptes/jean@exemple.fr/modifier"), at("/domaines"), at("/migration/import"), f"/noeuds/{ONE}/machine/mettre-a-jour", f"/noeuds/{ONE}/machine/console"):
+        assert client.post(path, data={"csrf_token": token, "confirm": "on"}).status_code == 403, path
+    assert not one.machines.calls
 
 
 def test_every_route_asks_for_a_session_a_right_and_a_token(one):
@@ -404,7 +417,7 @@ def test_every_route_asks_for_a_session_a_right_and_a_token(one):
     one.machines.calls.clear()
     for rule in rules:
         path = re.sub(r"<(\w+)>", lambda m: ONE if m.group(1) in ("node", "ident") else "jean@exemple.fr", rule.rule)
-        assert one.app.view_functions[rule.endpoint].permission == ("config.write" if "POST" in rule.methods else "config.read"), rule.rule
+        assert one.app.view_functions[rule.endpoint].permission == ("config.read" if "POST" not in rule.methods else "system.write" if "/machine/" in rule.rule else "boxes.write" if rule.rule.startswith("/boites/") else "config.write"), rule.rule
         if "POST" in rule.methods:
             assert one.client.post(path, data={"confirm": "on"}).status_code == 403, path
         else:
@@ -502,7 +515,7 @@ def test_node_actions_become_orders(one):
     one.node["row"]["update"].update(state="pending")
     page = one.get(f"/noeuds/{ONE}")
     assert "Mettre à jour ce nœud" in page and "Suivre automatiquement" in page
-    base = f"/noeuds/{ONE}/"
+    base, link = f"/noeuds/{ONE}/machine/", f"/noeuds/{ONE}/"
     one.post(base + "sauvegarder")
     one.post(base + "suivre", follow="on")
     assert "checked" in one.get(f"/noeuds/{ONE}").split('name="follow"')[1][:40]
@@ -518,9 +531,9 @@ def test_node_actions_become_orders(one):
     one.node["reason"] = "offline"
     one.post(base + "sauvegarder")
     assert "ne répond pas" in one.get(f"/noeuds/{ONE}")
-    assert one.post(base + "rompre").status_code == 302 and one.machines.nodes
-    assert one.post(base + "rompre", confirm="on").headers["Location"] == "/noeuds" and not one.machines.nodes and "Boîtes aux lettres" not in one.get("/noeuds")
-    assert one.post(base + "autre").status_code == 404 and one.post(base + "sauvegarder").status_code == 404
+    assert one.post(link + "rompre").status_code == 302 and one.machines.nodes
+    assert one.post(link + "rompre", confirm="on").headers["Location"] == "/noeuds" and not one.machines.nodes and "Boîtes aux lettres" not in one.get("/noeuds")
+    assert one.post(base + "autre").status_code == one.post(link + "autre").status_code == 404 and one.post(base + "sauvegarder").status_code == 404
 
 
 # ------------------------------------------------------------------ console du nœud
@@ -586,7 +599,7 @@ def test_the_whole_way_with_the_real_programs(auth, scene, monkeypatch):  # noqa
     live = get(f"/noeuds/{scene.ident}/direct")
     assert "Fermée" in live and "Sauvegarder maintenant" in live                            # le premier ordre a fermé la console du nœud
     for action, data in (("sauvegarder", {}), ("suivre", {"follow": "on"}), ("mettre-a-jour", {}), ("console", {"open": "on"})):
-        assert post(f"/noeuds/{scene.ident}/{action}", **data).status_code == 302
+        assert post(f"/noeuds/{scene.ident}/machine/{action}", **data).status_code == 302
         assert 'class="banner success"' in get(f"/noeuds/{scene.ident}"), action
     assert "Ouverte" in get(f"/noeuds/{scene.ident}/direct")
     started = [c[-1] for c in scene.calls if c[:3] == ["systemctl", "start", "--no-block"]]

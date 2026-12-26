@@ -10,6 +10,8 @@ console web de l'appliance au moment de proposer la mise à jour.
   nouvelle machine et annonce son arrivée.
 - Rubrique « Boîtes aux lettres » dès qu'un nœud est appairé : comptes, alias, domaines, réglages, mobiles et migration, comme sur le nœud. Un mot de passe est haché sur la passerelle : il ne va jamais sur le nœud.
 - La page d'un nœud lance sa sauvegarde et sa mise à jour, et ouvre ou ferme sa propre console, qui sert de secours.
+- Gérer les boîtes aux lettres est un **droit à part** (« Gérer les boîtes aux lettres et leurs mots de passe »), que seul le rôle Administrateur a d'origine : changer le mot de passe
+  d'une boîte permet de la lire. Créez un rôle pour le confier à quelqu'un d'autre. Sauvegarde, mise à jour et console d'un nœud demandent le droit de mettre à jour la passerelle.
 - La mise à jour de la passerelle installe un paquet Ubuntu de plus : `python3-argon2`.
 
 ### Mises à jour sans ISO
@@ -23,6 +25,8 @@ console web de l'appliance au moment de proposer la mise à jour.
 - Une appliance plus ancienne passe à cette version sans ISO : voir « Appliance déjà installée » dans le README.
 
 ### Nœud Boîtes
+- **Démarrage** : la machine pouvait rester figée au démarrage, le réseau, le pare-feu et cloud-init s'attendant l'un l'autre. L'ISO Boîtes de la 0.4.0 est concernée : utilisez celle
+  de cette version. Machine déjà figée : au menu de démarrage, touche `e`, ajoutez `cloud-init=disabled` à la fin de la ligne `linux`, puis Ctrl+X.
 - **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
   repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les
   contacts. L'analyse préalable ne modifie rien ; l'import se relance sans écraser ce qui a changé sur le nœud.

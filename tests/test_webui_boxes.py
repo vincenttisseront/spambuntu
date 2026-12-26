@@ -132,7 +132,7 @@ def test_every_boxes_view_requires_a_permission(node):
             assert getattr(view, "permission", None), endpoint
     for rule in node.app.url_map.iter_rules():
         if rule.endpoint.startswith("boites.") and "POST" in rule.methods:
-            assert node.app.view_functions[rule.endpoint].permission == "config.write", rule.endpoint
+            assert node.app.view_functions[rule.endpoint].permission == ("config.write" if rule.endpoint in ("boites.link_pair", "boites.link_unpair") else "boxes.write"), rule.endpoint
 
 
 def test_changes_are_audited_by_address_without_any_hash(admin):

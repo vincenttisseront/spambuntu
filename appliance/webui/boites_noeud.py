@@ -213,6 +213,8 @@ class Remote:
         relay = next((d["relay"] for d in self.kit.mail_config()["domains"] if d["name"] == domain), "")
         if relay and relay != f"{self.address}:25":
             return f"Son courrier est aujourd'hui livré à {relay} : accordez-le à ce nœud, dans « Nœuds », pour le basculer."
+        if not self.kit.can("config.write"):
+            return "Son courrier n'arrivera à ce nœud qu'une fois ce domaine accordé dans « Nœuds », par un compte qui peut modifier les réglages."
         payload = {"id": self.id, "domains": [domain], "actor": self.kit.actor(), "ip": request.remote_addr or ""}
         result = self.kit.tool(TOOL, ["approve"], ORDER_TIMEOUT, stdin=json.dumps(payload))
         return "" if result.get("ok") else f"Son courrier n'arrive pas encore à ce nœud : {text(result.get('error')) or 'la passerelle a refusé'}. Accordez-le dans « Nœuds »."

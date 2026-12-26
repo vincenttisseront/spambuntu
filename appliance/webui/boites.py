@@ -196,7 +196,7 @@ def local_routes(bp, kit) -> None:
     """Ce qui n'existe que sur le nœud : relancer une application restée en attente, servir le profil d'un téléphone."""
 
     @bp.post("/application/relancer")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def retry():
         if request_age() is None:
             kit.flash("info", "Aucune demande en attente")
@@ -299,7 +299,7 @@ def create_blueprint(kit, remote: bool = False) -> Blueprint:
                                   "quota_mb": boxcfg.DEFAULT_QUOTA_MB, "enabled": True}, existing=False)
 
     @bp.post("/comptes/nouveau")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def account_create():
         form = request.form
         local, domain = (form.get("local") or "").strip(), (form.get("domain") or "").strip()
@@ -321,7 +321,7 @@ def create_blueprint(kit, remote: bool = False) -> Blueprint:
         return account_form(cfg, find(cfg["accounts"], address), existing=True)
 
     @bp.post("/comptes/<address>/modifier")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def account_update(address):
         form = request.form
         fields = {"name": (form.get("name") or "").strip(), "enabled": form.get("enabled") == "on"}
@@ -340,7 +340,7 @@ def create_blueprint(kit, remote: bool = False) -> Blueprint:
         return redirect(url_for("boites.accounts_page"))
 
     @bp.post("/comptes/<address>/supprimer")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def account_delete(address):
         if request.form.get("confirm") != "on":
             flash("error", "Cochez la case de confirmation pour supprimer le compte")
@@ -393,7 +393,7 @@ def create_blueprint(kit, remote: bool = False) -> Blueprint:
         return alias_form(cfg, {"local": "", "domain": cfg["domains"][0], "address": "", "targets_text": ""}, existing=False)
 
     @bp.post("/alias/nouveau")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def alias_create():
         local, domain = (request.form.get("local") or "").strip(), (request.form.get("domain") or "").strip()
         alias = {"address": f"{local}@{domain}", "targets": split_list(request.form.get("targets"))}
@@ -413,7 +413,7 @@ def create_blueprint(kit, remote: bool = False) -> Blueprint:
         return alias_form(cfg, {**alias, "targets_text": "\n".join(alias["targets"])}, existing=True)
 
     @bp.post("/alias/<address>/modifier")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def alias_update(address):
         targets = split_list(request.form.get("targets"))
         try:
@@ -427,7 +427,7 @@ def create_blueprint(kit, remote: bool = False) -> Blueprint:
         return redirect(url_for("boites.aliases_page"))
 
     @bp.post("/alias/<address>/supprimer")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def alias_delete(address):
         attempt("alias.delete", {"address": address}, said(f"Alias {address} supprimé"))
         return redirect(url_for("boites.aliases_page"))
@@ -448,7 +448,7 @@ def create_blueprint(kit, remote: bool = False) -> Blueprint:
         return domains_view()
 
     @bp.post("/domaines")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def domain_add():
         name = (request.form.get("name") or "").strip()
         try:
@@ -464,7 +464,7 @@ def create_blueprint(kit, remote: bool = False) -> Blueprint:
         return redirect(url_for("boites.domains_page"))
 
     @bp.post("/domaines/<name>/supprimer")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def domain_delete(name):
         attempt("domain.delete", {"name": name}, f"Domaine {name} supprimé : retirez-le aussi de la " + ("page Messagerie." if remote else "passerelle."))
         return redirect(url_for("boites.domains_page"))
@@ -482,7 +482,7 @@ def create_blueprint(kit, remote: bool = False) -> Blueprint:
         return settings_view()
 
     @bp.post("/reglages")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def settings_save():
         # Appairé : la passerelle est celle de l'appairage, elle ne se change qu'en le rompant.
         names = ("hostname",) if remote or boites_liaison.link_state() else ("hostname", "gateway")

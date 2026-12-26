@@ -5,7 +5,7 @@ bad=0; ko() { echo "ÉCHEC $*"; bad=$((bad + 1)); }
 echo; echo "=== DEBUT ($(uptime -p))"
 for _ in $(seq 120); do [ "$(systemctl list-jobs --no-legend | grep -vc 'vm-essai\|graphical\|systemd-update-utmp-runlevel')" -gt 0 ] || break; sleep 5; done
 journalctl -b --no-pager -o cat | grep -i "ordering cycle\|to break ordering" && ko "cycle de démarrage"
-for u in postgresql dovecot postfix sogo nginx spambuntu-webui spambuntu-boxes-firewall spambuntu-local; do systemctl is-active --quiet "$u" || ko "$u : $(systemctl is-active "$u")"; done
+for u in postgresql dovecot postfix sogo nginx spambuntu-webui spambuntu-local; do systemctl is-active --quiet "$u" || ko "$u : $(systemctl is-active "$u")"; done
 if [ ! -f /etc/spambuntu/link/link.json ]; then
     python3 -c '
 import sys; sys.path.insert(0, "/opt/spambuntu/current/boxes")
