@@ -7,7 +7,7 @@ L'appairage remplace les réglages faits à la main des deux côtés (page Messa
 2. Console du nœud, **Réglages**, **Appairer avec la passerelle** : adresse de la passerelle et code.
    En ligne de commande : `sudo spambuntu-boxes-link pair --gateway 10.0.0.2 --code XXXX-…`
 
-Le code est valable 15 minutes, une seule fois. Réseau : ports 8446 et 25 du nœud vers la passerelle, port 25 de la passerelle vers le nœud ; en IPv4 et sans
+Le code est valable 15 minutes, une seule fois. Dix codes erronés écartent l'adresse d'où ils viennent, pas les autres. Réseau : ports 8446 et 25 du nœud vers la passerelle, port 25 de la passerelle vers le nœud ; en IPv4 et sans
 traduction d'adresses entre les deux (la passerelle livre à l'adresse d'où vient la demande). Reste à faire : une clé DKIM par domaine, page Authentification.
 
 ## Ce que cela règle
@@ -28,7 +28,10 @@ Connexion SMTP s'applique, et les destinataires déjà connus restent acceptés 
 - **Ajouter un domaine ou changer une destination** : le service du port 8446 (compte `spambuntu-nodes`, sans privilège) dépose les annonces ; `spambuntu-nodes`, en root, ne retient
   que ce que l'administrateur de la passerelle a accordé (`/etc/spambuntu-nodes/nodes.json`, que ce service ne peut pas écrire).
 - **Se servir de la passerelle comme relais ouvert** : une classe Postfix par nœud (`spambuntu_node_N`) passe avant `permit_mynetworks` et refuse tout expéditeur d'enveloppe hors de ses
-  domaines (550) ; seuls les avis sans expéditeur passent. Une adresse affichée d'un autre domaine n'est jamais signée en DKIM pour lui.
+  domaines (550), sous-domaines compris : `filiale.exemple.fr` s'accorde à part ; seuls les avis sans expéditeur passent. Une adresse affichée d'un autre domaine n'est jamais signée en DKIM pour lui.
+- **Se libérer en rompant l'appairage** : si son adresse fait aussi partie d'un réseau de confiance plus large (page Messagerie), il reste connu, sans aucun domaine, et son
+  courrier sortant reste refusé jusqu'à ce que **vous** rompiez l'appairage sur la passerelle. Évitez ces réseaux larges : une autre adresse du même réseau n'a aucune restriction.
+- **Occuper le service** : demandes bornées avant lecture, quatre connexions par nœud, 32 pour tous les inconnus (huit par adresse, 30 secondes).
 - **Changer d'adresse de confiance** : une nouvelle adresse est signalée ; elle n'est adoptée que si vous la confirmez.
 
 Il peut toujours envoyer du courrier indésirable au nom de ses propres domaines, et refuser ou accepter des destinataires chez lui : les limites et règles du
@@ -50,7 +53,7 @@ d'erreur. L'état est dans la page Nœuds Boîtes ; les alertes suivent les surv
 | muet depuis 15 minutes | Serveur de messagerie injoignable |
 
 ## Rompre
-Des deux côtés, bouton **Rompre l'appairage** (nœud : aussi `sudo spambuntu-boxes-link unpair`). Le certificat est refusé aussitôt et l'adresse quitte les réseaux de confiance. Les domaines
+Des deux côtés, bouton **Rompre l'appairage** (nœud : aussi `sudo spambuntu-boxes-link unpair`). Le certificat est refusé aussitôt et l'adresse quitte les réseaux de confiance (rompu depuis le nœud : sauf réseau plus large, voir plus haut). Les domaines
 gardent leur destination : changez-la dans Messagerie si besoin. Rompu depuis le nœud, la passerelle déclarée avant l'appairage revient ; s'il n'y en
 avait pas, le courrier sortant attend. Rompu depuis la passerelle, le nœud l'apprend à l'annonce suivante et l'affiche ; son courrier sortant est refusé d'ici là.
 

@@ -145,7 +145,7 @@ def test_one_code_configures_both_sides(gateway, box, pair):
     assert (status["state"], status["approved"], status["waiting"], status["recipients"]) == ("ok", ["exemple.fr"], ["autre.fr"], 2)
     files = nodes.tables(mail, gateway.state())
     assert files[nodes.RECIPIENTS].splitlines()[1:] == ["contact@exemple.fr OK", "jean@exemple.fr OK"]
-    assert files[nodes.DOMAINS].splitlines()[1:] == ["exemple.fr 550 5.1.1 User unknown"]
+    assert files[nodes.DOMAINS].splitlines()[1:] == ["/@exemple\\.fr$/ 550 5.1.1 User unknown"]
     # Journal d'audit, des deux côtés.
     events = gateway.events()
     assert [e[0] for e in events if e[0].startswith("node.")] == ["node.code", "node.paired"]
@@ -272,8 +272,8 @@ def test_a_node_cannot_add_a_domain(gateway, server, box, pair):
     gateway.sync()
     assert gateway.mail() == before                                             # ni domaine, ni destination, ni réseau
     files = nodes.tables(before, gateway.state())
-    assert "ancien.fr" not in files[nodes.RECIPIENTS] + files[nodes.DOMAINS] and "banque.fr" not in "".join(files.values())
-    assert files[nodes.senders_path(1)].splitlines()[1:] == ["exemple.fr OK", "<> OK"]
+    assert "ancien" not in files[nodes.RECIPIENTS] + files[nodes.DOMAINS] and "banque" not in "".join(files.values())
+    assert files[nodes.senders_path(1)].splitlines()[1:] == ["/@exemple\\.fr$/ OK", "/^<>$/ OK"]
     shown = nodes.view()["nodes"][0]
     assert shown["waiting"] == [{"name": "ancien.fr", "relay": "10.0.0.9:25"}, {"name": "banque.fr", "relay": ""}]
     # C'est l'administrateur de la passerelle qui accorde.
@@ -317,10 +317,10 @@ def test_the_node_is_not_an_open_relay(gateway, server, box, pair, monkeypatch):
     sender = plan.postconf["smtpd_sender_restrictions"]
     assert sender.startswith(f"check_client_access cidr:{nodes.CLIENTS}, permit_mynetworks")                    # avant la confiance
     assert plan.files[nodes.CLIENTS].text.splitlines()[1:] == ["10.0.0.5/32 spambuntu_node_1"]
-    assert plan.postconf["spambuntu_node_1"].startswith(f"check_sender_access texthash:{nodes.senders_path(1)}, check_sender_access static:{{550 ")
+    assert plan.postconf["spambuntu_node_1"].startswith(f"check_sender_access regexp:{nodes.senders_path(1)}, check_sender_access static:{{550 ")
     assert plan.postconf["smtpd_restriction_classes"] == "spambuntu_node_1"
     recipient = plan.postconf["smtpd_recipient_restrictions"]
-    assert recipient.index("reject_unauth_destination") < recipient.index(nodes.KNOWN_MAP) < recipient.index(f"texthash:{nodes.DOMAINS}") < recipient.index("reject_unverified")
+    assert recipient.index("reject_unauth_destination") < recipient.index(nodes.KNOWN_MAP) < recipient.index(f"regexp:{nodes.DOMAINS}") < recipient.index("reject_unverified")
     signing = plan.files["/etc/rspamd/override.d/dkim_signing.conf"].text
     assert "local limits = { ['10.0.0.5'] = { ['exemple.fr'] = true } }" in signing and "['ancien.fr'] = true" in signing
     lua = signing.split("<<EOD\n")[1].split("\nEOD")[0]
@@ -344,7 +344,7 @@ def test_domain_moved_away_by_the_administrator_leaves_the_link(gateway, server,
     mail = gateway.mail()
     mail["domains"] = [{"name": "exemple.fr", "relay": "10.0.0.77:25"}]
     files = nodes.tables(mail, gateway.state())
-    assert "exemple.fr" not in "".join(files.values())
+    assert "exemple" not in "".join(files.values())
     mailcfg.CONF_PATH.write_text(json.dumps(mail))
     gateway.sync()
     assert gateway.mail()["domains"] == mail["domains"]                         # jamais repris d'office
@@ -354,11 +354,11 @@ def test_stale_or_empty_list_never_refuses_mail(gateway, server, box, pair):
     pair("exemple.fr")
     state, mail, later = gateway.state(), gateway.mail(), time.time() + nodes.STALE
     files = nodes.tables(mail, state, later)
-    assert "jean@exemple.fr OK" in files[nodes.RECIPIENTS] and "exemple.fr" not in files[nodes.DOMAINS]
+    assert "jean@exemple.fr OK" in files[nodes.RECIPIENTS] and "exemple" not in files[nodes.DOMAINS]
     server.last_list.clear()
     link.ask(client(server, box), "/v1/recipients", {"addresses": []})
     files = nodes.tables(mail, state)
-    assert "exemple.fr" not in files[nodes.RECIPIENTS] + files[nodes.DOMAINS]
+    assert "exemple" not in files[nodes.RECIPIENTS] + files[nodes.DOMAINS]
 
 
 def test_accounts_changes_are_sent(gateway, server, box, pair):

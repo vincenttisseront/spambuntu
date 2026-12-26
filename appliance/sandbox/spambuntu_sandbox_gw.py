@@ -84,15 +84,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def body(self, limit: int) -> dict:
+    def raw_body(self, limit: int) -> bytes:
         try:
             length = int(self.headers.get("Content-Length", ""))
         except ValueError:
             raise storage.StoreError("Longueur manquante") from None
         if not 0 <= length <= limit:
             raise storage.StoreError("Demande trop grosse")
+        return self.rfile.read(length) or b"{}"
+
+    def body(self, limit: int) -> dict:
+        raw = self.raw_body(limit)
         try:
-            data = json.loads(self.rfile.read(length) or b"{}")
+            data = json.loads(raw)
         except (ValueError, RecursionError):
             raise storage.StoreError("Demande illisible") from None
         if not isinstance(data, dict):

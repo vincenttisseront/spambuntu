@@ -15,8 +15,10 @@ ce que l'administrateur a accordé (voir spambuntu_nodes.py).
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -31,9 +33,12 @@ import spambuntu_sandbox_pki as pki  # noqa: E402
 from spambuntu_sandbox_store import StoreError  # noqa: E402
 
 BIND = ("0.0.0.0", nodes.PORT)
-MAX_FAILURES = 10
+MAX_FAILURES = 10                       # par adresse
+MAX_GUESSES = 20_000                    # toutes adresses confondues : une chance sur 2^45 de tomber juste
+MAX_STRANGERS, PER_STRANGER, PER_NODE = 32, 8, 4                    # connexions simultanées ; le reste des 64 est réservé aux nœuds appairés
+STRANGER_SECONDS, NODE_SECONDS = 30, 180                            # durée totale d'une connexion, même si elle avance octet par octet
 MAX_REPORT = 1 << 20                    # un nœud peut héberger des milliers de domaines
-LIST_EVERY = 10                         # secondes entre deux listes d'un même nœud : chacune fait recharger Postfix
+LIST_EVERY = 10                         # secondes entre deux listes d'un même nœud, ou deux réveils par ses annonces : chacun fait travailler root
 
 
 def save(name: str, data) -> None:
@@ -46,10 +51,11 @@ def wake() -> None:
 
 
 class Pairing:
-    """Contrôle des codes. Un code ne se devine pas (60 bits), et dix erreurs ferment l'appairage jusqu'au code suivant."""
+    """Contrôle des codes. Un code ne se devine pas (60 bits). Dix erreurs écartent l'adresse d'où elles viennent, elle seule : un inconnu ne doit
+    pas pouvoir empêcher l'appairage du vrai nœud."""
 
     def __init__(self):
-        self.lock, self.grant, self.failures = threading.Lock(), "", 0
+        self.lock, self.grant, self.failures = threading.Lock(), "", {}
 
     def use(self, secret: str, address: str, now: float) -> dict:
         with self.lock:
@@ -57,11 +63,12 @@ class Pairing:
             if not grant:
                 raise StoreError("Aucun code d'appairage n'est en attente : générez-en un dans la console de la passerelle")
             if grant["hash"] != self.grant:
-                self.grant, self.failures = grant["hash"], 0
-            if self.failures >= MAX_FAILURES:
+                self.grant, self.failures = grant["hash"], {}
+            if self.failures.get(address, 0) >= MAX_FAILURES or sum(self.failures.values()) >= MAX_GUESSES:
                 raise StoreError("Trop de codes erronés : générez un nouveau code dans la console de la passerelle")
             if nodes.digest(secret) != grant["hash"]:
-                self.failures += 1
+                if grant["address"] in ("", address):           # d'ailleurs, même le bon code serait refusé
+                    self.failures[address] = self.failures.get(address, 0) + 1
                 raise StoreError("Code d'appairage inconnu")
             if now >= grant["expires"]:
                 raise StoreError("Ce code d'appairage a expiré (15 minutes)")
@@ -90,6 +97,20 @@ class Handler(base.Handler):
         elif found is None:
             self.reply(403 if der else 401, {"error": "Appairage rompu ou refusé par la passerelle" if der else "Certificat requis"})
         return found
+
+    def body(self, limit: int) -> dict:
+        """Une demande à la fois est interprétée, et seulement si elle est faite comme une annonce : le service n'a que 512 Mo."""
+        raw = self.raw_body(limit)
+        if not nodes.simple(raw):
+            raise StoreError("Demande invalide")
+        with self.server.parsing:
+            try:
+                data = json.loads(raw)
+            except (ValueError, RecursionError):
+                raise StoreError("Demande illisible") from None
+        if not isinstance(data, dict):
+            raise StoreError("Demande invalide")
+        return data
 
     def do_GET(self):
         if self.path != "/v1/ca":
@@ -133,8 +154,8 @@ class Handler(base.Handler):
     def on_status(self, node: dict, data: dict):
         report, before = nodes.clean_report(data.get("report")), nodes.last_report(node, time.time())[2]
         save(f"report-{node['id']}.json", {"at": int(time.time()), "address": self.client_address[0], "report": report})
-        if set(report["domains"]) - set(before["domains"]):
-            wake()
+        if set(report["domains"]) - set(before["domains"]) and self.server.may_wake(("status", node["id"])):
+            wake()                                              # sinon, le passage suivant (cinq minutes) s'en charge
         return self.reply(200, {"approved": node["approved"], "waiting": [d for d in report["domains"] if d not in node["approved"]]})
 
     def on_recipients(self, node: dict, data: dict):
@@ -160,7 +181,8 @@ class Handler(base.Handler):
 
     def on_leave(self, node: dict, _data: dict):
         save(f"leave-{node['id']}.json", {"at": int(time.time())})
-        wake()
+        if self.server.may_wake(("leave", node["id"])):
+            wake()
         print(f"{node['name']} rompt l'appairage", flush=True)
         return self.reply(204)
 
@@ -170,7 +192,64 @@ class Server(base.Server):
 
     def __init__(self, bind=BIND, directory: Path | None = None):
         self.pairing, self.lists, self.last_list = Pairing(), threading.Lock(), {}
+        self.parsing, self.counting, self.open, self.last_wake = threading.Lock(), threading.Lock(), {}, {}
         super().__init__(bind, object(), directory or nodes.ETC / "pki")
+        self.slots = threading.BoundedSemaphore(1000)           # les limites de ce service sont dans process_request
+
+    def may_wake(self, key: tuple) -> bool:
+        with self.counting:
+            now = time.monotonic()
+            if now - self.last_wake.get(key, -LIST_EVERY) < LIST_EVERY:
+                return False
+            self.last_wake[key] = now
+            return True
+
+    def process_request(self, request, client_address):
+        """Des inconnus qui occupent le port ne doivent pas en priver les nœuds appairés."""
+        address = client_address[0]
+        try:
+            known = any(n["address"] == address for n in nodes.load_state()["nodes"])
+        except nodes.NodesError:
+            known = False
+        with self.counting:
+            mine = self.open.get(address, (0, known))[0]
+            strangers = sum(count for count, friend in self.open.values() if not friend)
+            full = mine >= PER_NODE if known else mine >= PER_STRANGER or strangers >= MAX_STRANGERS
+            if not full:
+                self.open[address] = (mine + 1, known)
+        if full:
+            self.shutdown_request(request)
+            return
+        request.spambuntu_limit = NODE_SECONDS if known else STRANGER_SECONDS
+        try:
+            super().process_request(request, client_address)
+        except BaseException:                                   # fil impossible à créer
+            self.released(address)
+            raise
+
+    def process_request_thread(self, request, client_address):
+        # « socket.socket.shutdown » : coupe la connexion sans toucher à l'état TLS, dont l'autre fil se sert.
+        timer = threading.Timer(request.spambuntu_limit, _cut, (request,))
+        timer.daemon = True
+        timer.start()
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            timer.cancel()
+            self.released(client_address[0])
+
+    def released(self, address: str) -> None:
+        with self.counting:
+            count, known = self.open.get(address, (0, False))
+            if count > 1:
+                self.open[address] = (count - 1, known)
+            else:
+                self.open.pop(address, None)
+
+
+def _cut(request) -> None:
+    with contextlib.suppress(OSError):
+        socket.socket.shutdown(request, socket.SHUT_RDWR)
 
 
 def needed() -> bool:
