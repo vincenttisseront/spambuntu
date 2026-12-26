@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Protection des accès · Spambuntu{% endblock %}
+{% block content %}
+<h1>Protection des accès</h1>
+{{ f.tabs(tabs, 'blocages') }}
+{{ f.form_error(error) }}
+
+{% if enabled %}
+<section class="card">
+  <h2>Adresses bloquées</h2>
+  {% if not blocks or not blocks.ok %}{{ f.status_row('error', 'Le service de surveillance ne répond pas', 'Le courrier fonctionne, sans blocage. ' ~ (blocks.error if blocks else '')) }}
+  {% elif not blocks.blocks %}{{ f.status_row('ok', 'Aucune adresse n\'est bloquée') }}
+  {% else %}
+  <div class="scroll"><table class="list activity"><thead><tr><th>Adresse</th><th>Portée</th><th>Jusqu'au</th><th><span class="sr-only">Action</span></th></tr></thead><tbody>
+  {% for b in blocks.blocks %}<tr><td data-label="Adresse" class="mono">{{ b.network }}</td>
+    <td data-label="Portée">{% if b.user %}Nouveaux mots de passe de {{ b.user }} seulement{% else %}Toute connexion{% endif %}</td>
+    <td data-label="Jusqu'au">{{ b.until|timestamp }}</td>
+    <td><form method="post" action="{{ url_for('boites.access_unblock') }}">{{ f.csrf() }}<input type="hidden" name="network" value="{{ b.network }}"><button type="submit" class="small-btn">{{ icon('unlock') }}Débloquer</button></form></td></tr>{% endfor %}
+  </tbody></table></div>{% endif %}
+</section>
+{% endif %}
+
+<form method="post" action="{{ url_for('boites.access_save') }}" class="card form">
+  <h2>Essais de mots de passe</h2>{{ f.csrf() }}
+  {{ f.toggle('enabled', 'Bloquer les adresses qui essaient des mots de passe', cfg.enabled, 'Courrier, envoi, webmail, agendas et console. À la première activation, la page de connexion du webmail change et les sessions ouvertes se ferment.') }}
+  <div class="grid">
+    {{ f.number('failures', 'Mots de passe différents refusés', cfg.failures, 5, 100, hint='Un logiciel resté sur l\'ancien mot de passe répète le même : il ne compte qu\'une fois.') }}
+    {{ f.number('window', 'En moins de', cfg.window, 1, 60, unit='minutes') }}
+    {{ f.number('block_minutes', 'Durée du blocage', cfg.block_minutes, 1, 1440, unit='minutes', hint='Doublée à chaque récidive, jusqu\'à un jour.') }}
+  </div>
+  <p class="hint-text">Une adresse d'où une personne s'est connectée depuis 30 jours, comme celle d'un bureau, n'est jamais coupée. Seuls les essais sur le compte visé sont refusés, et son mot de passe habituel continue de passer. La passerelle et SSH ne sont jamais bloqués.</p>
+  {{ f.lines('exceptions', 'Exceptions', cfg.exceptions, 'Un réseau ou une adresse par ligne, jamais bloqués. Ajoutez vos bureaux et le poste d\'où vous administrez. Votre adresse actuelle : ' ~ client, 4, '203.0.113.5') }}
+
+  <h2>Avis</h2>
+  {{ f.toggle('notify_user', 'Prévenir la personne d\'une connexion inhabituelle', cfg.notify_user, 'Un courriel quand sa boîte s\'ouvre depuis un réseau jamais utilisé. Les sept premiers jours servent à apprendre ses habitudes.') }}
+  {{ f.text('admin_email', 'Adresse de l\'administrateur', cfg.admin_email, 'Reçoit les blocages, les attaques et les connexions suspectes. Vide : aucun avis.', type='email') }}
+  {{ f.number('retention_days', 'Conserver le journal des connexions', cfg.retention_days, 7, 365, unit='jours', hint='Il contient des adresses IP : des données personnelles.') }}
+  {{ f.save() }}
+</form>
+{% endblock %}

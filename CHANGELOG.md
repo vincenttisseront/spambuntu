@@ -23,6 +23,11 @@ console web de l'appliance au moment de proposer la mise à jour.
 - Correction : l'effacement de la base des expéditeurs figure dans le journal d'audit, et le service en tient compte sans redémarrage.
 
 ### Nœud Boîtes
+- **Protection contre la force brute** (page « Protection des accès », désactivée par défaut) : une adresse inconnue qui essaie des mots de passe est coupée par le
+  pare-feu, en IMAP, à l'envoi, sur le webmail, les agendas et la console. L'adresse d'un bureau n'est jamais coupée, un logiciel resté sur l'ancien
+  mot de passe n'est pas pris pour un attaquant, et la passerelle est toujours épargnée. Exceptions réglables (voir `docs/boites-acces.md`).
+- **Journal des connexions et avis** : la personne est prévenue quand sa boîte s'ouvre depuis un réseau jamais utilisé ; l'administrateur, des
+  blocages et des connexions suspectes.
 - **Annuaire** : les comptes, les alias et les mots de passe peuvent venir d'Active Directory ou d'OpenLDAP (LDAPS ou StartTLS, certificat toujours
   vérifié), pour l'IMAP, l'envoi, le webmail, les agendas et les contacts. Les comptes créés dans la console continuent de fonctionner. Page
   « Annuaire », désactivée par défaut (voir `docs/boites-annuaire.md`). La mise à jour installe `python3-ldap3` et `python3-jwt`.

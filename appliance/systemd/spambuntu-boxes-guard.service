@@ -1,0 +1,48 @@
+[Unit]
+Description=Spambuntu - surveillance des connexions du nœud Boîtes (force brute, connexions inhabituelles)
+Requires=spambuntu-boxes-guard.socket
+After=network-online.target spambuntu-boxes-guard.socket
+Wants=network-online.target
+Before=dovecot.service spambuntu-boxes-sso.service
+# Écrit par « spambuntu-boxes apply » : absent tant que la protection des accès n'est pas activée.
+ConditionPathExists=/etc/spambuntu-guard/config.json
+
+[Service]
+User=spambuntu-guard
+Group=spambuntu-guard
+WorkingDirectory=/opt/spambuntu/current/boxes
+Environment=PYTHONDONTWRITEBYTECODE=1
+# Un seul processus : les compteurs sont communs à toutes les requêtes.
+ExecStart=/usr/bin/gunicorn --no-control-socket --workers 1 --threads 32 --timeout 60 --keep-alive 15 --access-logfile /dev/null "spambuntu_boxes_guard:create_app()"
+# Service arrêté : plus personne ne pourrait lever un blocage. Le pare-feu du nœud, lui, reste en place.
+ExecStopPost=-+/usr/sbin/nft delete table inet spambuntu_guard
+Restart=always
+RestartSec=2
+UMask=0077
+# Poser ses règles de pare-feu, rien d'autre.
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/spambuntu/guard
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+InaccessiblePaths=-/var/vmail -/etc/spambuntu -/etc/spambuntu-sso
+
+[Install]
+WantedBy=multi-user.target

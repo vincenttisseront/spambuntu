@@ -32,7 +32,7 @@ SYSTEM = (   # remis à l'identique : un fichier de ces motifs absent de l'archi
     "etc/nginx/spambuntu", "etc/dovecot/spambuntu/identite.conf", "etc/sysctl.d/60-spambuntu*",
 )
 CONFIG = ("etc/spambuntu/mail.json", "etc/spambuntu/conf.d", "etc/spambuntu/boxes.json", "etc/spambuntu/identity.json",
-          "etc/spambuntu/directory-accounts.json")   # remis seulement si l'ancienne version refuse l'actuelle
+          "etc/spambuntu/directory-accounts.json", "etc/spambuntu/access.json")   # remis seulement si l'ancienne version refuse l'actuelle
 BACKUPS = "var/lib/spambuntu/backups"
 KEEP = 3
 # Jamais arrêtées ni relancées ici : la mise à jour tourne dans l'une d'elles, et le moteur relance lui-même la console.

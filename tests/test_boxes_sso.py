@@ -359,3 +359,64 @@ def test_a_burst_of_slow_checks_does_not_block_the_others(node, monkeypatch):
     release.set()
     for t in threads:
         t.join()
+
+
+# ------------------------------------------------------------------ surveillance des connexions
+
+@pytest.fixture
+def watched(node, tmp_path, monkeypatch):
+    """Service relancé avec la surveillance ; celle-ci est remplacée par un témoin."""
+    conf = tmp_path / "conf"
+    config = json.loads((conf / "config.json").read_text())
+    (conf / "config.json").write_text(json.dumps({**config, "guard": {"enabled": True, "port": 1, "nonce": "n"}}))
+    app = sso.create_app(conf, tmp_path / "run")
+    node.service.config = app.extensions["sso"].config
+    s = node.service
+    s.watched, node.told, node.refuse, node.checks = True, [], set(), []
+
+    class Witness:
+        healthy = enabled = True
+
+        def allow(self, service, ip, login, password):
+            return (login, password) not in node.refuse
+
+        def tell(self, service, ip, login, ok, password=None, method="", rejected=False):
+            node.told.append((service, ip, login, ok, method, rejected))
+    s.sentinel = Witness()
+    s.local_check = lambda address, password, client, path=None, service="webmail": node.checks.append(service) or (address, password) == ("jean@exemple.fr", "motdepasselocal")
+    return node
+
+
+def test_webmail_is_told_once_the_session_is_open(watched):
+    assert watched.login("jean@exemple.fr", "motdepasselocal").status_code == 303
+    assert watched.told == [("webmail", "198.51.100.1", "jean@exemple.fr", True, "motdepasse", False)]
+    watched.told.clear()
+    watched.login("jean@exemple.fr", "faux")
+    assert watched.told == []                                                   # Dovecot l'a déjà annoncé
+    watched.login("marie@exemple.fr", "faux")
+    assert watched.told == [("webmail", "198.51.100.1", "marie@exemple.fr", False, "", False)]
+
+
+def test_refused_try_does_not_reach_the_directory(watched):
+    watched.refuse.add(("marie@exemple.fr", GOOD))
+    assert watched.login("marie@exemple.fr", GOOD).status_code == 403 and not watched.binds and watched.told[-1][-1] is True
+
+
+def test_office_is_not_locked_out_of_the_login_page(watched):
+    for i in range(sso.MAX_CLIENT_FAILURES + 5):
+        watched.login("jean@exemple.fr", f"faux{i}")
+    assert watched.login("jean@exemple.fr", "motdepasselocal").status_code == 303
+    watched.service.sentinel.healthy = False                                    # surveillance arrêtée : l'ancien plafond revient
+    assert watched.login("jean@exemple.fr", "motdepasselocal").status_code == 403
+
+
+def test_calendar_of_local_accounts_is_checked_at_the_door(watched):
+    for _ in range(3):
+        answer = watched.dav("jean@exemple.fr", "motdepasselocal")
+        assert answer.status_code == 204 and answer.headers["X-Sso-Authorization"].startswith("Basic ")
+    assert watched.checks == ["dav"] and watched.dav("jean@exemple.fr", "faux").status_code == 401
+    assert watched.dav("inconnu@exemple.fr", "x").status_code == 401 and watched.told[-1][:4] == ("dav", "", "inconnu@exemple.fr", False)
+    assert watched.client.get("/interne/dav").status_code == 204                # sans identifiants : SOGo les demande
+    watched.write({**ACCOUNTS, "jean@exemple.fr": {"enabled": True, "stamp": "change", "directory": False}})
+    watched.dav("jean@exemple.fr", "motdepasselocal")
+    assert watched.checks == ["dav"] * 3                                        # mot de passe changé : revérifié

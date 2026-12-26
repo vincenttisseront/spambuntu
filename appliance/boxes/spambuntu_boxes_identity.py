@@ -39,6 +39,7 @@ from pathlib import Path
 HERE = Path(os.path.abspath(__file__)).parent
 sys.path[:0] = [str(HERE)] + [p for p in (str(HERE.parent / d) for d in ("mail", "config", "common")) if p not in sys.path]
 import spambuntu_boxes as boxes  # noqa: E402
+import spambuntu_boxes_access as access  # noqa: E402
 
 SETTINGS_PATH = Path("/etc/spambuntu/identity.json")
 SECRETS_PATH = Path("/etc/spambuntu/secrets/identity.json")
@@ -168,6 +169,13 @@ def _kerberos(raw: dict, directory: dict) -> dict:
     return cfg
 
 
+def ensure_relay_secret(p=Path) -> None:
+    """Secret interne du service de connexion, créé avec le premier réglage qui a besoin de lui."""
+    stored = _read(p(SECRETS_PATH), "Secrets de l'annuaire")
+    if not re.fullmatch(r"[0-9a-f]{64}", str(stored.get("relay_secret", ""))):
+        boxes.write_atomic(p(SECRETS_PATH), json.dumps({**stored, "relay_secret": random.token_hex(32)}) + "\n", 0o600)
+
+
 def redirect_uri(hostname: str) -> str:
     return f"https://{hostname}/sso/retour"
 
@@ -180,8 +188,12 @@ def validate(raw) -> dict:
 
 
 def active(settings: dict) -> bool:
-    """Le service de connexion est nécessaire dès que SOGo ne peut plus vérifier lui-même tous les mots de passe."""
     return any(settings[name]["enabled"] for name in DEFAULTS)
+
+
+def needed(settings: dict, p=Path) -> bool:
+    """Le service de connexion est nécessaire dès que SOGo ne peut plus vérifier lui-même tous les mots de passe, ou que les accès sont protégés."""
+    return active(settings) or access.active(access.load(p))
 
 
 def _read(path: Path, what: str) -> dict:
@@ -460,7 +472,7 @@ def dav_secret(relay_secret: str, address: str, stamp: str) -> str:
 def sogo_passwords(p=Path) -> dict:
     """{adresse: empreinte pour la table des comptes de SOGo} des comptes actifs vérifiés par l'annuaire. SHA-512 suffit : 256 bits aléatoires."""
     settings = load(p)
-    if not active(settings):
+    if not needed(settings, p):
         return {}
     cfg, managed, _ = effective(boxes.load_config(p(boxes.CONF_PATH)), settings, load_source(p))
     relay, out = load_secrets(p)["relay_secret"], {}
@@ -508,11 +520,12 @@ passdb oauth2 {
 
 def plan(cfg: dict, p=Path) -> tuple:
     """(configuration complète, {chemin: (contenu, droits, groupe) ou None}) pour « spambuntu-boxes apply »."""
-    settings = load(p)
+    settings, protection = load(p), access.load(p)
     cfg, managed, _ = effective(cfg, settings, load_source(p))
     names = (DOVECOT_CONF, NGINX_CONF, SOGO_EXTRA, SSO_DIR / "config.json", SSO_DIR / "comptes.json")
-    if not active(settings):
-        return cfg, dict.fromkeys(names)
+    guard = access.guard_files(protection, cfg)
+    if not needed(settings, p):
+        return cfg, {**dict.fromkeys(names), **guard}
     stored = load_secrets(p)
     if not re.fullmatch(r"[0-9a-f]{64}", stored.get("relay_secret", "")):
         raise IdentityError(f"Secrets de l'annuaire incomplets ({SECRETS_PATH}) : enregistrez de nouveau la page Annuaire")
@@ -526,18 +539,19 @@ def plan(cfg: dict, p=Path) -> tuple:
     config = {"hostname": cfg["hostname"], "relay_secret": stored["relay_secret"],
               "oidc": {**oidc, "client_secret": stored.get("client_secret", "")} if oidc["enabled"] else None,
               "kerberos": {"networks": settings["kerberos"]["networks"], "keytab": keytab[0], "realm": keytab[1]["realm"]} if keytab else None,
-              "directory": {**{k: directory[k] for k in CONNECTION}, "verify": True, "bind_password": stored.get("bind_password", "")} if directory["enabled"] else None}
+              "directory": {**{k: directory[k] for k in CONNECTION}, "verify": True, "bind_password": stored.get("bind_password", "")} if directory["enabled"] else None,
+              "guard": access.sso_config(protection, stored["relay_secret"])}
     dovecot = DOVECOT_TEMPLATE.replace("@INTROSPECTION@", textwrap.indent(INTROSPECTION, "  "))
     if directory["enabled"]:
         dovecot += DOVECOT_PASSWORDS.replace("@INTROSPECTION@", textwrap.indent(INTROSPECTION, "    ").replace("introspection = yes", "introspection = no"))
-    dovecot = dovecot.replace("@URL@", SSO_URL)
+    dovecot = dovecot.replace("@URL@", SSO_URL) + access.dovecot_policy(protection, stored["relay_secret"])
     nginx = (HERE / "nginx" / "sso.conf").read_text(encoding="utf-8")
     sogo = [
         'SOGoAuthenticationType = openid;', f'SOGoOpenIdConfigUrl = "{SSO_URL}/interne/openid-configuration";', 'SOGoOpenIdScope = "openid";',
         'SOGoOpenIdClient = "sogo";', 'SOGoOpenIdClientSecret = "inutilise";', 'SOGoOpenIdEmailParam = "email";',
         'SOGoOpenIdEnableRefreshToken = NO;', 'SOGoOpenIdLogoutEnabled = YES;', 'NGImap4AuthMechanism = "xoauth2";',
         'SOGoSMTPAuthenticationType = xoauth2;']
-    return cfg, dict(zip(names, (
+    return cfg, guard | dict(zip(names, (
         (dovecot, 0o644, None), (nginx, 0o644, None), ("".join(f"  {line}\n" for line in sogo), 0o600, None),
         (json.dumps(config, ensure_ascii=False) + "\n", 0o640, SSO_ACCOUNT),
         (json.dumps(sso_accounts(cfg, managed), ensure_ascii=False, separators=(",", ":")) + "\n", 0o640, SSO_ACCOUNT))))
@@ -546,8 +560,9 @@ def plan(cfg: dict, p=Path) -> tuple:
 def reload_services(changed: set, check, p=Path) -> None:
     """Relance ce que les fichiers modifiés concernent. `check(commande, message)` lève une erreur si la commande échoue."""
     config = SSO_DIR / "config.json"
+    access.reload_guard(changed, check, p)
     if config in changed:           # avant Dovecot, nginx et SOGo, qui l'interrogent
-        action = ["restart", SSO_UNIT] if active(load(p)) else ["stop", SSO_UNIT, SSO_UNIT.replace(".service", ".socket")]
+        action = ["restart", SSO_UNIT] if needed(load(p), p) else ["stop", SSO_UNIT, SSO_UNIT.replace(".service", ".socket")]
         check(["systemctl", *action], "Service de connexion impossible à relancer")
     if DOVECOT_CONF in changed:     # un rechargement refusé ne se verrait que dans le journal
         check(["doveconf", "-n"], "Configuration de Dovecot refusée")

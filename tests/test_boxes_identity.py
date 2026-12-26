@@ -10,6 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "appliance" / d) for d in ("boxes", "mail", "config", "common")]
 import spambuntu_boxes as boxes  # noqa: E402
+import spambuntu_boxes_access as access  # noqa: E402
 import spambuntu_boxes_identity as identity  # noqa: E402
 import spambuntu_boxes_sogo as sogo  # noqa: E402
 
@@ -38,7 +39,7 @@ def tree(tmp_path, monkeypatch):
 
     def p(path):
         return tmp_path / str(path).lstrip("/")
-    for module, names in ((identity, ("SETTINGS_PATH", "SECRETS_PATH", "SOURCE_PATH", "STATE_DIR", "VMAIL")), (boxes, ("CONF_PATH", "DIRECTORY_PATH", "STATE_DIR"))):
+    for module, names in ((identity, ("SETTINGS_PATH", "SECRETS_PATH", "SOURCE_PATH", "STATE_DIR", "VMAIL")), (access, ("SETTINGS_PATH",)), (boxes, ("CONF_PATH", "DIRECTORY_PATH", "STATE_DIR"))):
         for name in names:
             monkeypatch.setattr(module, name, p(getattr(module, name)))
     run = lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")      # noqa: E731
@@ -345,3 +346,30 @@ def test_sogo_conf_with_and_without_the_service():
     assert plain.count("SOGoSMTPAuthenticationType = PLAIN;") == 1 and "openid" not in plain and "@" not in re.sub(r"sogo:a+@", "", plain)
     with_sso = sogo.render_conf(template, "a" * 64, "Europe/Paris", "  SOGoAuthenticationType = openid;\n")
     assert "PLAIN" not in with_sso and "sogo_openid" in with_sso and "@DB@" not in with_sso
+
+
+# ------------------------------------------------------------------ protection des accès
+
+def test_protection_alone_installs_the_door_and_nothing_else_changes(tree):
+    before = identity.plan(boxes.load_config())
+    assert set(before[1].values()) == {None}                                # rien de réglé : aucun fichier
+    assert access.cmd_apply({"settings": {"guard": {"enabled": True}}}) == {"ok": True}
+    dovecot = tree.read(identity.DOVECOT_CONF)
+    assert "auth_policy_server_url = http://127.0.0.1:11351/politique" in dovecot and "passdb oauth2" not in dovecot and "anvil-auth-penalty" in dovecot
+    config = json.loads(tree.read(identity.SSO_DIR / "config.json"))
+    assert config["guard"]["enabled"] and config["guard"]["nonce"] in dovecot and config["relay_secret"] not in dovecot
+    assert json.loads(tree.read(access.GUARD_DIR / "comptes.json")) == ["jean@exemple.fr"] and identity.sogo_passwords() == {}
+    units = [c[1:] for c in tree.calls if c[0] == "systemctl"]
+    assert units.index(["restart", access.GUARD_UNIT]) < units.index(["restart", identity.SSO_UNIT])
+    assert access.cmd_apply({"settings": {}}) == {"ok": True}
+    assert not tree.p(identity.DOVECOT_CONF).exists() and not tree.p(access.GUARD_FILES[0]).exists() and ["systemctl", "stop", access.GUARD_UNIT, "spambuntu-boxes-guard.socket"] in tree.calls
+
+
+def test_refused_protection_settings_change_nothing(tree):
+    tree.broken = True
+    with pytest.raises(boxes.BoxesError):
+        access.cmd_apply({"settings": {"guard": {"enabled": True}}})
+    assert not access.SETTINGS_PATH.exists() and not tree.p(identity.DOVECOT_CONF).exists()
+    access.SETTINGS_PATH.write_text("{")
+    with pytest.raises(boxes.BoxesError):                                   # illisible : jamais pris pour « désactivé »
+        identity.plan(boxes.load_config())

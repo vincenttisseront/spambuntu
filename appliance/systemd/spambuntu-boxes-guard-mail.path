@@ -1,0 +1,8 @@
+[Unit]
+Description=Spambuntu - avis de connexion à envoyer (nœud Boîtes)
+
+[Path]
+PathExistsGlob=/var/lib/spambuntu/guard/avis/*.json
+
+[Install]
+WantedBy=paths.target

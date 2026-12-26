@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 from flask import Blueprint, abort, current_app, make_response, redirect, render_template, request, url_for
 
+import boites_acces
 import boites_liaison
 import boites_identite
 import boites_migration
@@ -243,6 +244,7 @@ def register(app, kit) -> None:
     kit.nav("Configuration", "settings", "Réglages", "settings", "boites.settings_page", order=10)
     kit.nav("Configuration", "directory", "Annuaire", "database", "boites.directory_page", order=15)
     kit.nav("Configuration", "sso", "Connexion unique", "key", "boites.sso_page", order=16)
+    kit.nav("Configuration", "access", "Protection des accès", "shield-check", "boites.access_page", order=16)
     kit.nav("Configuration", "outlook", "Outlook", "plug", "boites.outlook_page", order=17)
     kit.nav("Configuration", "migration", "Migration", "download", "boites.migration_page", order=20)
     boites_outlook.register(app)
@@ -544,6 +546,7 @@ def create_blueprint(kit) -> Blueprint:
         return redirect(url_for("boites.settings_page"))
 
     boites_identite.routes(bp, kit, working_config)
+    boites_acces.routes(bp, kit)
     boites_migration.routes(bp, kit)
     boites_liaison.routes(bp, kit)
     boites_outlook.routes(bp, kit, working_config, apply_state, service_config)

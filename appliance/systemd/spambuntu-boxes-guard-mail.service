@@ -1,0 +1,12 @@
+[Unit]
+Description=Spambuntu - envoi des avis de connexion (nœud Boîtes)
+After=postfix.service
+ConditionPathExists=/etc/spambuntu-guard/comptes.json
+
+[Service]
+# Compte sans privilège. Pas de NoNewPrivileges : « sendmail » dépose le message grâce au groupe de « postdrop ».
+Type=oneshot
+User=spambuntu-guard
+Group=spambuntu-guard
+ExecStart=/usr/bin/python3 -I /opt/spambuntu/current/boxes/spambuntu_boxes_guard.py mail
+TimeoutStartSec=5min

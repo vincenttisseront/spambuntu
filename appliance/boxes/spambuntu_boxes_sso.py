@@ -1,6 +1,6 @@
 """Service de connexion du nœud Boîtes (spambuntu-boxes-sso.service, 127.0.0.1:11350, compte « spambuntu-sso »).
 
-Il ne tourne que si l'annuaire ou la connexion unique sont activés. Il est alors le seul à décider qui entre :
+Il ne tourne que si l'annuaire, la connexion unique ou la protection des accès sont activés. Il est alors le seul à décider qui entre :
 
   /sso/…        publié par nginx : page de connexion du webmail et retour du fournisseur d'identité
   /interne/…    jamais publié (nginx ne transmet que /sso/, et nftables réserve le port à nginx, SOGo et Dovecot) :
@@ -46,6 +46,7 @@ sys.path[:0] = [str(HERE)] + [p for p in (str(HERE.parent / d) for d in ("mail",
 import spambuntu_boxes_identity as identity  # noqa: E402
 import spambuntu_boxes_kerberos as krb  # noqa: E402
 import spambuntu_boxes_oidc as oidc  # noqa: E402
+import spambuntu_sentinel as sentinel  # noqa: E402
 
 CONFIG_DIR = Path("/etc/spambuntu-sso")
 STATE_DIR = Path("/run/spambuntu-boxes-sso")
@@ -317,7 +318,7 @@ class Directory:
         return "" if identity.disabled({a: raw.get(a.lower(), []) for a in identity.EXTRA}) else found[0]["dn"]
 
 
-def dovecot_check(address: str, password: str, client: str, path: Path | None = None) -> bool:
+def dovecot_check(address: str, password: str, client: str, path: Path | None = None, service: str = "webmail") -> bool:
     """Mot de passe d'un compte local, vérifié par Dovecot : ce service ne lit aucune empreinte. Protocole client de l'authentification de
     Dovecot (celui de Postfix), sur un socket réservé à ce compte."""
     if not password or len(password) > MAX_PASSWORD or "\x00" in password:
@@ -330,7 +331,7 @@ def dovecot_check(address: str, password: str, client: str, path: Path | None = 
             s.connect(str(path or DOVECOT_SOCKET))
             fh = s.makefile("rwb")
             fh.write(f"VERSION\t1\t2\nCPID\t{os.getpid()}\n".encode())
-            fh.write(f"AUTH\t1\tPLAIN\tservice=webmail\tsecured=tls{rip}\tresp={response}\n".encode())
+            fh.write(f"AUTH\t1\tPLAIN\tservice={service}\tsecured=tls{rip}\tresp={response}\n".encode())
             fh.flush()
             for _ in range(200):
                 verdict = fh.readline(65536).decode("utf-8", "replace").rstrip("\n").split("\t")
@@ -458,6 +459,10 @@ class Service:
         self.local_check = dovecot_check
         self.dovecot_slots, self.sogo_slots, self.provider_slots = Slots("Dovecot"), Slots("SOGo"), Slots("fournisseur")
         self.sogo = sogo_connect
+        guard = self.config.get("guard") or {}
+        self.sentinel = sentinel.Sentinel(bool(guard), guard.get("nonce", ""), guard.get("port", sentinel.PORT))
+        self.watched = bool(guard.get("enabled"))       # blocages actifs
+        self.local_ok: dict = {}                        # comptes locaux vérifiés pour CalDAV et CardDAV
         self.pending: dict = {}             # navigateur -> identité prouvée qui attend le code de double authentification
         self.lock = threading.Lock()
 
@@ -507,13 +512,13 @@ class Service:
 
     def form_login(self, name: str, password: str, client: str) -> str | None:
         """Adresse du compte, ou None. Réponse identique quel que soit le motif du refus."""
-        if self.clients.blocked(visitor(client)):
+        if self.crowded(client):
             return None
         # L'adresse d'abord : c'est le mot de passe qui prouve l'identité, une ambiguïté ne doit pas empêcher son titulaire d'entrer.
         address = identity.fold(name) if self.accounts.get(identity.fold(name)) else self.accounts.resolve(name)
         account = self.accounts.get(address) if address else None
         if account and account["directory"]:
-            ok = self.directory_password(address, password)
+            ok = self.watch_password("webmail", address, password, client)
         else:
             # Compte inconnu : Dovecot est interrogé quand même, pour que la durée de la réponse n'apprenne rien.
             with self.dovecot_slots:
@@ -522,6 +527,36 @@ class Service:
             return address
         self.clients.fail(visitor(client))
         return None
+
+    def crowded(self, client: str) -> bool:
+        """Trop d'échecs depuis cette adresse. Le service de surveillance, quand il répond, décide mieux : il ne bloque pas tout un bureau."""
+        return not (self.watched and self.sentinel.healthy) and self.clients.blocked(visitor(client))
+
+    def watch_password(self, service: str, address: str, password: str, client: str) -> bool:
+        """Mot de passe que Dovecot ne voit pas passer : la surveillance est prévenue d'ici."""
+        if self.watched and not self.sentinel.allow(service, client, address, password):
+            self.sentinel.tell(service, client, address, False, password, rejected=True)
+            return False
+        ok = self.directory_password(address, password)
+        # Webmail : la réussite est annoncée quand la session s'ouvre vraiment.
+        if not ok or service != "webmail":
+            self.sentinel.tell(service, client, address, ok, password)
+        return ok
+
+    def local_dav(self, address: str, password: str, client: str) -> bool:
+        """Compte local, CalDAV et CardDAV : vérifié par Dovecot, qui applique et renseigne la surveillance. SOGo vérifie encore ensuite. Un logiciel envoie
+        son mot de passe à chaque requête : la réponse vaut deux minutes."""
+        key, now = digest(json.dumps([address, self.accounts.get(address)["stamp"], password])), time.monotonic()
+        with self.lock:
+            if self.local_ok.get(key, 0) > now:
+                return True
+        with self.dovecot_slots:
+            ok = self.local_check(address, password, client, service="dav")
+        if ok:
+            with self.lock:
+                self.local_ok = {k: v for k, v in self.local_ok.items() if v > now}
+                self.local_ok[key] = now + RECENT_TTL
+        return ok
 
     # ------------------------------------------------------------------ jetons
 
@@ -655,6 +690,7 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
             service.store.drop(digest(token))
             return form("Le webmail démarre ou ne répond pas. Réessayez dans une minute.", address, 503)
         if status == 200 and cookies:
+            service.sentinel.tell("webmail", client(), address, True, method=method)
             response = with_browser(redirect(f"/SOGo/so/{quote(address)}/", 303), value)
             for cookie in cookies:
                 response.headers.add("Set-Cookie", cookie)
@@ -813,13 +849,26 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
             return untouched
         address = identity.fold(name.replace("%40", "@").strip())
         account = service.accounts.get(address)
-        if not sep or account is None or not account["directory"]:
-            return untouched
         refused = Response(status=401, headers={"WWW-Authenticate": 'Basic realm="SOGo"'})
-        if service.clients.blocked(visitor(client())):
+        if not sep or account is None or not account["directory"]:
+            if not service.watched or not sep:
+                return untouched
+            if service.crowded(client()):
+                return refused
+            try:
+                if account is None:
+                    service.sentinel.tell("dav", client(), address[:254], False, password)
+                    return refused
+                if service.local_dav(address, password, client()):
+                    return untouched
+            except Unavailable:
+                return "", 503
+            service.clients.fail(visitor(client()))
+            return refused
+        if service.crowded(client()):
             return refused
         try:
-            if not service.directory_password(address, password):
+            if not service.watch_password("dav", address, password, client()):
                 service.clients.fail(visitor(client()))
                 return refused
         except Unavailable:

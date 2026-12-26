@@ -59,11 +59,13 @@ def test_boxes_role_installs_only_its_parts(boxes):
                      "spambuntu-boxes-link.service", "spambuntu-boxes-link.path", "spambuntu-boxes-link.timer",
                      "spambuntu-boxes-autoconf.service", "spambuntu-boxes-clients.service", "spambuntu-boxes-clients.path",
                      "spambuntu-boxes-sso.service", "spambuntu-boxes-sso.socket", "spambuntu-boxes-directory.service",
-                     "spambuntu-boxes-directory-check.service", "spambuntu-boxes-directory-check.timer"}
+                     "spambuntu-boxes-directory-check.service", "spambuntu-boxes-directory-check.timer",
+                     "spambuntu-boxes-guard.service", "spambuntu-boxes-guard.socket", "spambuntu-boxes-guard-mail.service",
+                     "spambuntu-boxes-guard-mail.path", "spambuntu-boxes-guard-mail.timer"}
     wrappers = {p.name for p in (dest / "usr/local/sbin").iterdir()}
     assert wrappers == {"spambuntu-update", "spambuntu-passwd", "spambuntu-boxes", "spambuntu-boxes-firewall",
                         "spambuntu-boxes-backup", "spambuntu-boxes-migrate", "spambuntu-boxes-link", "spambuntu-boxes-clients",
-                        "spambuntu-boxes-identity", "spambuntu-accounts", "spambuntu-audit", "spambuntu-local"}
+                        "spambuntu-boxes-identity", "spambuntu-boxes-access", "spambuntu-accounts", "spambuntu-audit", "spambuntu-local"}
     assert (dest / "etc/spambuntu/webui.json").is_file()
     assert _mode(dest / "var/vmail") == "0o750"
     assert (dest / "var/lib/spambuntu/boxes/user").is_dir()
@@ -83,8 +85,9 @@ def test_boxes_sudoers_only_start_known_units(boxes):
     commands = re.findall(r"^\s+(/\S+ \S+?),?(?: \\)?$", text.replace("start --no-block ", ""), re.M)
     assert [c for c in commands if "systemctl" not in c] == [f"/usr/local/sbin/spambuntu-{c}" for c in (
         "accounts login", "accounts code", "accounts self", "accounts manage", "audit append", "audit list", "audit verify",
-        "boxes-link pair", "boxes-link unpair", "boxes-identity apply", "boxes-identity test", "boxes-identity accept")]
-    assert len(re.findall(r"^\s+/", text, re.M)) == 19 and "*" not in text
+        "boxes-link pair", "boxes-link unpair", "boxes-identity apply", "boxes-identity test", "boxes-identity accept",
+        "boxes-access apply", "boxes-access read", "boxes-access act")]
+    assert len(re.findall(r"^\s+/", text, re.M)) == 22 and "*" not in text
     if shutil.which("visudo"):
         run(["visudo", "-cf", str(ROOT / "appliance/sudoers/spambuntu-boxes")])
 
@@ -171,14 +174,14 @@ def test_local_ports_are_closed_to_the_console_but_not_to_sieve():
     """Le port 25 local est de confiance : la console n'y a pas accès, les réponses d'absence de Dovecot (vmail) si."""
     local = _load("spambuntu_local", ROOT / "appliance/admin/spambuntu_local.py")
     wanted = local.declared(ROOT / "appliance", "boxes")
-    assert wanted["confined"] == ["spambuntu", "spambuntu-sso"] and wanted["accounts"] == ["spambuntu", "vmail", "spambuntu-sso"]
+    assert wanted["confined"] == ["spambuntu", "spambuntu-sso", "spambuntu-guard"] and wanted["accounts"] == ["spambuntu", "vmail", "spambuntu-sso", "spambuntu-guard"]
     rules = local.render(wanted, {"spambuntu": 900, "vmail": 5000}.get)
     assert "tcp dport { 25, 465, 587 } meta skuid { 900 } reject" in rules and "meta skuid 900 tcp dport != { 53 } reject" in rules
     assert "5000" not in rules
-    # Service de connexion : nginx, SOGo et Dovecot seulement ; lui-même ne joint que SOGo.
+    # Service de connexion : nginx, SOGo et Dovecot seulement ; lui-même ne joint que SOGo et la surveillance.
     rules = local.render(wanted, {"spambuntu-sso": 901, "www-data": 33, "sogo": 105, "dovecot": 106}.get)
     assert "tcp dport 11350 meta skuid != { 0, 33, 105, 106 } reject" in rules and "tcp dport 20000 meta skuid != { 0, 33, 105, 901 } reject" in rules
-    assert "meta skuid 901 tcp dport != { 53, 20000 } reject" in rules
+    assert "meta skuid 901 tcp dport != { 53, 11351, 20000 } reject" in rules
 
 
 def test_hooks_use_the_boxes_role(repo_copy, tmp_path):  # noqa: F811
