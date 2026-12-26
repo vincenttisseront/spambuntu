@@ -478,7 +478,7 @@ def test_cached_original_must_belong_to_the_mailbox_owner(tmp_path, monkeypatch)
     mailbox(tmp_path / "maildir")
     assert export.cached_original(str(tmp_path / "maildir"), "R-aa/one") == b"Subject: original\r\n\r\n"
     real = os.fstat
-    monkeypatch.setattr(export.os, "fstat", lambda fd: SimpleNamespace(st_mode=real(fd).st_mode, st_uid=real(fd).st_uid + 1))
+    monkeypatch.setattr(export.os, "fstat", lambda fd: os.stat_result([v + (i == 4) for i, v in enumerate(real(fd)[:10])]))         # un autre propriétaire
     assert export.cached_original(str(tmp_path / "maildir"), "R-aa/one") is None
 
 

@@ -685,8 +685,9 @@ def test_a_busy_console_gives_up_in_time(scene, monkeypatch):
     (user / "console.lock").symlink_to("/etc/passwd")
     assert scene.order("edit", ZOE)["reason"] == "node" and not scene.applied
     (user / "console.lock").unlink()
-    os.chown(user, 12345, 12345)
-    assert scene.order("edit", ZOE)["ok"] and (user / "console.lock").stat().st_uid == 12345                # créé pour la console, pas pour root
+    owner = 12345 if os.geteuid() == 0 else os.geteuid()                                                    # GitHub Actions : sans root
+    os.chown(user, owner, -1)
+    assert scene.order("edit", ZOE)["ok"] and (user / "console.lock").stat().st_uid == owner                # créé pour la console, pas pour root
 
 
 # --------------------------------------------------------------------------- console locale

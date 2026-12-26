@@ -5,24 +5,34 @@ console web de l'appliance au moment de proposer la mise à jour.
 
 ## [Non publié]
 
+### Machines déjà en 0.4.0 : dans quel ordre
+1. **La passerelle**, depuis sa console, page « Mises à jour ». Elle ajoute un paquet Ubuntu, `python3-argon2` ; si elle ne joint pas les dépôts d'Ubuntu, l'installation s'arrête sans rien changer.
+2. **Le nœud Boîtes**, depuis sa propre console, page « Mises à jour ». Relié à la main, il continue de marcher sans rien faire. Pour l'administrer depuis la passerelle, appairez-le
+   ensuite (« Nœuds », « Ajouter un nœud ») en indiquant **tous** ses domaines : le courrier sortant d'un domaine non accordé est refusé.
+3. **Les workers du sandbox** : ils continuent d'analyser en 0.4.0. Pour qu'ils suivent ensuite la passerelle, une mise à jour à la main et un nouvel appairage, une seule fois
+   (`docs/sandbox.md`, « Workers installés avant cette fonction »).
+
+Une machine installée avec une ISO 0.4.0 s'appaire seulement après son passage à cette version.
+**Retour à la 0.4.0** : rompez d'abord, sur la passerelle, l'appairage des nœuds Boîtes. Sur un nœud Boîtes, n'y revenez pas après une migration grommunio : les comptes repris disparaîtraient.
+
 ### Console unique
 - **Toutes les machines s'administrent depuis la passerelle.** Page « Nœuds » : la passerelle, les nœuds Boîtes et les sandbox, avec leur version et leur état. « Ajouter un nœud » donne la commande à taper sur la
   nouvelle machine et annonce son arrivée.
 - Rubrique « Boîtes aux lettres » dès qu'un nœud est appairé : comptes, alias, domaines, réglages, mobiles et migration, comme sur le nœud. Un mot de passe est haché sur la passerelle : il ne va jamais sur le nœud.
 - La page d'un nœud lance sa sauvegarde et sa mise à jour, et ouvre ou ferme sa propre console, qui sert de secours.
 - Gérer les boîtes aux lettres est un **droit à part** (« Gérer les boîtes aux lettres et leurs mots de passe »), que seul le rôle Administrateur a d'origine : changer le mot de passe
-  d'une boîte permet de la lire. Créez un rôle pour le confier à quelqu'un d'autre. Sauvegarde, mise à jour et console d'un nœud demandent le droit de mettre à jour la passerelle.
-- La mise à jour de la passerelle installe un paquet Ubuntu de plus : `python3-argon2`.
+  d'une boîte permet de la lire. Créez un rôle pour le confier à quelqu'un d'autre : sur un nœud Boîtes déjà en service, les autres rôles qui géraient les comptes perdent ce droit.
+  Sauvegarde, mise à jour et console d'un nœud demandent le droit de mettre à jour la passerelle.
 
 ### Mises à jour sans ISO
 - La console peut suivre **les dernières modifications d'une branche du dépôt** : liste des modifications, installation en un clic,
   retour automatique si la nouvelle version ne démarre pas. Ce code n'est pas signé : le choix est désactivé d'origine et réservé
   aux administrateurs. Les versions publiées et signées restent le réglage par défaut.
-- Les **workers du sandbox** suivent la version de la passerelle : ils la reçoivent par leur canal chiffré, sans accès à internet.
+- Les **workers du sandbox** suivent la version de la passerelle : ils la reçoivent par leur canal chiffré, sans accès à internet. Ceux de la 0.4.0 : voir plus haut.
 - Le **nœud Boîtes** la suit aussi, quand vous le demandez ou de lui-même.
 - Après une coupure de courant en pleine installation, la version précédente est rétablie au démarrage.
 - `tools/publier.ps1` publie une version signée depuis Windows, sans GitHub Actions.
-- Une appliance plus ancienne passe à cette version sans ISO : voir « Appliance déjà installée » dans le README.
+- Suivre une branche depuis une 0.4.0, sans passer par une version publiée : voir « Appliance déjà installée » dans le README.
 
 ### Nœud Boîtes
 - **Démarrage** : la machine pouvait rester figée au démarrage, le réseau, le pare-feu et cloud-init s'attendant l'un l'autre. L'ISO Boîtes de la 0.4.0 est concernée : utilisez celle
