@@ -34,7 +34,7 @@ install -m 0644 "$HERE/postfix/sender_self.regexp" "$POSTFIX/spambuntu/sender_se
 install -m 0644 "$HERE/postfix/gateway_status.regexp" "$POSTFIX/spambuntu/gateway_status.regexp"
 install -m 0644 "$HERE/postfix/submission_commands.regexp" "$POSTFIX/spambuntu/submission_commands.regexp"
 # Tables générées par « spambuntu-boxes apply » : vides au départ, donc aucun domaine accepté (jamais de relais ouvert).
-# « held » : comptes dont les envois attendent (spambuntu-boxes-guard).
+# « held » : comptes dont les envois attendent (spambuntu-boxes-watch).
 for table in vmailbox_domains vmailbox virtual held; do
     [ -e "$POSTFIX/spambuntu/$table" ] || install -m 0644 /dev/null "$POSTFIX/spambuntu/$table"
 done

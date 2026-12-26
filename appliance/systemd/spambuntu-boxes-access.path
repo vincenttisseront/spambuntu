@@ -1,0 +1,10 @@
+[Unit]
+Description=Spambuntu - surveille les seconds facteurs (nœud Boîtes)
+
+[Path]
+PathChanged=/var/lib/spambuntu/sso/changement
+# Sans limite : au-delà, systemd arrête cette unité jusqu'au redémarrage. Les passages se suivent, jamais deux à la fois.
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=paths.target

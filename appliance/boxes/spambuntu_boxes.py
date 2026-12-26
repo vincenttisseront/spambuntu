@@ -502,6 +502,7 @@ class Applier:
             raise
         if self.reload:
             self._kick(before["users"] or "", plan["files"]["users"])
+            identity.access.after_apply()
 
     @staticmethod
     def _internal(cfg: dict) -> dict:

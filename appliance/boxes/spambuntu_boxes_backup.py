@@ -44,6 +44,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))        # « python3 -I » n'ajoute pas le dossier du script
 import spambuntu_boxes as boxes  # noqa: E402
+import spambuntu_boxes_access as access  # noqa: E402
 import spambuntu_boxes_extract as extract  # noqa: E402
 import spambuntu_boxes_holders as holders  # noqa: E402
 import spambuntu_boxes_identity as identity  # noqa: E402
@@ -685,6 +686,7 @@ class Backup:
             check_private(partial)
             files = {DUMP + suffix: self.dump(partial / (DUMP + suffix), identity)}
             check_private(partial / (DUMP + suffix))
+            access.export_factors(self.p)               # seconds facteurs : leur base appartient à un autre compte
             index = extract.IndexWriter(self.p(extract.INDEX_DIR), name)
             with secure_create(partial / (FILES + suffix)) as fh, contextlib.ExitStack() as stack:
                 out = HashWriter(stack.enter_context(keys.encrypting(identity, fh)) if identity else fh, self.min_free, volume=fh)
@@ -709,6 +711,8 @@ class Backup:
         except BaseException:
             shutil.rmtree(partial, ignore_errors=True)
             raise
+        finally:
+            self.p(access.EXPORT_PATH).unlink(missing_ok=True)
         index.keep()
         for item in writer.skipped[:20]:
             print(f"Ignoré (lien ou fichier spécial) : /{item!r}", file=sys.stderr)
@@ -890,6 +894,10 @@ class Backup:
         if restore_dump:
             self.pg_restore(restore_dump)
         (self.p(boxes.STATE_DIR) / "user" / boxes.REQUEST_NAME).unlink(missing_ok=True)     # demande d'avant
+        try:
+            access.import_factors(self.p)
+        except (boxes.BoxesError, OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise BackupError(f"Seconds facteurs non restaurés ({exc})") from None
         # Régénère les fichiers de Dovecot et de Postfix, démarre les deux, remplace les comptes du webmail.
         self.check([sys.executable, "-I", str(Path(boxes.__file__).resolve()), "apply"], "Application de la configuration impossible")
 
@@ -902,6 +910,8 @@ class Backup:
             old_dump.unlink(missing_ok=True)
             have_old = False
             print(f"Base actuelle du webmail non conservée ({exc})", file=sys.stderr)
+        with contextlib.suppress(boxes.BoxesError, OSError, ValueError, subprocess.SubprocessError):
+            access.export_factors(self.p)       # part avec l'ancien /etc/spambuntu : un échec remet aussi les seconds facteurs d'avant
         moved: list = []
         try:
             print("Remplacement des données")

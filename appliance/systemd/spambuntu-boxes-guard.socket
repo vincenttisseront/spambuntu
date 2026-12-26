@@ -1,0 +1,11 @@
+[Unit]
+Description=Spambuntu - port du service de surveillance des connexions (nœud Boîtes)
+# Gardé par systemd pendant les relances : aucun autre compte ne peut prendre ce port et approuver tous les essais.
+ConditionPathExists=/etc/spambuntu-guard/config.json
+
+[Socket]
+ListenStream=127.0.0.1:11351
+Backlog=512
+
+[Install]
+WantedBy=sockets.target

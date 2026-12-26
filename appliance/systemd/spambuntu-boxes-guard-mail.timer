@@ -1,0 +1,9 @@
+[Unit]
+Description=Spambuntu - nouvel essai des avis de connexion non envoyés (nœud Boîtes)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+
+[Install]
+WantedBy=timers.target

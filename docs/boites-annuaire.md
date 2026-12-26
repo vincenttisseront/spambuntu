@@ -45,7 +45,7 @@ son mot de passe d'annuaire : IMAP, envoi (465, 587), webmail, CalDAV, CardDAV. 
 | Événement | Nouvelle connexion | Sessions ouvertes (IMAP, webmail) |
 | --- | --- | --- |
 | compte désactivé dans la console | refusée aussitôt | fermées aussitôt |
-| compte désactivé, expiré ou supprimé dans l'annuaire | refusée en 2 minutes au plus | fermées à la synchronisation suivante (15 minutes, réglable à partir de 5) |
+| compte désactivé, expiré ou supprimé dans l'annuaire | refusée en 2 minutes au plus, mots de passe d'application compris | fermées à la synchronisation suivante (15 minutes, réglable à partir de 5) |
 | mot de passe changé dans l'annuaire | l'ancien est refusé en 2 minutes au plus | fermées à la synchronisation suivante (OpenLDAP : seulement avec le module `ppolicy`, qui date les changements) |
 
 Pour couper tout de suite : **Synchroniser maintenant**. Certains contrôleurs de domaine acceptent eux-mêmes l'ancien mot de passe pendant une heure après un
@@ -79,7 +79,8 @@ comptes n'en ouvre aucun. Avec un champ autre que `email`, vérifiez que les per
   est toléré une heure. S'il ne délivre pas de jeton de renouvellement, la session dure 4 heures.
 - **Déconnexion** : ferme le webmail ; un bouton ferme aussi la session de l'entreprise.
 - **Double authentification** : si le fournisseur l'impose, décochez « Permettre aussi l'adresse et le mot de passe », sinon le mot de passe d'annuaire seul ouvre
-  encore le webmail. IMAP, envoi et CalDAV utilisent toujours le mot de passe.
+  encore le webmail. IMAP, envoi et CalDAV utilisent toujours le mot de passe, ou un mot de passe d'application si le compte est
+  [protégé](boites-acces.md#double-authentification-du-webmail).
 - **Outlook classique, iPhone, clients CalDAV** : ils ne savent pas utiliser votre fournisseur. Ils se connectent avec l'adresse et le mot de passe, celui de l'annuaire ou
   celui du compte local. Avec un fournisseur seul, sans annuaire, donnez donc un mot de passe local à ces personnes.
 - **Logiciels capables de XOAUTH2 ou OAUTHBEARER** : « Accepter les jetons des logiciels de messagerie ». Le jeton (JWT) doit être destiné à ce client (`aud` ou `azp`) ;
@@ -117,7 +118,7 @@ qu'Outlook sait l'utiliser en IMAP. Après un changement de mot de passe Windows
 
 ## Service de connexion
 
-`spambuntu-boxes-sso.service` (127.0.0.1:11350, compte `spambuntu-sso`) tourne dès que l'annuaire ou la connexion unique sont activés. Il vérifie les mots de
+`spambuntu-boxes-sso.service` (127.0.0.1:11350, compte `spambuntu-sso`) tourne dès que l'annuaire, la connexion unique ou la [protection des accès](boites-acces.md) sont activés. Il vérifie les mots de
 passe de l'annuaire et remplace la page de connexion de SOGo par la sienne (`/sso/`), y compris pour les comptes locaux (vérifiés par Dovecot).
 
 ```

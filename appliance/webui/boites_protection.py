@@ -122,7 +122,7 @@ def routes(bp, kit, working_config) -> None:
     @kit.require("config.read")
     def guard_page():
         cfg, error = settings()
-        data = kit.tool("spambuntu-boxes-guard", ["list"]) if cfg["guard"]["enabled"] or state("guard-status.json").get("held") else {"ok": True}
+        data = kit.tool("spambuntu-boxes-watch", ["list"]) if cfg["guard"]["enabled"] or state("guard-status.json").get("held") else {"ok": True}
         accounts = sorted(a["address"] for a in working_config()["accounts"])
         allow = [{**a, "over": bool(a["until"]) and a["until"] < time.time()} for a in cfg["guard"]["allow"]]
         return show("boites_surveillance.html", "guard", cfg=cfg["guard"], error=error or (None if data.get("ok") else data.get("error")), data=data, allow=allow, known=set(accounts),
@@ -172,4 +172,4 @@ def routes(bp, kit, working_config) -> None:
         if action == "delete" and request.form.get("confirm") != "on":
             kit.flash("error", "Cochez la case de confirmation : ces messages seront perdus")
             return redirect(url_for("boites.guard_page"))
-        return run("spambuntu-boxes-guard", "decide", {"action": action, "id": number(ident), "account": (request.form.get("account") or "")[:320]}, "boites.guard_page")
+        return run("spambuntu-boxes-watch", "decide", {"action": action, "id": number(ident), "account": (request.form.get("account") or "")[:320]}, "boites.guard_page")

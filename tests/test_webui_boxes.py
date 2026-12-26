@@ -94,7 +94,7 @@ def test_gateway_console_is_unchanged(web):  # noqa: F811
 def test_boxes_console_only_has_its_pages(admin):
     html = admin.get("/")
     assert re.findall(r'</svg>([^<]+)</a>', html.split("<nav")[1].split("</nav>")[0]) == [
-        "Tableau de bord", "Comptes", "Alias", "Domaines", "Protection", "Réglages", "Annuaire", "Connexion unique", "Outlook", "Migration", "Administrateurs", "Journal d&#39;audit", "Sauvegardes", "Mises à jour"]
+        "Tableau de bord", "Comptes", "Alias", "Domaines", "Protection", "Réglages", "Annuaire", "Connexion unique", "Protection des accès", "Outlook", "Migration", "Administrateurs", "Journal d&#39;audit", "Sauvegardes", "Mises à jour"]
     for path in ("/quarantaine", "/journal", "/regles", "/ia", "/messagerie", "/authentification", "/connexion-smtp", "/supervision", "/sauvegarde", "/administrateurs/annuaire", "/administrateurs/jetons",
                  "/digest/x", "/mes-messages/x"):
         assert admin.client.get(path).status_code == 404, path
@@ -429,3 +429,69 @@ def test_windows_session_settings(directory):
     before = len(directory.calls)
     assert directory.post("/connexion-unique/windows", enabled="on", networks="<x>").status_code == 422
     assert directory.post("/connexion-unique/windows", enabled="on", keytab=(io.BytesIO(b"x" * 70000), "x")).status_code == 422 and len(directory.calls) == before
+
+
+# ------------------------------------------------------------------ protection des accès
+
+GUARD = {"enabled": "on", "failures": "10", "window": "10", "block_minutes": "15", "retention_days": "90", "admin_email": "chef@exemple.fr", "exceptions": "203.0.113.5\n10.0.0.0/8", "notify_user": "on"}
+
+
+@pytest.fixture
+def protected(directory):
+    directory.answers.update({"act": {"ok": True, "message": "débloquée"}, "read": {"ok": True, "more": True, "page": 1, "blocks": [{"network": "203.0.113.9/32", "until": 1800000000, "since": 0, "user": ""}],
+                              "rows": [{"compte": "jean@exemple.fr", "service": "imap", "ip": "203.0.113.9", "ok": 1, "methode": "", "debut": 1, "fin": 1800000000, "nombre": 3, "nouveau": 1}]}})
+    directory.settings = lambda **sections: (directory.root / "etc/spambuntu/access.json").write_text(json.dumps(sections))
+    return directory
+
+
+def test_access_page(protected):
+    assert "Adresses bloquées" not in protected.get("/acces") and not protected.calls            # désactivée : aucun programme root
+    assert protected.post("/acces", **GUARD).status_code == 302
+    program, args, sent = protected.calls[-1]
+    assert (program, args) == ("spambuntu-boxes-access", ["apply"]) and sent["settings"]["guard"]["exceptions"] == ["203.0.113.5/32", "10.0.0.0/8"]
+    protected.settings(guard={"enabled": True})
+    assert "203.0.113.9/32" in protected.get("/acces")
+    protected.post("/acces/debloquer", network="203.0.113.9/32")
+    assert protected.calls[-1][1:] == (["act"], {"action": "unblock", "network": "203.0.113.9/32"})
+    refused = protected.post("/acces", **{**GUARD, "exceptions": "0.0.0.0/0"})
+    assert refused.status_code == 422 and "trop large" in refused.get_data(as_text=True)
+    protected.answers["read"] = {"ok": False, "error": "<b>muet</b>"}
+    assert "&lt;b&gt;muet" in protected.get("/acces")
+
+
+def test_access_journal(protected):
+    assert "commence quand" in protected.get("/acces/connexions")
+    protected.settings(guard={"enabled": True})
+    page = protected.get("/acces/connexions?compte=Jean@exemple.fr&echecs=1&page=2")
+    assert protected.calls[-1][2] == {"what": "journal", "user": "jean@exemple.fr", "failed": True, "page": 2}
+    assert "Nouveau réseau" in page and "Plus anciennes" in page and "style=" not in page and "Tableau de bord" in page
+
+
+def test_two_factor_page(protected):
+    protected.answers["read"] = {"ok": True, "accounts": {"jean@exemple.fr": {"since": 1800000000, "codes": 9, "apps": [{"id": 4, "label": "<b>Outlook", "created": 1, "used": 0, "by": "personne"}]}}}
+    assert "Réinitialiser" not in protected.get("/acces/double") and not protected.calls
+    form = {"enabled": "on", "required": "list", "accounts": "jean@exemple.fr"}
+    assert protected.post("/acces/double", **form).status_code == 302
+    sent = protected.calls[-1][2]
+    assert sent["settings"]["two_factor"] == {"enabled": True, "required": "list", "accounts": ["jean@exemple.fr"]} and sent["confirm"] is False
+    protected.answers["apply"] = {"ok": False, "error": "1 compte(s) : cochez la confirmation si c'est voulu"}
+    assert 'name="confirm"' in protected.post("/acces/double", **form).get_data(as_text=True)
+    assert protected.post("/acces/double", **{**form, "accounts": ""}).status_code == 422
+    protected.settings(two_factor={"enabled": True, "required": "list", "accounts": ["jean@exemple.fr"]})
+    page = protected.get("/acces/double")
+    assert "&lt;b&gt;Outlook" in page and "zoe@exemple.fr" not in page and "style=" not in page
+
+
+def test_two_factor_actions(protected):
+    protected.settings(two_factor={"enabled": True})
+    protected.answers["read"] = {"ok": True, "accounts": {}}
+    events = []
+    protected.app.config["AUDIT_HOOK"] = lambda event, actor, detail: events.append((event, detail))
+    protected.answers["act"] = {"ok": True, "password": "abcd-efgh"}
+    page = protected.post("/acces/double/creer", address="jean@exemple.fr", label="Copieur")
+    assert "abcd-efgh" in page.get_data(as_text=True) and "abcd-efgh" not in protected.get("/acces/double")
+    protected.post("/acces/double/reinitialiser", address="jean@exemple.fr", apps="on")
+    assert {"action": "reset", "apps": True, "address": "jean@exemple.fr"} in [c[2] for c in protected.calls]
+    before = len(protected.calls)
+    assert protected.post("/acces/double/autre", address="x").status_code == 302 and len(protected.calls) == before
+    assert [e for e, _ in events if e != "console.action"] == ["boxes.app_create", "boxes.factor_reset"] and "abcd" not in json.dumps(events)

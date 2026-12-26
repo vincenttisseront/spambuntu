@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Double authentification · Spambuntu{% endblock %}
+{% block content %}
+<h1>Protection des accès</h1>
+{{ f.tabs(tabs, 'double') }}
+{{ f.form_error(error) }}
+
+{% if created %}
+<section class="card" role="status">
+  <h2>Mot de passe d'application de {{ created_for }}</h2>
+  <p>À saisir dans le logiciel, avec l'adresse complète comme identifiant. Il ne sera plus affiché.</p>
+  <pre class="preview">{{ created }}</pre>
+</section>
+{% endif %}
+
+<form method="post" action="{{ url_for('boites.factors_save') }}" class="card form">
+  <h2>Réglages</h2>{{ f.csrf() }}
+  {{ f.toggle('enabled', 'Permettre la double authentification', cfg.enabled, 'Un code du téléphone en plus du mot de passe, pour ouvrir le webmail. Chacun la règle à l\'adresse ci-dessous. À la première activation, la page de connexion du webmail change et les sessions ouvertes se ferment.') }}
+  <pre class="preview">https://{{ hostname or 'NOM-D-HÔTE' }}/sso/compte</pre>
+  {{ f.select('required', 'Obligatoire pour', (('none', 'Personne : chacun choisit'), ('list', 'Les comptes ci-dessous'), ('all', 'Tous les comptes')), cfg.required) }}
+  {{ f.lines('accounts', 'Comptes concernés', cfg.accounts, 'Une adresse par ligne, si vous avez choisi « Les comptes ci-dessous ».', 3, 'prenom.nom@exemple.fr') }}
+  <p class="hint-text">Le mot de passe habituel d'un compte protégé n'ouvre plus Outlook, les téléphones ni les agendas. Chaque appareil reçoit un mot de passe d'application, que la personne crée elle-même. Prévenez-la avant de rendre la double authentification obligatoire : la première connexion au webmail lui demande de l'activer.</p>
+  <p class="hint-text">Connexion unique : le second facteur est celui de votre fournisseur d'identité, imposez-le chez lui. Session Windows : le code est demandé aussi.</p>
+  {% if ask_confirm %}{{ f.check('confirm', 'Je confirme : ces comptes devront créer des mots de passe d\'application pour leurs logiciels.', False) }}{% endif %}
+  {{ f.save() }}
+</form>
+
+{% if enabled %}
+<section class="card">
+  <h2>Comptes</h2>
+  {% if not found.ok %}{{ f.status_row('error', 'État indisponible', found.error) }}{% else %}
+  {{ f.status_row('ok' if protected else 'off', protected ~ ' compte(s) avec un second facteur') }}
+  {% if waiting %}{{ f.status_row('warn', waiting ~ ' compte(s) doivent encore l\'activer', 'Tant que ce n\'est pas fait, le mot de passe seul permet à celui qui le connaît d\'enregistrer son propre téléphone.') }}{% endif %}
+  <form method="get" class="form"><div class="field"><label for="f-compte">Chercher un compte</label><input id="f-compte" name="compte" type="search" value="{{ q }}" autocomplete="off" spellcheck="false"></div>
+    <div class="actions form-actions"><button type="submit">{{ icon('search') }}Rechercher</button></div></form>
+  {% if rows %}<div class="scroll"><table class="list activity"><thead><tr><th>Compte</th><th>Second facteur</th><th>Mots de passe d'application</th><th>Actions</th></tr></thead><tbody>
+  {% for r in rows %}<tr><td data-label="Compte"><div>{{ r.address }}{% if r.required %}<br><span class="muted small">Obligatoire</span>{% endif %}</div></td>
+    <td data-label="Second facteur"><div>{% if r.since %}Depuis le {{ r.since|timestamp }}<br><span class="muted small">{{ r.codes }} code(s) de secours</span>{% else %}Pas encore{% endif %}</div></td>
+    <td data-label="Mots de passe d'application"><div>{% for a in r.apps %}<form method="post" action="{{ url_for('boites.factors_act', action='retirer') }}">{{ f.csrf() }}<input type="hidden" name="address" value="{{ r.address }}"><input type="hidden" name="id" value="{{ a.id }}">{{ a.label }} <span class="muted small">{{ 'utilisé le ' ~ (a.used|timestamp) if a.used else 'jamais utilisé' }}</span> <button type="submit" class="small-btn" aria-label="Retirer {{ a.label }}">Retirer</button></form>{% else %}Aucun{% endfor %}</div></td>
+    <td data-label="Actions"><div>
+      {% if r.since or r.required %}<details><summary>Créer un mot de passe d'application</summary><form method="post" action="{{ url_for('boites.factors_act', action='creer') }}" class="form">{{ f.csrf() }}<input type="hidden" name="address" value="{{ r.address }}">
+        <label>Appareil ou logiciel <input name="label" maxlength="60" required autocomplete="off" placeholder="Copieur du 2e étage"></label><button type="submit" class="small-btn">Créer</button></form></details>{% endif %}
+      {% if r.since or r.apps %}<details><summary>Réinitialiser</summary><form method="post" action="{{ url_for('boites.factors_act', action='reinitialiser') }}" class="form">{{ f.csrf() }}<input type="hidden" name="address" value="{{ r.address }}">
+        <p class="muted small">Téléphone perdu ou compte compromis. Vérifiez l'identité de la personne : la prochaine connexion n'aura besoin que du mot de passe.</p>
+        {{ f.check('apps', 'Retirer aussi ses mots de passe d\'application', True) }}<button type="submit" class="small-btn danger">Réinitialiser</button></form></details>{% endif %}</div></td></tr>{% endfor %}
+  </tbody></table></div>{% if total > rows|length %}<p class="muted small">{{ total }} comptes : précisez la recherche.</p>{% endif %}
+  {% else %}<p class="muted">{{ 'Aucun compte ne correspond.' if q else 'Personne ne l\'a encore activée.' }}</p>{% endif %}
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

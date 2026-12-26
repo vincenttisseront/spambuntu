@@ -73,6 +73,8 @@ LABELS = {
     "archive.search": "Archive : recherche", "archive.view": "Archive : message lu", "archive.export": "Archive : export", "archive.hold": "Archive : gel ouvert",
     "archive.release": "Archive : gel levé", "archive.purge": "Archive : messages effacés à échéance",
     "awareness.create": "Exercice d'hameçonnage créé", "awareness.stop": "Exercice d'hameçonnage arrêté", "awareness.delete": "Exercice d'hameçonnage supprimé",
+    "boxes.unblock": "Adresse débloquée (nœud Boîtes)", "boxes.factor_reset": "Second facteur d'une boîte réinitialisé",
+    "boxes.app_create": "Mot de passe d'application créé", "boxes.app_revoke": "Mot de passe d'application retiré",
     "alert.test": "Alerte d'essai envoyée", "siem.test": "Essai de l'export SIEM", "audit.export": "Journal d'audit exporté",
     "audit.prune": "Anciens événements purgés",
 }

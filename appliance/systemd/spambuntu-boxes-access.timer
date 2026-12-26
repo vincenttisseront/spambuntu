@@ -1,0 +1,9 @@
+[Unit]
+Description=Spambuntu - vérification régulière des seconds facteurs (nœud Boîtes)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

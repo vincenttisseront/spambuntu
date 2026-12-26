@@ -903,16 +903,34 @@ def load_directory(etc: Path = ETC):
         return None
 
 
+def tell_guard(command: str, payload: dict, result: dict) -> None:
+    """Nœud Boîtes : un échec ou une réussite de connexion à la console compte avec ceux du courrier. Sans effet ailleurs, ni sur le résultat."""
+    if command not in ("login", "code") or not (result.get("ok") and result.get("step") == "done" or result.get("code") in ("credentials", "code")):
+        return
+    try:
+        common = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "common")
+        if common not in sys.path:
+            sys.path.append(common)
+        import spambuntu_sentinel
+        spambuntu_sentinel.of_this_node().tell("console", str(payload.get("ip") or "")[:45], "", bool(result.get("ok")),
+                                               str(payload.get("password") or "") if command == "login" and not result.get("ok") else None)
+    except Exception:                                   # noqa: BLE001 - la surveillance ne doit jamais empêcher d'administrer
+        pass
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="spambuntu-accounts", description=__doc__.split("\n\n")[0])
     ap.add_argument("cmd", choices=("login", "code", "self", "manage", "sync"))
     args = ap.parse_args(argv)
+    payload: dict = {}
     try:
         if os.geteuid() != 0:
             raise AccountError("Cette commande doit être exécutée en root")
-        result = dispatch(Store(directory=load_directory()), args.cmd, auditlog.read_stdin() if args.cmd != "sync" else {})
+        payload = auditlog.read_stdin() if args.cmd != "sync" else {}
+        result = dispatch(Store(directory=load_directory()), args.cmd, payload)
     except (AccountError, auditlog.AuditError, OSError) as exc:
         result = {"ok": False, "error": str(exc), "code": getattr(exc, "code", "failure")}
+    tell_guard(args.cmd, payload, result)
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result.get("ok") else 1
 

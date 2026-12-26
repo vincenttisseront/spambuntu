@@ -12,7 +12,7 @@ from test_nodes import (  # noqa: F401  (fixtures)
 )
 from test_webui_boxes import admin, node  # noqa: F401  (fixtures)
 
-import spambuntu_boxes_guard as guard  # noqa: E402  (chemins ajoutés par test_nodes)
+import spambuntu_boxes_watch as guard  # noqa: E402  (chemins ajoutés par test_nodes)
 import spambuntu_boxes_sieve as sieve  # noqa: E402
 
 NOW = 1_800_000_000
@@ -468,7 +468,7 @@ def test_guard_page(admin, tmp_path):  # noqa: F811
     admin.post("/protection/comptes/retirer", account="jean@exemple.fr")
     assert calls[-1][2]["guard"]["allow"] == []
     admin.post("/protection/comptes/decider", action="ack", id="7")
-    assert calls[-1][:2] == ("spambuntu-boxes-guard", ["decide"]) and calls[-1][2]["id"] == 7
+    assert calls[-1][:2] == ("spambuntu-boxes-watch", ["decide"]) and calls[-1][2]["id"] == 7
     count = len(calls)
     admin.post("/protection/comptes/decider", action="delete", account="zoe@exemple.fr")
     admin.post("/protection/comptes/decider", action="autre", account="zoe@exemple.fr")

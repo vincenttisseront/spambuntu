@@ -81,7 +81,7 @@ Limites : le contrôle passe toutes les minutes ; un pirate rapide envoie donc j
 actif et ceux qu'il inclut sont lus. Un envoi lent, sous les seuils et vers des correspondants habituels, n'est pas repéré.
 
 ## Pour les développeurs
-Nœud : `boxes/spambuntu_boxes_flow.py` (réglages `/etc/spambuntu/courrier.json`, détour par `content_filter`), `spambuntu_boxes_recall.py` (retraits, état dans `/etc/spambuntu/retraits/`), `spambuntu_boxes_guard.py`
+Nœud : `boxes/spambuntu_boxes_flow.py` (réglages `/etc/spambuntu/courrier.json`, détour par `content_filter`), `spambuntu_boxes_recall.py` (retraits, état dans `/etc/spambuntu/retraits/`), `spambuntu_boxes_watch.py`
 (surveillance), `spambuntu_boxes_sieve.py` (lecture des filtres), `webui/boites_protection.py`. Unité `spambuntu-boxes-watch.{service,timer}`, chaque minute.
 Passerelle : `mail/rspamd/internal_lib.lua` (reconnaît le courrier interne), `spambuntu_trace.lua` (repère et registre `/var/log/spambuntu/relais/messages.jsonl`), `mail/spambuntu_recall.py`, section `recall`,
 `webui/retraits.py`. Liaison : `/v1/status` renvoie aussi `filter` (domaines rendus au nœud), `/v1/recalls` échange demandes et résultats. Un nœud et une passerelle de versions différentes restent compatibles.

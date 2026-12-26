@@ -133,6 +133,13 @@ def test_installed_files(boxes):  # noqa: F811
     assert "Requires=spambuntu-boxes-sogo.service" in dropin            # tables créées avant les processus parallèles
 
 
+def test_passwords_reach_sogo_through_the_checked_door_only():
+    """/SOGo.woa/dav et /SOGo/dav/../ sont compris de SOGo, pas de « location ^~ /SOGo/dav »."""
+    conf, sso = ((BOXES / f"nginx/{n}.conf").read_text(encoding="utf-8") for n in ("spambuntu-boxes", "sso"))
+    assert conf.index("set $sogo_authorization $http_authorization;") < conf.index("include /etc/nginx/spambuntu/sso*.conf;")
+    assert "proxy_set_header Authorization $sogo_authorization;" in conf and 'set $sogo_authorization "";' in sso
+
+
 def test_nginx_never_forwards_an_identity_nor_activesync():
     conf = (BOXES / "nginx/spambuntu-boxes.conf").read_text(encoding="utf-8")
     assert 'proxy_set_header x-webobjects-remote-user "";' in conf

@@ -19,7 +19,7 @@ from test_webui_boxes import admin, node  # noqa: E402,F401
 
 import spambuntu_boxes as boxes  # noqa: E402
 import spambuntu_boxes_flow as flow  # noqa: E402
-import spambuntu_boxes_guard as guard  # noqa: E402
+import spambuntu_boxes_watch as guard  # noqa: E402
 import spambuntu_boxes_holders as holders  # noqa: E402
 import spambuntu_boxes_identity as identity  # noqa: E402
 import spambuntu_boxes_recall as recall  # noqa: E402

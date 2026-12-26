@@ -1,0 +1,12 @@
+{% extends "cadre.html" %}
+{% block titre %}codes de secours{% endblock %}
+{% block largeur %}moyen{% endblock %}
+{% block corps %}
+<h1>Gardez vos codes de secours</h1>
+<p class="note" role="status">{% if passwords %}La double authentification est active. {% endif %}Ces codes ne seront plus jamais affichés : imprimez-les ou recopiez-les.</p>
+<ul class="codes">{% for code in codes %}<li>{{ code }}</li>{% endfor %}</ul>
+<p>Si vous perdez votre téléphone, chacun d'eux ouvre votre messagerie une seule fois.</p>
+{% if passwords %}<p><strong>Outlook, téléphone, agendas :</strong> votre mot de passe habituel n'y fonctionne plus. Créez un mot de passe d'application pour chacun, dans « Sécurité de mon compte ».</p>{% endif %}
+{% if target %}<a class="bouton" href="{{ target }}">J'ai gardé mes codes</a>
+{% else %}<form method="post" action="/sso/continuer"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">J'ai gardé mes codes : continuer</button></form>{% endif %}
+{% endblock %}

@@ -1,477 +1,686 @@
 #!/usr/bin/env python3
-"""Comptes du nœud Boîtes peut-être compromis : envois inhabituels, rejets en série, filtres qui expédient ou cachent le courrier.
+"""Surveillance des connexions du nœud Boîtes (spambuntu-boxes-guard.service, 127.0.0.1:11351, compte « spambuntu-guard »).
 
-  spambuntu-boxes-guard scan               lit le journal de Postfix et les filtres (unité spambuntu-boxes-watch, chaque minute)
-  spambuntu-boxes-guard list               alertes, comptes en attente (JSON)
-  spambuntu-boxes-guard decide < JSON      décision de l'administrateur {"action", "id" ou "account", "actor", "ip"} :
-                                           ack (alerte traitée ; un filtre est alors accepté), hold, release, delete (envois en attente)
+  /politique      Dovecot (IMAP, envoi, mots de passe locaux du webmail et des agendas) : annonce de chaque essai, avant et après
+  /evenement      service de connexion et console : ce que Dovecot ne voit pas
+  /avis           service de connexion et root : un changement de second facteur dont la personne doit être prévenue
+  /blocages, /deblocage, /journal     console (par spambuntu-boxes-access, root) et portail de l'utilisateur
+  spambuntu_boxes_guard.py mail       envoie les avis en attente (spambuntu-boxes-guard-mail.service)
 
-Par défaut, ce programme alerte seulement. Avec « hold », les envois d'un compte dont le volume ou les rejets s'emballent sont mis en attente (file
-« hold » de Postfix) : rien n'est perdu, l'administrateur relâche ou supprime. Ce qu'un tiers peut provoquer de l'extérieur (faux avis de
-non-remise) alerte, mais ne met jamais un compte en attente.
-
-Gardé : nombre de messages et de destinataires par compte et par heure, et une empreinte (HMAC) de chaque destinataire pour savoir s'il est nouveau.
-Jamais d'objet, de contenu ni d'adresse de correspondant. Seules les lignes écrites par Postfix lui-même (compte vérifié par journald) comptent.
+Qui est bloqué, et comment ne pas bloquer un innocent :
+  - ce qui compte est le nombre de mots de passe DIFFÉRENTS : un téléphone resté sur l'ancien mot de passe en répète un seul, toute la journée ;
+  - une adresse d'où personne ne s'est jamais connecté est coupée par le pare-feu (table nftables à part, ports des clients seulement) ;
+  - une adresse d'où quelqu'un s'est connecté depuis 30 jours (bureau derrière une seule adresse IP) n'est JAMAIS coupée : les essais sont
+    refusés pour le seul compte visé, et le mot de passe déjà accepté pour ce compte continue de passer ;
+  - la passerelle, la machine elle-même et les exceptions de l'administrateur ne sont jamais bloquées ; SSH et le port 25 non plus.
+  - IPv6 : un visiteur dispose de tout son /64 ; quatre /64 bloqués dans un même /48 font bloquer le /48.
+Si ce service s'arrête, Dovecot et le webmail continuent sans lui et les blocages sont levés : il ne peut pas couper la messagerie.
 """
 from __future__ import annotations
 
-import argparse
+import collections
 import contextlib
-import fcntl
-import hashlib
-import hmac
+import email.message
+import email.policy
+import email.utils
+import ipaddress
 import json
 import os
-import pwd
 import re
 import secrets
+import socket
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
-HERE = Path(os.path.abspath(__file__)).parent
-sys.path[:0] = [str(HERE), *(str(HERE.parent / d) for d in ("admin", "common"))]     # exécuté avec python3 -I
-import spambuntu_boxes as boxes  # noqa: E402
-import spambuntu_boxes_flow as flow  # noqa: E402
-import spambuntu_boxes_identity as identity  # noqa: E402
-import spambuntu_boxes_sieve as sieve  # noqa: E402
-
-VMAIL = Path("/var/vmail")
-STATUS_NAME = "guard-status.json"                           # dans boxes.STATE_DIR (root) : la console et la liaison ne font que le lire
-HOUR, DAY = 3600, 86400
-HISTORY = 30                                                # jours comparés
-LEARN = 7                                                   # jours d'historique avant de parler d'« inhabituel »
-FLOOR, FACTOR = 50, 5                                       # inhabituel : au moins 50 destinataires et 5 fois le maximum connu, dont la moitié de nouveaux
-MAX_LINES = 500_000                                         # par passage ; la suite au passage suivant
-MAX_OPEN = 1000                                             # alertes affichées
-QID = r"([0-9A-Za-z]{6,25})"
-QID_RE = re.compile(QID)
-# Expéditeur, destinataires, nom annoncé (HELO), paramètre AUTH= et réponse du serveur distant sont choisis par un tiers, qui peut y recopier un bout de journal :
-# chaque expression suit la ligne depuis son début, ou depuis une fin que lui ne peut pas écrire. Postfix coupe ses lignes à 2000 caractères : une fin coupée ne prouve rien.
-CUT = 2000
-LOGIN_RE = re.compile(rf"{QID}: client=\S+, sasl_method=[^\s,]+, sasl_username=([^\s,]+)(?:,|$)")
-QUEUED_RE = re.compile(rf"{QID}: from=<(.*)>, size=\d+, nrcpt=(\d+) \(queue active\)$")
-MID_RE = re.compile(rf"{QID}: message-id=<\d{{14}}\.[0-9A-Za-z]{{6,25}}@[^>]+>$")            # avis de non-remise écrit par un Postfix, d'après son Message-ID
-RESULT_RE = re.compile(rf"{QID}: to=<(.*?)>, (?:orig_to=<.*?>, )?relay=\S+, (?:conn_use=\d+, )?delay=[\d.]+, delays=[\d./]+, dsn=(\d)\.\d+\.\d+, status=(sent|bounced)\b")
-REFUSED_RE = re.compile(r"(?:NOQUEUE|[0-9A-Za-z]{6,25}): reject: RCPT from .*?: 5\d\d .* helo=<[^<>]*> sasl_method=[^\s,]+ sasl_username=([^\s,]+)$")
-KINDS = {"volume": "Envoi en nombre", "rejects": "Rejets en série", "forward": "Filtre qui expédie le courrier à l'extérieur", "hide": "Filtre qui cache du courrier"}
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS mails(qid TEXT, t INTEGER, account TEXT, rcpts INTEGER, PRIMARY KEY(qid, t)) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS mails_account ON mails(account, t);
-CREATE TABLE IF NOT EXISTS notices(qid TEXT PRIMARY KEY, t INTEGER, mark INTEGER) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS facts(t INTEGER, account TEXT, kind TEXT);
-CREATE INDEX IF NOT EXISTS facts_account ON facts(account, kind, t);
-CREATE TABLE IF NOT EXISTS known(account TEXT, rcpt TEXT, first INTEGER, last INTEGER, PRIMARY KEY(account, rcpt)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS hours(account TEXT, h INTEGER, rcpts INTEGER, PRIMARY KEY(account, h)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY AUTOINCREMENT, account TEXT, kind TEXT, target TEXT, first INTEGER, last INTEGER, state TEXT, detail TEXT, actor TEXT);
-CREATE INDEX IF NOT EXISTS alerts_state ON alerts(state, account, kind, target);
-CREATE TABLE IF NOT EXISTS accepted(account TEXT, kind TEXT, target TEXT, PRIMARY KEY(account, kind, target)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS pardon(account TEXT PRIMARY KEY, t INTEGER) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS holds(account TEXT PRIMARY KEY, t INTEGER, actor TEXT) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID;
-"""
+CONFIG_DIR = Path("/etc/spambuntu-guard")
+STATE_DIR = Path("/var/lib/spambuntu/guard")
+TABLE = "spambuntu_guard"
+DAY = 86400
+KNOWN_DAYS = 30                 # une connexion réussie rend une adresse « connue » pendant ce délai
+LEARNING = 7 * DAY              # avant d'avertir d'un nouveau réseau, le temps que les habitudes du compte soient vues
+MAX_VISITORS, MAX_TRIES, MAX_MARKS = 50000, 500, 12
+MAX_BLOCK = DAY
+MAX_ROWS = 500000
+PAGE = 100
+GUESSED = 5                     # mots de passe différents refusés avant une réussite depuis un réseau inconnu : sans doute deviné
+CODES = 3                       # codes faux après le BON mot de passe, depuis un réseau inconnu : le mot de passe a fui
+TARGETED = 60                   # mots de passe différents refusés pour un compte en une heure, toutes adresses confondues
+SPOOL_MAX = 1000
+SERVICES = {"imap": "imap", "smtp": "smtp", "submission": "smtp", "webmail": "webmail", "dav": "dav", "sieve": "imap", "console": "console"}
+METHODS = ("", "motdepasse", "application", "code", "secours", "oidc", "windows")
 
 
-class GuardError(Exception):
-    """Décision impossible (message destiné à l'administrateur)."""
+def log(text: str) -> None:
+    print(text, file=sys.stderr, flush=True)
 
 
-class Book:
-    def __init__(self, path: Path | None = None):
-        path = path or boxes.STATE_DIR / "guard" / "guard.db"
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fresh = not path.exists()
-        self.db = sqlite3.connect(path, timeout=15, isolation_level=None)
-        self.db.row_factory = sqlite3.Row
+# --------------------------------------------------------------------------- adresses
+
+def address(value):
+    """Adresse IP, ou None. Une adresse IPv4 écrite en IPv6 (::ffff:…) est la même machine."""
+    try:
+        found = ipaddress.ip_address(value if isinstance(value, str) else "")
+    except ValueError:
+        return None
+    return getattr(found, "ipv4_mapped", None) or (found if not getattr(found, "scope_id", None) else ipaddress.ip_address(str(found).partition("%")[0]))
+
+
+def visitor(ip):
+    return ipaddress.ip_network((ip, 32 if ip.version == 4 else 64), strict=False)
+
+
+def surroundings(ip) -> str:
+    """Réseau « habituel » d'une personne : large, car les opérateurs changent souvent l'adresse d'un abonné."""
+    return str(ipaddress.ip_network((ip, 16 if ip.version == 4 else 32), strict=False))
+
+
+# --------------------------------------------------------------------------- décision
+
+class Judge:
+    """En mémoire, borné. `known` : {réseau d'un visiteur: dernière connexion réussie}, repris du journal au démarrage."""
+
+    def __init__(self, cfg: dict, known: dict | None = None, gateway=lambda name: []):
+        self.cfg, self.known = cfg, dict(known or {})
+        self.exceptions = [ipaddress.ip_network(n) for n in ("127.0.0.0/8", "::1/128", "fe80::/10", *cfg["exceptions"])]
+        self.gateway: list = []
+        self.resolver = gateway
+        self.tries: collections.OrderedDict = collections.OrderedDict()     # visiteur -> {(compte, empreinte): date}
+        self.good: collections.OrderedDict = collections.OrderedDict()      # compte -> {empreinte acceptée: date}
+        self.refused: dict = {}                                             # (visiteur, compte) -> fin
+        self.blocks: dict = {}                                              # réseau -> fin
+        self.strikes: dict = {}                                             # réseau ou (visiteur, compte) -> (nombre, date)
+        self.targets: collections.OrderedDict = collections.OrderedDict()   # compte -> {empreinte: date}
+        self.refresh_gateway()
+
+    def refresh_gateway(self) -> None:
+        found = self.resolver(self.cfg.get("gateway") or "")
+        self.gateway = found or self.gateway                                # nom momentanément introuvable : on garde
+
+    def exempt(self, network) -> bool:
+        """Réseau (ou adresse) jamais bloqué, ni en partie."""
+        network = ipaddress.ip_network(network)
+        return any(network.version == other.version and network.overlaps(other) for other in [*self.exceptions, *(ipaddress.ip_network(g) for g in self.gateway)])
+
+    def is_known(self, network, now: float) -> bool:
+        return now - self.known.get(str(network), 0) < KNOWN_DAYS * DAY
+
+    def _duration(self, key, now: float) -> int:
+        """Double à chaque récidive dans la journée."""
+        count, at = self.strikes.get(key, (0, 0))
+        count = count + 1 if now - at < DAY + MAX_BLOCK else 1
+        self.strikes[key] = (count, now)
+        return min(self.cfg["block_minutes"] * 60 * 2 ** min(count - 1, 12), MAX_BLOCK)
+
+    def allow(self, ip, user: str, mark: str, now: float) -> bool:
+        if not self.cfg["enabled"]:
+            return True
+        net = visitor(ip)
+        if self.exempt(net):
+            return True
+        if self.blocked(ip, now):                       # le pare-feu a pu échouer, ou la connexion passer par un autre chemin
+            return False
+        return self.refused.get((str(net), user), 0) <= now or bool(mark and mark in self.good.get(user, ()))
+
+    def blocked(self, ip, now: float) -> bool:
+        return any(until > now and ip.version == net.version and ip in net for net, until in ((ipaddress.ip_network(n), u) for n, u in self._around(ip)))
+
+    def _around(self, ip):
+        for prefix in ((32,) if ip.version == 4 else (64, 48)):
+            name = str(ipaddress.ip_network((ip, prefix), strict=False))
+            if name in self.blocks:
+                yield name, self.blocks[name]
+
+    def succeeded(self, ip, user: str, mark: str, now: float, final: bool = True) -> None:
+        if mark:
+            marks = self.good.setdefault(user, collections.OrderedDict())
+            marks[mark] = now
+            marks.move_to_end(mark)
+            while len(marks) > MAX_MARKS:
+                marks.popitem(last=False)
+            self.good.move_to_end(user)
+            while len(self.good) > MAX_VISITORS:
+                self.good.popitem(last=False)
+        if final:
+            self.known[str(visitor(ip))] = now
+
+    def failed(self, ip, user: str, mark: str, now: float) -> dict:
+        """Compte un échec. Renvoie ce qu'il déclenche : {"block": (réseau, durée)} ou {"refuse": durée}, "targeted", "spray"."""
+        net, name = visitor(ip), str(visitor(ip))
+        mark = mark or f"?{secrets.token_hex(4)}"       # essai sans empreinte (code à 6 chiffres, console) : toujours compté
+        self.good.get(user, {}).pop(mark, None)         # l'ancien mot de passe vient d'être refusé
+        tries = self.tries.setdefault(name, {})
+        fresh = (user, mark) not in tries
+        tries.pop((user, mark), None)
+        tries[(user, mark)] = now
+        self.tries.move_to_end(name)
+        while len(tries) > MAX_TRIES:
+            tries.pop(next(iter(tries)))
+        while len(self.tries) > MAX_VISITORS:
+            self.tries.popitem(last=False)
+        out: dict = {}
+        marks = self.targets.setdefault(user, {})
         if fresh:
-            os.chmod(path, 0o600)
-        self.db.executescript("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;" + SCHEMA)
-        if self.meta("key") is None:
-            self.meta("key", secrets.token_hex(32))
-        self.key = bytes.fromhex(self.meta("key"))
+            marks[mark] = now
+            self.targets.move_to_end(user)
+            while len(self.targets) > MAX_VISITORS:
+                self.targets.popitem(last=False)
+            if len(marks) >= TARGETED * 2 or len(marks) % 10 == 0:
+                for old in [m for m, at in marks.items() if now - at > 3600]:
+                    del marks[old]
+            while len(marks) > TARGETED * 2:
+                marks.pop(next(iter(marks)))
+            if sum(now - at < 3600 for at in marks.values()) >= TARGETED:
+                out["targeted"] = True
+        if not self.cfg["enabled"] or not fresh or self.exempt(net):
+            return out
+        recent = [u for (u, _), at in tries.items() if now - at < self.cfg["window"] * 60]
+        limit = self.cfg["failures"]
+        if self.is_known(net, now):
+            if recent.count(user) >= limit and self.refused.get((name, user), 0) <= now:
+                seconds = self._duration((name, user), now)
+                self.refused[(name, user)] = now + seconds
+                out["refuse"] = seconds
+            if len(set(recent)) >= limit * 2:           # un mot de passe courant essayé sur beaucoup de comptes
+                out["spray"] = len(set(recent))
+        elif len(recent) >= limit and not self.blocked(ip, now):
+            out["block"] = self.block(net, now)
+        return out
 
-    def one(self, sql, args=()):
-        return self.db.execute(sql, args).fetchone()
+    def block(self, net, now: float) -> tuple:
+        if net.version == 6:
+            wide = net.supernet(new_prefix=48)
+            others = [n for n, until in self.blocks.items() if until > now and ":" in n and ipaddress.ip_network(n).subnet_of(wide)]
+            if len(others) >= 3 and not self.exempt(wide) and not any(":" in n and self.is_known(n, now) and ipaddress.ip_network(n).subnet_of(wide) for n in self.known):
+                net = wide
+        seconds = self._duration(str(net), now)
+        self.blocks[str(net)] = now + seconds
+        return str(net), seconds
 
-    def all(self, sql, args=()):
-        return self.db.execute(sql, args).fetchall()
+    def unblock(self, network: str) -> bool:
+        """Lève le blocage de ce réseau, et de tout ce qu'il contient ou qui le contient."""
+        wanted = ipaddress.ip_network(network)
 
-    def meta(self, key: str, value: str | None = None):
-        if value is not None:
-            self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (key, value))
-            return value
-        row = self.one("SELECT v FROM meta WHERE k=?", (key,))
-        return row["v"] if row else None
+        def concerned(name: str) -> bool:
+            other = ipaddress.ip_network(name)
+            return other.version == wanted.version and other.overlaps(wanted)
+        blocks = [n for n in self.blocks if concerned(n)]
+        pairs = [k for k in self.refused if concerned(k[0])]
+        for name in blocks:
+            del self.blocks[name]
+        for key in pairs:
+            del self.refused[key]
+        for key in [k for k in self.strikes if concerned(k if isinstance(k, str) else k[0])]:
+            del self.strikes[key]
+        for name in [n for n in self.tries if concerned(n)]:
+            del self.tries[name]
+        return bool(blocks or pairs)
 
-    def mark(self, address: str) -> str:
-        return hmac.new(self.key, address.lower().encode("utf-8", "replace"), hashlib.sha256).hexdigest()[:24]
+    def guesses(self, ip, user: str, now: float) -> int:
+        """Mots de passe différents refusés à ce visiteur pour ce compte depuis 24 heures."""
+        return sum(u == user and now - at < DAY for (u, _), at in self.tries.get(str(visitor(ip)), {}).items())
 
-    def total(self, sql: str, *args) -> int:
-        return self.one(sql, args)[0] or 0
-
-
-# --------------------------------------------------------------------------- journal de Postfix
-
-def journal(cursor: str | None, spawn=subprocess.Popen):
-    """(ligne de Postfix, heure, curseur) depuis le dernier passage. journald certifie le compte qui écrit (_UID) : un autre programme ne peut pas
-    fabriquer d'envois au nom d'un compte."""
-    trusted = {"0"}
-    with contextlib.suppress(KeyError):
-        trusted.add(str(pwd.getpwnam("postfix").pw_uid))
-    command = ["journalctl", "--facility=mail", "-o", "json", "--no-pager", "-q", "--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_UID"]
-    with spawn([*command, *([f"--after-cursor={cursor}"] if cursor else ["--since=-1h"])], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL) as proc:
-        count = 0
-        for raw in proc.stdout:
-            with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError, RecursionError):
-                e = json.loads(raw)
-                name, text = str(e.get("SYSLOG_IDENTIFIER") or ""), e.get("MESSAGE")
-                wanted = name.startswith("postfix/") and e.get("_UID") in trusted and isinstance(text, str)
-                yield (name, text) if wanted else ("", ""), int(e["__REALTIME_TIMESTAMP"]) // 1_000_000, e["__CURSOR"]
-            count += 1
-            if count >= MAX_LINES:
-                proc.terminate()
-                break
-    if proc.returncode not in (0, -15) and not count and cursor:
-        raise GuardError("journal")                         # curseur perdu : journal effacé ou recréé
-
-
-def ingest(book: Book, accounts, lines) -> int:
-    """Range les lignes utiles. Un compte inconnu du nœud est ignoré."""
-    accounts, last, seen = set(accounts), None, 0
-    db = book.db
-    db.execute("BEGIN IMMEDIATE")
-    try:
-        for (name, text), t, cursor in lines:
-            last, seen = cursor, seen + 1
-            if not name or len(text) > 4000:
-                continue
-            if name.endswith("/smtpd"):
-                m = LOGIN_RE.match(text) if "sasl_username=" in text else None
-                refused = REFUSED_RE.match(text) if m is None and "reject: RCPT" in text and len(text) < CUT else None
-                if m and m[2].lower() in accounts:
-                    db.execute("INSERT OR IGNORE INTO mails VALUES(?,?,?,NULL)", (m[1], t, m[2].lower()))
-                elif refused and refused[1].lower() in accounts:
-                    db.execute("INSERT INTO facts VALUES(?,?,'refused')", (t, refused[1].lower()))
-            elif name.endswith("/cleanup"):
-                if m := MID_RE.match(text):
-                    db.execute("INSERT OR REPLACE INTO notices VALUES(?,?,0)", (m[1], t))
-            elif name.endswith("/qmgr"):
-                if not (m := QUEUED_RE.match(text)):
-                    continue
-                mail = mail_of(book, m[1], t)
-                if mail and mail["rcpts"] is None:          # une seule fois : la ligne revient à chaque nouvel essai
-                    n = min(int(m[3]), 100_000)
-                    db.execute("UPDATE mails SET rcpts=? WHERE qid=? AND t=?", (n, mail["qid"], mail["t"]))
-                    db.execute("INSERT INTO hours VALUES(?,?,?) ON CONFLICT DO UPDATE SET rcpts=rcpts+excluded.rcpts", (mail["account"], mail["t"] // HOUR, n))
-                elif not m[2]:
-                    db.execute("UPDATE notices SET mark=1 WHERE qid=?", (m[1],))
-            elif m := RESULT_RE.match(text):
-                mail, to = mail_of(book, m[1], t), m[2].lower()
-                if mail:
-                    mark = book.mark(to)
-                    if db.execute("INSERT OR IGNORE INTO known VALUES(?,?,?,?)", (mail["account"], mark, mail["t"], t)).rowcount:
-                        db.execute("INSERT INTO facts VALUES(?,?,'fresh')", (mail["t"], mail["account"]))
-                    else:
-                        db.execute("UPDATE known SET last=? WHERE account=? AND rcpt=?", (t, mail["account"], mark))
-                    if m[4] == "bounced":
-                        db.execute("INSERT INTO facts VALUES(?,?,'refused')", (t, mail["account"]))
-                elif m[4] == "sent" and to in accounts and book.one("SELECT 1 FROM notices WHERE qid=? AND mark=1", (m[1],)):
-                    db.execute("INSERT INTO facts VALUES(?,?,'notice')", (t, to))
-        if last:
-            book.meta("cursor", last)
-        db.execute("COMMIT")
-    except BaseException:
-        db.execute("ROLLBACK")
-        raise
-    return seen
+    def clean(self, now: float) -> None:
+        for store in (self.blocks, self.refused):
+            for key in [k for k, until in store.items() if until <= now]:
+                del store[key]
+        for name in [n for n, tries in self.tries.items() if not tries or now - max(tries.values()) > DAY]:
+            del self.tries[name]
+        for name in [n for n, marks in self.targets.items() if not marks or now - max(marks.values()) > 3600]:
+            del self.targets[name]
+        for key in [k for k, (_, at) in self.strikes.items() if now - at > DAY + MAX_BLOCK]:
+            del self.strikes[key]
+        for name in [n for n, at in self.known.items() if now - at > KNOWN_DAYS * DAY]:
+            del self.known[name]
 
 
-def mail_of(book: Book, qid: str, t: int):
-    """Envoi soumis sous cet identifiant de file (ils resservent : le plus récent, d'une semaine au plus)."""
-    return book.one("SELECT * FROM mails WHERE qid=? AND t<=? AND t>? ORDER BY t DESC LIMIT 1", (qid, t + 5, t - 7 * DAY))
+# --------------------------------------------------------------------------- pare-feu
+
+class Firewall:
+    """Table nftables à part : ni celle du nœud (spambuntu-boxes-firewall la recrée) ni celles de l'administrateur ne sont touchées. Les blocages
+    expirent dans le noyau, sans dépendre de ce programme."""
+
+    def __init__(self, ports, run=subprocess.run):
+        self.ports, self.run = sorted(ports), run
+
+    def _nft(self, text: str) -> bool:
+        try:
+            done = self.run(["/usr/sbin/nft", "-f", "-"], input=text, capture_output=True, text=True, timeout=20, check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            log(f"Pare-feu : {type(exc).__name__}")
+            return False
+        if done.returncode:
+            log(f"Pare-feu : {' '.join(done.stderr.split())[:300]}")
+        return done.returncode == 0
+
+    @staticmethod
+    def _element(network: str) -> tuple:
+        net = ipaddress.ip_network(network)
+        return ("bloques4", str(net.network_address)) if net.version == 4 else (f"bloques{net.prefixlen}", str(net.network_address))
+
+    def rebuild(self, blocks: dict, now: float) -> bool:
+        lines = [f"table inet {TABLE}", f"delete table inet {TABLE}", f"table inet {TABLE} {{"]
+        for name, kind in (("bloques4", "ipv4_addr"), ("bloques64", "ipv6_addr"), ("bloques48", "ipv6_addr")):
+            lines.append(f"  set {name} {{ type {kind}; flags timeout; size 65536; }}")
+        ports = "tcp dport { " + ", ".join(map(str, self.ports)) + " }"
+        lines += ["  chain entree {", "    type filter hook input priority filter - 10; policy accept;", '    iifname "lo" accept',
+                  f"    {ports} ip saddr @bloques4 drop", f"    {ports} ip6 saddr & ffff:ffff:ffff:ffff:: @bloques64 drop",
+                  f"    {ports} ip6 saddr & ffff:ffff:ffff:: @bloques48 drop", "  }", "}"]
+        lines += [self._add(n, int(until - now)) for n, until in blocks.items() if until - now >= 1]
+        return self._nft("\n".join(lines) + "\n")
+
+    def _add(self, network: str, seconds: int) -> str:
+        name, start = self._element(network)
+        return f"add element inet {TABLE} {name} {{ {start} timeout {max(seconds, 1)}s }}"
+
+    def add(self, network: str, seconds: int, blocks: dict, now: float) -> bool:
+        # Table disparue (l'administrateur a rechargé nftables, qui vide tout) : elle est refaite avec tous les blocages.
+        return self._nft(self._add(network, seconds) + "\n") or self.rebuild(blocks, now)
+
+    def remove(self) -> None:
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            self.run(["/usr/sbin/nft", "delete", "table", "inet", TABLE], capture_output=True, timeout=20, check=False)
 
 
-def purge(book: Book, now: int) -> None:
-    for table, column, days in (("mails", "t", 10), ("notices", "t", 2), ("facts", "t", 10), ("known", "last", 400)):
-        book.db.execute(f"DELETE FROM {table} WHERE {column}<?", (now - days * DAY,))
-    book.db.execute("DELETE FROM hours WHERE h<?", ((now - (HISTORY + 1) * DAY) // HOUR,))
-    book.db.execute("DELETE FROM alerts WHERE state='done' AND last<?", (now - 180 * DAY,))
+# --------------------------------------------------------------------------- journal
+
+class Journal:
+    """Une ligne par heure, compte, service, adresse et résultat : un logiciel qui se reconnecte sans cesse n'en fait qu'une."""
+
+    SCHEMA = """
+    CREATE TABLE IF NOT EXISTS connexions (heure INTEGER NOT NULL, compte TEXT NOT NULL, service TEXT NOT NULL, ip TEXT NOT NULL, ok INTEGER NOT NULL,
+        methode TEXT NOT NULL, debut INTEGER NOT NULL, fin INTEGER NOT NULL, nombre INTEGER NOT NULL, nouveau INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (heure, compte, service, ip, ok, methode)) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS connexions_fin ON connexions (fin);
+    CREATE INDEX IF NOT EXISTS connexions_compte ON connexions (compte, fin);
+    CREATE TABLE IF NOT EXISTS reseaux (compte TEXT NOT NULL, reseau TEXT NOT NULL, debut INTEGER NOT NULL, fin INTEGER NOT NULL, PRIMARY KEY (compte, reseau)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS blocages (reseau TEXT PRIMARY KEY, debut INTEGER NOT NULL, fin INTEGER NOT NULL, essais INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS avis (cle TEXT PRIMARY KEY, date INTEGER NOT NULL);
+    """
+
+    def __init__(self, path: Path):
+        self.lock = threading.RLock()
+        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None, timeout=10)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;" + self.SCHEMA)
+
+    def run(self, sql: str, *args) -> list:
+        with self.lock:
+            return self.db.execute(sql, args).fetchall()
+
+    def add(self, user: str, service: str, ip: str, ok: bool, method: str, now: float, new: bool = False) -> None:
+        now = int(now)
+        self.run("INSERT INTO connexions VALUES (?,?,?,?,?,?,?,?,1,?) ON CONFLICT DO UPDATE SET fin = excluded.fin, nombre = nombre + 1, "
+                 "nouveau = max(nouveau, excluded.nouveau)", now // 3600, user, service, ip, int(ok), method, now, now, int(new))
+
+    def visited(self, user: str, network: str, now: float) -> str:
+        """« connu », « premier » (habitudes encore inconnues) ou « nouveau »."""
+        now = int(now)
+        with self.lock:
+            if self.run("UPDATE reseaux SET fin = ? WHERE compte = ? AND reseau = ? RETURNING 1", now, user, network):
+                return "connu"
+            since = self.run("SELECT min(debut) FROM reseaux WHERE compte = ?", user)[0][0]
+            self.run("INSERT INTO reseaux VALUES (?,?,?,?)", user, network, now, now)
+        return "premier" if since is None or now - since < LEARNING else "nouveau"
+
+    def seen(self, user: str, network: str) -> bool:
+        return bool(self.run("SELECT 1 FROM reseaux WHERE compte = ? AND reseau = ?", user, network))
+
+    def once(self, key: str, delay: int, now: float) -> bool:
+        """Vrai si cet avis n'a pas été donné depuis `delay` secondes."""
+        return bool(self.run("INSERT INTO avis VALUES (?,?) ON CONFLICT DO UPDATE SET date = excluded.date WHERE avis.date < ? RETURNING 1",
+                             key[:400], int(now), int(now) - delay))
+
+    def known(self, now: float) -> dict:
+        found: dict = {}
+        for row in self.run("SELECT ip, max(fin) AS fin FROM connexions WHERE ok = 1 AND fin > ? GROUP BY ip", int(now) - KNOWN_DAYS * DAY):
+            ip = address(row["ip"])
+            if ip:
+                name = str(visitor(ip))
+                found[name] = max(found.get(name, 0), row["fin"])
+        return found
+
+    def page(self, user: str, failed: bool, page: int) -> dict:
+        where, args = ["1"], []
+        if user:
+            where.append("compte = ?")
+            args.append(user)
+        if failed:
+            where.append("ok = 0")
+        rows = self.run(f"SELECT compte, service, ip, ok, methode, debut, fin, nombre, nouveau FROM connexions WHERE {' AND '.join(where)} ORDER BY fin DESC LIMIT ? OFFSET ?",
+                        *args, PAGE + 1, (page - 1) * PAGE)
+        return {"rows": [dict(r) for r in rows[:PAGE]], "more": len(rows) > PAGE, "page": page}
+
+    def clean(self, now: float, days: int) -> None:
+        now = int(now)
+        self.run("DELETE FROM connexions WHERE fin < ?", now - days * DAY)
+        extra = self.run("SELECT count(*) FROM connexions")[0][0] - MAX_ROWS
+        if extra > 0:                                   # une attaque répartie ne remplit pas le disque : les plus vieux échecs partent d'abord
+            self.run("DELETE FROM connexions WHERE (heure, compte, service, ip, ok, methode) IN "
+                     "(SELECT heure, compte, service, ip, ok, methode FROM connexions ORDER BY ok, fin LIMIT ?)", extra + MAX_ROWS // 10)
+        self.run("DELETE FROM reseaux WHERE fin < ?", now - 180 * DAY)
+        self.run("DELETE FROM blocages WHERE fin < ?", now)
+        self.run("DELETE FROM avis WHERE date < ?", now - 30 * DAY)
 
 
-# --------------------------------------------------------------------------- volume et rejets
+# --------------------------------------------------------------------------- avis
 
-def allowed(cfg: dict, account: str, recipients: int, now: int) -> bool:
-    return any(a["account"] == account and (not a["until"] or a["until"] > now) and (not a["limit"] or recipients <= a["limit"]) for a in cfg["allow"])
-
-
-def judge(book: Book, account: str, cfg: dict, now: int) -> list:
-    """[(genre, détail, mise en attente possible ?)] pour la dernière heure d'un compte. Ce que l'administrateur a déjà traité ne compte plus."""
-    pardon = book.one("SELECT t FROM pardon WHERE account=?", (account,))
-    since, out = max(now - HOUR, pardon["t"] if pardon else 0), []
-    # Un message mis en attente dès sa réception n'a pas encore de nombre de destinataires : il compte pour un.
-    sent, messages = (book.total(f"SELECT {what} FROM mails WHERE account=? AND t>?", account, since) for what in ("SUM(coalesce(rcpts, 1))", "COUNT(*)"))
-    fresh, refused, notices = (book.total("SELECT COUNT(*) FROM facts WHERE account=? AND kind=? AND t>?", account, kind, since) for kind in ("fresh", "refused", "notice"))
-    usual = book.total("SELECT MAX(rcpts) FROM hours WHERE account=? AND h>? AND h<?", account, (now - HISTORY * DAY) // HOUR, (now - DAY) // HOUR)
-    started = int(book.meta("started") or now)
-    free = allowed(cfg, account, sent, now)
-    unusual = now - started >= LEARN * DAY and sent >= FLOOR and sent >= FACTOR * usual and 2 * fresh >= sent
-    if (sent >= cfg["recipients_hour"] or unusual) and not free:
-        out.append(("volume", {"recipients": sent, "messages": messages, "fresh": fresh, "usual": usual, "limit": cfg["recipients_hour"], "unusual": unusual}, True))
-    # Un avis de non-remise peut être forgé : il n'y en a jamais plus que de destinataires écrits la veille, et il ne suffit pas à bloquer un compte.
-    wrote = book.total("SELECT SUM(coalesce(rcpts, 1)) FROM mails WHERE account=? AND t>?", account, now - DAY)
-    returned = refused + min(notices, wrote)
-    if returned >= cfg["rejects_hour"]:
-        out.append(("rejects", {"rejects": returned, "recipients": sent}, refused >= cfg["rejects_hour"] and not free))
-    return out
+LABELS = {"imap": "courrier (IMAP)", "smtp": "envoi de courrier (SMTP)", "webmail": "webmail", "dav": "agendas et contacts", "console": "console d'administration", "autre": "autre"}
 
 
-# --------------------------------------------------------------------------- filtres
-
-def filters(accounts, hosted) -> dict:
-    """{(compte, genre, cible): vaut pour tout le courrier ?} de tous les filtres actifs."""
-    out = {}
-    for account in accounts:
-        local, _, domain = account.partition("@")
-        script = sieve.read_active(str(VMAIL / domain / local))
-        for f in sieve.findings(script, hosted) if script else []:
-            out[(account, f["kind"], f["target"])] = f["always"]
-    return out
+def moment(now: float) -> str:
+    return time.strftime("le %d/%m/%Y à %H:%M", time.localtime(now))
 
 
-# --------------------------------------------------------------------------- alertes
+CHANGES = {
+    "activation": ("Double authentification activée", "Un code de vérification est maintenant demandé à l'ouverture de votre messagerie. Votre mot de passe habituel ne fonctionne plus dans Outlook, sur "
+                   "un téléphone ou dans un agenda : créez-y un mot de passe d'application."),
+    "retrait": ("Double authentification retirée", "Aucun code de vérification n'est plus attaché à votre messagerie."),
+    "application": ("Mot de passe d'application créé", "Un nouveau mot de passe d'application ouvre votre messagerie, vos agendas et vos contacts, sans code de vérification."),
+    "secours": ("Code de secours utilisé", "Votre messagerie a été ouverte avec un code de secours, qui ne peut plus servir."),
+    "codes": ("Codes de secours renouvelés", "De nouveaux codes de secours ont été créés. Les anciens ne fonctionnent plus."),
+}
 
-def raise_alert(book: Book, account: str, kind: str, target: str, detail: dict, now: int) -> bool:
-    """Ouvre une alerte, ou met à jour celle qui l'est déjà. Vrai si elle est nouvelle."""
-    row = book.one("SELECT id FROM alerts WHERE state='open' AND account=? AND kind=? AND target=?", (account, kind, target))
-    if row:
-        book.db.execute("UPDATE alerts SET last=?, detail=? WHERE id=?", (now, json.dumps(detail), row["id"]))
+
+def compose(kind: str, fields: dict, for_user: bool) -> tuple:
+    """(objet, texte). `fields` ne contient que des valeurs contrôlées par ce programme : date, adresse IP, compte connu, nombres."""
+    where = f"Service : {LABELS.get(fields.get('service'), 'autre')}\nAdresse IP : {fields.get('ip', '')}\nDate : {moment(fields['at'])} (heure du serveur)\n"
+    act = ("Si c'est vous, il n'y a rien à faire.\nSinon, prévenez tout de suite votre administrateur : votre mot de passe est connu de quelqu'un d'autre.\n")
+    if kind == "nouvelle":
+        return "Connexion depuis un nouvel endroit", f"Votre messagerie vient d'être ouverte depuis un réseau que vous n'aviez pas encore utilisé.\n\n{where}\n{act}"
+    if kind == "devinee":
+        head = "Votre messagerie" if for_user else f"La boîte {fields['user']}"
+        text = f"{head} vient d'être ouverte depuis un réseau inconnu, après {fields['count']} mots de passe refusés. Le mot de passe a peut-être été deviné.\n\n{where}\n"
+        return "Connexion suspecte", text + (act if for_user else "Vérifiez auprès de la personne ; dans le doute, désactivez le compte puis changez son mot de passe.\n")
+    if kind == "code":
+        head = "votre messagerie" if for_user else f"la boîte {fields['user']}"
+        return "Mot de passe connu d'un tiers ?", (f"Quelqu'un a donné le bon mot de passe pour {head}, puis plusieurs codes de vérification faux. La messagerie n'a pas été ouverte.\n\n{where}\n"
+                                                    "Si ce n'est pas la personne elle-même, son mot de passe est connu : changez-le.\n")
+    if kind == "enrolement":
+        return "Double authentification activée depuis un endroit inconnu", (f"Un second facteur vient d'être enregistré pour la boîte {fields['user']}, depuis une adresse d'où personne ne s'était connecté.\n\n{where}\n"
+                                                                               "Vérifiez auprès de la personne, de vive voix : celui qui connaît son mot de passe a pu enregistrer son propre téléphone. Dans ce cas, "
+                                                                               "changez le mot de passe, puis réinitialisez le second facteur dans la console.\n")
+    if kind in CHANGES:
+        subject, text = CHANGES[kind]
+        who = "Opération faite par votre administrateur." if fields.get("by") == "administrateur" else f"Adresse IP : {fields.get('ip') or 'inconnue'}"
+        return subject, f"{text}\n\n{who}\nDate : {moment(fields['at'])} (heure du serveur)\n\nSi vous n'y êtes pour rien, prévenez tout de suite votre administrateur.\n"
+    if kind == "blocage":
+        return "Adresse bloquée", (f"L'adresse {fields['network']} a essayé trop de mots de passe : elle est bloquée {fields['minutes']} minutes.\n\nDernier service visé : "
+                                   f"{LABELS.get(fields.get('service'), 'autre')}\nDate : {moment(fields['at'])} (heure du serveur)\n\nLes autres blocages de l'heure qui vient ne feront pas l'objet d'un message. "
+                                   "La liste est dans la console, page « Protection des accès ».\n")
+    if kind == "ciblee":
+        return "Un compte est attaqué", (f"Beaucoup de mots de passe différents sont essayés sur la boîte {fields['user']}, depuis plusieurs adresses. Rien n'est ouvert et la personne "
+                                         "peut continuer à travailler. Vérifiez que son mot de passe est long et ne sert qu'ici.\n")
+    if kind == "balayage":
+        return "Essais sur de nombreux comptes", (f"Depuis {fields['ip']}, des mots de passe sont essayés sur {fields['count']} comptes. Cette adresse n'est pas bloquée, parce que des personnes "
+                                                  "s'y connectent aussi (bureau, box) : cherchez un poste infecté sur ce réseau.\n")
+    raise ValueError(kind)
+
+
+class Mailbag:
+    """Avis en attente : un fichier par message, envoyé par une autre unité (Postfix demande un droit que ce service n'a pas)."""
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+        folder.mkdir(mode=0o700, exist_ok=True)
+
+    def put(self, to: str, subject: str, text: str) -> bool:
+        with contextlib.suppress(OSError):
+            if sum(1 for _ in os.scandir(self.folder)) >= SPOOL_MAX:
+                return False
+            name = f"{time.time_ns()}-{secrets.token_hex(4)}"
+            tmp = self.folder / f".{name}"
+            tmp.write_text(json.dumps({"to": to, "subject": subject, "text": text}, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, self.folder / f"{name}.json")
+            return True
         return False
-    book.db.execute("INSERT INTO alerts(account, kind, target, first, last, state, detail, actor) VALUES(?,?,?,?,?,'open',?,'')", (account, kind, target, now, now, json.dumps(detail)))
-    flow.audit("guard.alert", None, account=account, kind=kind, **({"target": target} if target else {}), **detail)
-    return True
 
 
-def sentence(kind: str, target: str, detail: dict) -> str:
-    """Ce qui a été vu, en une phrase (console et courriel)."""
-    if kind == "volume":
-        text = f"{detail['recipients']} destinataires en une heure ({detail['messages']} messages), dont {detail['fresh']} à qui ce compte n'avait jamais écrit"
-        return text + (f". Son maximum habituel est de {detail['usual']}" if detail["unusual"] else f". Limite : {detail['limit']}")
-    if kind == "rejects":
-        return f"{detail['rejects']} adresses refusées en une heure"
-    what = "tout le courrier" if detail.get("always") else "une partie du courrier"
-    return f"Un filtre expédie {what} à {target}" if kind == "forward" else f"Un filtre cache {what} à l'utilisateur ({target})"
-
-
-# --------------------------------------------------------------------------- mise en attente
-
-def held_ids(book: Book, account: str, names, run=None) -> list:
-    """Messages de ce compte présents dans ces files de Postfix."""
-    out = []
-    for item in flow.queue(run):
-        qid, arrival = item.get("queue_id"), item.get("arrival_time")
-        if item.get("queue_name") in names and isinstance(qid, str) and QID_RE.fullmatch(qid) and isinstance(arrival, int):
-            mail = mail_of(book, qid, arrival + 60)
-            known = mail is not None and abs(mail["t"] - arrival) <= 120
-            # Ligne de journal absente : l'expéditeur suffit, Postfix n'accepte d'un compte que ses propres adresses.
-            if mail["account"] == account if known else str(item.get("sender") or "").lower() == account:
-                out.append(qid)
-    return out
-
-
-def postsuper(option: str, ids: list, *queues, run=None) -> None:
-    """Agit sur ces messages, jamais sur « ALL »."""
-    if ids:
-        res = (run or boxes._run)(["postsuper", option, "-", *queues], input="\n".join(ids) + "\n")
-        if res.returncode:
-            raise GuardError(f"Postfix a refusé l'opération : {(res.stderr or '').strip()[:200]}")
-
-
-def write_table(book: Book, run=None) -> None:
-    """Comptes dont chaque nouvel envoi va dans la file « hold » (check_sasl_access, services 465 et 587)."""
-    path = boxes.POSTFIX_DIR / "held"
-    text = "".join(f"{r['account']} HOLD Envois du compte en attente\n" for r in book.all("SELECT account FROM holds ORDER BY account"))
-    if not path.is_file() or path.read_text(encoding="utf-8") != text:
-        boxes.write_atomic(path, text)
-        res = (run or boxes._run)(["systemctl", "reload", "postfix"])
-        if res.returncode:
-            raise GuardError(f"Rechargement de Postfix impossible : {(res.stderr or '').strip()[:200]}")
-
-
-def hold(book: Book, account: str, payload: dict | None, now: int, run=None) -> bool:
-    if book.one("SELECT 1 FROM holds WHERE account=?", (account,)):
-        return False
-    actor = str((payload or {}).get("actor") or "systeme")[:120]
-    book.db.execute("INSERT INTO holds VALUES(?,?,?)", (account, now, actor))
-    write_table(book, run)
-    ids = held_ids(book, account, ("incoming", "active", "deferred"), run)
-    postsuper("-h", ids, run=run)
-    flow.audit("guard.hold", payload, account=account, messages=len(ids))
-    return True
-
-
-def end_hold(book: Book, account: str, option: str, payload: dict, now: int, run=None) -> int:
-    """Relâche (-H) ou supprime (-d) les envois en attente, puis laisse de nouveau le compte envoyer."""
-    ids = held_ids(book, account, ("hold",), run)
-    let_go(option, ids, run)
-    book.db.execute("DELETE FROM holds WHERE account=?", (account,))
-    write_table(book, run)
-    book.db.execute("INSERT OR REPLACE INTO pardon VALUES(?,?)", (account, now))
-    late = [i for i in held_ids(book, account, ("hold",), run) if i not in ids]         # arrivés pendant l'opération
-    let_go(option, late, run)
-    flow.audit("guard.release" if option == "-H" else "guard.delete", payload, account=account, messages=len(ids) + len(late))
-    return len(ids) + len(late)
-
-
-def let_go(option: str, ids: list, run=None) -> None:
-    """Un message relâché alors que le courrier interne ne passe plus par la passerelle est remis en circuit (-r) : sinon, il irait encore vers elle."""
-    if ids and option == "-H" and flow.current(run) == "":
-        option = "-r"
-    postsuper(option, ids, "hold", run=run)
-
-
-def forgotten(book: Book, now: int, run=None) -> None:
-    """Une connexion ouverte avant la fin de l'attente garde l'ancienne table : ses messages arrivent encore dans « hold », où plus personne ne les verrait."""
-    for row in book.all("SELECT account FROM pardon WHERE t>? AND account NOT IN (SELECT account FROM holds)", (now - DAY,)):
-        ids = held_ids(book, row["account"], ("hold",), run)
-        if ids:
-            let_go("-H", ids, run)
-            flow.audit("guard.release", None, account=row["account"], messages=len(ids))
-
-
-def catch_up(book: Book, accounts, lines=None) -> None:
-    """Lit la suite du journal."""
+def send_mail(folder: Path, config_dir: Path, run=subprocess.run, now: float | None = None) -> int:
+    """Envoie les avis en attente. Un avis qui ne part pas est réessayé au passage suivant, puis abandonné au bout d'un jour."""
     try:
-        ingest(book, accounts, lines if lines is not None else journal(book.meta("cursor")))
-    except GuardError:
-        ingest(book, accounts, journal(None))
+        domains = sorted({a.rpartition("@")[2] for a in json.loads((config_dir / "comptes.json").read_text(encoding="utf-8"))})
+    except (OSError, ValueError):
+        domains = []
+    left = 0
+    for path in sorted([*folder.glob("*.json"), *(folder / "attente").glob("*.json")]):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            own = data["to"].rpartition("@")[2]
+            message = email.message.EmailMessage(policy=email.policy.SMTP.clone(linesep="\n"))
+            message["From"] = email.utils.formataddr(("Sécurité de la messagerie", f"postmaster@{own if own in domains or not domains else domains[0]}"))
+            message["To"], message["Subject"] = data["to"], data["subject"]
+            message["Date"], message["Message-ID"] = email.utils.formatdate(localtime=True), email.utils.make_msgid(domain=own)
+            message["Auto-Submitted"] = "auto-generated"
+            message.set_content(data["text"])
+            sent = run(["/usr/sbin/sendmail", "-i", "-f", "", "--", data["to"]], input=message.as_bytes(), capture_output=True, timeout=60, check=False).returncode == 0
+        except (ValueError, KeyError, TypeError, AttributeError):
+            sent = True                                         # avis illisible : retiré
+        except (OSError, subprocess.SubprocessError):
+            sent = False
+        with contextlib.suppress(OSError):
+            if sent or (now or time.time()) - path.stat().st_mtime > DAY:
+                path.unlink()
+            else:
+                left += 1
+                (folder / "attente").mkdir(mode=0o700, exist_ok=True)
+                os.replace(path, folder / "attente" / path.name)    # l'unité surveille le dossier : un avis qui y resterait la relancerait sans fin
+    return left
 
 
-# --------------------------------------------------------------------------- passage
+# --------------------------------------------------------------------------- service
 
-def scan(book: Book | None = None, now: float | None = None, lines=None, run=None, send=None) -> dict:
-    now, settings, cfg = int(now or time.time()), flow.load()["guard"], identity.load_effective(cfg=boxes.load_config())
-    book = book or Book()
-    write_table(book, run)                                  # après une restauration ou un retour arrière, la table suit la base
-    accounts = {a["address"] for a in cfg["accounts"]}
-    if not settings["enabled"]:
-        if book.one("SELECT 1 FROM holds"):                 # compte mis en attente à la main, ou avant de couper la surveillance
-            catch_up(book, accounts, lines)
-        else:
-            book.meta("cursor", "")
-        forgotten(book, now, run)
-        return publish(book)
-    if book.meta("started") is None:
-        book.meta("started", str(now))
-    catch_up(book, accounts, lines)
-    forgotten(book, now, run)
-    news, held = [], []
-    for row in book.all("SELECT DISTINCT account FROM mails WHERE t>? UNION SELECT DISTINCT account FROM facts WHERE t>?", (now - HOUR, now - HOUR)):
-        account = row["account"]
-        if account not in accounts:
-            continue
-        for kind, detail, serious in judge(book, account, settings, now):
-            if raise_alert(book, account, kind, "", detail, now):
-                news.append((account, kind, "", detail))
-            if serious and settings["hold"] and hold(book, account, None, now, run):
-                held.append(account)
-    found = filters(sorted(accounts), cfg["domains"])
-    for (account, kind, target), always in found.items():
-        if not book.one("SELECT 1 FROM accepted WHERE account=? AND kind=? AND target=?", (account, kind, target)):
-            if raise_alert(book, account, kind, target, {"always": always}, now):
-                news.append((account, kind, target, {"always": always}))
-    for row in book.all("SELECT * FROM alerts WHERE state='open' AND kind IN ('forward','hide')"):
-        if (row["account"], row["kind"], row["target"]) not in found:       # filtre retiré par l'utilisateur
-            book.db.execute("UPDATE alerts SET state='done', actor='filtre retiré', last=? WHERE id=?", (now, row["id"]))
-    if news:
-        lines_ = [f"{account} : {sentence(kind, target, detail)}." for account, kind, target, detail in news[:30]]
-        if len(news) > 30:
-            lines_.append(f"Et {len(news) - 30} autre(s).")
-        if held:
-            lines_.append(f"Envois mis en attente : {', '.join(held[:20])}. Rien n'est perdu : relâchez-les ou supprimez-les dans la console.")
-        lines_.append("Si ce n'est pas l'utilisateur : changez son mot de passe, retirez le filtre, puis vérifiez ses messages envoyés.")
-        (send or flow.notify)("Compte à vérifier" if len({n[0] for n in news}) == 1 else "Comptes à vérifier", lines_)
-    if now - int(book.meta("purged") or 0) > DAY:
-        purge(book, now)
-        book.meta("purged", str(now))
-    return publish(book)
+def resolve(name: str) -> list:
+    if not name:
+        return []
+    with contextlib.suppress(OSError, UnicodeError):
+        return sorted({info[4][0].partition("%")[0] for info in socket.getaddrinfo(name, None)})
+    return []
 
 
-def publish(book: Book) -> dict:
-    """Deux nombres, pour le tableau de bord et la passerelle : aucun nom de compte."""
-    status = {"open": book.total("SELECT COUNT(*) FROM alerts WHERE state='open'"), "held": book.total("SELECT COUNT(*) FROM holds"), "at": int(time.time())}
-    boxes.write_atomic(boxes.STATE_DIR / STATUS_NAME, json.dumps(status))
-    return {"ok": True, **status}
+class Guard:
+    def __init__(self, config_dir: Path, state_dir: Path, run=subprocess.run, resolver=resolve):
+        self.cfg = json.loads((config_dir / "config.json").read_text(encoding="utf-8"))
+        self.accounts_path, self.accounts_mark, self.known_accounts = config_dir / "comptes.json", None, frozenset()
+        self.journal = Journal(state_dir / "journal.db")
+        self.mailbag = Mailbag(state_dir / "avis")
+        self.lock = threading.RLock()
+        now = time.time()
+        self.judge = Judge(self.cfg, self.journal.known(now), resolver)
+        for row in self.journal.run("SELECT reseau, fin FROM blocages WHERE fin > ?", int(now)):
+            if self.cfg["enabled"] and not self.judge.exempt(row["reseau"]):
+                self.judge.blocks[row["reseau"]] = row["fin"]
+        self.firewall = Firewall(self.cfg["ports"], run)
+        if self.cfg["enabled"]:
+            self.firewall.rebuild(self.judge.blocks, now)
+        self.cleaned = 0.0
+
+    def account(self, user: str) -> bool:
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            st = os.stat(self.accounts_path)
+            mark = (st.st_ino, st.st_mtime_ns, st.st_size)
+            if mark != self.accounts_mark:
+                self.known_accounts, self.accounts_mark = frozenset(json.loads(self.accounts_path.read_text(encoding="utf-8"))), mark
+        return user in self.known_accounts
+
+    def allow(self, ip: str, user: str, mark: str) -> bool:
+        found = address(ip)
+        if found is None or found.is_loopback:                  # SOGo, au nom d'une session déjà ouverte
+            return True
+        with self.lock:
+            return self.judge.allow(found, user, mark, time.time())
+
+    def event(self, service: str, user: str, ip: str, ok: bool, mark: str = "", method: str = "", rejected: bool = False, final: bool = True) -> None:
+        """Un essai. `rejected` : refusé par notre propre décision, donc pas compté une deuxième fois. `final` faux : le mot de passe est bon, la connexion n'est
+        pas encore ouverte (webmail : le service de connexion annoncera la suite)."""
+        found, now = address(ip), time.time()
+        if found is None or found.is_loopback:
+            return
+        service, method = SERVICES.get(service, "autre"), method if method in METHODS else ""
+        exists = self.account(user) and service != "console"
+        # Un nom inconnu n'est pas gardé : c'est parfois un mot de passe tapé dans la mauvaise case.
+        shown = user if exists else ""
+        with self.lock:
+            if ok:
+                self.judge.succeeded(found, user, mark, now, final)
+                if not final:
+                    return
+                guesses, usual = (self.judge.guesses(found, user, now), self.judge.exempt(visitor(found))) if exists else (0, True)
+                state = self.journal.visited(user, surroundings(found), now) if exists else "connu"
+                self.journal.add(shown, service, str(found), True, method, now, new=state == "nouveau" and not usual)
+                if state != "connu" and not usual:
+                    fields = {"at": now, "ip": str(found), "service": service, "user": user, "count": guesses}
+                    if guesses >= GUESSED:
+                        self.notify("devinee", fields, user, True, DAY)
+                    elif state == "nouveau":
+                        self.notify("nouvelle", fields, user, False, DAY)
+                return
+            self.journal.add(shown, service, str(found), False, method, now)
+            if rejected:
+                return
+            result = self.judge.failed(found, user, mark, now)
+            if method == "code" and exists and self.judge.guesses(found, user, now) >= CODES and not self.journal.seen(user, surroundings(found)) and not self.judge.exempt(visitor(found)):
+                self.notify("code", {"at": now, "ip": str(found), "service": service, "user": user}, user, True, DAY)
+            if "block" in result:
+                network, seconds = result["block"]
+                self.firewall.add(network, seconds, self.judge.blocks, now)
+                self.journal.run("INSERT OR REPLACE INTO blocages VALUES (?,?,?,?)", network, int(now), int(now + seconds), self.cfg["failures"])
+                log(f"Adresse bloquée {seconds // 60} minutes : {network}")
+                self.notify("blocage", {"at": now, "network": network, "minutes": seconds // 60, "service": service}, "", True, 3600)
+            if "refuse" in result:
+                log(f"Essais refusés {result['refuse'] // 60} minutes pour un compte depuis {found} (adresse connue, non bloquée)")
+            if "targeted" in result and exists:
+                self.notify("ciblee", {"at": now, "user": user}, "", True, DAY, user)
+            if "spray" in result:
+                self.notify("balayage", {"at": now, "ip": str(found), "count": result["spray"]}, "", True, DAY, str(visitor(found)))
+
+    def notify(self, kind: str, fields: dict, user: str, admin: bool, delay: int, key: str = "") -> None:
+        """`user` : aussi à la personne concernée ; `admin` : à l'administrateur."""
+        targets = [(user, True)] if user and self.cfg["notify_user"] else []
+        if admin and self.cfg["admin_email"] and self.cfg["admin_email"] != user:
+            targets.append((self.cfg["admin_email"], False))
+        for to, for_user in targets:
+            if self.journal.once(f"{kind}|{key or user}|{to}", delay, fields["at"]):
+                self.mailbag.put(to, *compose(kind, fields, for_user))
+
+    def changed(self, kind: str, user: str, ip: str, by: str) -> bool:
+        """Changement de second facteur : la personne est toujours prévenue, quels que soient les réglages des avis."""
+        if kind not in CHANGES or not self.account(user):
+            return False
+        found, now = address(ip), time.time()
+        if kind == "activation" and found and by != "administrateur":
+            with self.lock:
+                usual = self.journal.seen(user, surroundings(found)) or self.judge.exempt(visitor(found)) or self.judge.is_known(visitor(found), now)
+                if not usual:               # la personne serait prévenue dans une boîte que l'intrus vient de prendre
+                    self.notify("enrolement", {"at": now, "ip": str(found), "service": "webmail", "user": user}, "", True, DAY, user)
+        return self.mailbag.put(user, *compose(kind, {"at": time.time(), "ip": str(found) if found else "", "by": by}, True))
+
+    def blocks(self) -> list:
+        now = time.time()
+        with self.lock:
+            rows = {r["reseau"]: r["debut"] for r in self.journal.run("SELECT reseau, debut FROM blocages")}
+            out = [{"network": n, "since": rows.get(n, 0), "until": int(until), "user": ""} for n, until in self.judge.blocks.items() if until > now]
+            # Refus limité à un compte, depuis une adresse où d'autres se connectent.
+            out += [{"network": n, "since": 0, "until": int(until), "user": user if self.account(user) else "compte inconnu"} for (n, user), until in self.judge.refused.items() if until > now]
+        return sorted(out, key=lambda b: -b["until"])[:500]
+
+    def unblock(self, network: str) -> bool:
+        with self.lock:
+            done = self.judge.unblock(network)
+            if done:
+                for row in self.journal.run("SELECT reseau FROM blocages"):
+                    if row["reseau"] not in self.judge.blocks:
+                        self.journal.run("DELETE FROM blocages WHERE reseau = ?", row["reseau"])
+                self.firewall.rebuild(self.judge.blocks, time.time())
+            return done
+
+    def tick(self) -> None:
+        now = time.time()
+        self.judge.refresh_gateway()
+        with self.lock:
+            self.judge.clean(now)
+        if now - self.cleaned > 3600:
+            self.cleaned = now
+            self.journal.clean(now, self.cfg["retention_days"])
+
+    def watch(self) -> None:
+        while True:
+            time.sleep(300)
+            try:
+                self.tick()
+            except Exception as exc:                            # noqa: BLE001 - le ménage ne doit jamais arrêter la surveillance
+                log(f"Ménage : {type(exc).__name__}")
 
 
-def listing(book: Book | None = None, run=None) -> dict:
-    book, out = book or Book(), {"open": [], "done": []}
-    for state, limit in (("open", MAX_OPEN), ("done", 50)):
-        for r in book.all("SELECT * FROM alerts WHERE state=? ORDER BY last DESC LIMIT ?", (state, limit)):
-            out[state].append({**{k: r[k] for k in ("id", "account", "kind", "first", "last", "actor")}, "label": KINDS[r["kind"]], "text": sentence(r["kind"], r["target"], json.loads(r["detail"]))})
-    held = [{"account": r["account"], "since": r["t"], "actor": r["actor"], "messages": len(held_ids(book, r["account"], ("hold",), run))} for r in book.all("SELECT * FROM holds ORDER BY account")]
-    return {"ok": True, **out, "held": held, "started": int(book.meta("started") or 0)}
+def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR, background: bool = True, **options):
+    from flask import Flask, jsonify, request
+    app = Flask(__name__, static_folder=None)
+    app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
+    guard = app.extensions["guard"] = Guard(Path(config_dir), Path(state_dir), **options)
+    if background:
+        threading.Thread(target=guard.watch, daemon=True).start()
 
+    def body() -> dict:
+        data = request.get_json(force=True, silent=True)
+        return data if isinstance(data, dict) else {}
 
-def decide(payload: dict, book: Book | None = None, now: float | None = None, run=None, lines=None) -> dict:
-    book, now, action = book or Book(), int(now or time.time()), payload.get("action")
-    if action == "ack":
-        ident = payload.get("id")
-        row = book.one("SELECT * FROM alerts WHERE id=? AND state='open'", (ident,)) if isinstance(ident, int) and not isinstance(ident, bool) else None
-        if row is None:
-            raise GuardError("Cette alerte est déjà traitée")
-        book.db.execute("UPDATE alerts SET state='done', actor=? WHERE id=?", (str(payload.get("actor") or "root")[:120], ident))
-        if row["kind"] in ("forward", "hide"):
-            book.db.execute("INSERT OR IGNORE INTO accepted VALUES(?,?,?)", (row["account"], row["kind"], row["target"]))
-            flow.audit("guard.accept", payload, account=row["account"], kind=row["kind"], target=row["target"])
-            message = "Filtre accepté : il ne sera plus signalé tant qu'il ne change pas"
-        else:
-            if not book.one("SELECT 1 FROM holds WHERE account=?", (row["account"],)):
-                book.db.execute("INSERT OR REPLACE INTO pardon VALUES(?,?)", (row["account"], now))
-            flow.audit("guard.ack", payload, account=row["account"], kind=row["kind"])
-            message = "Alerte traitée"
-    else:
-        account = payload.get("account")
-        accounts = {a["address"] for a in identity.load_effective(cfg=boxes.load_config())["accounts"]} | {r["account"] for r in book.all("SELECT account FROM holds")}
-        if not isinstance(account, str) or account not in accounts:
-            raise GuardError("Compte inconnu")
-        with contextlib.suppress(GuardError, OSError):      # envois de la dernière minute : sans eux, ils resteraient dans « hold » pour toujours
-            catch_up(book, accounts, lines)
-        if action == "hold":
-            if not hold(book, account, payload, now, run):
-                raise GuardError("Les envois de ce compte sont déjà en attente")
-            message = f"Les envois de {account} attendent votre décision"
-        elif action in ("release", "delete"):
-            if not book.one("SELECT 1 FROM holds WHERE account=?", (account,)):
-                raise GuardError("Les envois de ce compte ne sont pas en attente")
-            count = end_hold(book, account, "-H" if action == "release" else "-d", payload, now, run)
-            message = f"{count} message(s) de {account} {'relâché(s)' if action == 'release' else 'supprimé(s)'}. Le compte peut de nouveau envoyer"
-        else:
-            raise GuardError("Action inconnue")
-    publish(book)
-    return {"ok": True, "message": message}
+    def text(data: dict, name: str, limit: int = 254) -> str:
+        value = data.get(name)
+        return value[:limit] if isinstance(value, str) else ""
 
+    def login(data: dict) -> str:
+        return text(data, "login").strip().lower()
 
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="spambuntu-boxes-guard", description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=("scan", "list", "decide"))
-    cmd = ap.parse_args(argv).cmd
-    try:
-        if os.geteuid() != 0:
-            raise GuardError("Cette commande doit être exécutée en root")
-        import spambuntu_audit as auditlog
-        payload = auditlog.read_stdin() if cmd == "decide" else {}
-        with open(boxes.STATE_DIR / "guard.lock", "a", encoding="ascii") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            result = scan() if cmd == "scan" else listing() if cmd == "list" else decide(payload)
-    except Exception as exc:                                # noqa: BLE001 - la console attend toujours une réponse lisible
-        known = isinstance(exc, (GuardError, flow.FlowError, boxes.BoxesError, auditlog.AuditError))
-        result = {"ok": False, "error": str(exc) if known else f"Surveillance indisponible ({type(exc).__name__})"}
-        print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
-    print(json.dumps(result, ensure_ascii=False))
-    return 0 if result["ok"] else 1
+    @app.post("/politique")
+    def policy():
+        data, command = body(), request.args.get("command")
+        service, mark = text(data, "protocol", 20), text(data, "pwhash", 16)
+        if command == "allow":
+            ok = guard.allow(text(data, "remote", 60), login(data), mark)
+            return jsonify(status=0 if ok else -1, msg="" if ok else "Trop d'essais : attendez")
+        # Annuaire ou service de connexion injoignable : ce n'est pas un mauvais mot de passe.
+        if command == "report" and text(data, "fail_type", 20) != "internal":
+            guard.event(service, login(data), text(data, "remote", 60), data.get("success") is True, mark, "", data.get("policy_reject") is True, final=service != "webmail")
+        return jsonify(status=0, msg="")
+
+    @app.post("/evenement")
+    def event():
+        data = body()
+        guard.event(text(data, "service", 20), login(data), text(data, "remote", 60), data.get("success") is True, text(data, "pwhash", 16), text(data, "method", 20),
+                    data.get("policy_reject") is True, data.get("final") is not False)
+        return jsonify(ok=True)
+
+    @app.post("/avis")
+    def notice():
+        data = body()
+        return jsonify(ok=guard.changed(text(data, "kind", 20), login(data), text(data, "remote", 60), text(data, "by", 20)))
+
+    @app.get("/blocages")
+    def blocks():
+        return jsonify(blocks=guard.blocks())
+
+    @app.post("/deblocage")
+    def unblock():
+        try:
+            network = str(ipaddress.ip_network(text(body(), "network", 60), strict=False))
+        except ValueError:
+            return jsonify(ok=False), 400
+        return jsonify(ok=guard.unblock(network))
+
+    @app.get("/journal")
+    def journal():
+        page = request.args.get("page", "1")
+        return jsonify(guard.journal.page(request.args.get("user", "")[:254].strip().lower(), bool(request.args.get("failed")), int(page) if re.fullmatch(r"[1-9][0-9]{0,5}", page) else 1))
+
+    return app
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if sys.argv[1:] != ["mail"]:
+        sys.exit("Usage : spambuntu_boxes_guard.py mail")
+    remaining = send_mail(STATE_DIR / "avis", CONFIG_DIR)
+    if remaining:
+        log(f"{remaining} avis non envoyés, nouvel essai plus tard")
