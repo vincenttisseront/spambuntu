@@ -20,6 +20,8 @@ if [ -f "$DOVECOT/dovecot.conf" ] && ! grep -q '^# Géré par Spambuntu' "$DOVEC
     [ -e "$DOVECOT/dovecot.conf.ubuntu" ] || cp -p "$DOVECOT/dovecot.conf" "$DOVECOT/dovecot.conf.ubuntu"
 fi
 install -m 0644 "$HERE/dovecot/dovecot.conf" "$DOVECOT/dovecot.conf"
+# IPv6 désactivé dans le noyau : Dovecot refuserait de démarrer, comme nginx plus bas.
+if [ -z "$D" ] && [ ! -e /proc/net/if_inet6 ]; then sed -i 's/^listen = \*, ::$/listen = */' "$DOVECOT/dovecot.conf"; fi
 install -m 0644 "$HERE/dovecot/avant.sieve" "$DOVECOT/spambuntu/sieve/avant.sieve"
 if [ ! -e "$DOVECOT/spambuntu/users" ]; then           # rempli par « spambuntu-boxes apply »
     install -m 0640 /dev/null "$DOVECOT/spambuntu/users"
