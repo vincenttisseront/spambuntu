@@ -219,7 +219,7 @@ def test_evaluate_every_check(state, monkeypatch):
             "disks": [{"path": "/", "percent": 97, "inodes": 1}, {"path": "/boot", "percent": 10, "inodes": 90}], "memory": {"percent": 99}, "host": {"synced": False},
             "signatures": [{"name": "ClamAV", "age_days": 9}], "certificates": [{"name": "Console", "path": "/x", "days": -2}, {"name": "Portail", "path": "/y", "days": 200}],
             "external": [{"key": k, "name": k, "target": "t", "state": "error", "detail": "Pas de réponse"} for k in ("relay:a", "ai", "siem", "worker:1")],
-            "nodes": [{"name": "boites", "online": True, "created": now, **health.nodes.clean_report({"courrier": {"alerts": 2}})}]}
+            "nodes": [{"id": "0" * 12, "name": "boites", "online": True, "created": now, **health.nodes.clean_report({"courrier": {"alerts": 2}})}]}
     found = {p["check"]: p["severity"] for p in alerts.evaluate(snap, CFG, {"audit_altered": "n° 3 modifié"}, now)}
     assert set(found) == set(config.get("alerts").CHECKS) - {"update"} and found["disk"] in ("critical", "warning") and found["certificate"] == "critical"
     assert alerts.evaluate({}, CFG, {}, now + 7200) == [] or {p["check"] for p in alerts.evaluate({}, CFG, {}, now + 7200)} <= {"login", "backup"}
