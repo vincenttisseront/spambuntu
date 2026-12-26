@@ -1390,7 +1390,7 @@ table.list td.addr a:hover { text-decoration: underline; }
 /* ---------------------------------------------------------------- assistants pas à pas (static/wizard.js) */
 .form fieldset[data-step] { border: 0; padding: 0; margin: 0; min-width: 0; }
 .form fieldset[data-step] > legend { float: left; width: 100%; padding: 0; margin: 1.25rem 0 .5rem; font-size: 1.05rem; font-weight: 600; }
-.form fieldset[data-step] > legend + * { clear: both; }
+.form fieldset[data-step] > legend ~ * { clear: both; }
 .form.wizard-on fieldset[data-step] > legend { margin-top: 0; }
 .wizard-intro { margin: 0 0 .5rem; max-width: 70ch; }
 .wizard-steps { display: flex; gap: .35rem; list-style: none; margin: -1.1rem -1.25rem 1.1rem; padding: .6rem 1.25rem; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: thin; }
@@ -1416,10 +1416,25 @@ table.list td.addr a:hover { text-decoration: underline; }
 .review dt { color: var(--muted); }
 .review dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
 .review .changed { margin-left: .5rem; background: var(--warning-bg); color: var(--amber); }
+.form.wizard-on h2 ~ .wizard-steps, .card > .form.wizard-on:not(:first-child) .wizard-steps, .card .form.wizard-on .wizard-steps { margin-top: 0; padding-top: 0; }
+.wizard-on h3 { margin: 1.25rem 0 .4rem; }
+.rows.rows-people .rows-row { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.2fr) 2.1rem; }
+.rows.rows-server .rows-row { grid-template-columns: minmax(0, 1fr) 6rem 2.1rem; }
+.rows.rows-language .rows-row { grid-template-columns: minmax(0, 1fr) 9rem 2.1rem; }
+.rows.rows-people { max-width: none; }
+.edit-table td.act { width: 2.6rem; padding-right: 0; }
+.map-row:has(> .iconbtn) { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) 2.1rem; align-items: center; }
+details.fold { padding-top: 0; padding-bottom: 0; }
+details.fold > summary { margin: 0 -1.25rem; padding: .85rem 1.25rem; color: var(--text); font-weight: 600; cursor: pointer; }
+details.fold[open] > summary { border-bottom: 1px solid var(--line); margin-bottom: 1rem; }
+details.fold[open] { padding-bottom: 1.1rem; }
 @media (max-width: 40rem) {
+  .edit-table td.act { display: block; width: auto; }
   .wizard-steps button:not([aria-current]) .t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .rows-head { display: none; }
   .rows.cols-2 .rows-row, .rows.cols-3 .rows-row { grid-template-columns: minmax(0, 1fr) 2.1rem; }
+  .map-row:has(> .iconbtn) { grid-template-columns: minmax(0, 1fr) 2.1rem; }
+  .map-row:has(> .iconbtn) select { grid-column: 1; }
   .rows-row .cell { grid-column: 1; }
   .rows .cell span { position: static; display: block; width: auto; height: auto; clip-path: none; color: var(--muted); font-size: .85rem; }
   .rows-row .iconbtn { grid-column: 2; grid-row: 1; }

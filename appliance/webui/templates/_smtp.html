@@ -7,8 +7,8 @@
 <select name="{{ name }}" aria-label="{{ label }}">{% for key, text in choices %}<option value="{{ key }}"{% if key == value %} selected{% endif %}>{{ text }}</option>{% endfor %}</select>
 {%- endmacro %}
 
-{% macro cell_input(name, label, value='', type='text', placeholder='', min='', max='', step='') -%}
-<input name="{{ name }}" aria-label="{{ label }}" type="{{ type }}" value="{{ value }}" autocomplete="off" spellcheck="false"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if min != '' %} min="{{ min }}"{% endif %}{% if max != '' %} max="{{ max }}"{% endif %}{% if step != '' %} step="{{ step }}"{% endif %}>
+{% macro cell_input(name, label, value='', type='text', placeholder='', min='', max='', step='', check='') -%}
+<input name="{{ name }}" aria-label="{{ label }}" type="{{ type }}" value="{{ value }}" autocomplete="off" spellcheck="false"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if min != '' %} min="{{ min }}"{% endif %}{% if max != '' %} max="{{ max }}"{% endif %}{% if step != '' %} step="{{ step }}"{% endif %}{% if check %} data-check="{{ check }}"{% endif %}>
 {%- endmacro %}
 
 {% macro steps(items) -%}
