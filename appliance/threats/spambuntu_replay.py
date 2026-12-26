@@ -258,7 +258,7 @@ def request(data: bytes) -> tuple:
     """Demande de la console, revalidée ici : (règle, règle remplacée, rang). Lève RulesError."""
     try:
         raw = json.loads(data)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise rulescfg.RulesError("Demande illisible") from None
     if not isinstance(raw, dict) or set(raw) - {"rule", "original", "position"}:
         raise rulescfg.RulesError("Demande mal formée")
