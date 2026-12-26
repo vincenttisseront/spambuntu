@@ -19,13 +19,16 @@
 </section>
 {% endif %}
 {% if can('boxes.write') %}
-<form method="post" action="{{ url_for('boites.imap_files_send') }}" enctype="multipart/form-data" class="card form">{{ f.csrf() }}
-  <h2>Envoyer des fichiers</h2>
-  {{ f.text('address', 'Compte de ce nœud', address, placeholder='jean@exemple.fr', required=True) }}
+<form method="post" action="{{ url_for('boites.imap_files_send') }}" enctype="multipart/form-data" class="card form" data-wizard="{{ 'edit' if error else 'create' }}">{{ f.csrf() }}
+  {% call f.step('Compte', 'À qui sont ces agendas et ces contacts ?') %}
+  {{ f.text('address', 'Compte de ce nœud', address, placeholder='jean@exemple.fr', required=True, check='email') }}
+  {% endcall %}
+  {% call f.step('Fichiers', 'Quels fichiers importer ?') %}
   <div class="field"><label for="f-files">Fichiers ICS ou VCF</label>
     <input id="f-files" name="files" type="file" accept=".ics,.vcf,text/calendar,text/vcard" multiple required aria-describedby="h-files">
     <p class="hint-text" id="h-files">20 fichiers et 40 Mo au plus. Importer deux fois le même fichier n'ajoute rien ; un rendez-vous modifié ou supprimé ici depuis reste tel quel.</p></div>
-  <div class="actions form-actions"><button type="submit" class="primary">Analyser</button></div>
+  {% endcall %}
+  {{ f.save('Analyser') }}
 </form>
 {% endif %}
 {% endblock %}

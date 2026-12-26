@@ -15,10 +15,14 @@
   {% elif inside.waiting %}<p class="muted">{{ inside.waiting }} message(s) entre boîtes en attente de la passerelle.</p>{% endif %}
   <p>Un compte piraté écrit d'abord aux collègues, et aucun filtre ne voit ces messages : ils passent d'une boîte à l'autre sans quitter ce nœud. Avec ce réglage, ils font
     l'aller-retour par la passerelle, qui arrête les programmes malveillants, l'hameçonnage et les pièces que vous refusez.</p>
-  <form method="post" action="{{ url_for('boites.protection_save') }}">{{ f.csrf() }}
-    {{ f.toggle('internal', 'Faire passer le courrier entre boîtes par la passerelle', cfg.internal, 'Si la passerelle est arrêtée, ce courrier attend son retour au lieu d\'être remis tout de suite.') }}
-    {{ f.select('notify', 'Compte à prévenir', [('', 'Personne : je consulte cette page')] + choices, cfg.notify, 'Il reçoit un courriel quand ce courrier attend, ou quand un compte surveillé paraît compromis. Le message est remis sur ce nœud, même si la passerelle est arrêtée.') }}
-    {% if can('boxes.write') %}{{ f.save() }}{% endif %}
-  </form>
 </section>
+<form method="post" action="{{ url_for('boites.protection_save') }}" class="card form" data-wizard="{{ 'edit' if cfg.internal or error else 'create' }}">{{ f.csrf() }}
+  {% call f.step('Filtrage', 'Faut-il filtrer le courrier entre collègues ?') %}
+  {{ f.toggle('internal', 'Faire passer le courrier entre boîtes par la passerelle', cfg.internal, 'Si la passerelle est arrêtée, ce courrier attend son retour au lieu d\'être remis tout de suite.') }}
+  {% endcall %}
+  {% call f.step('Avis', 'Qui prévenir en cas de problème ?') %}
+  {{ f.select('notify', 'Compte à prévenir', [('', 'Personne : je consulte cette page')] + choices, cfg.notify, 'Il reçoit un courriel quand ce courrier attend, ou quand un compte surveillé paraît compromis. Le message est remis sur ce nœud, même si la passerelle est arrêtée.') }}
+  {% endcall %}
+  {% if can('boxes.write') %}{{ f.save() }}{% endif %}
+</form>
 {% endblock %}

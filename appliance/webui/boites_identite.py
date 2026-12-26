@@ -139,7 +139,7 @@ def routes(bp, kit, working_config) -> None:
             except boxcfg.BoxesError as exc:
                 error = str(exc)
         if error:
-            return sso_page_for(current["oidc"], error, 422, windows=raw)
+            return sso_page_for(current["oidc"], error, 422, windows=raw, windows_error=True)
         current_app.extensions["spambuntu"].audit("config.update", section="connexion-windows", fields=[*changed_fields(current["kerberos"], checked["kerberos"]), *(["keytab"] if data else [])])
         kit.flash("success", "Réglages appliqués. Le webmail redémarre : comptez une vingtaine de secondes.")
         return redirect(url_for("boites.sso_page"))

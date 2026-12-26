@@ -15,15 +15,18 @@
 </section>
 {% endif %}
 
-<form method="post" action="{{ url_for('boites.factors_save') }}" class="card form">
-  <h2>Réglages</h2>{{ f.csrf() }}
+<form method="post" action="{{ url_for('boites.factors_save') }}" class="card form" data-wizard="{{ 'edit' if enabled or error else 'create' }}">{{ f.csrf() }}
+  {% call f.step('Activation', 'Proposer un second facteur ?') %}
   {{ f.toggle('enabled', 'Permettre la double authentification', cfg.enabled, 'Un code du téléphone en plus du mot de passe, pour ouvrir le webmail. Chacun la règle à l\'adresse ci-dessous. À la première activation, la page de connexion du webmail change et les sessions ouvertes se ferment.') }}
   <pre class="preview">https://{{ hostname or 'NOM-D-HÔTE' }}/sso/compte</pre>
-  {{ f.select('required', 'Obligatoire pour', (('none', 'Personne : chacun choisit'), ('list', 'Les comptes ci-dessous'), ('all', 'Tous les comptes')), cfg.required) }}
-  {{ f.lines('accounts', 'Comptes concernés', cfg.accounts, 'Une adresse par ligne, si vous avez choisi « Les comptes ci-dessous ».', 3, 'prenom.nom@exemple.fr') }}
-  <p class="hint-text">Le mot de passe habituel d'un compte protégé n'ouvre plus Outlook, les téléphones ni les agendas. Chaque appareil reçoit un mot de passe d'application, que la personne crée elle-même. Prévenez-la avant de rendre la double authentification obligatoire : la première connexion au webmail lui demande de l'activer.</p>
   <p class="hint-text">Connexion unique : le second facteur est celui de votre fournisseur d'identité, imposez-le chez lui. Session Windows : le code est demandé aussi.</p>
-  {% if ask_confirm %}{{ f.check('confirm', 'Je confirme : ces comptes devront créer des mots de passe d\'application pour leurs logiciels.', False) }}{% endif %}
+  {% endcall %}
+  {% call f.step('Comptes', 'Pour qui est-elle obligatoire ?') %}
+  {{ f.select('required', 'Obligatoire pour', (('none', 'Personne : chacun choisit'), ('list', 'Les comptes que je choisis'), ('all', 'Tous les comptes')), cfg.required) }}
+  <div data-show-if="required=list">{{ f.lines('accounts', 'Comptes concernés', cfg.accounts, '', 3, 'prenom.nom@exemple.fr', list='email', raw='Une adresse par ligne.', required=True) }}</div>
+  <p class="hint-text">Le mot de passe habituel d'un compte protégé n'ouvre plus Outlook, les téléphones ni les agendas. Chaque appareil reçoit un mot de passe d'application, que la personne crée elle-même. Prévenez-la avant de rendre la double authentification obligatoire : la première connexion au webmail lui demande de l'activer.</p>
+  {% endcall %}
+  {% if ask_confirm %}{{ f.confirm_step('Je confirme : ces comptes devront créer des mots de passe d\'application pour leurs logiciels.') }}{% endif %}
   {{ f.save() }}
 </form>
 

@@ -22,8 +22,8 @@
 </section>
 {% endif %}
 
-<form method="post" action="{{ url_for('boites.access_save') }}" class="card form">
-  <h2>Essais de mots de passe</h2>{{ f.csrf() }}
+<form method="post" action="{{ url_for('boites.access_save') }}" class="card form" data-wizard="{{ 'edit' if enabled or error else 'create' }}">{{ f.csrf() }}
+  {% call f.step('Blocage', 'Quand bloquer une adresse ?') %}
   {{ f.toggle('enabled', 'Bloquer les adresses qui essaient des mots de passe', cfg.enabled, 'Courrier, envoi, webmail, agendas et console. À la première activation, la page de connexion du webmail change et les sessions ouvertes se ferment.') }}
   <div class="grid">
     {{ f.number('failures', 'Mots de passe différents refusés', cfg.failures, 5, 100, hint='Un logiciel resté sur l\'ancien mot de passe répète le même : il ne compte qu\'une fois.') }}
@@ -31,12 +31,15 @@
     {{ f.number('block_minutes', 'Durée du blocage', cfg.block_minutes, 1, 1440, unit='minutes', hint='Doublée à chaque récidive, jusqu\'à un jour.') }}
   </div>
   <p class="hint-text">Une adresse d'où une personne s'est connectée depuis 30 jours, comme celle d'un bureau, n'est jamais coupée. Seuls les essais sur le compte visé sont refusés, et son mot de passe habituel continue de passer. La passerelle et SSH ne sont jamais bloqués.</p>
-  {{ f.lines('exceptions', 'Exceptions', cfg.exceptions, 'Un réseau ou une adresse par ligne, jamais bloqués. Ajoutez vos bureaux et le poste d\'où vous administrez. Votre adresse actuelle : ' ~ client, 4, '203.0.113.5') }}
-
-  <h2>Avis</h2>
+  {% endcall %}
+  {% call f.step('Exceptions', 'Quelles adresses ne jamais bloquer ?') %}
+  {{ f.lines('exceptions', 'Exceptions', cfg.exceptions, 'Ajoutez vos bureaux et le poste d\'où vous administrez. Votre adresse actuelle : ' ~ client, 4, '203.0.113.5', list='network', raw='Un réseau ou une adresse par ligne.') }}
+  {% endcall %}
+  {% call f.step('Avis', 'Qui prévenir, et combien de temps garder le journal ?') %}
   {{ f.toggle('notify_user', 'Prévenir la personne d\'une connexion inhabituelle', cfg.notify_user, 'Un courriel quand sa boîte s\'ouvre depuis un réseau jamais utilisé. Les sept premiers jours servent à apprendre ses habitudes.') }}
-  {{ f.text('admin_email', 'Adresse de l\'administrateur', cfg.admin_email, 'Reçoit les blocages, les attaques et les connexions suspectes. Vide : aucun avis.', type='email') }}
+  {{ f.text('admin_email', 'Adresse de l\'administrateur', cfg.admin_email, 'Reçoit les blocages, les attaques et les connexions suspectes. Vide : aucun avis.', type='email', check='email') }}
   {{ f.number('retention_days', 'Conserver le journal des connexions', cfg.retention_days, 7, 365, unit='jours', hint='Il contient des adresses IP : des données personnelles.') }}
+  {% endcall %}
   {{ f.save() }}
 </form>
 {% endblock %}

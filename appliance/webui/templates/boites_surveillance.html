@@ -38,15 +38,20 @@
 </section>
 {% endif %}
 
-<form method="post" action="{{ url_for('boites.guard_save') }}" class="card form">{{ f.csrf() }}
-  <h2>Surveillance</h2>
+<form method="post" action="{{ url_for('boites.guard_save') }}" class="card form" data-wizard="{{ 'edit' if cfg.enabled or error else 'create' }}">{{ f.csrf() }}
+  {% call f.step('Surveillance', 'Repérer les comptes piratés ?') %}
   {{ f.toggle('enabled', 'Surveiller les comptes', cfg.enabled, 'Envois en nombre, adresses refusées en série, filtres qui expédient le courrier à l\'extérieur ou le cachent à l\'utilisateur. Les destinataires sont comptés, jamais enregistrés en clair.') }}
+  {% endcall %}
+  {% call f.step('Seuils', 'À partir de quand alerter ?', 'Les valeurs proposées conviennent à la plupart des organisations.') %}
   <div class="grid">
     {{ f.number('recipients_hour', 'Destinataires par heure', cfg.recipients_hour, 10, 100000, hint='Au-delà, alerte. Après sept jours, un envoi cinq fois plus gros que d\'habitude, surtout vers des inconnus, alerte aussi à partir de 50.') }}
     {{ f.number('rejects_hour', 'Adresses refusées par heure', cfg.rejects_hour, 3, 10000, hint='Un pirate écrit à des listes périmées : les refus s\'accumulent.') }}
   </div>
+  {% endcall %}
+  {% call f.step('Réaction', 'Que faire quand un compte alerte ?') %}
   {{ f.toggle('hold', 'Mettre aussi les envois du compte en attente', cfg.hold, 'Pour les envois en nombre et les refus en série. Rien n\'est perdu : vous relâchez ou supprimez. Sans ce réglage, vous êtes seulement prévenu.') }}
   <p class="muted small">Le compte à prévenir par courriel se choisit dans l'onglet <a href="{{ url_for('boites.protection_page') }}">Courrier interne</a>.</p>
+  {% endcall %}
   {% if can('boxes.write') %}{{ f.save() }}{% endif %}
 </form>
 
@@ -57,13 +62,22 @@
     {% for a in allow %}<tr><td class="addr">{{ a.account }}</td><td>{% if a.over %}terminé{% elif a.until %}{{ ((a.until - 60)|timestamp)[:10] }}{% else %}sans limite{% endif %}</td><td class="num">{{ a.limit or 'sans plafond' }}</td><td>{{ a.note }}</td>
       <td>{% if can('boxes.write') %}<form method="post" action="{{ url_for('boites.guard_disallow') }}">{{ f.csrf() }}<input type="hidden" name="account" value="{{ a.account }}"><button type="submit">Retirer</button></form>{% endif %}</td></tr>{% endfor %}
   </tbody></table></div>{% endif %}
-  {% if can('boxes.write') and choices %}<form method="post" action="{{ url_for('boites.guard_allow') }}" class="form">{{ f.csrf() }}
-    <div class="grid">
-      {{ f.select('account', 'Compte', choices, '') }}
-      {{ f.text('until', 'Jusqu\'au (facultatif)', '', 'Dernier jour compris.', type='date') }}
-      {{ f.number('limit', 'Destinataires par heure au plus', 0, 0, 1000000, hint='0 : sans plafond.') }}
-      {{ f.text('note', 'Motif (facultatif)', '') }}
-    </div>
-    <div class="actions"><button type="submit">{{ icon('plus') }}Autoriser</button></div></form>{% endif %}
 </section>
+{% if can('boxes.write') and choices %}
+{% call f.adder('Autoriser un envoi en nombre', id='autoriser') %}
+<form method="post" action="{{ url_for('boites.guard_allow') }}" class="form" data-wizard="create">{{ f.csrf() }}
+  {% call f.step('Compte', 'Qui va envoyer beaucoup de messages ?') %}
+  {{ f.select('account', 'Compte', choices, '') }}
+  {{ f.text('note', 'Motif', '', 'Facultatif. Par exemple : lettre d\'information.') }}
+  {% endcall %}
+  {% call f.step('Limites', 'Jusqu\'à quand, et combien ?') %}
+  <div class="grid">
+    {{ f.text('until', 'Dernier jour compris', '', 'Vide : sans limite de durée.', type='date') }}
+    {{ f.number('limit', 'Destinataires par heure au plus', 0, 0, 1000000, hint='0 : sans plafond.') }}
+  </div>
+  {% endcall %}
+  {{ f.save('Autoriser') }}
+</form>
+{% endcall %}
+{% endif %}
 {% endblock %}
