@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_auth.html" import copy %}
+{% from "_boites.html" import apply_banner %}
+{% block title %}Outlook de {{ box.address }} · Spambuntu{% endblock %}
+{% block content %}
+<p class="back"><a class="btn" href="{{ url_for('boites.account_edit', address=box.address) }}">{{ icon('arrow-left') }}{{ box.address }}</a></p>
+<h1>Configurer Outlook</h1>
+{{ apply_banner(apply, csrf_token) }}
+{% if not ready %}
+<section class="card empty"><p>Renseignez d'abord un nom d'hôte complet : c'est l'adresse qu'Outlook contacte.</p>
+  <a class="btn primary" href="{{ url_for('boites.settings_page') }}">{{ icon('settings') }}Réglages</a></section>
+{% elif not box.enabled %}
+<section class="card empty"><p>Ce compte est désactivé : il ne peut pas se connecter. Réactivez-le pour configurer Outlook.</p></section>
+{% else %}
+<section class="card">
+  <h2>Outlook classique pour Windows</h2>
+  {% if cfg.outlook %}
+  <ol>
+    <li>Sur le poste, ouvrez l'adresse ci-dessous et téléchargez l'outil.</li>
+    <li>Extrayez l'archive, puis ouvrez « Installer ».</li>
+    <li>Saisissez {{ box.address }} et le mot de passe du compte.</li>
+  </ol>
+  <div class="auth-field"><span class="muted small">Page</span><code id="ol-page">{{ page_url }}</code>{{ copy('ol-page', "Copier l'adresse") }}</div>
+  {% else %}
+  <p>L'outil qui prépare Outlook n'est pas publié. Activez sa page de téléchargement, puis revenez ici.</p>
+  <a class="btn primary" href="{{ url_for('boites.outlook_page') }}">{{ icon('settings') }}Page Outlook</a>
+  {% endif %}
+</section>
+<section class="card">
+  <h2>Réglages à saisir à la main</h2>
+  <dl class="facts">
+    <dt>Réception</dt><dd>IMAP, {{ hostname }}, port {{ ports.imap }}, SSL/TLS</dd>
+    <dt>Envoi</dt><dd>SMTP, {{ hostname }}, port {{ ports.smtp }}, SSL/TLS, avec authentification</dd>
+    <dt>Identifiant</dt><dd>{{ box.address }}</dd>
+    <dt>Agendas et contacts</dt><dd>{{ dav_url }}</dd>
+  </dl>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='auth.js') }}" defer></script>{% endblock %}

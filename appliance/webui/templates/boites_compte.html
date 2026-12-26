@@ -3,7 +3,7 @@
 {% from "_boites.html" import apply_banner %}
 {% block title %}{{ account.address if existing else 'Nouveau compte' }} · Spambuntu{% endblock %}
 {% block content %}
-<p class="back"><a class="btn" href="{{ url_for('boites.accounts_page') }}">{{ icon('arrow-left') }}Comptes</a>{% if existing %} <a class="btn" href="{{ url_for('boites.mobile_page', address=account.address) }}">{{ icon('phone') }}Configurer un mobile</a>{% endif %}</p>
+<p class="back"><a class="btn" href="{{ url_for('boites.accounts_page') }}">{{ icon('arrow-left') }}Comptes</a>{% if existing %} <a class="btn" href="{{ url_for('boites.mobile_page', address=account.address) }}">{{ icon('phone') }}Configurer un mobile</a> <a class="btn" href="{{ url_for('boites.outlook_account', address=account.address) }}">{{ icon('plug') }}Configurer Outlook</a>{% endif %}</p>
 <h1>{{ account.address if existing else 'Nouveau compte' }}</h1>
 {{ apply_banner(apply, csrf_token) }}
 {% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}

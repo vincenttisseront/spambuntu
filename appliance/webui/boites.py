@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 from flask import Blueprint, abort, current_app, make_response, redirect, render_template, request, url_for
 
 import boites_migration
+import boites_outlook
 import listing
 import mobiles
 import qrsvg
@@ -227,7 +228,9 @@ def register(app, kit) -> None:
     kit.nav("Courrier", "aliases", "Alias", "link", "boites.aliases_page", order=20)
     kit.nav("Courrier", "domains", "Domaines", "globe", "boites.domains_page", order=30)
     kit.nav("Configuration", "settings", "Réglages", "settings", "boites.settings_page", order=10)
+    kit.nav("Configuration", "outlook", "Outlook", "plug", "boites.outlook_page", order=15)
     kit.nav("Configuration", "migration", "Migration", "download", "boites.migration_page", order=20)
+    boites_outlook.register(app)
 
     @app.get("/")
     @kit.require("dashboard.read")
@@ -523,4 +526,5 @@ def create_blueprint(kit) -> Blueprint:
         return redirect(url_for("boites.settings_page"))
 
     boites_migration.routes(bp, kit)
+    boites_outlook.routes(bp, kit, working_config, apply_state)
     return bp
