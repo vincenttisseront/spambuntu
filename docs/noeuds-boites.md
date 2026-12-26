@@ -57,6 +57,9 @@ Des deux côtés, bouton **Rompre l'appairage** (nœud : aussi `sudo spambuntu-b
 gardent leur destination : changez-la dans Messagerie si besoin. Rompu depuis le nœud, la passerelle déclarée avant l'appairage revient ; s'il n'y en
 avait pas, le courrier sortant attend. Rompu depuis la passerelle, le nœud l'apprend à l'annonce suivante et l'affiche ; son courrier sortant est refusé d'ici là.
 
+**Avant de revenir à une version sans appairage** (retour arrière d'une mise à jour), rompez l'appairage depuis la passerelle : sinon l'adresse du nœud
+resterait dans ses réseaux de confiance, sans la restriction qui la limite à ses domaines.
+
 ## Pour les développeurs
 `mail/spambuntu_nodes.py` (décisions, root), `mail/spambuntu_nodes_gw.py` (service), `config/sections/nodes.py` (tables Postfix), `boxes/spambuntu_boxes_link.py` (nœud).
 Unités : `spambuntu-nodes.service`, `spambuntu-nodes-sync.{service,path,timer}` ; nœud : `spambuntu-boxes-link.{service,path,timer}`. Huit nœuds au plus. Sans appairage, le port 8446 reste
