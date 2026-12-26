@@ -548,9 +548,11 @@ def plan(cfg: dict, p=Path) -> tuple:
     accounts = sso_accounts(cfg, managed, protection, enrolled)
     webmail, locked = [], []
     for account in cfg["accounts"]:
-        if account["enabled"] and account["address"] not in managed and access.protected(protection, account["address"], enrolled):
-            webmail.append(f"{account['address']}:{account['password_hash']}::::::\n")
-            account = {**account, "password_hash": marker(_stamp(account))}     # IMAP, envoi : plus aucun mot de passe principal
+        if account["enabled"] and access.protected(protection, account["address"], enrolled):
+            if account["address"] not in managed:
+                webmail.append(f"{account['address']}:{account['password_hash']}::::::\n")
+            # IMAP, envoi : plus aucun mot de passe principal. L'empreinte change, y compris pour un compte de l'annuaire : les connexions déjà ouvertes sont fermées.
+            account = {**account, "password_hash": marker(hashlib.sha256(f"protégé|{_stamp(account)}".encode()).hexdigest()[:32])}
         locked.append(account)
     cfg = {**cfg, "accounts": locked}
     dovecot = DOVECOT_TEMPLATE.replace("@INTROSPECTION@", textwrap.indent(INTROSPECTION, "  "))

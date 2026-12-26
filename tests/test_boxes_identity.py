@@ -454,3 +454,13 @@ def test_factors_travel_with_the_backup(factors):
     access.cmd_apply({"settings": {"two_factor": {"enabled": True}}})
     assert access.export_factors() and oct(access.EXPORT_PATH.stat().st_mode & 0o777) == "0o600"
     assert access.import_factors() and not access.EXPORT_PATH.exists() and factors.calls[-1][1] == "import"
+
+
+def test_protected_directory_account_loses_its_open_connections(factors):
+    configure(factors)
+    identity.cmd_sync(found(["marie@exemple.fr"]))
+    factors.calls.clear()
+    access.cmd_apply({"settings": {"two_factor": {"enabled": True, "required": "list", "accounts": ["marie@exemple.fr"]}}, "confirm": True})
+    assert [c for c in factors.calls if c[:2] == ["doveadm", "kick"]] == [["doveadm", "kick", "marie@exemple.fr"]]
+    assert "marie" not in factors.read(access.WEBMAIL_USERS)                # son mot de passe est dans l'annuaire
+    assert identity.sogo_passwords()["marie@exemple.fr"].startswith("{SSHA512.b64}")
