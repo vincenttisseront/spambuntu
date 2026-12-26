@@ -1,12 +1,13 @@
 """Ordres de la passerelle à un nœud Boîtes (`spambuntu-nodes order`, root). Contrat : docs/noeuds.md ; exécution : boxes/spambuntu_boxes_orders.py.
 
 Root vérifie le ticket du compte et son droit, signe l'ordre, le dépose dans ORDERS et attend la réponse. Le service exposé (spambuntu_nodes_gw.py)
-lit ORDERS sans pouvoir y écrire : il transmet, c'est tout. La réponse, elle, passe par un répertoire qui lui appartient, et vient d'un nœud qui a
-pu être compromis : taille bornée, puis relue champ par champ. Un texte libre du nœud (motif d'erreur, remarque) reste un texte : il s'affiche
+lit ORDERS sans pouvoir y écrire : il transmet, c'est tout. La réponse, elle, passe par un répertoire qui lui appartient : le nœud la signe, pour
+cet ordre-là, et ce service ne peut pas répondre à sa place. Elle vient d'un nœud qui a pu être compromis : taille bornée, puis relue champ par champ. Un texte libre du nœud (motif d'erreur, remarque) reste un texte : il s'affiche
 échappé et ne sert jamais de chemin, d'adresse ni de commande.
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import fcntl
 import json
@@ -28,6 +29,7 @@ ORDERS = Path("/run/spambuntu-nodes")                       # root écrit, le se
 SERIALS = Path("/var/lib/spambuntu/nodes-serials")          # root seul : dernier numéro d'ordre de chaque nœud ; sert aussi de verrou
 KEY = Path("/etc/spambuntu/secrets/relay.pem")
 PREFIX = b"spambuntu-ordre\n"                               # une signature d'ordre ne vaut pour rien d'autre, et inversement (versions signées par la même clé)
+SEAL = b"spambuntu-reponse\n"                             # réponse d'un nœud, signée avec la clé de son certificat
 PROTOCOL = 1
 POLL = 25                                                   # secondes d'une attente du nœud (service)
 PRESENT = 60                                                # sans attente depuis ce délai, le nœud est réputé absent
@@ -128,12 +130,27 @@ def bounded(raw: bytes) -> bool:
     return raw.count(b"[") + raw.count(b"{") <= 200_000 and raw.count(b",") <= 600_000
 
 
-def read_answer(name: str, command: str) -> dict:
-    """Données de la réponse. OrderError si le nœud a refusé, échoué, ou répond n'importe quoi."""
-    raw = nodes.spool_read(name, MAX_RESULT, bounded)
-    if isinstance(raw, dict) and raw.get("ok") is False:
-        raise OrderError(raw["reason"] if raw.get("reason") in REASONS else "node", _line(raw.get("error"), 600) or "Le nœud a refusé sans dire pourquoi")
+def opened(envelope, mark: str, ident: str) -> tuple:
+    """(réponse, signée par le nœud de certificat `mark` pour l'ordre `ident` ?)."""
     try:
+        text = envelope["answer"].encode("utf-8")
+        signed = "signature" in envelope and pki.verify_as(base64.b64decode(envelope["certificate"], validate=True), mark, SEAL + ident.encode("ascii") + b"\n" + text, envelope["signature"])
+        return json.loads(text) if bounded(text) else None, signed
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
+        return None, False
+
+
+def read_answer(name: str, command: str, mark: str, ident: str) -> dict:
+    """Données de la réponse. OrderError si le nœud a refusé, échoué, ou répond n'importe quoi."""
+    raw, signed = opened(nodes.spool_read(name, MAX_RESULT, bounded), mark, ident)
+    if isinstance(raw, dict) and raw.get("ok") is False:
+        said = _line(raw.get("error"), 600) or "Le nœud a refusé sans dire pourquoi"
+        if not signed:                                          # il ne signe pas un ordre qu'il n'a pas pu vérifier ; ou ce n'est pas lui qui répond
+            raise OrderError("node", f"Réponse non signée, à vérifier sur le nœud : {said}"[:600])
+        raise OrderError(raw["reason"] if raw.get("reason") in REASONS else "node", said)
+    try:
+        if raw is not None and not signed:
+            raise OrderError("node", "Cette réponse n'est pas signée par le nœud : elle est refusée" + (". La modification est peut-être faite" if command == "edit" else ""))
         if raw["ok"] is not True:
             raise ValueError
         return CLEAN[command](raw["data"])
@@ -236,7 +253,7 @@ def order(payload: dict) -> dict:
             nodes.audit("node.order", trace, **told(node, command, args))
         try:
             deposit(path, {"id": ident, "order": text, "signature": signature})
-            return read_answer(answered(ident, command), command)
+            return read_answer(answered(ident, command), command, node["fingerprint"], ident)
         except OrderError as exc:
             if right == WRITE:
                 nodes.audit("node.order_failed", trace, **told(node, command, args), reason=exc.reason, error=str(exc)[:200])

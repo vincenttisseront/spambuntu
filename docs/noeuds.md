@@ -58,9 +58,11 @@ nœud vérifie la signature sur le texte reçu, puis :
 | Port 8446, certificat du nœud | Contenu |
 | --- | --- |
 | `POST /v1/wait` | `{"wait", "protocol"}` -> `{"id", "order", "signature"}` dès qu'un ordre arrive, ou 204 au bout de 25 s. Une attente par nœud : la nouvelle remplace l'ancienne |
-| `POST /v1/result?id=<id>` | `{"ok", "data"}` ou `{"ok": false, "reason", "error"}`, 8 Mo au plus ; accepté une fois, seulement du nœud à qui l'ordre `id` est destiné |
+| `POST /v1/result?id=<id>` | `{"answer", "certificate", "signature"}`, 8 Mo au plus ; `answer` est le texte JSON `{"ok", "data"}` ou `{"ok": false, "reason", "error"}` ; accepté une fois, seulement du nœud à qui l'ordre `id` est destiné |
 
 Root dépose l'ordre dans `/run/spambuntu-nodes` (0750, lu par le service, jamais écrit par lui ; en mémoire, car un ordre peut porter une empreinte de mot de passe) et le retire dès la réponse.
+La réponse est signée par le nœud, avec la clé de son certificat (ECDSA P-256), sur `b"spambuntu-reponse\n"`, l'identifiant de l'ordre, un saut de ligne, puis le texte : le service exposé ne
+peut ni l'inventer, ni donner à un ordre la réponse d'un autre. Un nœud ne signe pas un refus quand il n'a pas pu authentifier l'ordre : root affiche ce refus comme « non signé ».
 La réponse passe par le répertoire du service : root la relit champ par champ (`mail/spambuntu_nodes_orders.py`, `CLEAN`) et refuse le tout si un champ attendu est mal formé.
 
 La console n'attend jamais plus de deux nœuds à la fois par processus : les autres pages restent servies.
@@ -86,8 +88,11 @@ revalidée sur la passerelle par `spambuntu_boxes.validate` ; `null` seulement s
 Fermée dès le premier ordre reçu de la passerelle (preuve que le canal marche) : le port 8443 n'est plus ouvert qu'en local. Rouverte par la passerelle, par `sudo spambuntu-boxes-link console open` sur le
 nœud (secours : passerelle en panne), ou dès que l'appairage est rompu. État dans `link.json` (`"console": "auto" | "open" | "closed"`), relu par le pare-feu. Le profil des téléphones (`/mobile/<jeton>`) passe par nginx, port 443.
 
+**Coupure pendant une modification** : l'ordre n'est pas rejoué, mais la configuration écrite sur le nœud est appliquée de nouveau au démarrage de l'agent (ou celle d'avant si Postfix ou
+Dovecot la refuse) : ce que la console affiche est ce que les services appliquent.
+
 `auto` : ouverte, jusqu'au premier ordre valide. `open` : demandée ouverte, un ordre ne la referme pas. `closed` : fermée ; elle repasse en `auto` si la passerelle refuse le certificat du nœud (appris en
-30 secondes au plus). Un état illisible laisse la console ouverte. SSH et les connexions depuis le nœud lui-même ne sont jamais fermés : `ssh -L 8443:127.0.0.1:8443 COMPTE@NŒUD` suffit pour la joindre.
+30 secondes au plus). Un état ou une liaison illisible laisse la console ouverte. SSH et les connexions depuis le nœud lui-même ne sont jamais fermés : `ssh -L 8443:127.0.0.1:8443 COMPTE@NŒUD` suffit pour la joindre.
 
 ### Mises à jour
 Le nœud Boîtes prend la version de la passerelle comme un worker : `GET /v1/update` et `/v1/update/bundle` sur 8446, `updater/spambuntu_update_node.py`, même signature, même contrôle de santé, même

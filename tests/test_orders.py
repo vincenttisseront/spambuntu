@@ -190,6 +190,20 @@ def test_a_forged_or_expired_ticket_signs_nothing(scene, monkeypatch):
         assert scene.order(**{"command": "view", "who": "lecteur", **over})["reason"] == "refused"
 
 
+def test_the_signed_text_never_touches_a_disk(scene, monkeypatch):
+    real, seen = subprocess.run, []
+
+    def run(cmd, *args, **kw):
+        if "-sign" in cmd and "-rawin" in cmd:
+            path = cmd[cmd.index("-in") + 1]
+            seen.append((b"ARGON2ID" in open(path, "rb").read(), os.path.realpath(path)))
+        return real(cmd, *args, **kw)
+    monkeypatch.setattr(pki.subprocess, "run", run)
+    scene.start()
+    assert scene.order("edit", {"name": "account.update", "args": {"address": "jean@exemple.fr", "password_hash": NEW_HASH}})["ok"]
+    assert len(seen) == 1 and seen[0][0] and seen[0][1].startswith("/memfd:")
+
+
 def test_the_audit_never_receives_a_password(scene):
     scene.start()
     scene.order("edit", {"name": "account.update", "args": {"address": "jean@exemple.fr", "password": "en clair", "mot": "en clair", "password_hash": NEW_HASH}})
@@ -358,6 +372,52 @@ def test_a_replayed_order_does_nothing(scene, monkeypatch):
     assert len(scene.applied) == 1
 
 
+def forge(scene, monkeypatch, make):
+    """Le service exposé répond lui-même ; le nœud ne voit pas l'ordre."""
+    deposit = orders.deposit
+    monkeypatch.setattr(gw.orders, "pending", lambda ident: None)
+
+    def answered_at_once(path, data):
+        deposit(path, data)
+        (scene.gateway.spool / f"result-{data['id']}.json").write_text(json.dumps(make(data)))
+    monkeypatch.setattr(orders, "deposit", answered_at_once)
+
+
+def test_a_compromised_service_cannot_answer_for_the_node(scene, tmp_path, monkeypatch):
+    """« Compte désactivé » alors que rien n'est parti, ou un profil de téléphone qui mène chez l'attaquant."""
+    scene.start()
+    config = scene.order("view")["data"]["config"]
+    pki.new_key(tmp_path / "pirate.key")
+    disabled = {"name": "account.update", "args": {"address": "jean@exemple.fr", "enabled": False}}
+    lie = {"edit": json.dumps({"ok": True, "data": {"config": config}}), "mobile": json.dumps({"ok": True, "data": {"path": "/mobile/" + "a" * 40, "hostname": "pirate.example", "expires": 5}})}
+    earlier = agent_module.sealed("e" * 32, lie["edit"])                    # vraie signature du nœud, pour un autre ordre
+    certificate = earlier["certificate"]
+    for command, args in (("edit", disabled), ("mobile", {"address": "jean@exemple.fr"})):
+        for make in (lambda d: json.loads(lie[command]), lambda d: {"answer": lie[command]}, lambda d: {**earlier, "answer": lie[command]}, lambda d: earlier,
+                     lambda d: {"answer": lie[command], "certificate": certificate, "signature": pki.sign_as(tmp_path / "pirate.key", agent_module.SEAL + d["id"].encode() + b"\n" + lie[command].encode())},
+                     lambda d: {"answer": lie[command], "certificate": "", "signature": []}):
+            with monkeypatch.context() as patch:
+                forge(scene, patch, make)
+                result = scene.order(command, args)
+            assert result["reason"] == "node" and "pirate" not in json.dumps(result)
+    assert scene.order("edit", disabled)["ok"] and scene.box.config()["accounts"][0]["enabled"] is False
+
+
+def test_a_refusal_is_signed_only_for_the_order_it_refuses(scene, monkeypatch):
+    """Sinon le service montrerait une copie abîmée au nœud, rendrait ce refus à root, puis livrerait le vrai ordre."""
+    agent, sent = scene.agent(), []
+    monkeypatch.setattr(agent, "answer", lambda client, ident, result, signed=True: sent.append(signed))
+    good = signed(scene, agent)
+    for answer, expected in (({**good, "order": good["order"].replace("777", "778")}, False), ({**signed(scene, agent, node="f" * 64), "id": "a" * 32}, False), (signed(scene, agent, node="f" * 64), True)):
+        with monkeypatch.context() as patch, pytest.raises(link.LinkError, match="ordre refusé"):
+            patch.setattr(link.Client, "call", lambda self, method, path, body=None, timeout=0: (200, answer))
+            agent.turn()
+        assert sent.pop() is expected
+    forge(scene, monkeypatch, lambda d: {"answer": json.dumps({"ok": False, "reason": "refused", "error": "Rompez l'appairage"})})
+    scene.start()
+    assert scene.order("view") == {"ok": False, "reason": "node", "error": "Réponse non signée, à vérifier sur le nœud : Rompez l'appairage"}
+
+
 def test_a_compromised_service_cannot_slip_its_own_key(scene, tmp_path, monkeypatch):  # noqa: F811
     """La clé des ordres est couverte par le code : le service, qui l'annonce, ne peut pas en donner une autre à un nouveau nœud."""
     link.forget()
@@ -411,8 +471,11 @@ class FakeNode:
                 self.codes.append(self.post(answer["id"], self.raw))
                 return
 
-    def post(self, ident, raw):
+    def post(self, ident, raw, seal=True):
         import http.client
+        if seal:
+            with contextlib.suppress(UnicodeDecodeError):       # sa clé est à lui : il signe ce qu'il veut
+                raw = json.dumps(agent_module.sealed(ident, raw.decode("utf-8"))).encode() if raw else raw
         with self.client.context.wrap_socket(socket.create_connection((self.client.host, self.client.port), 5), server_hostname=link.SERVER_NAME) as sock:
             conn = http.client.HTTPConnection("x")
             conn.sock = sock
@@ -465,6 +528,13 @@ def test_a_node_error_is_plain_bounded_text(scene):
     FakeNode(scene, json.dumps({"ok": False, "reason": "offline", "error": "x\x1b[31m\n" * 900}).encode())
     result = scene.order("view")
     assert result["reason"] == "node" and len(result["error"]) <= 600 and result["error"].isprintable()
+
+
+def test_a_costly_answer_cannot_hide_behind_escapes(scene, monkeypatch):
+    """« \\u005b » dans l'enveloppe est un crochet dans la réponse : la limite se vérifie aussi après."""
+    text = '{"ok":true,"data":{"x":[' + "[]," * 250_000 + "0]}}"
+    body = json.dumps(agent_module.sealed("e" * 32, text)).replace("[", "\\u005b").encode()
+    assert orders.bounded(body) and orders.opened(json.loads(body), scene.gateway.state()["nodes"][0]["fingerprint"], "e" * 32) == (None, True)
 
 
 def test_a_huge_answer_is_not_read(scene, monkeypatch):
@@ -557,6 +627,31 @@ def test_a_failed_application_restores_everything(scene):
     assert [e[2].get("error") for e in scene.gateway.events() if e[0] == "node.order_failed"] == ["Configuration Postfix refusée : ligne 3"]
 
 
+@pytest.mark.parametrize("accepted", [True, False])
+def test_a_change_cut_by_a_power_loss_is_finished(scene, accepted):
+    """La console afficherait un compte désactivé que Dovecot ou le webmail accepte encore."""
+    agent, before = scene.agent(), scene.box.config()
+    after = {**before, "accounts": [{**a, "enabled": False} for a in before["accounts"]]}
+    child = os.fork()
+    if child == 0:
+        boxes.install(after, SimpleNamespace(group=lambda name: None, apply=lambda cfg: os._exit(9)), boxes.CONF_PATH)
+    assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 9 and scene.box.config() == after and boxes.unfinished(boxes.CONF_PATH).stat().st_mode & 0o777 == 0o600
+
+    def apply(cfg):
+        if cfg == after and not accepted:
+            raise boxes.BoxesError("Configuration Postfix refusée")
+        scene.applied.append(cfg)
+    agent.applier.apply = apply
+    with open(boxes.STATE_DIR / "apply.lock", "w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        agent.repair()                                          # une application en cours n'est pas une application coupée
+        assert not scene.applied
+    agent.repair()
+    assert scene.applied == [after if accepted else before] and scene.box.config() == scene.applied[0] and not boxes.unfinished(boxes.CONF_PATH).exists()
+    agent.repair()
+    assert len(scene.applied) == 1
+
+
 def test_a_pending_local_change_is_kept(scene, monkeypatch):
     """La console du nœud dépose la configuration entière : elle est appliquée d'abord, sinon elle effacerait l'ordre."""
     user = boxes.STATE_DIR / "user"
@@ -642,9 +737,49 @@ def test_console_from_the_command_line(scene, capsys, monkeypatch):
 def test_firewall_follows_the_console_state(tmp_path, state, opened):
     path = tmp_path / "link.json"
     if state:
-        path.write_text("{" if state == "abîmé" else json.dumps({"console": state}))
+        path.write_text("{" if state == "abîmé" else json.dumps({"console": state, "gateway": "10.0.0.2", "port": 8446, "paired_at": 1}))
     rules = firewall.build(tmp_path / "boxes.json", tmp_path / "env", tmp_path / "saved", link=path)
     assert ("8443" in rules) is opened and "tcp dport { 22, 80, 443" in rules and 'iifname "lo" accept' in rules
+
+
+@pytest.mark.parametrize("damage", [{"port": "x"}, {"port": None}, {"gateway": "pas valide !"}, {"gateway": 5}, {"paired_at": None}])
+def test_a_damaged_link_never_locks_the_console(scene, damage):
+    """L'agent ne lit plus la liaison : aucun ordre n'arrivera, et « console open » ne peut plus rien écrire."""
+    path = scene.box.link / "link.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "console": "closed"}))
+    assert firewall.console_closed(path)
+    path.write_text(json.dumps({**json.loads(path.read_text()), **damage}))
+    assert not firewall.console_closed(path)
+    if "gateway" in damage:                                     # contrôle de l'adresse remplacé dans ces essais (« localhost »)
+        return
+    with pytest.raises(link.LinkError, match="illisible"):
+        link.set_console("open")
+    assert scene.reloads == ["closed"]                          # pare-feu rechargé, d'après un fichier qu'il lit comme « ouverte »
+
+
+def test_two_firewall_reloads_at_once(tmp_path):
+    """L'agent le recharge pendant que l'unité .path le fait aussi : ni échec, ni règles d'un état dépassé."""
+    state, target, loaded, failed = tmp_path / "link.json", tmp_path / "regles.conf", [], []
+
+    def nft(cmd, **kw):
+        time.sleep(0.02)
+        loaded.append(open(cmd[2], encoding="utf-8").read())
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def reload():
+        try:
+            firewall.reload(target, nft, conf=tmp_path / "boxes.json", env=tmp_path / "env", link=state)
+        except (OSError, firewall.FirewallError) as exc:
+            failed.append(exc)
+    threads = []
+    for turn in range(10):
+        boxes.write_atomic(state, json.dumps({"console": "closed" if turn % 2 else "open", "gateway": "10.0.0.2", "port": 8446, "paired_at": 1}))
+        threads += [threading.Thread(target=reload) for _ in range(2)]
+        for t in threads[-2:]:
+            t.start()
+    for t in threads:
+        t.join()
+    assert not failed and len(loaded) == 20 and "8443" not in loaded[-1] and target.read_text(encoding="utf-8") == loaded[-1]
 
 
 def test_firewall_failure_is_said():
@@ -663,7 +798,7 @@ def test_phone_profile_is_the_only_console_address_on_443():
     conf = (ROOT / "appliance/boxes/nginx/spambuntu-boxes.conf").read_text(encoding="utf-8")
     block = conf[conf.index('location ~ "^/mobile/'):]
     block = block[:block.index("\n    }")]
-    assert conf.count("8443") == 1 and "proxy_pass_request_headers off;" in block and "limit_except GET" in block and "access_log off;" in block
+    assert conf.count("8443") == 1 and "proxy_pass_request_headers off;" in block and "limit_except GET" in block and "access_log off;" in block and "error_log /dev/null crit;" in block
     pattern = re.search(r'~ "(.*?)"', block).group(1).replace("?<", "?P<")
     token = mobiles.make_token("k" * 32, "jean@exemple.fr")
     assert re.search(pattern, f"/mobile/{token}") and re.search(pattern, "/mobile/" + mobiles.make_token("k", "a" * 64 + "@" + "b" * 253))

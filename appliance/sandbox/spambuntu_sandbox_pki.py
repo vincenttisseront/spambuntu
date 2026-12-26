@@ -124,12 +124,12 @@ def signing_key(path: Path) -> bytes:
 
 
 def sign_text(key: Path, text: bytes) -> str:
-    """Signature Ed25519 en base64 : même texte, même signature."""
-    with tempfile.TemporaryDirectory(prefix="spambuntu-signe-") as tmp:         # openssl ne signe en Ed25519 que ce qui est dans un fichier
-        source, signature = Path(tmp) / "s", Path(tmp) / "s.sig"
-        source.write_bytes(text)
-        _openssl("pkeyutl", "-sign", "-rawin", "-inkey", str(key), "-in", str(source), "-out", str(signature))
-        return base64.b64encode(signature.read_bytes()).decode("ascii")
+    """Signature Ed25519 en base64 : même texte, même signature. openssl ne signe en Ed25519 que ce qui est dans un fichier : celui-ci n'existe
+    qu'en mémoire, car un ordre peut porter l'empreinte d'un mot de passe."""
+    with open(os.memfd_create("spambuntu-signe"), "wb") as source:
+        source.write(text)
+        source.flush()
+        return base64.b64encode(_openssl("pkeyutl", "-sign", "-rawin", "-inkey", str(key), "-in", f"/proc/{os.getpid()}/fd/{source.fileno()}")).decode("ascii")
 
 
 def verify_text(public: Path, text: bytes, signature: str) -> bool:
@@ -139,6 +139,31 @@ def verify_text(public: Path, text: bytes, signature: str) -> bool:
         try:
             sig.write_bytes(base64.b64decode(signature, validate=True))
             return b"Verified" in _openssl("pkeyutl", "-verify", "-pubin", "-inkey", str(public), "-rawin", "-in", str(source), "-sigfile", str(sig))
+        except (PkiError, ValueError):
+            return False
+
+
+def sign_as(key: Path, text: bytes) -> str:
+    """Signature (base64) d'une machine appairée, avec la clé de son certificat (P-256)."""
+    with tempfile.TemporaryDirectory(prefix="spambuntu-signe-") as tmp:
+        source, signature = Path(tmp) / "s", Path(tmp) / "s.sig"
+        source.write_bytes(text)
+        _openssl("dgst", "-sha256", "-sign", str(key), "-out", str(signature), str(source))
+        return base64.b64encode(signature.read_bytes()).decode("ascii")
+
+
+def verify_as(certificate: bytes, mark: str, text: bytes, signature: str) -> bool:
+    """`text` est-il signé par la machine dont le certificat (DER) a l'empreinte `mark`, retenue à l'appairage ?"""
+    if hashlib.sha256(certificate).hexdigest() != mark:
+        return False
+    with tempfile.TemporaryDirectory(prefix="spambuntu-signe-") as tmp:
+        source, sig, public = (Path(tmp) / n for n in ("s", "s.sig", "s.pub"))
+        source.write_bytes(text)
+        try:
+            sig.write_bytes(base64.b64decode(signature, validate=True))
+            public.write_bytes(_openssl("x509", "-inform", "DER", "-noout", "-pubkey", stdin=certificate))
+            _openssl("dgst", "-sha256", "-verify", str(public), "-signature", str(sig), str(source))
+            return True
         except (PkiError, ValueError):
             return False
 

@@ -171,7 +171,11 @@ def firewall(run=boxes._run) -> None:
 def set_console(state: str, only: tuple = CONSOLE) -> bool:
     """Change l'accès à la console de ce nœud depuis les autres machines, s'il est dans l'un des états `only`. Faux si rien n'a changé."""
     with _lock():
-        link = read_link()
+        try:
+            link = read_link()
+        except LinkError:
+            firewall()                                      # liaison illisible, donc aucun ordre possible : le pare-feu ouvre la console
+            raise
         if link is None:
             raise LinkError("Ce nœud n'est pas appairé : sa console est le seul moyen de l'administrer, elle reste ouverte")
         if link["console"] not in only:
