@@ -23,14 +23,20 @@ import re
 import socket
 import struct
 import sys
+import unicodedata
 from pathlib import Path
 
 POLICY_PATH = Path("/etc/spambuntu-partage/policy.json")
 EMPTY = {"accounts": [], "domains": [], "aliases": {}, "shared": {}, "lists": {}, "delegation": False}
 ADDRESS_RE = re.compile(r"[a-z0-9_][a-z0-9_.-]{0,63}@[a-z0-9.-]{1,253}")
-FOUND_RE = re.compile(r"[a-z0-9_.+-]+@[a-z0-9.-]+")
+KEY_RE = re.compile(r"[a-z0-9_.+-]{1,64}@[a-z0-9.-]{1,253}")
+# Dans un en-tête : tout ce qui touche l'arobase en fait partie. « direction&jean@ex.fr » n'est pas l'adresse de jean. Longueurs bornées : temps linéaire.
+FOUND_RE = re.compile(r"[^\s<>()\[\],;:@?=]{1,64}@[a-z0-9.-]{1,253}")
+WORD_RE = re.compile(r"=\?[^?\s]{1,40}\?[bq]\?[^?\s]*\?=", re.IGNORECASE)
 MAX_PACKET = 1024 * 1024        # Postfix coupe les en-têtes bien avant
-MAX_FROM = 64 * 1024
+MAX_FROM = 8 * 1024             # un en-tête From ou Sender ; au-delà, refus
+MAX_GAP = 200                   # espaces regardés entre un nom et son chevron
+MAX_QUERIES = 8                 # interrogations simultanées de la base : elle sert d'abord le webmail
 IDLE = 600                      # secondes : au-delà du plus long silence de Postfix entre deux commandes
 
 
@@ -117,18 +123,58 @@ class Store:
         return self.data
 
 
+def _outside_quotes(text: str) -> tuple:
+    """Le texte sans les noms entre guillemets placés devant une adresse entre chevrons (« "Jean" <jean@…> »), en deux lectures : commentaires retirés, ou
+    leur contenu gardé. Lu caractère par caractère : une expression régulière prendrait un guillemet fermant pour un ouvrant."""
+    without, whole, i, depth, end = [], [], 0, 0, len(text)
+    while i < end:
+        c = text[i]
+        if c == "\\":
+            pass                                    # le caractère suivant n'ouvre ni ne ferme rien
+        elif c == '"' and not depth:
+            j = i + 1
+            while j < end and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            if j < end:                             # sinon, guillemet jamais fermé : tout ce qui suit reste visible
+                if not text[j + 1:j + 2 + MAX_GAP].lstrip().startswith("<"):
+                    content = text[i + 1:j].replace("\\", "")
+                    without.append(content)
+                    whole.append(content)
+                without.append("" if text[j + 1:j + 2] == "@" else " ")
+                whole.append(without[-1])
+                i = j + 1
+                continue
+        elif c in "()":
+            depth = max(0, depth + (1 if c == "(" else -1))
+            whole.append(" ")
+        else:
+            whole.append(c)
+            if not depth:
+                without.append(c)
+        if c == "\\" and i + 1 < end:
+            whole.append(text[i + 1])
+            if not depth:
+                without.append(text[i + 1])
+            i += 1
+        i += 1
+    return "".join(without), "".join(whole)
+
+
 def visible_addresses(value: str) -> set:
-    """Adresses qu'un logiciel de messagerie peut prendre pour l'expéditeur : toutes, sauf dans un nom entre guillemets ou un commentaire. Un en-tête
-    ambigu (« a@x <b@x> ») les donne toutes : chacune doit appartenir au compte."""
+    """Adresses qu'un logiciel de messagerie peut prendre pour l'expéditeur : toutes, commentaires compris, sauf dans un nom entre guillemets. Un en-tête
+    ambigu (« a@x <b@x> ») les donne toutes : chacune doit appartenir au compte. `value` : MAX_FROM caractères au plus."""
     texts = [value]
     with contextlib.suppress(Exception):            # mot encodé invalide : seul le texte brut est examiné
-        texts.append(str(email.header.make_header(email.header.decode_header(value))))
+        decoded = str(email.header.make_header(email.header.decode_header(value)))
+        texts = [WORD_RE.sub(" ", value), decoded]
     found = set()
     for text in texts:
-        text = re.sub(r'"(?:\\.|[^"\\])*"(?=\s*<)', " ", text.lower())
-        text = re.sub(r"\([^()]*\)", " ", text)
-        text = re.sub(r"\s*([@.])\s*", r"\1", text.replace('"', "").replace("\\", ""))
-        found.update(plain(a.rstrip(".")) for a in FOUND_RE.findall(text))
+        # Formes que des logiciels ramènent à l'adresse ordinaire : pleine chasse, point idéographique, caractères invisibles.
+        text = unicodedata.normalize("NFKC", text).replace("\u3002", ".")
+        text = "".join(c for c in text if unicodedata.category(c) != "Cf").lower()
+        for part in _outside_quotes(text):
+            part = re.sub(r" ?([@.]) ?", r"\1", " ".join(part.replace('"', "").split()))
+            found.update(plain(a.strip("'").rstrip(".")) for a in FOUND_RE.findall(part))
     return found
 
 
@@ -154,6 +200,7 @@ async def read_delegates(owner: str) -> set:
 class Service:
     def __init__(self, store: Store | None = None, delegates=read_delegates, log=lambda text: print(text, file=sys.stderr, flush=True)):
         self.store, self.read_delegates, self.log = store or Store(), delegates, log
+        self.queries = asyncio.Semaphore(MAX_QUERIES)
 
     async def policy(self, *addresses: str) -> Policy:
         """Règles du moment, avec les délégations qui concernent ces adresses."""
@@ -161,7 +208,8 @@ class Service:
         found, probe = {}, Policy(data)
         if probe.data["delegation"]:
             for box in {b for a in addresses for b in probe._boxes_of(plain(a))} & probe.accounts:
-                found[box] = await self.read_delegates(box)
+                async with self.queries:
+                    found[box] = await self.read_delegates(box)
         return Policy(data, lambda owner: found.get(owner, ()))
 
     # ------------------------------------------------------------------ socketmap
@@ -169,7 +217,7 @@ class Service:
     async def lookup(self, request: bytes) -> bytes:
         name, _, key = request.decode("utf-8", "replace").partition(" ")
         address = key.lower()
-        if name != "expediteurs" or not re.fullmatch(FOUND_RE, address):
+        if name != "expediteurs" or not KEY_RE.fullmatch(address):
             return b"NOTFOUND "
         try:
             found = (await self.policy(address)).owners(address)
@@ -238,7 +286,7 @@ class Session:
         self.reset()
 
     def reset(self) -> None:
-        self.sender, self.sent_from, self.senders = "", [], []
+        self.sender, self.sent_from, self.senders, self.broken = "", [], [], False
 
     async def handle(self, command: bytes, data: bytes) -> list:
         if command == b"O":
@@ -271,10 +319,12 @@ class Session:
         if command == b"L":
             name, value = (strings(data) + ["", ""])[:2]
             name = name.strip().lower()             # « From : » est encore un en-tête From pour un logiciel de messagerie
-            if self.login and name == "from":
-                self.sent_from.append(value)
-            elif self.login and name == "sender":
-                self.senders.append(value)
+            if self.login:
+                kept = {"from": self.sent_from, "sender": self.senders}.get(name, ())
+                if name in ("from", "sender") and (len(value) > MAX_FROM or len(kept) >= 10):
+                    self.broken = True
+                elif name in ("from", "sender"):
+                    kept.append(value)
             return [CONTINUE]
         if command == b"E":
             answers = await self.finish() if self.login else [CONTINUE]
@@ -287,11 +337,12 @@ class Session:
         return reply(text)
 
     async def recipient(self, address: str) -> bytes:
-        policy = await self.service.policy(self.sender)
+        policy = Policy(self.service.store.read())
         # Formes que Postfix pourrait réécrire en une adresse de liste (« domaine!liste », « liste%domaine »). Les listes n'ont pas d'autre nom.
         if re.search(r'[!%"\\\s]|@.*@', address) and any(d in address.lower() for d in policy.domains):
             return self.refused(address, "550 5.1.3 Adresse refusée")
-        if not policy.is_list(address) or policy.may_post(address, self.login, self.sender):
+        # La base n'est interrogée que s'il le faut : un message peut avoir mille destinataires.
+        if not policy.is_list(address) or (await self.service.policy(*([self.sender] if self.login else []))).may_post(address, self.login, self.sender):
             return CONTINUE
         if not self.login and self.client and self.client != "::1" and not self.client.startswith("127."):     # le pare-feu n'y laisse que la passerelle
             # Refuser ferait envoyer par la passerelle un avis de non-remise à un expéditeur souvent usurpé : la liste écartera le message.
@@ -300,7 +351,9 @@ class Session:
         return self.refused(address, "550 5.7.1 Vous n'avez pas le droit d'écrire à cette liste")
 
     async def finish(self) -> list:
-        if sum(map(len, self.sent_from)) > MAX_FROM or len(self.sent_from) > 1:
+        if self.broken:
+            return [self.refused("en-têtes", "550 5.7.1 En-têtes mal formés")]
+        if len(self.sent_from) > 1:
             return [self.refused("From", "550 5.7.1 En-tête From refusé")]
         behalf, shown = None, visible_addresses(self.sent_from[0]) if self.sent_from else set()
         if self.sent_from and not shown:            # rien qu'un nom : il pourrait être celui de n'importe qui
@@ -322,6 +375,11 @@ class Session:
                 for index in range(len(self.senders), 0, -1):       # valeur vide : en-tête retiré
                     answers.append(b"m" + struct.pack("!I", index) + b"Sender\0\0")
                 answers.append(b"hSender\0" + value.encode() + b"\0")
+        elif self.senders:                          # affiché à côté de l'expéditeur (« X de la part de Y »)
+            domains = self.service.store.read().get("domains", ())
+            for address in sorted(set().union(*map(visible_addresses, self.senders))):
+                if address.rpartition("@")[2] in domains and not (await self.service.policy(address)).may_send(self.login, address):
+                    return [self.refused(address, "550 5.7.1 L'en-tête Sender n'appartient pas à ce compte")]
         return [*answers, CONTINUE]
 
 

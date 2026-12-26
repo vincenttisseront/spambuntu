@@ -5,6 +5,7 @@ import os
 import struct
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -64,6 +65,31 @@ def test_addresses_shown_as_sender(value, found):
     assert found <= policy.visible_addresses(value) and (found or not policy.visible_addresses(value))
     if value.startswith('"contact@'):
         assert policy.visible_addresses(value) == found
+
+
+@pytest.mark.parametrize("value", [
+    '"(" x <contact@ex.fr>, ")" y <bob@ex.fr>', '"a" <contact@ex.fr>, "<" <bob@ex.fr>', '(") <contact@ex.fr> ("<) <bob@ex.fr>',       # guillemets et commentaires décalés
+    'bob@ex.fr "contact@ex.fr', '(\\() contact@ex.fr (\\))', "contact(a)@(b)ex.fr", "g: contact@ex.fr;", "=?utf-7?q?contact+AEA-ex.fr?= <bob@ex.fr>",
+    "=?x?q?<contact@ex.fr>?= <bob@ex.fr>", "contact@ex\u3002fr", "contact\uff20ex.fr", "con\u200btact@ex.fr", "(contact@ex.fr) bob@ex.fr"])
+def test_hidden_sender_is_found(value):
+    assert "contact@ex.fr" in policy.visible_addresses(value)
+
+
+@pytest.mark.parametrize("value", ["'bob@ex.fr' <bob@ex.fr>", '"\\"contact@ex.fr\\"" <bob@ex.fr>', '"a, contact@ex.fr" \r\n <bob@ex.fr>', "=?utf-8?q?bob=40ex.fr?= <bob@ex.fr>", "Bob (service) <bob@ex.fr>"])
+def test_ordinary_names_are_accepted(value):
+    assert policy.visible_addresses(value) == {"bob@ex.fr"}
+
+
+def test_what_touches_the_address_belongs_to_it():
+    assert policy.visible_addresses("direction&bob@ex.fr") == {"direction&bob@ex.fr"}
+
+
+@pytest.mark.parametrize("piece", [" ", "a", '" ', '\\"', '""', "(", "a@", "@", "=?a?q?", "=?a?q?a?=", "a.", "\u200b"])
+def test_long_header_does_not_stop_the_service(piece):
+    """Un seul processus répond pour tout le nœud : un en-tête piégé le bloquait plus d'une minute."""
+    start = time.monotonic()
+    policy.visible_addresses((piece * policy.MAX_FROM)[:policy.MAX_FROM])
+    assert time.monotonic() - start < 2
 
 
 # --------------------------------------------------------------------------- service
@@ -159,6 +185,41 @@ def test_milter_marks_who_really_sent(service):
     assert answers == [b"m" + struct.pack("!I", 1) + b"Sender\0\0", b"hSender\0<carol@ex.fr>\0", b"c"]
     assert talk(service, *message("carol@ex.fr", "carol@ex.fr", ("From", "alicia@ex.fr")))[-1][-2] == b"hSender\0<carol@ex.fr>\0"
     assert talk(service, *message("carol@ex.fr", "alice@ex.fr", ("Sender", "<carol@ex.fr>")))[-1] == [b"c"]
+
+
+def test_milter_checks_the_sender_header(service):
+    """Outlook affiche « Sender de la part de From »."""
+    own = ("From", "bob@ex.fr")
+    for value in ("alice@ex.fr", "Alice <alice@ex.fr>", "carol@ex.fr"):
+        assert talk(service, *message("bob@ex.fr", "bob@ex.fr", own, ("Sender", value)))[-1][0].startswith(b"y550"), value
+    assert talk(service, *message("bob@ex.fr", "bob@ex.fr", own, ("Sender", "bob@ex.fr"), ("Sender", "alice@ex.fr")))[-1][0].startswith(b"y550")
+    assert talk(service, *message("bob@ex.fr", "bob@ex.fr", own, ("Sender", "bob@ex.fr")))[-1] == [b"c"]
+    assert talk(service, *message("bob@ex.fr", "bob@ex.fr", own, ("Sender", "robot@perso.net")))[-1] == [b"c"]
+    assert talk(service, *message("", "x@ailleurs.fr", ("Sender", "alice@ex.fr")))[-1] == [b"c"]
+
+
+def test_milter_bounds_what_it_keeps(service):
+    assert talk(service, *message("bob@ex.fr", "bob@ex.fr", ("From", " " * (policy.MAX_FROM + 1) + "bob@ex.fr")))[-1][0].startswith(b"y550")
+
+    async def run():
+        session = policy.Session(service)
+        await session.handle(*macro("bob@ex.fr"))
+        for _ in range(1000):
+            await session.handle(b"L", b"From\0bob@ex.fr\0")
+        return len(session.sent_from), await session.handle(b"E", b"")
+    kept, answer = asyncio.run(run())
+    assert kept <= 10 and answer[0].startswith(b"y550")
+
+
+def test_database_is_asked_only_when_needed(service):
+    asked = []
+
+    async def delegates(owner):
+        asked.append(owner)
+        return set()
+    service.read_delegates = delegates
+    talk(service, *message("", "alice@ex.fr", rcpt=[f"q{i}@ex.fr" for i in range(50)] + ["equipe@ex.fr"]))
+    assert asked == []
 
 
 def test_milter_lists(service):
