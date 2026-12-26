@@ -1,5 +1,11 @@
 [Unit]
 Description=Spambuntu - surveille l'adresse de la passerelle et l'accès à la console (pare-feu du nœud Boîtes)
+# systemd démarre une unité .path avant le service qu'elle surveille. Avec les dépendances par défaut, elle attendrait sysinit.target, donc le pare-feu
+# aussi, et le réseau après lui : or cloud-init, avant sysinit.target, attend le réseau. La machine resterait figée au démarrage.
+DefaultDependencies=no
+After=local-fs.target
+Conflicts=shutdown.target
+Before=shutdown.target
 
 [Path]
 PathChanged=/etc/spambuntu/boxes.json
