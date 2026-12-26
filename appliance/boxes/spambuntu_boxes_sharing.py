@@ -411,7 +411,8 @@ def lost(before: str, after: str) -> set:
 
 def mailboxes(address: str, run) -> list:
     res = run(["doveadm", "mailbox", "list", "-u", address])
-    return [line for line in res.stdout.splitlines() if line and not line.startswith(PREFIX) and line != PREFIX[:-1]] if res.returncode == 0 else []
+    # Pas splitlines() : un nom de dossier peut contenir un séparateur de ligne Unicode.
+    return [line for line in res.stdout.split("\n") if line and not line.startswith(PREFIX) and line != PREFIX[:-1]] if res.returncode == 0 else []
 
 
 def follow(before: str, after: str, shared: list, previous: list, run) -> None:
@@ -579,7 +580,9 @@ def settle(before: str, after: str, run) -> None:
             import spambuntu_boxes_sogo as sogo
             for address in sorted(gone):
                 forget_shares(address, sogo.psql, run, sogo.flush_cache)
-        except (sogo.SogoError, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+                if left := still_open(address):
+                    raise SharingError(f"encore ouverts chez {', '.join(left[:5])}")
+        except (boxes.BoxesError, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
             print(f"Partages de {', '.join(sorted(gone))} non effacés ({exc}) : lancez « spambuntu-boxes-sharing forget » avant de réutiliser l'adresse", file=sys.stderr)
     shared = [b["address"] for b in settings["shared"]]
     for address in sorted(set(shared) - set(previous)):
@@ -639,7 +642,7 @@ def withdraw(user: str, owner: str | None, psql, run, flush) -> int:
         if not boxes.LOCAL_RE.fullmatch(name.partition("@")[0]):
             continue
         for folder in mailboxes(name, run):
-            run(["doveadm", "acl", "delete", "-u", name, folder, f"user={user}"])
+            run(["doveadm", "acl", "delete", "-u", name, "--", folder, f"user={user}"])        # « -- » : un dossier peut s'appeler « -A »
         run(["doveadm", "acl", "recalc", "-u", name])
     sql = [f"DELETE FROM sogo_acl WHERE c_uid = {sql_text(user)} AND split_part(c_object, '/', 2) = {sql_text(name)};" for name in owners]
     rows = json.loads(psql("SELECT coalesce(json_object_agg(c_uid, c_settings), '{}') FROM sogo_user_profile WHERE c_uid IN ("
@@ -655,6 +658,11 @@ def withdraw(user: str, owner: str | None, psql, run, flush) -> int:
     flush()
     boxes.close_sessions({user}, run)
     return len(owners)
+
+
+def still_open(user: str, owner: str | None = None) -> list:
+    """Titulaires dont un dossier reste partagé avec cette personne après un retrait : à dire, plutôt que d'annoncer une réussite."""
+    return sorted({o for o, u in folder_shares() if u == user and o != user and owner in (None, o)})
 
 
 def forget_shares(address: str, psql, run, flush) -> int:
@@ -813,6 +821,8 @@ def cmd_change(payload: dict) -> dict:
         if owner in shared:
             raise SharingError(f"{owner} est une boîte partagée : modifiez ses membres")
         count = withdraw(user, owner, sogo.psql, boxes._run, sogo.flush_cache)
+        if still_open(user, owner):
+            raise SharingError(f"{user} a encore accès à un dossier de courrier de {owner} : le retrait n'a pas abouti, réessayez")
         return {"ok": True, "message": f"{user} n'a plus accès à ce que {owner} avait partagé" if count else "Aucun partage à retirer"}
     if name not in OPERATIONS or not isinstance(args, dict):
         raise SharingError("Opération inconnue")
@@ -841,6 +851,8 @@ def cmd_forget(address: str) -> dict:
         if new != settings:
             install(boxes.load_config(), new)
     count = forget_shares(address, sogo.psql, boxes._run, sogo.flush_cache)
+    if left := still_open(address):
+        raise SharingError(f"{address} a encore accès à des dossiers de {', '.join(left[:5])} : ne réattribuez pas cette adresse")
     return {"ok": True, "message": f"{address} : droits retirés ({count} partage(s) accordé(s) par d'autres personnes)"}
 
 
@@ -862,7 +874,8 @@ def cmd_show() -> dict:
 # --------------------------------------------------------------------------- retrait d'un partage par son auteur
 
 def revoked(line: bytes) -> str:
-    """Personne visée par un événement SETACL ou DELETEACL réussi de Dovecot ; « » si aucun compte n'est concerné."""
+    """Personne visée par un événement SETACL ou DELETEACL réussi de Dovecot ; « » si aucun compte n'est concerné. « -jean@… » : droits
+    retranchés, un retrait aussi."""
     try:
         fields = json.loads(line)["fields"]
         args, command = fields["cmd_human_args"], fields["cmd_name"]
@@ -870,7 +883,7 @@ def revoked(line: bytes) -> str:
             return ""
     except (ValueError, KeyError, TypeError, RecursionError):
         return ""
-    found = re.search(r'(?:^| )"?([a-z0-9_][a-z0-9_.-]*@[a-z0-9.-]+)"?' + (r'(?: \S+)?$' if command == "SETACL" else "$"), args.lower())
+    found = re.search(r'(?:^| )"?-?([a-z0-9_][a-z0-9_.-]*@[a-z0-9.-]+)"?' + (r'(?: \S+)?$' if command == "SETACL" else "$"), args.lower())
     return found.group(1) if found and found.group(1) != fields.get("user") else ""
 
 

@@ -284,7 +284,7 @@ def event(command, args, **fields):
 @pytest.mark.parametrize("line,user", [
     (event("DELETEACL", "Dossier bob@ex.fr"), "bob@ex.fr"), (event("SETACL", '"D x" bob@ex.fr lr'), "bob@ex.fr"), (event("SETACL", 'INBOX "Bob@ex.fr" ""'), "bob@ex.fr"),
     (event("SETACL", "INBOX bob@ex.fr"), "bob@ex.fr"), (event("DELETEACL", "Dossier $groupe"), ""), (event("DELETEACL", "Dossier alice@ex.fr"), ""),
-    (event("DELETEACL", "D bob@ex.fr", tagged_reply_state="NO"), ""), (b"{", b"" and ""), (b"[]", ""), (event("DELETEACL", 5), ""), (event("DELETEACL", "D *"), ""),
+    (event("DELETEACL", "D bob@ex.fr", tagged_reply_state="NO"), ""), (b"{", b"" and ""), (b"[]", ""), (event("DELETEACL", 5), ""), (event("SETACL", "D -bob@ex.fr lr"), "bob@ex.fr"), (event("DELETEACL", 'D "-bob@ex.fr"'), "bob@ex.fr"), (event("DELETEACL", "D *"), ""),
 ])
 def test_revocation_events(line, user):
     assert sharing.revoked(line) == (user or "")
@@ -361,8 +361,10 @@ def test_withdraw_removes_every_kind_of_share(tmp_path, monkeypatch):
 
     def run(cmd, **kw):
         calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, "INBOX\nClients\nPartages\nPartages/x@ex.fr\n" if "list" in cmd else "", "")
+        return subprocess.CompletedProcess(cmd, 0, "INBOX\n-A\na\u2028b\nPartages\nPartages/x@ex.fr\n" if "list" in cmd else "", "")
     assert sharing.withdraw("bob@ex.fr", "alice@ex.fr", base, run, lambda: flushed.append(1)) == 1
-    assert [c[5] for c in calls if c[1:3] == ["acl", "delete"]] == ["INBOX", "Clients"] and flushed
+    assert [c[5:7] for c in calls if c[1:3] == ["acl", "delete"]] == [["--", "INBOX"], ["--", "-A"], ["--", "a\u2028b"]] and flushed
+    # doveadm factice : rien n'a été retiré des fichiers, et cela doit se dire.
+    assert sharing.still_open("bob@ex.fr") == ["alice@ex.fr", "carol@ex.fr"] and sharing.still_open("bob@ex.fr", "x@ex.fr") == []
     assert not any("carol@ex.fr" in c for c in calls) and ["doveadm", "kick", "bob@ex.fr"] in calls
     assert '"DelegateTo": ["x@ex.fr"]' in base.writes[0] and '"DelegateFrom": []' in base.writes[0] and "DELETE FROM sogo_acl WHERE c_uid = 'bob@ex.fr'" in base.writes[0]
