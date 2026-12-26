@@ -36,6 +36,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))        # « python3 -I » n'ajoute pas le dossier du script
 import spambuntu_boxes as boxes  # noqa: E402
 import spambuntu_boxes_identity as identity  # noqa: E402
+import spambuntu_boxes_migrate_shares as shares  # noqa: E402
+import spambuntu_boxes_sharing as sharing  # noqa: E402
 import spambuntu_boxes_sogo as sogo  # noqa: E402
 
 PACKAGE_DIR = boxes.STATE_DIR / "import"
@@ -138,7 +140,7 @@ def load_manifest(package: Package) -> dict:
     accounts = [a for a in _list(data.get("accounts")) if isinstance(a, dict) and isinstance(a.get("address"), str)]
     aliases = [a for a in _list(data.get("aliases")) if isinstance(a, dict) and isinstance(a.get("address"), str)]
     return {"domains": domains, "accounts": accounts, "aliases": aliases, "source": _str(data.get("source"), 253),
-            "created": _str(data.get("created"), 40), "notes": [_str(n) for n in _list(data.get("notes"))]}
+            "created": _str(data.get("created"), 40), "notes": [_str(n) for n in _list(data.get("notes"))], "sharing": shares.read(data)}
 
 
 def load_index(package: Package, address: str) -> tuple:
@@ -600,7 +602,7 @@ class Migration:
         self.run, self.psql, self.restore = run, psql, restore
         self.applier = applier or boxes.Applier()
         self.owner = owner              # (uid, gid) de « vmail » ; None : cherché sur la machine
-        self.status = {}
+        self.status, self.todo = {}, {}
 
     # état et rapport
 
@@ -618,7 +620,7 @@ class Migration:
             data = {}
         except (OSError, ValueError):
             raise MigrationError(f"État de reprise illisible : {self._state_path(address)} (déplacez-le pour repartir de zéro)") from None
-        return {"mail": data.get("mail", {}), "sogo": data.get("sogo", {})}
+        return {"mail": data.get("mail", {}), "sogo": data.get("sogo", {}), "shares": data.get("shares", {})}
 
     def save_state(self, address: str, state: dict) -> None:
         boxes.write_atomic(self._state_path(address), json.dumps(state), 0o600)
@@ -655,10 +657,14 @@ class Migration:
         if wanted:
             manifest = {**manifest, "accounts": [a for a in manifest["accounts"] if a["address"].lower() in wanted],
                         "aliases": [a for a in manifest["aliases"]
-                                    if wanted & {str(t).lower() for t in _list(a.get("targets"))}]}
+                                    if wanted & {str(t).lower() for t in _list(a.get("targets"))}],
+                        "sharing": {**manifest["sharing"], "lists": []}}            # essai sur quelques boîtes : les listes attendent l'import complet
         current = boxes.load_config(self.conf)
-        _, report = plan_config(current, manifest, sizes, self.in_service(current))
+        planned, report = plan_config(current, manifest, sizes, self.in_service(current))
         notes += report.pop("notes")
+        _, self.todo, found, more = self.plan_shares(planned, manifest, indexes)
+        report.update(found, locked=[a for a in report["locked"] if a not in found["shared"]])
+        notes += more
         return manifest, indexes, sizes, report, notes
 
     def summary(self, indexes: dict, sizes: dict, report: dict) -> dict:
@@ -677,25 +683,38 @@ class Migration:
         """Comptes en service, ceux de l'annuaire compris."""
         return {a["address"]: a for a in identity.load_effective(cfg=cfg)["accounts"]}
 
-    def apply_accounts(self, manifest: dict, sizes: dict) -> None:
-        """Ajoute domaines, comptes et alias, sous le même verrou que la console et « spambuntu-boxes apply »."""
+    def plan_shares(self, cfg: dict, manifest: dict, indexes: dict) -> tuple:
+        """Voir spambuntu_boxes_migrate_shares.plan()."""
+        served = self.in_service(cfg)
+        return shares.plan(manifest["sharing"], manifest, indexes, cfg, served, sharing.load(self.applier.p), sogo_folder)
+
+    def apply_accounts(self, manifest: dict, sizes: dict, indexes: dict) -> None:
+        """Ajoute domaines, comptes, alias, boîtes partagées et listes, sous le même verrou que la console et « spambuntu-boxes apply »."""
         with boxes._lock(self.state_dir):
             if boxes.request_stat(self.state_dir / "user" / boxes.REQUEST_NAME) is not None:
                 raise MigrationError("Une modification faite depuis la console attend d'être appliquée : réessayez après")
             current = boxes.load_config(self.conf)
             new, _ = plan_config(current, manifest, sizes, self.in_service(current))
-            if new == current and self.conf.is_file():
+            settings = self.plan_shares(new, manifest, indexes)[0]
+            sharing.check_names(new, settings)
+            place = self.applier.p(sharing.SETTINGS_PATH)
+            files = {self.conf: boxes.dump_config(new)} if new != current or not self.conf.is_file() else {}
+            if settings != sharing.load(self.applier.p):
+                files[place] = sharing.dump(settings)
+            if not files:
                 return
-            previous = self.conf.read_text(encoding="utf-8") if self.conf.is_file() else None
+            previous = {path: path.read_text(encoding="utf-8") if path.is_file() else None for path in files}
             group = self.applier.group("spambuntu")
-            boxes.write_atomic(self.conf, boxes.dump_config(new), 0o640, group)
             try:
+                for path, text in files.items():
+                    boxes.write_atomic(path, text, 0o640, group)
                 self.applier.apply(new)
             except BaseException:
-                if previous is None:
-                    self.conf.unlink(missing_ok=True)
-                else:
-                    boxes.write_atomic(self.conf, previous, 0o640, group)
+                for path, text in previous.items():
+                    if text is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        boxes.write_atomic(path, text, 0o640, group)
                 raise
 
     # import
@@ -722,6 +741,11 @@ class Migration:
                 result["notes"] += notes
             elif any(i["kind"] != "mail" for i in items):
                 result["notes"].append(f"{address} : compte désactivé, agendas et contacts non importés (activez-le puis relancez)")
+            if address in self.todo:
+                done, notes = shares.apply(address, self.todo[address], folder_names(folders), state["shares"], self.run, self.psql, lambda box, wanted: self.restore(
+                                               box, {path: {"displayname": name, "acl": {}, "records": []} for path, name in wanted.items()}), sogo.flush_cache)
+                result["shares"] = done
+                result["notes"] += notes
         finally:
             self.save_state(address, state)
         return result
@@ -737,9 +761,9 @@ class Migration:
             errors = 0
             if action == "import":
                 self.check_space(sum(sizes.values()))
-                self.apply_accounts(manifest, sizes)
+                self.apply_accounts(manifest, sizes, indexes)
                 accounts = self.in_service(boxes.load_config(self.conf))
-                enabled = {address for address, account in accounts.items() if account["enabled"]}
+                enabled = {address for address, account in accounts.items() if account["enabled"] or account.get("shared")}
                 for number, (address, (folders, items, failed)) in enumerate(sorted(indexes.items()), 1):
                     if address not in accounts:
                         continue
@@ -787,6 +811,9 @@ def print_report(status: dict, out=print) -> None:
         out(f"Domaines à ajouter : {', '.join(summary['domains']) or 'aucun'}")
         out(f"Comptes à créer : {len(summary['created'])}, déjà présents : {len(summary['existing'])}, "
             f"alias à créer : {len(summary['aliases'])}")
+        if summary.get("shared") or summary.get("lists") or summary.get("shares") or summary.get("delegates"):
+            out(f"Boîtes partagées : {', '.join(summary['shared']) or 'aucune'} ; listes : {', '.join(summary['lists']) or 'aucune'} ; "
+                f"partages entre utilisateurs : {summary['shares']} ; envois au nom d'un autre : {summary['delegates']}")
         if summary["locked"]:
             out("Sans mot de passe (à définir dans la console) : " + ", ".join(summary["locked"]))
     for note in status.get("notes", []):
