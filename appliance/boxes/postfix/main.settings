@@ -40,6 +40,11 @@ smtpd_tls_auth_only = yes
 # Un compte n'envoie que depuis son adresse ou un alias qui mène à lui.
 smtpd_sender_login_maps = unionmap:{regexp:/etc/postfix/spambuntu/sender_self.regexp, texthash:/etc/postfix/spambuntu/virtual}
 
+# Un message par liste (service « spambuntu-list » de master.cf). Aucune forme ancienne d'adresse n'est réécrite (« domaine!liste », « liste%domaine »).
+spambuntu-list_destination_recipient_limit = 1
+swap_bangpath = no
+allow_percent_hack = no
+
 smtpd_tls_cert_file = /etc/spambuntu/tls/mail.crt
 smtpd_tls_key_file = /etc/spambuntu/tls/mail.key
 smtpd_tls_security_level = may

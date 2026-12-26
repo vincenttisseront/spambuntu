@@ -32,11 +32,11 @@ if [ -z "$D" ]; then sievec "$DOVECOT/spambuntu/sieve/avant.sieve"; fi
 install -d -m 0755 "$POSTFIX" "$POSTFIX/spambuntu"
 install -m 0644 "$HERE/postfix/sender_self.regexp" "$POSTFIX/spambuntu/sender_self.regexp"
 # Tables générées par « spambuntu-boxes apply » : vides au départ, donc aucun domaine accepté (jamais de relais ouvert).
-for table in vmailbox_domains vmailbox virtual; do
+for table in vmailbox_domains vmailbox virtual lists; do
     [ -e "$POSTFIX/spambuntu/$table" ] || install -m 0644 /dev/null "$POSTFIX/spambuntu/$table"
 done
 if [ -f "$POSTFIX/main.cf" ] && command -v postconf >/dev/null 2>&1; then
-    mapfile -t settings < <(grep -E '^[a-z0-9_]+ *=' "$HERE/postfix/main.settings")
+    mapfile -t settings < <(grep -E '^[a-z0-9_-]+ *=' "$HERE/postfix/main.settings")
     postconf -c "$POSTFIX" -e "${settings[@]}"
     # Soumission par les clients : 465 (TLS immédiat, recommandé) et 587 (STARTTLS obligatoire).
     submission_service() {      # submission_service NOM OPTION=VALEUR...
@@ -56,6 +56,8 @@ if [ -f "$POSTFIX/main.cf" ] && command -v postconf >/dev/null 2>&1; then
     }
     submission_service submissions "smtpd_tls_wrappermode=yes"
     submission_service submission "smtpd_tls_security_level=encrypt"
+    # Listes de diffusion : table « lists », vide tant qu'il n'y en a pas. « null_sender= » : un expéditeur vide reste vide.
+    postconf -c "$POSTFIX" -M "spambuntu-list/unix=spambuntu-list unix - n n - 4 pipe user=spambuntu-partage null_sender= argv=/usr/local/sbin/spambuntu-list --recipient=\${recipient} --login=\${sasl_username} --sender=\${sender}"
 elif [ -z "$D" ]; then
     echo "Erreur : Postfix n'est pas installé" >&2
     exit 1

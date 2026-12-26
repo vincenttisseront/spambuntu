@@ -424,10 +424,16 @@ def effective(cfg: dict, settings: dict, source: dict) -> tuple:
     return {**cfg, "accounts": accounts, "aliases": aliases}, managed, notes
 
 
+def _shared(cfg: dict, p=Path) -> dict:
+    """Une boîte partagée n'a aucune connexion directe, par aucun moyen : ni mot de passe, ni jeton, ni CalDAV."""
+    import spambuntu_boxes_sharing as sharing
+    return sharing.overlay(cfg, sharing.load(p))
+
+
 def load_effective(p=Path, cfg: dict | None = None) -> dict:
-    """Comptes et alias réellement en service : ceux de la console et ceux de l'annuaire."""
+    """Comptes et alias réellement en service : ceux de la console et ceux de l'annuaire. Boîtes partagées marquées « shared », listes dans « lists »."""
     cfg = cfg if cfg is not None else boxes.load_config(p(boxes.CONF_PATH))
-    return effective(cfg, load(p), load_source(p))[0]
+    return _shared(effective(cfg, load(p), load_source(p))[0], p)
 
 
 # --------------------------------------------------------------------------- rendu
@@ -463,6 +469,7 @@ def sogo_passwords(p=Path) -> dict:
     if not active(settings):
         return {}
     cfg, managed, _ = effective(boxes.load_config(p(boxes.CONF_PATH)), settings, load_source(p))
+    cfg = _shared(cfg, p)
     relay, out = load_secrets(p)["relay_secret"], {}
     for account in cfg["accounts"]:
         if account["address"] in managed and account["enabled"]:
@@ -510,6 +517,7 @@ def plan(cfg: dict, p=Path) -> tuple:
     """(configuration complète, {chemin: (contenu, droits, groupe) ou None}) pour « spambuntu-boxes apply »."""
     settings = load(p)
     cfg, managed, _ = effective(cfg, settings, load_source(p))
+    cfg = _shared(cfg, p)
     names = (DOVECOT_CONF, NGINX_CONF, SOGO_EXTRA, SSO_DIR / "config.json", SSO_DIR / "comptes.json")
     if not active(settings):
         return cfg, dict.fromkeys(names)
@@ -588,9 +596,10 @@ def _reader(cfg: dict) -> tuple:
 
 
 def _query(settings: dict, password: str) -> dict:
+    import spambuntu_boxes_sharing as sharing
     directory = settings["directory"]
     return {**{k: directory[k] for k in CONNECTION}, "verify": True, "bind_password": password,
-            "group_filter": directory["group_filter"] if directory["group_aliases"] else ""}
+            "group_filter": directory["group_filter"] if directory["group_aliases"] or sharing.uses_groups(sharing.load()) else ""}
 
 
 def read_users(settings: dict, password: str, reader=None) -> dict:

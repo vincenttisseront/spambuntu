@@ -152,8 +152,10 @@ def collect_report(cfg: dict) -> dict:
 
 
 def recipients(cfg: dict, approved: list) -> list:
-    """Adresses qui reçoivent du courrier : comptes (même désactivés, leur courrier est gardé) et alias, des seuls domaines accordés."""
-    return sorted({item["address"] for kind in ("accounts", "aliases") for item in cfg[kind] if item["address"].rsplit("@", 1)[1] in set(approved)})
+    """Adresses qui reçoivent du courrier : comptes (même désactivés, leur courrier est gardé) et alias, des seuls domaines accordés. Une liste réservée
+    à ses membres ou au domaine n'en est pas : la passerelle refuse alors le message d'un inconnu pendant la session, sans envoyer d'avis après coup."""
+    lists = [item for item in cfg.get("lists", []) if item["senders"] == "all"]
+    return sorted({item["address"] for item in [*cfg["accounts"], *cfg["aliases"], *lists] if item["address"].rsplit("@", 1)[1] in set(approved)})
 
 
 # --------------------------------------------------------------------------- annonce

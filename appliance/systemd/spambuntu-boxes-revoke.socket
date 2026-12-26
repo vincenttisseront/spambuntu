@@ -1,0 +1,12 @@
+[Unit]
+Description=Spambuntu - partages modifiés par les utilisateurs (événements de Dovecot)
+ConditionPathExists=/etc/dovecot/spambuntu/partage.conf
+Before=dovecot.service
+
+[Socket]
+ListenStream=/run/spambuntu-boxes-revoke.sock
+SocketUser=dovecot
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

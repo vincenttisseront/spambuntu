@@ -1,0 +1,16 @@
+[Unit]
+Description=Spambuntu - sockets du contrôle des envois (boîtes partagées, délégations, listes)
+# Dans la prison de Postfix. Écrit par « spambuntu-boxes apply » : absent tant que rien n'est partagé.
+ConditionPathExists=/etc/spambuntu-partage/policy.json
+Before=postfix.service
+
+[Socket]
+ListenStream=/var/spool/postfix/private/spambuntu-partage
+ListenStream=/var/spool/postfix/private/spambuntu-partage-milter
+# Même nom pour les deux : le service les distingue par leur chemin.
+SocketUser=postfix
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
