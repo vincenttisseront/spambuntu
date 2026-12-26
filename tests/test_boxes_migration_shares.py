@@ -52,6 +52,14 @@ def test_second_import_and_accounts_with_a_password_are_left_alone():
     assert settings["shared"] == [] and not settings["enabled"] and "mot de passe" in notes[0]
 
 
+def test_closed_account_of_the_node_is_not_opened_by_the_package():
+    """Le paquet dit « boîte partagée » ; sur le nœud, c'est quelqu'un que l'annuaire a désactivé : son courrier ne s'ouvre pas tout seul."""
+    people = {COMPTA: ("shared", given(("store", JEAN, 0x7FB))), JEAN: ("user", given())}
+    served = {COMPTA: {"address": COMPTA, "password_hash": boxes.LOCKED_HASH, "enabled": False}, JEAN: {"address": JEAN, "password_hash": CRYPT, "enabled": True}}
+    settings, _, _, notes = planned(people, served=served)
+    assert settings["shared"] == [] and "désactivé" in notes[0]
+
+
 def test_user_shares_and_delegates():
     owner = given(("f100", LEA, 0x401), ("f13", MAX, 0x463), ("f19", LEA, 0x1), ("f15", LEA, 0x800), ("f100", "parti@exemple.fr", 1), delegates=[LEA], sendas=[MAX])
     settings, todo, report, notes = planned({JEAN: ("user", owner), LEA: ("user", given()), MAX: ("user", given())})
@@ -102,7 +110,7 @@ def test_apply_once_only():
     todo = {"mail": {("f100", LEA): "lr", ("f13", MAX): "lrs", ("f9", LEA): "lr"}, "dav": {("Calendar/personal", LEA): ("L'agenda", ("PublicViewer",))}, "delegates": [LEA]}
     names, created = {"f100": "Factures", "f13": "Refusé"}, []
     count, notes = shares.apply(JEAN, todo, names, state, run, psql, lambda box, wanted: created.append(wanted), lambda: True)
-    assert count == 3 and len(notes) == 1 and ["doveadm", "acl", "set", "-u", JEAN, "Factures", f"user={LEA}", "lookup", "read"] in calls
+    assert count == 3 and len(notes) == 1 and ["doveadm", "acl", "set", "-u", JEAN, "--", "Factures", f"user={LEA}", "lookup", "read"] in calls
     assert created == [{f"/Users/{JEAN}/Calendar/personal": "L'agenda"}] and "'PublicViewer'" in sql[-1] and '"DelegateFrom": ["jean@exemple.fr"]' in sql[-1]
     calls.clear()
     sql.clear()

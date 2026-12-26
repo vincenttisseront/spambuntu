@@ -128,6 +128,9 @@ def plan(data: dict, manifest: dict, indexes: dict, cfg: dict, served: dict, set
         if served[owner]["password_hash"] != boxes.LOCKED_HASH:
             notes.append(f"{owner} : boîte partagée sur grommunio, mais ce compte a un mot de passe sur le nœud : partagez-le depuis la console si c'est voulu")
             continue
+        if not served[owner].get("enabled", True):          # compte fermé (personne partie, compte désactivé dans l'annuaire) : son courrier ne s'ouvre pas de lui-même
+            notes.append(f"{owner} : boîte partagée sur grommunio, mais ce compte est désactivé sur le nœud : partagez-le depuis la console si c'est voulu")
+            continue
         members, more = _members(owner, given, indexes[owner][0])
         notes += more
         settings["shared"].append({"address": owner, "members": members})
@@ -221,7 +224,7 @@ def apply(owner: str, todo: dict, names: dict, state: dict, run, psql, create, f
         if mark in state or key not in names:
             continue
         words = {"l": "lookup", "r": "read", "s": "write-seen", "w": "write", "i": "insert", "p": "post", "t": "write-deleted", "e": "expunge", "k": "create"}
-        res = run(["doveadm", "acl", "set", "-u", owner, names[key], f"user={user}", *(words[c] for c in rights)])
+        res = run(["doveadm", "acl", "set", "-u", owner, "--", names[key], f"user={user}", *(words[c] for c in rights)])
         if res.returncode != 0:
             notes.append(f"{owner} : partage de « {names[key]} » avec {user} non repris ({(res.stderr or '').strip()[-150:]})")
             continue
