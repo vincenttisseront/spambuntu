@@ -26,7 +26,8 @@ console web de l'appliance au moment de proposer la mise à jour.
 
 ### Nœud Boîtes
 - **Démarrage** : la machine pouvait rester figée au démarrage, le réseau, le pare-feu et cloud-init s'attendant l'un l'autre. L'ISO Boîtes de la 0.4.0 est concernée : utilisez celle
-  de cette version. Machine déjà figée : au menu de démarrage, touche `e`, ajoutez `cloud-init=disabled` à la fin de la ligne `linux`, puis Ctrl+X.
+  de cette version. Machine déjà figée : au menu de démarrage, touche `e`, ajoutez `cloud-init=disabled` à la fin de la ligne `linux`, puis Ctrl+X. Une fois connecté, tapez
+  `sudo touch /etc/cloud/cloud-init.disabled` pour les démarrages suivants.
 - **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
   repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les
   contacts. L'analyse préalable ne modifie rien ; l'import se relance sans écraser ce qui a changé sur le nœud.
