@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}Migration · Spambuntu{% endblock %}
+{% block head %}{% if status.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h1>Migration</h1>
+{{ f.tabs(tabs, 'imap') }}
+{{ f.form_error(error) }}
+
+{% if status %}
+{% set plan = status.action == 'plan' %}
+{% if status.running %}<div class="banner warning" role="status">{{ 'Analyse' if plan else 'Import' }} en cours{% if status.progress %} ({{ status.progress }} compte(s)){% endif %}. La page se recharge seule.</div>
+{% elif status.ok %}<div class="banner success" role="status">{{ 'Analyse terminée' if plan else 'Import terminé' }} le {{ finished }}.{% if plan %} Rien n'a été modifié.{% endif %}</div>
+{% else %}<div class="banner error" role="alert">{{ 'Analyse' if plan else 'Import' }} du {{ finished }} : {{ status.message }}</div>{% endif %}
+{% endif %}
+
+<form method="post" action="{{ url_for('boites.imap_save') }}" class="card form">{{ f.csrf() }}
+  <h2>1. Serveur d'origine</h2>
+  {{ f.select('mode', 'Connexion', modes, cfg.mode) }}
+  <div data-show-if="mode=password|master">
+    {{ f.text('host', 'Nom du serveur', cfg.host, 'Le nom inscrit dans son certificat. Pour un serveur Exchange, activez d\'abord son service IMAP.', placeholder='imap.exemple.fr') }}
+    <div class="grid">
+      {{ f.select('security', 'Chiffrement', [('tls', 'TLS (port 993)'), ('starttls', 'STARTTLS (port 143)')], cfg.security) }}
+      {{ f.number('port', 'Port', cfg.port, 1, 65535) }}
+    </div>
+    {{ f.lines('ca', 'Certificat de l\'autorité interne (PEM)', cfg.ca, 'Seulement si le certificat du serveur ne vient pas d\'une autorité publique. Un certificat auto-signé se colle ici tel quel.', rows=3) }}
+  </div>
+  <div data-show-if="mode=master">
+    {{ f.text('master_user', 'Compte administrateur', cfg.master_user) }}
+    {{ f.secret('master_password', 'Mot de passe administrateur', False, 'Déjà enregistré : laissez vide pour le garder.' if saved and cfg.mode == 'master' and not missing else '') }}
+    {{ f.text('login', 'Forme de l\'identifiant', cfg.login, 'Vide : méthode standard (SASL PLAIN). Dovecot : {user}*{master}. Exchange : DOMAINE\\administrateur\\{local}.', mono=True) }}
+  </div>
+  <div data-show-if="mode=m365">
+    <p class="muted small">L'application doit avoir l'autorisation IMAP.AccessAsApp et l'accès aux boîtes à reprendre : la marche à suivre est dans <code>docs/migration-imap.md</code>.</p>
+    {{ f.text('tenant', 'Identifiant du locataire (tenant)', cfg.tenant, mono=True) }}
+    {{ f.text('client_id', 'Identifiant de l\'application (client)', cfg.client_id, mono=True) }}
+    {{ f.secret('client_secret', 'Secret de l\'application', False, 'Déjà enregistré : laissez vide pour le garder.' if saved and cfg.mode == 'm365' and not missing else '') }}
+  </div>
+
+  <h2>2. Comptes à reprendre</h2>
+  {{ f.lines('accounts', 'Un compte par ligne', accounts_text, 'identifiant d\'origine ; adresse sur ce nœud ; mot de passe. L\'adresse est facultative si elle est identique. Le mot de passe ne sert qu\'avec « un mot de passe par compte » : il n\'est jamais réaffiché, et une ligne sans mot de passe garde celui déjà saisi.', rows=8, placeholder='jean@exemple.fr ; jean@exemple.fr ; son mot de passe') }}
+  {{ f.lines('exclude', 'Dossiers à ignorer', cfg.exclude, 'Un nom complet par ligne, par exemple Archives/2009.', rows=2) }}
+  {{ f.toggle('create', 'Créer les comptes absents de ce nœud', cfg.create, 'Avec un mot de passe par compte, l\'utilisateur garde le sien s\'il compte au moins 10 caractères. Sinon le compte est créé verrouillé.') }}
+  {{ f.toggle('keep', 'Garder les identifiants pour un second passage', cfg.keep, 'Sinon ils sont effacés à la fin de l\'import. Dans tous les cas : jamais écrits sur disque, effacés au redémarrage et après trois jours.') }}
+  {% if can('config.write') %}{{ f.save('Enregistrer') }}{% endif %}
+</form>
+
+{% if saved %}
+<section class="card">
+  <h2>3. Analyser puis importer</h2>
+  <p>L'analyse se connecte et compte, sans rien modifier d'un côté ni de l'autre. L'import copie le courrier ; relancez-le pour reprendre ce qui a changé : ce qui a été modifié sur ce nœud n'est jamais écrasé.</p>
+  {% if missing %}<p class="banner warning">{% if missing == [''] %}Le mot de passe ou le secret n'est plus enregistré : saisissez-le ci-dessus.{% else %}Mot de passe à saisir pour : {{ missing[:20] | join(', ') }}{% if missing|length > 20 %} et {{ missing|length - 20 }} autres{% endif %}.{% endif %}</p>{% endif %}
+  {% if can('config.write') %}
+  <div class="actions">
+    <form method="post" action="{{ url_for('boites.imap_run', action='plan') }}">{{ f.csrf() }}<button type="submit"{% if status.running %} disabled{% endif %}>Analyser</button></form>
+    <form method="post" action="{{ url_for('boites.imap_run', action='import') }}">{{ f.csrf() }}<button type="submit" class="primary"{% if status.running %} disabled{% endif %}>Importer</button></form>
+    <form method="post" action="{{ url_for('boites.imap_run', action='forget') }}">{{ f.csrf() }}<button type="submit">Effacer les identifiants</button></form>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if results %}
+<div class="card tablecard scroll">
+  <table class="list">
+    <thead><tr><th>Compte</th><th>Messages</th><th>Taille</th><th>Ajoutés</th><th>Mis à jour</th><th>Déjà repris</th><th>Résultat</th></tr></thead>
+    <tbody>
+    {% for a in results %}
+      <tr>
+        <td class="addr">{{ a.address }}</td>
+        {% if a.error %}<td colspan="5"></td><td><span class="pill cat-rejected">Erreur</span> {{ a.error }}</td>{% else %}
+        <td class="num">{{ a.messages }}</td><td class="num">{{ a.bytes|size }}</td>
+        <td class="num">{{ a.mail.added if a.mail else '–' }}</td><td class="num">{{ a.mail.updated + a.mail.moved if a.mail else '–' }}</td><td class="num">{{ a.mail.unchanged + a.mail.kept if a.mail else '–' }}</td>
+        <td>{{ 'Repris' if a.mail else ('Compte présent' if a.exists else 'Compte absent de ce nœud') }}</td>{% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% for a in results if a.folders or a.notes %}
+<details class="card"><summary>{{ a.address }} : dossiers et points à vérifier</summary>
+  {% if a.notes %}<ul>{% for n in a.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+  {% if a.folders %}<div class="scroll"><table class="list"><thead><tr><th>Dossier d'origine</th><th>Sur ce nœud</th><th>Messages</th></tr></thead>
+    <tbody>{% for d in a.folders %}<tr><td>{{ d.source }}</td><td>{{ d.dest }}</td><td class="num">{{ d.messages }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+</details>
+{% endfor %}
+{% endif %}
+{% endblock %}

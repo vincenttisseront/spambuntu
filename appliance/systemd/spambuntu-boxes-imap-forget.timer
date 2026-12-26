@@ -1,0 +1,9 @@
+[Unit]
+Description=Spambuntu - contrôle horaire des identifiants d'une reprise IMAP
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=timers.target

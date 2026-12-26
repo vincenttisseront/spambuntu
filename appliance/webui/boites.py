@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 from flask import Blueprint, abort, current_app, make_response, redirect, render_template, request, url_for
 
+import boites_imap
 import boites_liaison
 import boites_migration
 import boites_outlook
@@ -532,6 +533,7 @@ def create_blueprint(kit) -> Blueprint:
         return redirect(url_for("boites.settings_page"))
 
     boites_migration.routes(bp, kit)
+    boites_imap.routes(bp, kit)
     boites_liaison.routes(bp, kit)
     boites_sauvegarde.routes(bp, kit)
     boites_outlook.routes(bp, kit, working_config, apply_state)

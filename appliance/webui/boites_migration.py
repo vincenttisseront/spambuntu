@@ -11,6 +11,7 @@ from pathlib import Path
 
 from flask import abort, current_app, redirect, render_template, send_file, url_for
 
+import boites_imap
 import spambuntu_boxes_migrate as migration
 import spambuntu_update as upd
 
@@ -32,7 +33,7 @@ def routes(bp, kit) -> None:
     @kit.require("config.read")
     def migration_page():
         status = report()
-        return render_template("boites_migration.html", active="migration", status=status, summary=status.get("summary"),
+        return render_template("boites_migration.html", active="migration", status=status, tabs=boites_imap.tabs(), summary=status.get("summary"),
                                finished=when(status.get("finished")), package=str(migration.PACKAGE_DIR),
                                accounts=status.get("accounts", [])[:SHOWN], notes=status.get("notes", [])[:SHOWN])
 

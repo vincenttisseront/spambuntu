@@ -1,0 +1,7 @@
+[Unit]
+Description=Spambuntu - effacement des identifiants d'une reprise IMAP expirée
+ConditionPathExists=/run/spambuntu-boxes-imap/identifiants.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-boxes-imap forget --if-expired

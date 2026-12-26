@@ -1,9 +1,11 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% import "_forms.html" as f with context %}
 {% block title %}Migration · Spambuntu{% endblock %}
 {% block head %}{% if status.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
-<h1>Migration depuis grommunio</h1>
+<h1>Migration</h1>
+{{ f.tabs(tabs, 'grommunio') }}
 
 <section class="card">
   <h2>1. Exporter depuis le serveur grommunio</h2>
