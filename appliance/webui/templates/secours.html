@@ -1,0 +1,171 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Passerelle de secours · Spambuntu{% endblock %}
+
+{% macro takeovers(items) -%}
+{% if items %}<h3>Derniers relais</h3>
+<div class="scroll"><table class="list"><thead><tr><th>Du</th><th>Au</th><th>Messages reçus</th></tr></thead><tbody>
+  {% for t in items %}<tr><td>{{ t['from']|timestamp }}</td><td>{{ t.to|timestamp }}</td><td class="num">{{ t.messages }}</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
+{%- endmacro %}
+
+{% macro servers(items) -%}
+{% for r in items %}{{ f.status_row('ok' if r.ok else 'error', r.relay, 'Répond' if r.ok else 'Injoignable depuis le ' ~ r.since|timestamp ~ ' : son courrier attend dans la file') }}{% endfor %}
+{%- endmacro %}
+
+{% block content %}
+<h1>Passerelle de secours</h1>
+{{ f.form_error(error) }}
+{% if not data.ok %}<div class="banner error" role="alert">{{ data.error or 'Le programme de la passerelle de secours ne répond pas.' }}</div>
+{% elif data.error %}<div class="banner warning" role="status">{{ data.error }}</div>{% endif %}
+
+{% if code %}
+<section class="card pairing" aria-live="polite">
+  <h2>Code d'appairage</h2>
+  <p>Sur la <strong>seconde</strong> passerelle, ouvrez cette même page, « Cette passerelle servira de secours », et saisissez ces deux informations. Le code est valable jusqu'à {{ (code.expires | timestamp)[-5:] }}, une seule fois. Il n'est affiché qu'une fois.</p>
+  <p class="pair-code">{{ code.code }}</p>
+  <dl class="facts">
+    <dt>Passerelle principale</dt><dd>{{ gateway }}</dd>
+    {% if code.address %}<dt>Réservé à</dt><dd>{{ code.address }}</dd>{% endif %}
+  </dl>
+  <p class="muted small">Si la seconde passerelle joint celle-ci par une autre adresse que « {{ gateway }} », indiquez celle-là. Ouvrez les ports {{ port }} et 25 de la seconde vers celle-ci, et le port 25 de la seconde vers vos serveurs de messagerie.</p>
+  <div class="actions"><a class="btn" href="{{ url_for('secours_page') }}">{{ icon('refresh') }}Vérifier l'appairage</a></div>
+</section>
+{% endif %}
+
+{% if data.role == 'principal' %}
+{% set r = data.report %}
+<section class="card">
+  <h2>{{ data.peer.name }} {% if not data.online %}<span class="pill {{ 'error' if data.seen else 'warn' }}">{{ 'Ne répond pas' if data.seen else 'Première annonce attendue' }}</span>{% elif r.relay_since %}<span class="pill error">Relais en cours</span>{% elif data.problems %}<span class="pill warn">{{ data.problems|length }} problème(s)</span>{% else %}<span class="pill ok">Prête</span>{% endif %}</h2>
+  {% for p in data.problems %}{{ f.status_row('error' if p.severity == 'critical' else 'warn', p.title, p.detail) }}{% endfor %}
+  {% if not data.alerts %}<div class="banner warning" role="status"><strong>Aucune alerte n'est envoyée.</strong> Si cette passerelle s'arrête, la seconde prendra le relais sans que personne ne soit prévenu. Activez-les dans <a href="{{ url_for('alerts_page') }}">Alertes et export</a> : la seconde reprend ce réglage.</div>{% endif %}
+  {% if data.blind %}<div class="banner warning" role="status"><strong>Les destinataires ne sont pas vérifiés.</strong> Les deux passerelles acceptent toute adresse de vos domaines, puis renvoient un avis d'échec à des expéditeurs souvent falsifiés. Choisissez une vérification dans <a href="{{ url_for('smtp_tab', tab='destinataires') }}">Connexion SMTP, Destinataires</a>.</div>{% endif %}
+  {% if data.moved %}
+  <div class="banner warning" role="status"><strong>Elle se présente depuis {{ data.moved }}</strong> au lieu de {{ data.peer.address }}. Les nœuds Boîtes n'acceptent son courrier que depuis l'adresse retenue ici.</div>
+  {% if can('config.write') %}<form method="post" action="{{ url_for('secours_action', action='adresse') }}" class="revoke">{{ f.csrf() }}<input type="hidden" name="address" value="{{ data.moved }}">
+    <label class="check"><input type="checkbox" name="confirm" required> J'ai bien donné l'adresse {{ data.moved }} à cette machine</label><button type="submit">{{ icon('refresh') }}Adopter cette adresse</button></form>{% endif %}
+  {% endif %}
+  <dl class="facts">
+    <dt>Dernière annonce</dt><dd>{{ data.seen|timestamp if data.seen else 'jamais' }}</dd>
+    <dt>Adresse</dt><dd>{{ data.peer.address }}</dd>
+    {% if data.seen %}
+    <dt>Réglages</dt><dd>{{ 'identiques aux vôtres' if data.current else 'recopie en cours' }}{% if r.config.at %}, vérifiés le {{ r.config.at|timestamp }}{% endif %}</dd>
+    <dt>Messages reçus en 24 heures</dt><dd>{{ r.day }}</dd>
+    <dt>En attente de livraison</dt><dd>{{ r.queue.waiting }}</dd>
+    <dt>En quarantaine</dt><dd>{{ r.held }}</dd>
+    <dt>Services</dt><dd>{{ r.services|selectattr('state', 'equalto', 'active')|list|length }} actif(s) sur {{ r.services|length }}</dd>
+    <dt>Version</dt><dd>{{ r.version }}</dd>
+    {% endif %}
+    <dt>Appairée le</dt><dd>{{ data.peer.created|timestamp }}</dd>
+  </dl>
+  <p class="muted small">Quelques messages par jour sont normaux même quand tout va bien : des serveurs, et beaucoup de spammeurs, s'adressent directement au second MX. Ils y trouvent les mêmes filtres.</p>
+  <div class="actions">{% if can('quarantine.read') %}<a class="btn" href="{{ url_for('secours_messages') }}">{{ icon('list') }}Voir ses messages</a>{% endif %}
+    <a class="btn" href="https://{{ data.peer.address }}:{{ r.console or 8443 }}/" rel="noopener noreferrer" target="_blank">{{ icon('server') }}Ouvrir sa console</a></div>
+  {{ takeovers(r.takeovers) }}
+</section>
+
+{% if r.relays %}<section class="card"><h2>Serveurs de messagerie, vus de la passerelle de secours</h2>
+  <p>Elle livre directement à ces serveurs, sans passer par celle-ci.</p>{{ servers(r.relays) }}</section>{% endif %}
+
+<section class="card">
+  <h2>Enregistrements MX à publier</h2>
+  <p>C'est le DNS qui met la passerelle de secours en service. Chez l'hébergeur de votre zone, gardez la principale avec le plus petit nombre et ajoutez la seconde avec un nombre plus grand :</p>
+  <pre class="preview">{% for d in data.domains %}{{ d }}. IN MX 10 {{ data.hostname }}.
+{{ d }}. IN MX 20 {{ r.hostname or data.peer.name }}.
+{% endfor %}</pre>
+  <ul class="small">
+    <li>{{ r.hostname or data.peer.name }} doit avoir un enregistrement A vers l'adresse publique de la seconde passerelle, port 25 ouvert depuis internet.</li>
+    <li>Si vous publiez une politique MTA-STS, ajoutez-y « mx: {{ r.hostname or data.peer.name }} » et donnez à la seconde passerelle un certificat reconnu (page TLS de sa console).</li>
+    <li>Placez les deux passerelles sur des accès internet différents : sur le même, une coupure les arrête ensemble.</li>
+  </ul>
+  {% if dns %}
+  {% if not dns.ok %}<div class="banner error" role="alert">{{ dns.error or 'Contrôle impossible' }}</div>{% endif %}
+  {% for n in dns.notes or [] %}<div class="banner warning" role="status">{{ n }}</div>{% endfor %}
+  {% for row in dns.rows or [] %}{{ f.status_row(row.level, row.domain, row.text ~ (' Publié : ' ~ row.found|join(', ') if row.found else ' Aucun MX publié.')) }}{% endfor %}
+  {% endif %}
+  <form method="post" action="{{ url_for('secours_dns') }}" class="actions">{{ f.csrf() }}<button type="submit">{{ icon('refresh') }}Vérifier le DNS</button></form>
+</section>
+
+{% if can('config.write') %}
+<form method="post" action="{{ url_for('secours_action', action='conservation') }}" class="card form">{{ f.csrf() }}
+  <h2>Conservation du courrier</h2>
+  {{ f.number('keep_days', 'Garder un message non livré pendant', data.keep_days, data.keep_range[0], data.keep_range[1], unit='jours', hint='Durée pendant laquelle la passerelle de secours essaie de livrer si vos serveurs ne répondent pas. Ensuite, l\'expéditeur est prévenu.') }}
+  <div class="actions"><button type="submit" class="primary">Appliquer</button></div>
+</form>
+<section class="card">
+  <h2>Rompre l'appairage</h2>
+  <p>Retirez d'abord le MX de la seconde passerelle et attendez la durée de vie du DNS. Elle continue de filtrer avec les derniers réglages reçus jusqu'à ce que vous rompiez aussi dans sa console.</p>
+  <form method="post" action="{{ url_for('secours_action', action='rompre') }}" class="revoke">{{ f.csrf() }}
+    <label class="check"><input type="checkbox" name="confirm" required> La seconde passerelle ne recevra plus mes réglages</label>
+    <button type="submit" class="danger">{{ icon('ban') }}Rompre l'appairage</button></form>
+</section>
+{% endif %}
+
+{% elif data.role == 'secours' %}
+<section class="card">
+  <h2>Secours de {{ data.primary.host }} {% if data.relay_since %}<span class="pill error">Relais en cours</span>{% elif data.refused %}<span class="pill error">Appairage rompu</span>{% elif data.problems %}<span class="pill warn">{{ data.problems|length }} problème(s)</span>{% else %}<span class="pill ok">Prête</span>{% endif %}</h2>
+  {% for p in data.problems %}{{ f.status_row('error' if p.severity == 'critical' else 'warn', p.title, p.detail) }}{% endfor %}
+  <p>Cette passerelle filtre le courrier avec les réglages de la principale et le livre directement à vos serveurs. Elle ne relaie rien d'autre, pour personne.</p>
+  <dl class="facts">
+    <dt>Principale vue pour la dernière fois</dt><dd>{{ data.primary_ok|timestamp if data.primary_ok else 'jamais' }}</dd>
+    <dt>Dernier échange de réglages</dt><dd>{{ data.link_ok|timestamp if data.link_ok else 'jamais' }}</dd>
+    <dt>Réglages conformes au</dt><dd>{{ data.config['at']|timestamp if data.config['at'] else 'jamais' }}</dd>
+    <dt>Courrier non livré gardé</dt><dd>selon la principale, page Connexion SMTP, File d'attente</dd>
+    <dt>Appairée le</dt><dd>{{ data.primary.paired_at|timestamp }}</dd>
+  </dl>
+  <p class="muted small">Restent propres à cette machine : son nom, ses certificats, son relais sortant, son portail et son résumé, ses comptes d'administration, ses sauvegardes. L'apprentissage du filtre n'est pas recopié.</p>
+  {{ takeovers(data.takeovers) }}
+</section>
+{% if data.relays %}<section class="card"><h2>Serveurs de messagerie</h2>{{ servers(data.relays) }}</section>{% endif %}
+{% if can('config.write') %}
+{% call f.adder('Ne plus être une passerelle de secours', symbol='ban') %}
+<form method="post" action="{{ url_for('secours_action', action='quitter') }}" class="form" data-wizard="create">{{ f.csrf() }}
+  {% call f.step('Ensuite', 'Que devient cette passerelle ?') %}
+  {{ f.select('after', 'Réglages', [('restore', 'Remettre ceux d\'avant l\'appairage')] + [('keep', 'Garder ceux de la principale, pour la remplacer')] if data.restorable else [('keep', 'Garder ceux de la principale, pour la remplacer')], 'restore' if data.restorable else 'keep', 'Gardez-les si la principale est perdue : cette passerelle devient autonome et continue de recevoir votre courrier.') }}
+  {% endcall %}
+  {% call f.step('Vérifier', 'Avant de rompre', 'En remettant les réglages d\'avant, cette passerelle refuse vos domaines. Retirez donc d\'abord son enregistrement MX et laissez partir le courrier en attente.') %}
+  {{ f.toggle('force', 'Rompre quand même', False, 'Même si un MX désigne encore cette passerelle ou si des messages attendent. À n\'utiliser que si vous savez pourquoi.') }}
+  <label class="check"><input type="checkbox" name="confirm" required> Je confirme la rupture de l'appairage</label>
+  {% endcall %}
+  {{ f.save('Rompre l\'appairage') }}
+</form>
+{% endcall %}
+{% endif %}
+
+{% elif data.ok and not code %}
+<section class="card">
+  <h2>Deux passerelles, un seul réglage</h2>
+  <p>Une seconde passerelle Spambuntu, publiée comme second MX, reçoit le courrier quand celle-ci ne répond plus. Elle applique les mêmes règles, refuse les mêmes destinataires inconnus, livre directement à vos serveurs et garde le courrier s'ils sont arrêtés eux aussi.</p>
+  <p class="muted small">Installez-la avec la même ISO et la même version, si possible sur un autre site. Ses réglages seront recopiés d'ici ; rien ne revient dans l'autre sens.</p>
+</section>
+{% if can('config.write') %}
+{% call f.adder('Cette passerelle est la principale', open=choice == 'principal', symbol='key') %}
+<form method="post" action="{{ url_for('secours_code') }}" class="form" data-wizard="create">{{ f.csrf() }}
+  {% call f.step('Courrier', 'Combien de temps garder le courrier ?', 'Si vos serveurs de messagerie sont arrêtés, la passerelle de secours garde les messages et réessaie.') %}
+  {{ f.number('keep_days', 'Conservation', typed.keep_days or data.keep_days, data.keep_range[0], data.keep_range[1], unit='jours', hint='Passé ce délai, l\'expéditeur reçoit un avis de non-remise.') }}
+  {% endcall %}
+  {% call f.step('Seconde passerelle', 'Quelle machine utilisera ce code ?') %}
+  {{ f.text('address', 'Adresse IPv4 de la seconde passerelle (facultatif)', typed.address or '', 'Si vous l\'indiquez, le code ne marche que depuis cette adresse.', placeholder='192.0.2.20', mono=True) }}
+  {% if data.grant %}<p class="muted small">Un code est déjà en attente jusqu'à {{ (data.grant.expires | timestamp)[-5:] }}. En générer un autre l'annule.</p>{% endif %}
+  {% endcall %}
+  {{ f.save('Générer un code') }}
+</form>
+{% endcall %}
+{% call f.adder('Cette passerelle servira de secours', open=choice == 'secours', symbol='shield-check') %}
+<form method="post" action="{{ url_for('secours_join') }}" class="form" data-wizard="create">{{ f.csrf() }}
+  {% call f.step('Principale', 'Où est la passerelle principale ?', 'Dans sa console, ouvrez cette même page et générez un code : elle affiche aussi l\'adresse à saisir ici.') %}
+  {{ f.text('gateway', 'Passerelle principale (nom ou IPv4)', typed.gateway or '', 'Port ' ~ port ~ ' ouvert de cette machine vers elle.', placeholder='192.0.2.10', required=True, mono=True) }}
+  {% endcall %}
+  {% call f.step('Code', 'Code d\'appairage') %}
+  {{ f.text('code', 'Code affiché par la principale', '', 'Tirets et minuscules sont sans importance.', required=True, mono=True) }}
+  {% endcall %}
+  {% call f.step('Vérifier', 'Ce qui va changer ici', 'Domaines, règles, listes et réglages de filtrage de cette passerelle seront remplacés par ceux de la principale. Les réglages actuels sont gardés et reviennent si vous rompez l\'appairage.') %}
+  <label class="check"><input type="checkbox" name="confirm" required> Remplacer les réglages de cette passerelle</label>
+  {% endcall %}
+  {{ f.save('Appairer') }}
+</form>
+{% endcall %}
+{% endif %}
+{% endif %}
+{% endblock %}

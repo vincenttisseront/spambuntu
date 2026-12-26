@@ -115,6 +115,8 @@ def register(app, kit):
         if new.get("ca_pem"):
             check["ca_file"] = str(aicfg.CA_PATH)
         after, before = aicfg.validate(check), current()
+        if kit.locked("ai", ["config"]):
+            raise aicfg.AIError(kit.LOCKED)
         request_file = state_dir() / "ai-request.json"
         upd.write_json_atomic(request_file, new, mode=0o600)
         ok, message = app.config["UNIT_STARTER"](AI_UNIT)

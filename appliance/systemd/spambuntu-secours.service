@@ -1,0 +1,39 @@
+[Unit]
+Description=Spambuntu - liaison avec la passerelle de secours (port 8447, à partir du premier appairage)
+After=network-online.target
+Wants=network-online.target
+# Après un retour à une version antérieure, l'unité reste installée sans son programme.
+ConditionPathExists=/opt/spambuntu/current/mail/spambuntu_secours_gw.py
+
+[Service]
+User=spambuntu-secours
+Group=spambuntu-secours
+UMask=0077
+# Autorité interne et clé de signature : créée une fois, en root, avant le premier démarrage.
+ExecStartPre=+/usr/local/sbin/spambuntu-secours init
+ExecStart=/usr/bin/python3 -I /opt/spambuntu/current/mail/spambuntu_secours_gw.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+MemoryMax=512M
+ReadWritePaths=/var/lib/spambuntu/secours
+
+[Install]
+WantedBy=multi-user.target

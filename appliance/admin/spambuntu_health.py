@@ -44,6 +44,7 @@ import spambuntu_local as local  # noqa: E402
 import spambuntu_logs as maillogs  # noqa: E402
 import spambuntu_mail as mailcfg  # noqa: E402
 import spambuntu_nodes as nodes  # noqa: E402
+import spambuntu_secours as secours  # noqa: E402
 import spambuntu_tail as tail  # noqa: E402
 
 sys.modules.setdefault("spambuntu_health", sys.modules[__name__])       # lancé comme programme : spambuntu_alerts doit retrouver ce module-ci
@@ -67,6 +68,9 @@ LABELS = {
     "postfix.service": ("Postfix", "Réception et livraison du courrier"), "spambuntu-ai.service": ("Analyse IA", "Interroge le serveur de modèles"),
     "spambuntu-sandboxd.service": ("Sandbox", "Analyse des pièces jointes"), "spambuntu-sandbox-gw.service": ("Sandbox : workers", "Leur confie les fichiers à ouvrir"),
     "spambuntu-nodes.service": ("Nœuds Boîtes", "Reçoit leur état et leurs destinataires"), "spambuntu-nodes-sync.path": ("Nœuds Boîtes, suivi", "Réagit à leurs annonces"),
+    "spambuntu-secours.service": ("Passerelle de secours", "Lui transmet les réglages et reçoit son état"),
+    "spambuntu-secours-sync.path": ("Passerelle de secours, suivi", "Réagit à ses annonces"),
+    "spambuntu-secours-sync.timer": ("Passerelle de secours, contrôle", "Toutes les minutes"),
     "spambuntu-nodes-sync.timer": ("Nœuds Boîtes, contrôle", "Toutes les cinq minutes"),
     "spambuntu-sandboxd-verdict.service": ("Sandbox : verdicts", "Libère ou garde les messages retenus"), "spambuntu-webui.service": ("Console web", "Cette interface"),
     "spambuntu-portal.service": ("Portail utilisateur", "Espace des destinataires"), "spambuntu-siem.service": ("Export SIEM", "Envoi des événements"),
@@ -443,7 +447,7 @@ def sandbox_worker(runner=run) -> list:
 
 def external() -> list:
     targets = external_targets()
-    linked = sandbox_worker() + nodes.connections()
+    linked = sandbox_worker() + nodes.connections() + secours.connections()
     if not targets:
         return linked
 
@@ -756,6 +760,7 @@ def collect(now: float | None = None) -> dict:
     counts, mem, dsk, waiting = count_mail(state), memory(), disks(), queue_counts()
     due = now - float(cached.get("external_at", 0) or 0) >= EXTERNAL_EVERY - 5
     snapshot = {"ok": True, "at": int(now), "host": machine(), "services": services(), "cpu": cpu, "memory": mem, "disks": dsk, "queue": waiting, "nodes": nodes.supervision(now),
+                "secours": secours.problems(now),
                 "certificates": certificates() if due or not cached.get("certificates") else cached["certificates"], "signatures": signatures(),
                 "external": external() if due else cached.get("external", []), "external_at": int(now) if due else cached.get("external_at")}
     with history_db() as con:

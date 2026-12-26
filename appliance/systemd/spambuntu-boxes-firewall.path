@@ -4,6 +4,7 @@ Description=Spambuntu - surveille l'adresse de la passerelle (pare-feu du nœud 
 [Path]
 PathChanged=/etc/spambuntu/boxes.json
 PathChanged=/etc/spambuntu/webui.env
+PathChanged=/etc/spambuntu/link/secours.json
 
 [Install]
 WantedBy=paths.target

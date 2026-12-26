@@ -1,0 +1,12 @@
+[Unit]
+Description=Spambuntu - passerelle de secours : recopie des réglages, surveillance
+After=network.target
+ConditionPathExists=/opt/spambuntu/current/mail/spambuntu_secours.py
+# Sans appairage ni code en attente, rien ne tourne.
+ConditionPathExists=/etc/spambuntu-secours/state.json
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-secours tick
+TimeoutStartSec=10min

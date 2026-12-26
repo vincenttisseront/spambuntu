@@ -203,10 +203,10 @@ def simple(raw: bytes) -> bool:
     return raw.count(b"[") + raw.count(b"{") <= 100 and raw.count(b",") <= MAX_RECIPIENTS + 1000
 
 
-def spool_read(name: str, limit: int = 1 << 20):
+def spool_read(name: str, limit: int = 1 << 20, directory: Path | None = None):
     """JSON déposé par le service, ou None. Fichier ordinaire, jamais un lien ni un tube, taille bornée."""
     try:
-        fd = os.open(SPOOL / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open((directory or SPOOL) / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as fh:
             if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
                 return None
@@ -221,9 +221,9 @@ def spool_dict(name: str, limit: int = 1 << 20) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def spool_names(prefix: str) -> list:
+def spool_names(prefix: str, directory: Path | None = None) -> list:
     try:
-        return sorted(p.name for p in SPOOL.iterdir() if re.fullmatch(prefix + r"-[0-9a-f]{12,64}\.json", p.name))
+        return sorted(p.name for p in (directory or SPOOL).iterdir() if re.fullmatch(prefix + r"-[0-9a-f]{12,64}\.json", p.name))
     except OSError:
         return []
 
@@ -232,6 +232,14 @@ def spool_drop(*names: str) -> None:
     for name in names:
         with contextlib.suppress(OSError):
             (SPOOL / name).unlink()
+
+
+def backup_address() -> str:
+    """Adresse de la passerelle de secours, écrite par root (spambuntu_secours.py) ; "" s'il n'y en a pas. Les nœuds lui ouvrent leur port 25."""
+    try:
+        return clean_address(json.loads((ETC / "secours.json").read_text(encoding="utf-8"))["address"])
+    except (OSError, ValueError, KeyError, TypeError, NodesError):
+        return ""
 
 
 def last_report(node: dict, now: float) -> tuple:
@@ -400,6 +408,9 @@ def find(state: dict, ident) -> dict:
 def new_code(payload: dict, now: float | None = None) -> dict:
     """Code à usage unique. Seule son empreinte est gardée ; un nouveau code annule le précédent."""
     import spambuntu_sandbox_pki as pki
+    import spambuntu_secours as secours
+    if secours.role() == "secours":
+        raise NodesError("Cette passerelle est une passerelle de secours : appairez le nœud avec la passerelle principale")
     now = int(now or time.time())
     state = load_state()
     domains = clean_domains(payload.get("domains", []), "Domaines accordés")
