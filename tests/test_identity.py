@@ -1,5 +1,6 @@
 """Protection d'identité : configuration, rendu des fichiers Rspamd, règles Lua, classification en quarantaine."""
 import json
+from html import unescape
 import os
 import shutil
 import subprocess
@@ -165,5 +166,5 @@ def test_page_shows_identity_section_with_saved_values(mailweb):
     mailweb.client.post("/messagerie", data={**FORM, "vip": "Jean Dupont ; j@exemple.fr", "csrf_token": mailweb.token})
     cfg = mail.validate({"vip": [{"name": "Jean Dupont", "address": "j@exemple.fr"}], "domains": [{"name": "exemple.fr", "relay": "m.exemple.fr"}]})
     Path(mailweb.app.config["MAIL_CONF"]).write_text(json.dumps(cfg))
-    html = mailweb.client.get("/messagerie").get_data(as_text=True)
+    html = unescape(mailweb.client.get("/messagerie").get_data(as_text=True))   # le titre d'étape est échappé par la macro
     assert "Protection contre l'usurpation" in html and "Jean Dupont ; j@exemple.fr" in html

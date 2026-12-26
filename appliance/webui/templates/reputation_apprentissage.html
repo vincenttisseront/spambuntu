@@ -17,41 +17,42 @@
 {% elif not applied.bayes.enabled %}<div class="banner info">Le filtre bayésien est désactivé : il apprend, mais ses résultats ne comptent pas.</div>
 {% elif bayes.spam < need or bayes.ham < need %}<div class="banner info">Le filtre bayésien ne se prononce pas encore : il lui faut au moins {{ need }} spams et {{ need }} messages légitimes. Déposez des exemples ci-dessous ou activez l'apprentissage automatique.</div>{% endif %}
 
-<form method="post" action="{{ url_for('reputation_learn') }}#depot" class="card form" enctype="multipart/form-data" id="depot">
-  <h2>Apprendre à partir de messages</h2>{{ f.csrf() }}
+<form method="post" action="{{ url_for('reputation_learn') }}#depot" class="card form" enctype="multipart/form-data" id="depot" data-wizard="create">{{ f.csrf() }}
 
   {% if learn_error %}<div class="banner error" role="alert">{{ learn_error }}</div>{% endif %}
   {% if learned %}<div class="banner {{ 'success' if learned.learned or learned.known else 'warning' }}" role="status">{{ learned.learned }} message{{ 's' if learned.learned > 1 }} appris comme {{ 'spam' if kind == 'spam' else 'courrier légitime' }}{% if learned.known %}, {{ learned.known }} déjà connu{{ 's' if learned.known > 1 }}{% endif %}{% if learned.failed %}, {{ learned.failed }} refusé{{ 's' if learned.failed > 1 }} ({{ learned.reason or 'trop courts' }}){% endif %}.</div>{% endif %}
-  <div class="grid wide">
+  {% call f.step('Messages', 'Quels messages apprendre au filtre ?') %}
     <div class="field"><label for="f-messages">Messages</label><input id="f-messages" type="file" name="messages" multiple accept=".eml,.mbox,.txt" required aria-describedby="h-messages"><p class="hint-text" id="h-messages">Fichiers .eml ou boîtes .mbox, 200 messages et 50 Mo au plus. Déposez les originaux, pas des transferts.</p></div>
-    {{ f.select('kind', 'Ce sont', [('', 'Choisir…'), ('spam', 'Des spams'), ('ham', 'Des messages légitimes')], '') }}
-  </div>
-  <div class="actions"><button type="submit">{{ icon('upload') }}Apprendre</button></div>
+    <div class="field"><label for="f-kind">Ce sont</label><select id="f-kind" name="kind" required><option value="">Choisir…</option><option value="spam">Des spams</option><option value="ham">Des messages légitimes</option></select></div>
+  {% endcall %}
+  {{ f.save('Apprendre') }}
 </form>
 
-<form method="post" action="{{ url_for('reputation_save', tab='apprentissage') }}" class="card form">
-  <h2>Filtre bayésien</h2>{{ f.csrf() }}
-
+<form method="post" action="{{ url_for('reputation_save', tab='apprentissage') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('Filtre bayésien', 'Utiliser ce que le filtre a appris ?') %}
   {{ f.toggle('bayes_enabled', 'Compter le résultat dans le score', cfg.bayes.enabled, 'Il compare les mots d\'un message à ceux des spams et des messages légitimes appris : jusqu\'à 5,1 points de spam, ou 3 points de moins.') }}
-  {{ f.toggle('autolearn', 'Apprendre automatiquement', cfg.bayes.autolearn, 'Apprend des messages dont le classement ne fait aucun doute, en gardant l\'équilibre entre les deux familles. Une erreur de classement s\'apprend aussi : gardez des seuils prudents.') }}
-  <div class="grid" data-show-if="autolearn=on">
-    {{ f.number('spam_threshold', 'Spam à partir de', cfg.bayes.spam_threshold, 5, 50, 0.5, 'points') }}
-    {{ f.number('ham_threshold', 'Légitime en dessous de', cfg.bayes.ham_threshold, -20, 1, 0.5, 'points') }}
-  </div>
   <div class="grid">
     {{ f.number('weight', 'Poids', cfg.bayes.weight, 0, 3, 0.1, hint='1 : points d\'origine.') }}
     {{ f.number('min_learns', 'Messages requis dans chaque famille', cfg.bayes.min_learns, 10, 10000) }}
     {{ f.number('expire_days', 'Oublier un mot après', cfg.bayes.expire_days, 7, 3650, 1, 'jours', 'Sans l\'avoir revu.') }}
   </div>
-
-  <h2>Empreintes floues</h2>
-  <p class="muted">Une empreinte reconnaît un message presque identique, même si quelques mots changent.</p>
+  {% endcall %}
+  {% call f.step('Automatique', 'Apprendre sans intervention ?') %}
+  {{ f.toggle('autolearn', 'Apprendre automatiquement', cfg.bayes.autolearn, 'Apprend des messages dont le classement ne fait aucun doute, en gardant l\'équilibre entre les deux familles. Une erreur de classement s\'apprend aussi : gardez des seuils prudents.') }}
+  <div class="grid" data-show-if="autolearn=on">
+    {{ f.number('spam_threshold', 'Spam à partir de', cfg.bayes.spam_threshold, 5, 50, 0.5, 'points') }}
+    {{ f.number('ham_threshold', 'Légitime en dessous de', cfg.bayes.ham_threshold, -20, 1, 0.5, 'points') }}
+  </div>
+  {% endcall %}
+  {% call f.step('Empreintes', 'Reconnaître les messages presque identiques ?', 'Une empreinte reconnaît un message même si quelques mots changent.') %}
   {{ f.toggle('fuzzy_public', 'Consulter les empreintes publiques de Rspamd', cfg.fuzzy.public, 'Envoie l\'empreinte du message, pas son contenu, à fuzzy1 et fuzzy2.rspamd.com (UDP, port 11335).') }}
   {{ f.toggle('fuzzy_local', 'Tenir vos propres empreintes', cfg.fuzzy.local, 'Les messages déposés ci-dessus sont ensuite reconnus en une minute environ, même légèrement modifiés, sans attendre le filtre bayésien.') }}
-  {{ f.number('fuzzy_weight', 'Poids', cfg.fuzzy.weight, 0, 3, 0.1) }}
+  {{ f.number('fuzzy_weight', 'Poids des empreintes', cfg.fuzzy.weight, 0, 3, 0.1) }}
 
-  <h2>Réseau neuronal</h2>
+  {% endcall %}
+  {% call f.step('Réseau neuronal', 'Entraîner un réseau neuronal ?') %}
   {{ f.toggle('neural', 'Entraîner le réseau neuronal de Rspamd', cfg.neural, 'Apprend quelles combinaisons de règles annoncent un spam, d\'après les mêmes seuils que l\'apprentissage automatique. Il lui faut plusieurs centaines de messages des deux familles, et du processeur : à réserver aux passerelles à fort trafic.') }}
+  {% endcall %}
   {{ f.save() }}
 </form>
 

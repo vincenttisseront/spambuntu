@@ -6,17 +6,18 @@
 {{ f.tabs(tabs, tab) }}
 {{ f.form_error(error) }}{{ f.config_state(state) }}
 {% if not cfg.enabled %}<div class="banner info">Les bannières sont désactivées : le préfixe et les exclusions ne s'appliquent pas encore.</div>{% endif %}
-<form method="post" action="{{ url_for('banners_options') }}" class="form">{{ f.csrf() }}
-<section class="card"><h2>Préfixe d'objet</h2>
+<form method="post" action="{{ url_for('banners_options') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('Objet', "Marquer l'objet des messages externes ?") %}
   {{ f.toggle('prefix_enabled', 'Marquer l\'objet des messages externes', cfg.prefix_enabled, 'Visible dans la liste des messages, même sur un téléphone. Jamais ajouté deux fois dans un échange.') }}
   <div data-show-if="prefix_enabled=on">{{ f.text('prefix', 'Texte ajouté', cfg.prefix, 'Placé avant l\'objet, 40 caractères au plus.') }}</div>
-</section>
-<section class="card"><h2>Champ d'application</h2>
-  <p class="muted small">Ces réglages valent pour les bannières et pour le préfixe d'objet. Une adresse ou un domaine par ligne, sous-domaines compris.</p>
-  {{ f.lines('exclude_senders', 'Expéditeurs exclus', cfg.exclude_senders, 'Partenaires et outils externes. L\'exclusion ne vaut que si l\'expéditeur est authentifié (SPF, DKIM ou DMARC) : usurper son adresse ne suffit pas.', rows=4, placeholder='filiale.fr') }}
-  {{ f.lines('exclude_recipients', 'Destinataires exclus', cfg.exclude_recipients, 'Boîtes lues par un programme : tickets, factures, supervision…', rows=3, placeholder='support@exemple.fr') }}
-  {{ f.lines('apply_domains', 'Seulement pour ces destinataires', cfg.apply_domains, 'Vide : tous. Utile pour essayer avec quelques personnes.', rows=3) }}
+  {% endcall %}
+  {% call f.step('Exclusions', 'Qui dispenser ?', "Vaut pour les bannières et pour le préfixe d'objet. Une adresse, ou un domaine avec ses sous-domaines.") %}
+  {{ f.lines('exclude_senders', 'Expéditeurs exclus', cfg.exclude_senders, 'Partenaires et outils externes. L\'exclusion ne vaut que si l\'expéditeur est authentifié (SPF, DKIM ou DMARC) : usurper son adresse ne suffit pas.', rows=4, placeholder='filiale.fr', list='party') }}
+  {{ f.lines('exclude_recipients', 'Destinataires exclus', cfg.exclude_recipients, 'Boîtes lues par un programme : tickets, factures, supervision…', rows=3, placeholder='support@exemple.fr', list='party') }}
+  {% endcall %}
+  {% call f.step('Essai', 'Limiter à quelques destinataires ?') %}
+  {{ f.lines('apply_domains', 'Seulement pour ces destinataires', cfg.apply_domains, 'Vide : tous. Utile pour essayer avec quelques personnes.', rows=3, placeholder='marie@exemple.fr', list='party') }}
+  {% endcall %}
   {{ f.save() }}
-</section>
 </form>
 {% endblock %}

@@ -1,9 +1,8 @@
 {% extends "digest_base.html" %}
 {% block tab %}
 <div class="with-preview">
-<form method="post" action="{{ url_for('digest_save', tab='presentation') }}" class="card form" enctype="multipart/form-data" data-preview-form>{{ f.csrf() }}
-  <h2>Marque</h2>
-  <p class="muted small">Utilisée dans le résumé, les avis et le portail.</p>
+<form method="post" action="{{ url_for('digest_save', tab='presentation') }}" class="card form" enctype="multipart/form-data" data-preview-form data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('Marque', 'Quelle est votre organisation ?', 'Son nom, sa couleur et son logo apparaissent dans le résumé, les avis et le portail.') %}
   {{ f.text('brand_name', "Nom de l'organisation", cfg.brand.name, placeholder='Exemple SA') }}
   <div class="field"><label for="f-color">Couleur</label>
     <div class="dg-color-row"><input id="f-color-pick" type="color" value="{{ cfg.brand.color }}" aria-label="Choisir la couleur" data-color-pick><input id="f-color" name="color" class="mono" value="{{ cfg.brand.color }}" maxlength="7" pattern="#[0-9A-Fa-f]{6}" spellcheck="false" autocomplete="off" data-color-text></div></div>
@@ -11,19 +10,23 @@
     {% if logo_uri %}<div class="logo-now"><img src="{{ logo_uri }}" alt="Logo actuel"><label class="check"><input type="checkbox" name="remove_logo"> Retirer ce logo</label></div>{% endif %}
     <input id="f-logo" name="logo" type="file" accept="image/png,image/jpeg,image/svg+xml,.svg" aria-describedby="h-logo">
     <p class="hint-text" id="h-logo">PNG, JPEG ou SVG, 2 Mo au plus. Le fichier est redessiné en PNG de 440 × 96 pixels au plus : ni script ni métadonnée n'est conservé.</p></div>
+  {% endcall %}
 
-  <h2>Expéditeur</h2>
+  {% call f.step('Expéditeur', 'De la part de qui envoyer le résumé ?', 'Laissez vide pour garder les valeurs affichées en gris.') %}
   <div class="grid">
     {{ f.text('sender_address', 'Adresse', cfg.sender.address, type='email', placeholder='quarantaine@' ~ hostname) }}
     {{ f.text('sender_name', 'Nom affiché', cfg.sender.name, placeholder=cfg.brand.name or 'Quarantaine') }}
   </div>
   {{ f.text('reply_to', 'Adresse de réponse', cfg.sender.reply_to, "Par exemple votre support informatique. Vide : les réponses vont à l'expéditeur.", type='email') }}
+  {% endcall %}
 
-  <h2>Langue</h2>
+  {% call f.step('Langue', 'Dans quelle langue écrire ?') %}
   {{ f.select('language', 'Langue par défaut', langs, cfg.language.default, "Un utilisateur peut choisir la sienne dans le portail.") }}
-  {{ f.lines('language_rules', 'Langue par domaine ou groupe', rules_text, "Une ligne par cas : « exemple.com = en », « jane@exemple.fr = en » ou « groupe:identifiant = en ». La première qui convient s'applique.", 3, 'exemple.com = en') }}
+  {{ f.lines('language_rules', 'Autre langue pour certains destinataires', rules_text, ("Un domaine, une adresse ou un groupe, à choisir dans les suggestions" if groups else "Un domaine ou une adresse") ~ ". La première ligne qui convient s'applique.", 3, 'exemple.com = en', list='language', raw="Une ligne par cas : « exemple.com = en », « jane@exemple.fr = en » ou « groupe:identifiant = en ».", suggest='cibles' if groups else '') }}
+  {% if groups %}<datalist id="cibles">{% for id, name in groups %}<option value="groupe:{{ id }}">{{ name }}</option>{% endfor %}</datalist>{% endif %}
+  {% endcall %}
 
-  <h2>Textes</h2>
+  {% call f.step('Textes', 'Voulez-vous vos propres textes ?') %}
   <p class="muted small">Laissez vide pour garder le texte fourni. Variables de l'objet : {% for name, text in variables.items() %}<code>{{ '{' ~ name ~ '}' }}</code> ({{ text }}){{ ', ' if not loop.last }}{% endfor %}.</p>
   {% for lang, label in langs %}
   <details class="lang-texts"{% if loop.first or cfg.texts[lang].values() | select | list %} open{% endif %}><summary>{{ label }}</summary>
@@ -32,6 +35,7 @@
     {{ f.lines('footer_' ~ lang, 'Pied de page', cfg.texts[lang].footer, '', 2, defaults[lang].footer) }}
   </details>
   {% endfor %}
+  {% endcall %}
   {{ f.save() }}
 </form>
 
@@ -51,10 +55,10 @@
   <section class="card">
     <h2>Envoyer un essai</h2>
     <p class="muted small">Le même résumé d'exemple, avec les réglages déjà appliqués, pour le voir dans Outlook, Gmail ou sur un téléphone.</p>
-    <form method="post" action="{{ url_for('digest_test') }}" class="form">{{ f.csrf() }}
-      {{ f.text('adresse', 'Adresse', '', "Dans un de vos domaines.", type='email', required=True, placeholder='vous@' ~ (domains[0] if domains else 'exemple.fr')) }}
-      {{ f.select('langue', 'Langue', langs, cfg.language.default) }}
-      <div class="actions"><button type="submit">{{ icon('send') }}Envoyer l'essai</button></div>
+    <form method="post" action="{{ url_for('digest_test') }}" class="form" data-wizard="create" data-review="off">{{ f.csrf() }}
+      {% call f.step('Adresse', 'À qui envoyer l\'essai ?') %}{{ f.text('adresse', 'Adresse', '', "Dans un de vos domaines.", type='email', required=True, placeholder='vous@' ~ (domains[0] if domains else 'exemple.fr')) }}
+      {% endcall %}{% call f.step('Langue', 'Dans quelle langue ?') %}{{ f.select('langue', 'Langue', langs, cfg.language.default) }}{% endcall %}
+      <div class="actions form-actions"><button type="submit" class="primary">{{ icon('send') }}Envoyer l'essai</button></div>
     </form>
   </section>{% endif %}
 </div>

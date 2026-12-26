@@ -51,34 +51,43 @@
 {% endfor %}
 
 {% if domains %}
-<div class="lists-grid">
-<form method="post" action="{{ url_for('auth_dkim_create') }}" class="card form">{{ f.csrf() }}
-  <h2>Créer une clé</h2>
+{% call f.adder('Créer une clé', symbol='key') %}
+<form method="post" action="{{ url_for('auth_dkim_create') }}" class="form" data-wizard="create">{{ f.csrf() }}
+  {% call f.step('Clé', 'Pour quel domaine créer une clé ?', 'La clé privée reste sur la passerelle et n\'est jamais affichée. Vous publierez ensuite sa partie publique dans le DNS.') %}
   <div class="field"><label for="n-domain">Domaine</label><select id="n-domain" name="domain">{% for d in domains %}<option>{{ d }}</option>{% endfor %}</select></div>
-  <div class="field"><label for="n-type">Type</label><select id="n-type" name="type">{% for key, label in key_types.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></div>
-  <div class="field"><label for="n-selector">Sélecteur</label><input id="n-selector" name="selector" maxlength="63" placeholder="Choisi pour vous" autocomplete="off" spellcheck="false" aria-describedby="nh-selector"><p class="hint-text" id="nh-selector">Nom de la clé dans le DNS. La clé privée reste sur la passerelle et n'est jamais affichée.</p></div>
+  <div class="field"><label for="n-type">Type</label><select id="n-type" name="type" aria-describedby="nh-type">{% for key, label in key_types.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select><p class="hint-text" id="nh-type">Le premier choix convient à la plupart des domaines.</p></div>
+  <div class="field"><label for="n-selector">Sélecteur</label><input id="n-selector" name="selector" maxlength="63" placeholder="Choisi pour vous" autocomplete="off" spellcheck="false" aria-describedby="nh-selector"><p class="hint-text" id="nh-selector">Nom de la clé dans le DNS. Facultatif.</p></div>
+  {% endcall %}
   {{ f.save('Créer la clé') }}
 </form>
-<form method="post" action="{{ url_for('auth_dkim_import') }}" class="card form" enctype="multipart/form-data">{{ f.csrf() }}
-  <h2>Importer une clé existante</h2>
+{% endcall %}
+{% call f.adder('Importer une clé existante', symbol='upload') %}
+<form method="post" action="{{ url_for('auth_dkim_import') }}" class="form" data-wizard="create" enctype="multipart/form-data">{{ f.csrf() }}
+  {% call f.step('Domaine', 'Quelle clé importez-vous ?', 'Reprenez le nom déjà publié dans le DNS : rien ne change alors pour vos destinataires.') %}
   <div class="field"><label for="i-domain">Domaine</label><select id="i-domain" name="domain">{% for d in domains %}<option>{{ d }}</option>{% endfor %}</select></div>
-  <div class="field"><label for="i-selector">Sélecteur</label><input id="i-selector" name="selector" maxlength="63" required autocomplete="off" spellcheck="false" placeholder="selector1"></div>
-  <div class="field"><label for="i-file">Clé privée (PEM, RSA ou Ed25519, sans mot de passe)</label><input id="i-file" name="key_file" type="file" accept=".pem,.key,.txt,.private"></div>
-  <details><summary class="small">Coller le contenu plutôt qu'un fichier</summary><textarea name="key_text" rows="4" spellcheck="false" autocomplete="off" aria-label="Clé privée au format PEM" placeholder="Contenu du fichier, première et dernière lignes comprises"></textarea></details>
+  <div class="field"><label for="i-selector">Sélecteur</label><input id="i-selector" name="selector" maxlength="63" required autocomplete="off" spellcheck="false" placeholder="selector1" aria-describedby="ih-selector"><p class="hint-text" id="ih-selector">Ce qui précède « ._domainkey » dans l'enregistrement DNS.</p></div>
+  {% endcall %}
+  {% call f.step('Clé privée', 'Où est la clé privée ?', 'Au format PEM, RSA ou Ed25519, sans mot de passe.') %}
+  <div class="field"><label for="i-file">Fichier de la clé privée</label><input id="i-file" name="key_file" type="file" accept=".pem,.key,.txt,.private" data-either="key_text"></div>
+  <details><summary class="small">Coller le contenu plutôt qu'un fichier</summary><textarea name="key_text" data-secret rows="4" spellcheck="false" autocomplete="off" aria-label="Contenu collé" placeholder="Contenu du fichier, première et dernière lignes comprises"></textarea></details>
+  {% endcall %}
   {{ f.save('Importer la clé') }}
 </form>
-</div>
+{% endcall %}
 {% endif %}
 
-<form method="post" action="{{ url_for('auth_dkim_save') }}" class="card form">{{ f.csrf() }}
-  <h2>Réglages de la signature</h2>
+<form method="post" action="{{ url_for('auth_dkim_save') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('Signature', 'Quel courrier signer ?') %}
   {{ f.toggle('enabled', 'Signer le courrier sortant', cfg.enabled, 'Messages remis par vos réseaux de confiance ou par un compte authentifié, dont l\'expéditeur affiché est un domaine qui a une clé active.') }}
   {{ f.toggle('sign_subdomains', 'Signer aussi les sous-domaines', cfg.sign_subdomains, 'info@news.exemple.fr est signé avec la clé de exemple.fr, ce que DMARC accepte sauf en alignement strict.') }}
+  {% endcall %}
+  {% call f.step('Rotation', 'Comment remplacer une clé ?') %}
   {{ f.toggle('auto_activate', 'Activer une clé dès qu\'elle est publiée', cfg.auto_activate, 'Contrôle toutes les heures. L\'ancienne clé du même type cesse alors de signer.') }}
   <div class="grid">
     {{ f.number('keep_days', 'Recouvrement après une rotation', cfg.keep_days, 2, 60, unit='jours', hint='Pendant ce temps, vous pouvez revenir à l\'ancienne clé.') }}
     {{ f.number('rotate_months', 'Rappel de rotation après', cfg.rotate_months, 0, 60, unit='mois', hint='0 : pas de rappel.') }}
   </div>
+  {% endcall %}
   {{ f.save() }}
 </form>
 {% endblock %}

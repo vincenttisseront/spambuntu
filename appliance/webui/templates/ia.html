@@ -15,8 +15,8 @@
     L'IA ne fait qu'ajouter du risque : elle peut envoyer un message en quarantaine, jamais le rejeter seule. Si le serveur est en panne ou trop lent, le courrier suit son cours sans elle.</p>
 </section>
 
-<form method="post" action="{{ url_for('ai_save') }}" class="card form">{{ f.csrf() }}
-  <h2>Serveur</h2>
+<form method="post" action="{{ url_for('ai_save') }}" class="card form" data-wizard="{{ 'edit' if cfg.endpoint else 'create' }}">{{ f.csrf() }}
+  {% call f.step('Serveur', 'Où est votre serveur Ollama, et que fait-il ?') %}
   {{ f.select('mode', 'Mode', [('off', 'Désactivée'), ('shadow', 'Fantôme : verdicts enregistrés, sans effet'), ('active', 'Active : le verdict compte dans la décision')], cfg.mode, "Commencez en mode fantôme, puis comparez les verdicts à vos décisions dans l'onglet Qualité.") }}
   {{ f.text('endpoint', 'Adresse du serveur Ollama', cfg.endpoint, 'En https seulement. Le certificat est vérifié et aucune redirection n\'est suivie.', placeholder='https://ollama.exemple.fr:11434', mono=True) }}
   <div class="field"><label for="f-token">Jeton d'API</label>
@@ -27,7 +27,8 @@
     <div class="field"><label for="f-ca_pem">Certificat d'autorité, au format PEM</label><textarea id="f-ca_pem" name="ca_pem" rows="4" spellcheck="false" autocomplete="off" aria-describedby="h-ca"></textarea><p class="hint-text" id="h-ca">Seulement si le certificat du serveur n'est pas signé par une autorité publique.{% if ca_set %} Laisser vide pour garder l'autorité enregistrée.{% endif %}</p></div></details>
   <input type="hidden" name="ca_file" value="{{ cfg.ca_file }}">
 
-  <h2>Modèles</h2>
+  {% endcall %}
+  {% call f.step('Modèles', 'Quels modèles utiliser ?') %}
   {% if models is not none and models is defined and models %}
     {% set choices = [] %}{% for m in models %}{% set _ = choices.append((m.name, m.name ~ (' · ' ~ m.parameters if m.parameters else '') ~ (' · ' ~ '%.1f'|format(m.size / 1e9) ~ ' Go' if m.size else ''))) %}{% endfor %}
     {% set names = models|map(attribute='name')|list %}
@@ -44,7 +45,8 @@
     {{ f.select('vote', 'Si les deux modèles divergent', [('deep', 'Le modèle approfondi décide'), ('consensus', 'Les deux doivent voir le danger'), ('severe', 'Le plus sévère l\'emporte')], cfg.vote) }}
   </div>
 
-  <h2>Messages à analyser</h2>
+  {% endcall %}
+  {% call f.step('Messages', 'Quels messages faire lire par l\'IA ?') %}
   <div class="grid">
     {{ f.number('ambiguous_min', 'Score minimal', cfg.ambiguous_min, -20, 100, 0.5, hint='Entre ces deux scores, le message est toujours analysé.') }}
     {{ f.number('ambiguous_max', 'Score maximal', cfg.ambiguous_max, -20, 100, 0.5, hint='Au-delà, les autres moteurs suffisent : l\'IA n\'est pas consultée.') }}
@@ -53,15 +55,18 @@
     {% for key, name in triggers.items() %}{{ f.check('trigger_' ~ key, name, cfg.triggers[key]) }}{% endfor %}</fieldset>
   <p class="hint-text">{% if not vips %}Aucun dirigeant n'est déclaré : ajoutez-les dans la page <a href="{{ url_for('mail_page') }}">Messagerie</a> pour que le deuxième cas serve. {% endif %}Le premier contact n'est signalé qu'après la période d'apprentissage (onglet Contexte de l'expéditeur).</p>
 
-  <h2>Messages à ne jamais envoyer</h2>
-  {{ f.lines('exclude_domains', "Domaines d'expéditeur exclus", cfg.exclude_domains, 'Un par ligne, sous-domaines compris. Exemple : le cabinet qui gère votre paie.', 3) }}
-  {{ f.lines('exclude_addresses', 'Adresses exclues', cfg.exclude_addresses, 'Expéditeur ou destinataire. Exemple : rh@ votre domaine.', 3) }}
+  {% endcall %}
+  {% call f.step('Exclusions', 'Quels messages ne jamais envoyer ?') %}
+  {{ f.lines('exclude_domains', "Domaines d'expéditeur exclus", cfg.exclude_domains, 'Sous-domaines compris. Exemple : le cabinet qui gère votre paie.', 3, 'cabinet-paie.fr', list='domain') }}
+  {{ f.lines('exclude_addresses', 'Adresses exclues', cfg.exclude_addresses, 'Expéditeur ou destinataire.', 3, 'rh@exemple.fr', list='email') }}
   {% if groups %}<fieldset class="mn-checks"><legend>Groupes exclus</legend>{% for gid, name in groups[:60] %}{{ f.check('exclude_groups', name, gid in cfg.exclude_groups, gid) }}{% endfor %}</fieldset>
   {% else %}{% for gid in cfg.exclude_groups %}<input type="hidden" name="exclude_groups" value="{{ gid }}">{% endfor %}{% endif %}
-  {{ f.lines('exclude_words', "Mots de l'objet ou du nom d'une pièce jointe", cfg.exclude_words, 'Un par ligne. Exemples : bulletin de paie, arrêt de travail, dossier médical.', 3) }}
+  {{ f.lines('exclude_words', "Mots de l'objet ou du nom d'une pièce jointe", cfg.exclude_words, 'Exemples : bulletin de paie, arrêt de travail, dossier médical.', 3, 'bulletin de paie', list='word') }}
   {{ f.toggle('respect_sensitivity', 'Respecter la mention « confidentiel » du message', cfg.respect_sensitivity, "Un message marqué privé, personnel ou confidentiel par son auteur (en-tête Sensitivity) n'est jamais envoyé.") }}
 
-  <h2>Poids et limites</h2>
+  {{ f.lines('internal_domains', 'Autres domaines internes', cfg.internal_domains, 'Leurs adresses et leurs liens sont entièrement masqués. Vos domaines protégés le sont déjà.', 2, 'filiale.fr', list='domain') }}
+  {% endcall %}
+  {% call f.step('Limites', 'Quel poids et quelles limites donner à l\'IA ?') %}
   <div class="grid">
     {{ f.number('max_add', 'Points ajoutés au plus', cfg.max_add, 0, 20, 0.5) }}
     {{ f.number('min_confidence', 'Certitude minimale', (cfg.min_confidence * 100)|round|int, 0, 100, unit='%', hint='En dessous, le verdict donne des points mais ne nomme pas de menace.') }}
@@ -72,7 +77,7 @@
     {{ f.number('similar_hours', 'Réutiliser un verdict pendant', cfg.similar_hours, 0, 168, unit='h', hint='Pour les messages quasi identiques d\'une campagne. 0 : jamais.') }}
   </div>
   {{ f.toggle('use_corrections', "Joindre les exemples corrigés par l'administrateur", cfg.use_corrections, "Quatre au plus, les plus proches du message, courts et anonymisés. Ils se gèrent dans l'onglet Confidentialité et exemples.") }}
-  {{ f.lines('internal_domains', 'Autres domaines internes', cfg.internal_domains, 'Leurs adresses et leurs liens sont entièrement masqués. Vos domaines protégés le sont déjà.', 2) }}
+  {% endcall %}
   {% if can('config.write') %}{{ f.save('Appliquer et tester') }}{% endif %}
 </form>
 {% if can('config.write') and cfg.mode != 'off' %}<form method="post" action="{{ url_for('ai_test') }}">{{ f.csrf() }}<button type="submit">{{ icon('plug') }}Tester la connexion</button></form>{% endif %}

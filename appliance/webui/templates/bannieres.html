@@ -6,14 +6,17 @@
 <h1>Bannières</h1>
 {{ f.tabs(tabs, tab) }}
 {{ f.form_error(error) }}{{ f.config_state(state) }}
-<form method="post" action="{{ url_for('banners_save') }}" class="card form">{{ f.csrf() }}
-  <h2>Affichage</h2>
+<form method="post" action="{{ url_for('banners_save') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('Affichage', 'Ajouter une bannière aux messages reçus ?') %}
   {{ f.toggle('enabled', 'Ajouter une bannière aux messages reçus', cfg.enabled, 'Le message est modifié : sa signature DKIM d\'origine ne correspond plus. Les messages signés, chiffrés et les invitations restent intacts.') }}
   <div class="grid">
   {{ f.select('language', 'Langue', [('fr', 'Français'), ('en', 'Anglais'), ('both', 'Français puis anglais')], cfg.language) }}
-  {{ f.number('learning_days', 'Premier contact : apprentissage', cfg.learning_days, 0, 90, unit='jours', hint='Avant ce délai, tous les expéditeurs seraient « nouveaux ».') }}
+  {{ f.number('learning_days', 'Premier contact : apprentissage', cfg.learning_days, 0, 90, unit='jours', hint='Avant ce délai, tous les expéditeurs seraient « nouveaux ».') }}
   </div>
+  {% endcall %}
+  {% call f.step('Signalement', 'Laisser les destinataires signaler un message ?') %}
   {{ f.toggle('report_button', 'Ajouter le lien « Signaler ce message »', cfg.report_button, 'Le destinataire signale le message depuis sa messagerie, sans se connecter. Le signalement arrive sur la page Signalements.' if portal_ready else 'Réglez d\'abord l\'adresse du portail sur la page Liens.') }}
+  {% endcall %}
   {{ f.save() }}
 </form>
 

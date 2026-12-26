@@ -83,23 +83,25 @@
 {% endif %}
 {% endif %}
 
-<div class="lists-grid">
-<form method="post" action="{{ url_for('auth_reports_save') }}" class="card form">{{ f.csrf() }}
-  <h2>Recevoir et envoyer des rapports</h2>
+<form method="post" action="{{ url_for('auth_reports_save') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('Réception', 'Recevoir les rapports sur vos domaines ?') %}
   {{ f.toggle('report_in', 'Recevoir les rapports sur vos domaines', cfg.report_in, 'L\'adresse devient une boîte automatique : la passerelle lit les rapports et supprime tout autre message.') }}
   <div data-show-if="report_in=on">
   {{ f.text('report_address', 'Adresse de réception', cfg.report_address, 'Sur un domaine protégé. À publier dans DMARC : rua=mailto:cette-adresse.', placeholder='dmarc@' ~ (domains[0] if domains else 'exemple.fr')) }}
   {{ f.number('report_retention_days', 'Conservation', cfg.report_retention_days, 30, 800, unit='jours') }}
   </div>
+  {% endcall %}
+  {% call f.step('Envoi', 'Envoyer des rapports aux autres domaines ?') %}
   {{ f.toggle('report_out', 'Envoyer des rapports aux autres domaines', cfg.report_out, 'Chaque nuit, les domaines qui le demandent apprennent combien de messages reçus ici étaient conformes. Ils contiennent des adresses IP et des volumes, jamais d\'adresses de personnes ni de contenu.') }}
   <div data-show-if="report_out=on">
   {{ f.text('report_out_from', 'Expéditeur', cfg.report_out_from, 'Sur un domaine protégé, signé en DKIM de préférence.', placeholder='dmarc-rapports@' ~ (domains[0] if domains else 'exemple.fr')) }}
   {{ f.text('report_out_org', 'Nom de votre organisation', cfg.report_out_org, 'Lettres sans accent, chiffres, espaces.', placeholder='Exemple SA') }}
   {% if data and data.last_sent %}<p class="small auth-note {{ 'ok' if data.last_sent.ok else 'warn' }}">{{ icon('check' if data.last_sent.ok else 'alert') }}<span>Dernier envoi le {{ data.last_sent.at|timestamp }} : {{ data.last_sent.detail }}</span></p>{% endif %}
   </div>
+  {% endcall %}
   {{ f.save() }}
 </form>
-<div>
+<div class="lists-grid">
 <form method="post" action="{{ url_for('auth_reports_upload') }}" class="card form" enctype="multipart/form-data">{{ f.csrf() }}
   <h2>Déposer des rapports</h2>
   <div class="field"><label for="u-reports">Fichiers .xml, .gz ou .zip</label><input id="u-reports" name="reports" type="file" multiple required accept=".xml,.gz,.zip" aria-describedby="uh-reports"><p class="hint-text" id="uh-reports">10 fichiers au plus, 10 Mo chacun. Seuls les rapports sur un domaine protégé sont gardés.</p></div>
@@ -110,7 +112,6 @@
   <p class="muted small">Derniers messages reçus à l'adresse des rapports et non enregistrés.</p>
   {% for i in data.ignored[:8] %}<div class="auth-ignored"><p>{{ i.reason }}</p><p class="muted small">{{ i.at|shortdate }} · {{ i.sender or 'expéditeur inconnu' }}</p></div>{% endfor %}
 </section>{% endif %}
-</div>
 </div>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='auth.js') }}" defer></script>{% endblock %}

@@ -8,22 +8,27 @@
 <p class="back"><a class="btn" href="{{ url_for('banners_page') }}">{{ icon('arrow-left') }}Toutes les bannières</a></p>
 {{ f.form_error(error) }}
 <div class="banner-edit">
-<form method="post" id="banner-form" action="{{ url_for('banner_new') if new else url_for('banner_edit', ident=b.id) }}" class="card form">{{ f.csrf() }}
-  <h2>{{ 'Nouvelle bannière' if new else b.title_fr or b.id }}</h2>
-  {{ f.toggle('enabled', 'Active', b.enabled) }}
+<form method="post" id="banner-form" action="{{ url_for('banner_new') if new else url_for('banner_edit', ident=b.id) }}" class="card form" data-wizard="{{ 'create' if new else 'edit' }}">{{ f.csrf() }}
+  {% call f.step('Quand', 'Quand afficher cette bannière ?') %}
   {{ f.select('trigger', 'Quand l\'afficher', choices, b.trigger) }}
   {% for key, (_, help) in triggers.items() %}<p class="hint-text trigger-help" data-show-if="trigger={{ key }}">{{ help }}.{% if key == 'rule' and not new %} Identifiant à indiquer dans la règle : <code>{{ b.id }}</code>{% endif %}</p>{% endfor %}
-  <div data-show-if="trigger=symbols|senders|recipients">{{ f.lines('values', 'Valeurs', b['values'], 'Une par ligne : noms de règles Rspamd, ou adresses et domaines.', rows=3) }}</div>
+  <div data-show-if="trigger=symbols|senders|recipients">{{ f.lines('values', 'Valeurs', b['values'], 'Selon le choix ci-dessus : adresses et domaines, ou noms de règles Rspamd.', rows=3, list='value', required=True) }}</div>
+  {{ f.toggle('enabled', 'Active', b.enabled) }}
+  {% endcall %}
+  {% call f.step('Texte', 'Que dit-elle au destinataire ?') %}
   {{ f.text('title_fr', 'Titre', b.title_fr) }}
   {{ f.lines('text_fr', 'Texte', b.text_fr, '{adresse} et {domaine} sont remplacés par ceux de l\'expéditeur.', rows=3) }}
   <details{% if cfg.language != 'fr' %} open{% endif %}><summary>Version anglaise</summary>
     {{ f.text('title_en', 'Titre en anglais', b.title_en) }}
     {{ f.lines('text_en', 'Texte en anglais', b.text_en, 'Vide : la version française est utilisée.', rows=3) }}
   </details>
+  {% endcall %}
+  {% call f.step('Couleurs', 'De quelle couleur ?', 'Partez d\'un modèle, puis ajustez si besoin : l\'aperçu suit vos choix.') %}
   <fieldset class="li-plain-set"><legend>Couleurs</legend>
     <div class="li-color-row">{% for key, label in colors %}<label class="color-field"><input type="color" name="{{ key }}" value="{{ b[key] }}"><span>{{ label }}</span></label>{% endfor %}</div>
     <div class="li-color-row presets" data-presets hidden>{% for key, name in (('danger', 'Danger'), ('warning', 'Attention'), ('info', 'Information'), ('neutral', 'Neutre')) %}<button type="button" class="small-btn" data-colors="{{ levels[key] | join(',') }}">{{ name }}</button>{% endfor %}</div>
   </fieldset>
+  {% endcall %}
   {{ f.save('Enregistrer la bannière') }}
 </form>
 <section class="card preview-card">

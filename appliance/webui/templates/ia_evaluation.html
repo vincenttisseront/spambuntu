@@ -11,14 +11,16 @@
   <h2>Évaluer un modèle</h2>
   <p>{{ count }} messages fictifs, en français et en anglais, déjà étiquetés, sont envoyés au serveur comme de vrais messages. Vous voyez combien d'attaques le modèle reconnaît et combien de messages légitimes il accuse à tort. Choisissez deux modèles pour les comparer.</p>
   {% if models_error %}<p class="muted">Liste des modèles indisponible : {{ models_error }}</p>{% endif %}
-  <form method="post" action="{{ url_for('ai_evaluate') }}" class="form">{{ f.csrf() }}
+  <form method="post" action="{{ url_for('ai_evaluate') }}" class="form side-wizard" data-wizard="create">{{ f.csrf() }}
+    {% call f.step('Modèles', 'Quels modèles évaluer ?') %}
     <div class="grid">
       {% if models %}{% set choices = [] %}{% for m in models %}{% set _ = choices.append((m.name, m.name ~ (' · ' ~ m.parameters if m.parameters else ''))) %}{% endfor %}
       {{ f.select('model_a', 'Modèle', choices, cfg.model_fast) }}{{ f.select('model_b', 'Comparer avec', [('', 'Aucun')] + choices, cfg.model_deep) }}
       {% else %}{{ f.text('model_a', 'Modèle', cfg.model_fast, mono=True) }}{{ f.text('model_b', 'Comparer avec (facultatif)', cfg.model_deep, mono=True) }}{% endif %}
     </div>
-    {% if can('config.write') %}<div class="actions"><button type="submit" class="primary" {% if running or waiting or not cfg.endpoint %}disabled{% endif %}>{{ icon('play') }}Évaluer</button></div>{% endif %}
     <p class="hint-text">Comptez {{ count }} appels par modèle, l'un après l'autre. Ils ne sont pas décomptés du budget horaire.</p>
+    {% endcall %}
+    {% if can('config.write') %}<div class="actions form-actions"><button type="submit" class="primary" {% if running or waiting or not cfg.endpoint %}disabled{% endif %}>{{ icon('play') }}Évaluer</button></div>{% endif %}
   </form>
 </section>
 {% for run in runs[:1] %}

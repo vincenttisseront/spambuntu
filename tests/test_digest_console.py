@@ -73,6 +73,15 @@ def test_schedule_form(console):
     assert console.started == ["spambuntu-config-apply.service"]
 
 
+def test_a_second_save_while_the_first_is_being_applied_keeps_it(console):
+    data = {"enabled": "on", "time": "14:30", "day": "0", "when": "new", "period": "last"}
+    post(console, "/digest-portail/planification", data)
+    waiting = console.tmp / "attente"
+    (waiting / "digest-request.json").rename(waiting / "digest-applying.json")        # l'application a commencé, digest.json n'existe pas encore
+    post(console, "/digest-portail/limites", {"max_score": "6", "daily": "3"})
+    assert console.request()["enabled"] is True and console.request()["schedule"]["times"] == ["14:30"]
+
+
 @pytest.mark.parametrize("tab,data,message", [
     ("planification", {"enabled": "on", "time": "07:32", "day": "0", "when": "new", "period": "last"}, "de 5 en 5 minutes"),
     ("planification", {"enabled": "on", "time": "", "day": "0", "when": "new", "period": "last"}, "au moins un envoi"),
@@ -302,7 +311,7 @@ def test_requests_queue(q):
 def test_retention_form(q):
     q.app.config["QUARANTINE_RUNNER"] = lambda args: {"ok": True, "count": 3, "bytes": 2048, "expiring": 1, "next_expiry": 1800000000, "requests": 0, "expired": 1, "capped": 0, "over": False}
     html = q.client.get("/quarantaine/conservation").get_data(as_text=True)
-    assert "Durée propre à un dossier" in html and 'name="jours_spam"' in html and "1 message(s) seraient supprimés" in html
+    assert "Un dossier a-t-il sa propre durée" in html and 'name="jours_spam"' in html and "1 message(s) seraient supprimés" in html
     post(q, "/quarantaine/conservation", {"purge": "on", "days": "14", "reserved_days": "60", "max_mb": "2048", "jours_spam": "7", "jours_inconnu": "1"})
     assert config.get("quarantine").validate(q.request("quarantine")) == {"purge": True, "days": 14, "reserved_days": 60, "folders": {"spam": 7}, "max_mb": 2048}
     assert post(q, "/quarantaine/conservation", {"purge": "on", "days": "0", "reserved_days": "60", "max_mb": "2048"}).status_code == 422

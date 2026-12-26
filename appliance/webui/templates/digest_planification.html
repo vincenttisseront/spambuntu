@@ -8,8 +8,8 @@
 </div>
 {% else %}<div class="banner warning" role="status">L'état des envois est indisponible : le programme du résumé ne répond pas.</div>{% endif %}
 
-<form method="post" action="{{ url_for('digest_save', tab='planification') }}" class="card form">{{ f.csrf() }}
-  <h2>Envoi</h2>
+<form method="post" action="{{ url_for('digest_save', tab='planification') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('Horaires', 'À quelle heure envoyer le résumé ?') %}
   {{ f.toggle('enabled', 'Envoyer un résumé aux destinataires', cfg.enabled, "Chaque personne dont des messages sont retenus reçoit un courriel qui les liste, avec les actions que vous autorisez.") }}
   <div data-show-if="enabled=on">
     <fieldset class="times" data-times>
@@ -21,8 +21,20 @@
       </div>
       <p class="hint-text">De 5 en 5 minutes, 12 horaires au plus. Videz un champ pour le retirer. Un envoi manqué parce que la passerelle était arrêtée part à son redémarrage, dans les 6 heures.</p>
     </fieldset>
-    <fieldset class="checks">
-      <legend>Jours</legend>
+    <div class="grid">
+      {% set zone = cfg.schedule.timezone %}
+      <div class="field"><label for="f-timezone">Fuseau horaire</label>
+        <select id="f-timezone" name="timezone"><option value="">Celui de l'appliance ({{ system_zone }})</option>{% for z in zones %}<option{% if z == zone %} selected{% endif %}>{{ z }}</option>{% endfor %}<option value="autre"{% if zone and zone not in zones %} selected{% endif %}>Autre…</option></select></div>
+      <div data-show-if="timezone=autre">{{ f.text('timezone_other', 'Nom du fuseau', zone if zone and zone not in zones else '', placeholder='Europe/Madrid') }}</div>
+    </div>
+  </div>
+  {% endcall %}
+
+  {% call f.step('Jours', 'Quels jours ?') %}
+  <p class="muted" data-show-if="enabled=off">Le résumé est désactivé : activez-le à la première étape pour choisir les jours.</p>
+  <div data-show-if="enabled=on">
+    <fieldset class="checks" data-one="Choisissez au moins un jour">
+      <legend>Jours d'envoi</legend>
       <div class="dg-check-row">{% for d in days %}<label class="check"><input type="checkbox" name="day" value="{{ loop.index0 }}"{% if loop.index0 in cfg.schedule.days %} checked{% endif %}> {{ d }}</label>{% endfor %}</div>
     </fieldset>
     {{ f.toggle('skip_holidays', "Ne rien envoyer les jours fériés français", cfg.schedule.skip_holidays, "Les messages sont annoncés à l'envoi suivant.") }}
@@ -30,18 +42,18 @@
       {{ f.check('alsace', "Compter aussi le Vendredi saint et le 26 décembre (Alsace-Moselle)", cfg.schedule.alsace) }}
       <p class="hint-text">Prochains jours fériés : {% for d, n in holidays %}{{ d }} ({{ n }}){{ ', ' if not loop.last }}{% endfor %}.</p>
     </div>
-    <div class="grid">
-      {% set zone = cfg.schedule.timezone %}
-      <div class="field"><label for="f-timezone">Fuseau horaire</label>
-        <select id="f-timezone" name="timezone"><option value="">Celui de l'appliance ({{ system_zone }})</option>{% for z in zones %}<option{% if z == zone %} selected{% endif %}>{{ z }}</option>{% endfor %}<option value="autre"{% if zone and zone not in zones %} selected{% endif %}>Autre…</option></select></div>
-      <div data-show-if="timezone=autre">{{ f.text('timezone_other', 'Nom du fuseau', zone if zone and zone not in zones else '', placeholder='Europe/Madrid') }}</div>
-    </div>
-    <h2>Quand et sur quelle période</h2>
+  </div>
+  {% endcall %}
+
+  {% call f.step('Messages', 'Dans quels cas l\'envoyer, et avec quels messages ?') %}
+  <p class="muted" data-show-if="enabled=off">Le résumé est désactivé.</p>
+  <div data-show-if="enabled=on">
     <div class="grid">
       {{ f.select('when', 'Envoyer', when_choices, cfg.when, "« Toujours » écrit aussi aux adresses connues de l'annuaire qui n'ont aucun message.") }}
       {{ f.select('period', 'Messages annoncés', period_choices, cfg.period) }}
     </div>
   </div>
+  {% endcall %}
   {{ f.save() }}
 </form>
 

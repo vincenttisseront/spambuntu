@@ -5,6 +5,11 @@ console web de l'appliance au moment de proposer la mise à jour.
 
 ## [Non publié]
 
+### Console
+- **Texte plus compact** : toute la console est 17 % plus petite, et suit toujours la taille de police réglée dans votre navigateur.
+- **Réglages en assistant** : les formulaires se remplissent étape par étape, avec une case par information, une vérification à chaque étape
+  et un récapitulatif avant l'enregistrement. Les domaines, les personnes à protéger et les réseaux s'ajoutent ligne par ligne.
+
 ### Protection du courrier d'un nœud Boîtes
 - **Courrier interne filtré** : les messages entre deux boîtes du nœud passent par la passerelle appairée, qui arrête programmes malveillants et hameçonnage
   envoyés par un compte piraté. Des règles propres au courrier interne évitent de le traiter comme un message d'Internet. Passerelle arrêtée : il attend, rien n'est

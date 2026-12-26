@@ -22,10 +22,12 @@
 <div class="lists-grid">
   <section class="card"><h2>Exporter</h2><p class="muted small">Toutes les règles entrantes et sortantes, avec les listes nommées qu'elles utilisent. Les groupes et les listes de blocage et sûre restent à part.</p>
     <a class="btn" href="{{ url_for('rules_export') }}">{{ icon('download') }}Télécharger les règles (JSON)</a></section>
-  {% if can('config.write') %}<form method="post" action="{{ url_for('rules_import') }}" enctype="multipart/form-data" class="card form">{{ f.csrf() }}<h2>Importer</h2>
+  {% if can('config.write') %}<div>{% call f.adder('Importer des règles', symbol='upload') %}<form method="post" action="{{ url_for('rules_import') }}" enctype="multipart/form-data" class="form" data-wizard="create">{{ f.csrf() }}
+    {% call f.step('Fichier', 'Quelles règles importer ?', 'Vous verrez les différences avant toute modification.') %}
     <div class="field"><label for="f-file">Export JSON</label><input id="f-file" type="file" name="file" accept=".json,application/json" required></div>
     {{ f.select('mode', 'Règles actuelles', [('replace', 'Les remplacer toutes'), ('merge', 'Les garder ; une règle de même nom est remplacée')], 'replace') }}
-    <div class="actions"><button type="submit">{{ icon('upload') }}Comparer avant d'importer</button></div></form>{% endif %}
+    {% endcall %}
+    {{ f.save("Comparer avant d'importer") }}</form>{% endcall %}</div>{% endif %}
 </div>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='rules.js') }}"></script>{% endblock %}

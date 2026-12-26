@@ -5,12 +5,14 @@
 <h1>Annuaire</h1>
 {{ f.tabs(tabs, tab) }}
 {{ f.form_error(error) }}{{ f.config_state(state) }}
-<form method="post" action="{{ url_for('directory_people_save') }}" class="card form" enctype="multipart/form-data">
-  <h2>Destinataires saisis à la main</h2>{{ f.csrf() }}
+<form method="post" action="{{ url_for('directory_people_save') }}" class="card form" enctype="multipart/form-data" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('Personnes', 'Quelles adresses la passerelle doit-elle connaître ?', 'Pour un site sans annuaire, ou pour les adresses qu\'il ne contient pas. Elles s\'ajoutent à la synchronisation et l\'emportent sur elle. Vous pouvez aussi importer un fichier à l\'étape suivante.') %}
+  {{ f.lines('recipients', 'Destinataires', people, '10 000 destinataires au plus.', 14, 'marie@exemple.fr ; Marie Curie ; m.curie@exemple.fr, direction@exemple.fr', list='people', raw='Une personne par ligne : adresse ; nom ; autres adresses séparées par des virgules.') }}
+  {% endcall %}
 
-  <p class="muted">Pour un site sans annuaire, ou pour les adresses qu'il ne contient pas. Elles s'ajoutent à la synchronisation et l'emportent sur elle.</p>
-  {{ f.lines('recipients', 'Une personne par ligne : adresse ; nom ; autres adresses', people, 'Le nom et les autres adresses sont facultatifs. 10 000 destinataires au plus.', 14, 'marie@exemple.fr ; Marie Curie ; m.curie@exemple.fr, direction@exemple.fr') }}
-  <div class="field"><label for="f-csv">Importer un fichier CSV</label><input id="f-csv" type="file" name="csv" accept=".csv,.txt" aria-describedby="h-csv"><p class="hint-text" id="h-csv">Colonnes adresse, nom et alias, séparées par des points-virgules ou des virgules. L'export d'Exchange (PrimarySmtpAddress, DisplayName, EmailAddresses) convient. Le fichier complète la liste ; une adresse déjà présente est remplacée.</p></div>
+  {% call f.step('Fichier', 'Avez-vous une liste à importer ?', 'Facultatif. Le fichier complète la liste ; une adresse déjà présente est remplacée.') %}
+  <div class="field"><label for="f-csv">Importer un fichier CSV</label><input id="f-csv" type="file" name="csv" accept=".csv,.txt" aria-describedby="h-csv"><p class="hint-text" id="h-csv">Colonnes adresse, nom et alias, séparées par des points-virgules ou des virgules. L'export d'Exchange (PrimarySmtpAddress, DisplayName, EmailAddresses) convient.</p></div>
+  {% endcall %}
   {{ f.save() }}
 </form>
 {% endblock %}
