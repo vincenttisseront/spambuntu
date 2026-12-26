@@ -1,0 +1,5 @@
+# Géré par Spambuntu : ne pas modifier. Ports 465 et 587 : ce que Postfix recopie dans son journal, et que la surveillance des comptes relit.
+# AUTH= désigne un autre auteur du message : inutile ici, il permettrait d'écrire le nom d'un collègue dans le journal.
+/^(MAIL[[:space:]]+FROM:.*)[[:space:]]+AUTH=.*$/ $1
+# Un nom de machine démesuré ferait couper la ligne avant le nom du compte.
+/^(HELO|EHLO)[[:space:]]+.{255}.*$/ $1 nom-trop-long.invalid

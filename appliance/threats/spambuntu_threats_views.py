@@ -273,6 +273,8 @@ def alerts(store: Store, state_: str = "open", limit: int = 200) -> list:
                 "detail": "" if a["reason"] == "campaign" else a["detail"],
                 "ts": a["ts"],
                 "ident": a["qid"] or a["mid"],
+                "qid": a["qid"] or "",
+                "mid": a["mid"] or "",
                 "sender": a["sender"],
                 "rcpts": (a["rcpts"] or "").split(),
                 "campaign": a["cluster"],

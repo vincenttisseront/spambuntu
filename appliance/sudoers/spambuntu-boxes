@@ -1,6 +1,7 @@
 # Installé par install.sh dans /etc/sudoers.d/spambuntu-boxes (rôle « boxes »)
-# La console web (utilisateur « spambuntu ») ne peut lancer QUE sept unités systemd et les programmes de ses propres comptes, de son
-# journal d'audit, de l'appairage avec la passerelle et de l'annuaire, sans aucun argument libre : ils valident eux-mêmes leur demande (entrée standard).
+# La console web (utilisateur « spambuntu ») ne peut lancer QUE les unités systemd citées ici et les programmes de ses propres comptes, de son
+# journal d'audit, de l'appairage avec la passerelle, de l'annuaire et de la protection du courrier, sans aucun argument libre : ils valident
+# eux-mêmes leur demande (entrée standard).
 Cmnd_Alias SPAMBUNTU_UPDATE = \
     /usr/bin/systemctl start --no-block spambuntu-update-apply.service, \
     /usr/bin/systemctl start --no-block spambuntu-update-rollback.service
@@ -25,4 +26,10 @@ Cmnd_Alias SPAMBUNTU_IDENTITY = \
     /usr/local/sbin/spambuntu-boxes-identity apply, \
     /usr/local/sbin/spambuntu-boxes-identity test, \
     /usr/local/sbin/spambuntu-boxes-identity accept
-spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_UPDATE, SPAMBUNTU_BOXES, SPAMBUNTU_ACCOUNTS, SPAMBUNTU_LINK, SPAMBUNTU_IDENTITY
+Cmnd_Alias SPAMBUNTU_COURRIER = \
+    /usr/local/sbin/spambuntu-boxes-flow set, \
+    /usr/local/sbin/spambuntu-boxes-recall list, \
+    /usr/local/sbin/spambuntu-boxes-recall restore, \
+    /usr/local/sbin/spambuntu-boxes-guard list, \
+    /usr/local/sbin/spambuntu-boxes-guard decide
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_UPDATE, SPAMBUNTU_BOXES, SPAMBUNTU_ACCOUNTS, SPAMBUNTU_LINK, SPAMBUNTU_IDENTITY, SPAMBUNTU_COURRIER

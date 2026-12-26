@@ -34,6 +34,8 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # exécuté avec python3 -I
+
 CONF_PATH = Path("/etc/spambuntu/boxes.json")
 STATE_DIR = Path("/var/lib/spambuntu/boxes")
 POSTFIX_DIR = Path("/etc/postfix/spambuntu")
@@ -455,6 +457,8 @@ class Applier:
         import spambuntu_boxes_identity as identity     # ici seulement : ce module importe celui-ci
         cfg, extra = identity.plan(cfg, self.p)
         plan = render(cfg, system if HOSTNAME_RE.fullmatch(system) else "localhost.localdomain")
+        if not self.root:
+            plan["postconf"].update(self._internal(cfg))
         targets = {name: self.p(USERS_PATH if name == "users" else POSTFIX_DIR / name) for name in plan["files"]}
         # main.cf est sauvegardé en entier : relire les valeurs avec postconf figerait les valeurs par défaut.
         saved = {**targets, "main.cf": self.p(POSTFIX_MAIN), **{str(path): self.p(path) for path in extra}}
@@ -490,6 +494,17 @@ class Applier:
             raise
         if self.reload:
             self._kick(before["users"] or "", plan["files"]["users"])
+
+    @staticmethod
+    def _internal(cfg: dict) -> dict:
+        """Passage du courrier interne par la passerelle, décidé avec les NOUVEAUX domaines : un domaine qu'elle ne connaît pas encore verrait
+        son courrier refusé. Réglages illisibles : Postfix garde ce qu'il a."""
+        import spambuntu_boxes_flow as flow
+        try:
+            return {flow.SETTING: flow.filter_value(cfg["domains"])}
+        except flow.FlowError as exc:
+            print(f"AVERTISSEMENT : {exc}", file=sys.stderr)
+            return {}
 
     def _restore(self, saved: dict, before: dict) -> list:
         """Remet l'état précédent. Retourne les fichiers qui n'ont pas pu l'être."""

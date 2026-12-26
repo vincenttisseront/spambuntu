@@ -5,6 +5,17 @@ console web de l'appliance au moment de proposer la mise à jour.
 
 ## [Non publié]
 
+### Protection du courrier d'un nœud Boîtes
+- **Courrier interne filtré** : les messages entre deux boîtes du nœud passent par la passerelle appairée, qui arrête programmes malveillants et hameçonnage
+  envoyés par un compte piraté. Des règles propres au courrier interne évitent de le traiter comme un message d'Internet. Passerelle arrêtée : il attend, rien n'est
+  perdu, et l'administrateur est prévenu. Activé par un nouvel appairage ; sur un nœud déjà appairé, activez-le dans la page Protection.
+- **Retrait après livraison** : un message reconnu dangereux trop tard est retiré des boîtes du nœud, sur votre décision ou, si vous l'activez, dès le verdict du
+  sandbox ou d'un lien ouvert. Il est mis de côté, jamais détruit, et peut être remis à sa place. Un expéditeur ne peut pas faire retirer le message d'un autre.
+- **Comptes surveillés** : envois en nombre inhabituels, adresses refusées en série, filtres qui expédient ou cachent le courrier. Le nœud alerte ; si vous l'activez, il met aussi
+  les envois du compte en attente. Un envoi en nombre légitime s'annonce dans la même page. Désactivé au départ.
+- Correction : sur un nœud appairé, une redirection vers l'extérieur d'un message venu de l'extérieur était refusée, et son auteur recevait un avis de non-remise.
+- Règles : les en-têtes ajoutés par la réécriture n'étaient pas posés quand la règle appliquée n'expliquait pas sa décision.
+
 ### Protection
 - **IBAN des correspondants** : la passerelle retient, sous forme d'empreintes, les IBAN que chaque correspondant a envoyés (texte, PDF, Word, Excel).
   Un IBAN différent, ou envoyé par une adresse qui imite un correspondant, est signalé : journal, bannière ou quarantaine, à choisir dans

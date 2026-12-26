@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% import "_forms.html" as f with context %}
+{% from "_retraits.html" import ask, outcome with context %}
 {% block title %}Alertes après livraison · Menaces · Spambuntu{% endblock %}
 {% block content %}
 <h1>Alertes après livraison</h1>
@@ -9,10 +10,10 @@
 {% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
 <section class="card">
   <h2>Marche à suivre</h2>
-  <p>Ces messages ont été livrés, puis reconnus dangereux. <strong>La passerelle ne peut pas les retirer des boîtes aux lettres :</strong> cette suppression se fait dans votre serveur de messagerie.</p>
+  <p>Ces messages ont été livrés, puis reconnus dangereux. {% if paired %}<strong>Retirez-les des boîtes de votre nœud Boîtes</strong> avec le bouton ci-dessous.{% else %}<strong>La passerelle ne peut pas les retirer des boîtes aux lettres :</strong> cette suppression se fait dans votre serveur de messagerie.{% endif %}</p>
   <ol class="advice">
     <li>Prévenez chaque destinataire et demandez-lui de ne rien ouvrir et de ne pas répondre.</li>
-    <li>Supprimez le message dans votre messagerie, avec le Message-ID de sa fiche (recherche de contenu d'Exchange ou de Microsoft 365, par exemple).</li>
+    <li>{% if paired %}Retirez le message des boîtes. Pour un domaine qui n'est pas sur un nœud Boîtes, supprimez-le{% else %}Supprimez le message{% endif %} dans votre messagerie, avec le Message-ID de sa fiche (recherche de contenu d'Exchange ou de Microsoft 365, par exemple).</li>
     <li>Si un lien a été ouvert ou un mot de passe saisi, changez ce mot de passe et fermez les sessions ouvertes. Si une pièce jointe a été ouverte, isolez le poste.</li>
     <li>Bloquez l'expéditeur depuis la campagne, puis marquez l'alerte comme traitée.</li>
   </ol>
@@ -23,7 +24,9 @@
   <ul class="feed">{% for a in alerts %}<li>
     <span class="feed-when num">{{ a.t|shortdate }}</span>
     <span class="feed-main wrap-main"><a href="{{ url_for('threat_message', ident=a.ident) }}">{{ a.sender or '(expéditeur vide)' }}</a><span>{{ a.text }}{% if a.engine_name or a.detail %} <span class="muted small">({{ [a.engine_name, a.detail]|select|join(', ') }})</span>{% endif %}</span>
-      <span class="muted small">Remis le {{ a.ts|timestamp }} à {{ a.rcpts|join(', ') or '?' }}</span></span>
+      <span class="muted small">Remis le {{ a.ts|timestamp }} à {{ a.rcpts|join(', ') or '?' }}</span>
+      {% for r in a.recalls %}<span class="small"><span class="pill {{ r.level }}">{{ r.label }}</span> {{ outcome(r) }}</span>{% endfor %}
+      {% if paired and a.qid and can('quarantine.act') and not a.recalls|selectattr('state', 'in', ['asked', 'searching', 'done', 'restoring'])|list %}{{ ask(a) }}{% endif %}</span>
     {% if state == 'open' and can('quarantine.act') %}<form method="post" action="{{ url_for('threat_ack', aid=a.id) }}" class="feed-act">{{ f.csrf() }}<button type="submit">Marquer comme traitée</button></form>{% elif a.acked_by %}<span class="muted small feed-act">par {{ a.acked_by }}, {{ a.acked_at|ago }}</span>{% endif %}</li>{% endfor %}</ul>
 </section>{% endif %}
 {% endblock %}

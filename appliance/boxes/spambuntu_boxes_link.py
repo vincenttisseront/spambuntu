@@ -11,8 +11,9 @@ Le nœud appelle la passerelle (port 8446, TLS mutuel) ; elle n'ouvre aucune con
 l'empreinte de l'autorité de la passerelle : elle est vérifiée avant d'envoyer quoi que ce soit. La clé privée est créée ici et n'en sort pas.
 
 Transmis : version, état des services, longueur de la file, remplissage des disques, date et résultat de la dernière sauvegarde, échéance des
-certificats, noms des domaines, adresses des comptes et des alias des domaines accordés. Jamais : messages, objets, expéditeurs, mots de
-passe, empreintes, noms des personnes. La passerelle ne peut rien commander au nœud : elle répond seulement quels domaines elle accepte.
+certificats, état du filtrage interne, nombre de comptes à vérifier, noms des domaines, adresses des comptes et des alias des domaines accordés. Jamais : messages, objets, expéditeurs, mots de
+passe, empreintes, noms des personnes. La passerelle répond quels domaines elle accepte ; le reste ne se commande pas, sauf la mise de côté d'un message qu'elle a
+elle-même remis, si l'administrateur du nœud l'accepte (spambuntu_boxes_recall.py).
 """
 from __future__ import annotations
 
@@ -34,6 +35,7 @@ from pathlib import Path
 HERE = Path(os.path.abspath(__file__)).parent
 sys.path[:0] = [str(HERE), *(str(HERE.parent / d) for d in ("admin", "sandbox", "mail", "config", "common"))]     # exécuté avec python3 -I
 import spambuntu_boxes as boxes  # noqa: E402
+import spambuntu_boxes_flow as flow  # noqa: E402
 import spambuntu_sandbox_pki as pki  # noqa: E402
 
 LINK_DIR = Path("/etc/spambuntu/link")
@@ -148,7 +150,18 @@ def collect_report(cfg: dict) -> dict:
         "disks": [{"path": d["path"], "percent": round(max(d["percent"], d["inodes"])), "free": d["free"], "total": d["total"]} for d in health.disks(DISKS)],
         "backup": {"state": state, "at": last.get("at", 0)},
         "certificates": [{"name": c["name"], "expires": c["expires"]} for c in health.certificate_states([(n, str(TLS_DIR / f"{n}.crt")) for n in ("mail", "console")])],
+        "courrier": courrier(cfg),
     }
+
+
+def courrier(cfg: dict) -> dict:
+    """Protection du courrier : un mot connu et trois nombres. Ni compte ni destinataire."""
+    inside, guard = flow.read_state(flow.STATUS_NAME), flow.read_state("guard-status.json")
+    try:
+        state = flow.decide(cfg["domains"], flow.load(), flow.read_state(STATUS_NAME))[0]
+    except flow.FlowError:
+        state = ""
+    return {"internal": state, "waiting": inside.get("waiting", 0) if state == "active" else 0, "alerts": guard.get("open", 0), "held": guard.get("held", 0)}
 
 
 def recipients(cfg: dict, approved: list) -> list:
@@ -192,6 +205,8 @@ def send_report(link: dict, pause=time.sleep) -> dict:
     served = in_service(cfg)
     answer = ask(client, "/v1/status", {"report": collect_report(cfg)})
     approved, waiting = names(answer.get("approved")), names(answer.get("waiting"))
+    # Domaines dont la passerelle rend vraiment le courrier à ce nœud ; None : version de la passerelle qui ne le dit pas.
+    returned = names(answer["filter"]) if isinstance(answer.get("filter"), list) else None
     addresses = recipients(served, approved)
     mark = hashlib.sha256("\n".join(addresses).encode("utf-8")).hexdigest()
     if ask(client, "/v1/recipients", {"hash": mark}).get("need"):
@@ -202,8 +217,19 @@ def send_report(link: dict, pause=time.sleep) -> dict:
             pause(11)
         if code != 200:
             raise LinkError(said(answer, code))
-    return write_status("ok", gateway=link["gateway"], paired_at=link["paired_at"], approved=[d for d in approved if d in cfg["domains"]], waiting=waiting,
-                        recipients=len(addresses), ok_at=int(time.time()))
+    status = write_status("ok", gateway=link["gateway"], paired_at=link["paired_at"], approved=[d for d in approved if d in cfg["domains"]], waiting=waiting,
+                          served=returned, recipients=len(addresses), ok_at=int(time.time()))
+    follow()
+    return status
+
+
+def follow() -> None:
+    """Le courrier interne passe ou non par la passerelle selon ce qu'elle vient de répondre. Un échec n'empêche ni l'annonce ni l'appairage : il est
+    retenté chaque minute."""
+    try:
+        flow.refresh()
+    except (flow.FlowError, boxes.BoxesError, OSError, subprocess.SubprocessError) as exc:
+        print(f"Filtrage du courrier interne : {exc}", file=sys.stderr)
 
 
 def report() -> dict:
@@ -220,6 +246,7 @@ def report() -> dict:
             send_report(link)
         except (LinkError, boxes.BoxesError, OSError) as exc:
             write_status("refused" if isinstance(exc, Refused) else "error", str(exc)[:300], gateway=link["gateway"], paired_at=link["paired_at"])
+            follow()
             raise LinkError(str(exc)) from None
     return {"ok": True, "message": "État transmis à la passerelle"}
 
@@ -320,6 +347,8 @@ def pair(payload: dict, port: int = PORT, applier=None, wait: float = WAIT, paus
         with contextlib.suppress(boxes.BoxesError, OSError, subprocess.SubprocessError):
             set_gateway(link["previous"], applier)
         raise LinkError(f"Appairage annulé : {exc}") from None
+    flow.paired((applier or boxes.Applier()).group("spambuntu"))
+    follow()
     audit("link.paired", payload, gateway=link["gateway"], authority=pki.fingerprint(ca)[:16], domains=status["approved"])
     message = f"Nœud appairé avec {link['gateway']}"
     if status["state"] != "ok":
@@ -353,6 +382,7 @@ def unpair(payload: dict, applier=None) -> dict:
     forget()
     if previous != gateway or not gateway:
         set_gateway(previous if gateway else "", applier)
+    follow()
     audit("link.unpaired", payload, gateway=gateway, told=not told)
     state = (f"La passerelle déclarée est de nouveau {previous} : elle refusera le courrier sortant de ce nœud si son adresse n'est pas dans ses "
              "réseaux de confiance.") if previous else "Le courrier sortant attend et le port 25 est fermé, jusqu'à ce qu'une passerelle soit déclarée."

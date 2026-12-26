@@ -242,6 +242,20 @@ OUTBOUND_TEMPLATES = (   # modèles proposés dans l'onglet « Sortant » ; ajou
            "quarantine", folder="Sortant - données", match="any", observe=True)),
 )
 
+# Courrier entre boîtes d'un nœud Boîtes appairé (mail/rspamd/internal_lib.lua). Règles fixes : seul un danger avéré arrête un message entre
+# collègues, ou un programme que la page Pièces jointes arrête. Les autres politiques par type (macros, archive chiffrée…), l'authentification, la réputation et le spam ordinaire n'y ont pas cours.
+INTERNAL_RULES = (
+    _rule("internal_malware", "Programme malveillant dans le courrier interne", [_cond("malware", ">=", 50)], "quarantine", folder="Interne - malware"),
+    _rule("internal_phish", "Hameçonnage dans le courrier interne (compte compromis ?)", [_cond("phish", ">=", 80)], "quarantine", folder="Interne - hameçonnage"),
+    _rule("internal_program", "Programme, script, raccourci ou image disque que vos réglages arrêtent",
+          [_policy("reject_att", "quarantine_att")[0], {"match": "any", "conditions": [_cond("symbol", "present", f"SPAMBUNTU_FILE_TYPE_{k}")
+                                                                                   for k in ("EXECUTABLE", "SCRIPT", "SHORTCUT", "DISK_IMAGE")]}],
+          "quarantine", folder="Interne - politique"),
+    _rule("internal_policy", "Pièce ou lien que vos réglages refusent", _policy("reject_att", "reject_url"), "quarantine", folder="Interne - politique"),
+    _rule("internal_spam", "Courrier interne qui a tout d'un spam", [_cond("spam", ">=", 100)], "tag"),
+    _rule("internal_ok", "Courrier interne", [_cond("spam", ">=", 0)], "deliver", explain=False),
+)
+
 
 # --------------------------------------------------------------------------- validation
 
@@ -1101,7 +1115,7 @@ def render(rules: list, lists: dict, thresholds: dict, quarantine_enabled: bool,
     return {"enabled": True, "quarantine_enabled": quarantine_enabled, "thresholds": thresholds, "signals": signals, **listcfg.render(lists),
             "rules": [compile_rule(r) for r in rules if r["enabled"]], "off": [compile_rule(r) for r in rules if not r["enabled"]],
             "outbound": [compile_rule(r) for r in outbound if r["enabled"]], "off_out": [compile_rule(r) for r in outbound if not r["enabled"]],
-            **_tables()}
+            "internal": [compile_rule(r) for r in INTERNAL_RULES], **_tables()}
 
 
 __all__ = ["MAX_LIST", "OPS", "OP_LABELS", "SYMBOL_RE", "TEXT_VALUE_RE", "RulesError", "validate_list", "validate_lists", "_number"]

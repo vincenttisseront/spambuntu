@@ -157,7 +157,7 @@ def folder_names() -> dict:
         import spambuntu_mail as mailcfg
         import spambuntu_rules as rulescfg
         cfg = mailcfg.load_config()
-        return {**EXTRA_FOLDERS, **{f["id"]: f["name"] for f in rulescfg.folders([*cfg["rules"], *cfg["rules_out"]])}}
+        return {**EXTRA_FOLDERS, **{f["id"]: f["name"] for f in rulescfg.folders([*cfg["rules"], *cfg["rules_out"], *rulescfg.INTERNAL_RULES])}}
     except Exception:       # noqa: BLE001 - un nom de dossier absent ne doit jamais empêcher de lister la quarantaine
         return dict(EXTRA_FOLDERS)
 

@@ -26,6 +26,7 @@ import boites_liaison
 import boites_identite
 import boites_migration
 import boites_outlook
+import boites_protection
 import listing
 import mobiles
 import qrsvg
@@ -229,7 +230,8 @@ def dashboard(check: dict):
                            ready=all(done for _, done, _ in steps), quota_total=sum(a["quota_mb"] for a in cfg["accounts"]),
                            services=[(label, states.get(unit, "unknown")) for states in (current_app.config["SERVICE_STATES"](),)
                                      for unit, label in SERVICES],
-                           disk=disk_usage(), backup=backup_state(), apply=apply_state(), link=boites_liaison.link_state())
+                           disk=disk_usage(), backup=backup_state(), apply=apply_state(), link=boites_liaison.link_state(),
+                           warnings=boites_protection.warnings(boites_protection.settings()[0], cfg["domains"]))
 
 
 def register(app, kit) -> None:
@@ -246,6 +248,7 @@ def register(app, kit) -> None:
     kit.nav("Configuration", "outlook", "Outlook", "plug", "boites.outlook_page", order=17)
     kit.nav("Configuration", "migration", "Migration", "download", "boites.migration_page", order=20)
     boites_outlook.register(app)
+    boites_protection.register(app, kit)
 
     @app.get("/")
     @kit.require("dashboard.read")
@@ -547,4 +550,5 @@ def create_blueprint(kit) -> Blueprint:
     boites_migration.routes(bp, kit)
     boites_liaison.routes(bp, kit)
     boites_outlook.routes(bp, kit, working_config, apply_state, service_config)
+    boites_protection.routes(bp, kit, working_config)
     return bp

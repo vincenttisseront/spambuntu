@@ -6,6 +6,7 @@ import re
 from flask import Response, abort, redirect, render_template, request, url_for
 
 import charts
+import retraits
 import spambuntu_ai_schema as schema
 import spambuntu_mail as mailcfg
 import spambuntu_quarantine as quarantine
@@ -42,7 +43,8 @@ def register(app, kit):
 
     def tabs(alerts=None):
         items = [("overview", "Vue d'ensemble", url_for("threats_page")), ("campaigns", "Campagnes", url_for("threat_campaigns")),
-                 ("alerts", "Alertes après livraison" + (f" ({alerts})" if alerts else ""), url_for("threat_alerts"))]
+                 ("alerts", "Alertes après livraison" + (f" ({alerts})" if alerts else ""), url_for("threat_alerts")),
+                 ("recalls", "Retraits", url_for("threat_recalls"))]
         if kit.can("config.read"):
             items.append(("settings", "Conservation", url_for("threat_settings")))
         return items
@@ -193,7 +195,7 @@ def register(app, kit):
         data = kit.tool(TOOL, ["message", ident])
         if not data.get("ok"):
             return show("menaces_message.html", "overview", 404, error=data.get("error") or "Message introuvable", ident=ident, d=None)
-        ai = ai_reading(data)
+        ai, found = ai_reading(data), retraits.recalls(kit)
         return show(
             "menaces_message.html",
             "overview",
@@ -203,6 +205,7 @@ def register(app, kit):
             m=data["message"],
             ai=ai,
             timeline=timeline(data),
+            recalls=retraits.of_message(found, data["message"]["qid"], data["message"]["mid"]) if found["paired"] else None,
             info=schema,
             classes=rulescfg.CLASSES,
             categories=[(k, v[2]) for k, v in schema.CATEGORY_INFO.items()],
@@ -242,8 +245,11 @@ def register(app, kit):
     @kit.require("dashboard.read")
     def threat_alerts():
         state = "done" if request.args.get("etat") == "traitees" else "open"
-        data = kit.tool(TOOL, ["alerts", "--state", state])
-        return show("menaces_alertes.html", "alerts", error=None if data.get("ok") else data.get("error"), alerts=data.get("alerts", []), state=state)
+        data, found = kit.tool(TOOL, ["alerts", "--state", state]), retraits.recalls(kit)
+        alerts = [{**a, "recalls": retraits.of_message(found, a.get("qid", ""), a.get("mid", ""))} for a in data.get("alerts", [])]
+        return show("menaces_alertes.html", "alerts", error=None if data.get("ok") else data.get("error"), alerts=alerts, state=state, paired=found["paired"])
+
+    retraits.register(app, kit, show)
 
     @app.post("/menaces/alertes/<int:aid>")
     @kit.require("quarantine.act")

@@ -31,13 +31,21 @@ if [ -z "$D" ]; then sievec "$DOVECOT/spambuntu/sieve/avant.sieve"; fi
 # --- Postfix ---
 install -d -m 0755 "$POSTFIX" "$POSTFIX/spambuntu"
 install -m 0644 "$HERE/postfix/sender_self.regexp" "$POSTFIX/spambuntu/sender_self.regexp"
+install -m 0644 "$HERE/postfix/gateway_status.regexp" "$POSTFIX/spambuntu/gateway_status.regexp"
+install -m 0644 "$HERE/postfix/submission_commands.regexp" "$POSTFIX/spambuntu/submission_commands.regexp"
 # Tables générées par « spambuntu-boxes apply » : vides au départ, donc aucun domaine accepté (jamais de relais ouvert).
-for table in vmailbox_domains vmailbox virtual; do
+# « held » : comptes dont les envois attendent (spambuntu-boxes-guard).
+for table in vmailbox_domains vmailbox virtual held; do
     [ -e "$POSTFIX/spambuntu/$table" ] || install -m 0644 /dev/null "$POSTFIX/spambuntu/$table"
 done
 if [ -f "$POSTFIX/main.cf" ] && command -v postconf >/dev/null 2>&1; then
     mapfile -t settings < <(grep -E '^[a-z0-9_]+ *=' "$HERE/postfix/main.settings")
     postconf -c "$POSTFIX" -e "${settings[@]}"
+    # Filtrage du courrier interne : vide (inactif) à l'installation, puis tenu par « spambuntu-boxes-flow ». Une mise à jour n'y touche pas.
+    grep -q '^spambuntu_internal_filter *=' "$POSTFIX/main.cf" || postconf -c "$POSTFIX" -e "spambuntu_internal_filter ="
+    postconf -c "$POSTFIX" -M "spambuntu-gw/unix=spambuntu-gw unix - - y - - smtp"
+    postconf -c "$POSTFIX" -P "spambuntu-gw/unix/syslog_name=postfix/passerelle" \
+        "spambuntu-gw/unix/smtp_delivery_status_filter=regexp:/etc/postfix/spambuntu/gateway_status.regexp"
     # Soumission par les clients : 465 (TLS immédiat, recommandé) et 587 (STARTTLS obligatoire).
     submission_service() {      # submission_service NOM OPTION=VALEUR...
         local name="$1"; shift
@@ -45,10 +53,12 @@ if [ -f "$POSTFIX/main.cf" ] && command -v postconf >/dev/null 2>&1; then
         local option
         for option in "$@" \
             "syslog_name=postfix/$name" \
+            'content_filter=$spambuntu_internal_filter' \
             "smtpd_sasl_auth_enable=yes" \
+            "smtpd_command_filter=regexp:/etc/postfix/spambuntu/submission_commands.regexp" \
             "message_size_limit=52428800" \
             "smtpd_client_restrictions=permit_sasl_authenticated,reject" \
-            "smtpd_sender_restrictions=reject_sender_login_mismatch" \
+            "smtpd_sender_restrictions=check_sasl_access,texthash:/etc/postfix/spambuntu/held,reject_sender_login_mismatch" \
             "smtpd_relay_restrictions=permit_sasl_authenticated,reject" \
             "smtpd_recipient_restrictions=reject_non_fqdn_recipient,permit_sasl_authenticated,reject"; do
             postconf -c "$POSTFIX" -P "$name/inet/$option"

@@ -189,6 +189,10 @@ def register(app, kit):
     @app.get("/regles/<rule_id>/modifier")
     @kit.require("config.read")
     def rule_edit(rule_id):
+        fixed = next((r for r in rulescfg.INTERNAL_RULES if r["id"] == rule_id), None)
+        if fixed:                               # citée par le journal et la quarantaine, mais elle ne se modifie pas
+            kit.flash("info", f"« {fixed['description']} » est une règle fixe du courrier entre boîtes d'un nœud Boîtes : elle n'a pas de réglage.")
+            return redirect(url_for("rules_page"))
         base = working_config()
         key = direction_of(base, rule_id) or abort(404)
         return rule_form_page(next(r for r in base[key] if r["id"] == rule_id), rule_id, key == "rules_out")

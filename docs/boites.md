@@ -16,6 +16,7 @@ destinataires. Condition : l'IP du nœud Boîtes est dans les réseaux de confia
 Appairage avec la passerelle et supervision du nœud : [nœuds Boîtes](noeuds-boites.md). Il fait ces réglages des deux côtés.
 
 Comptes d'Active Directory ou d'OpenLDAP, connexion unique : [annuaire](boites-annuaire.md).
+Courrier interne filtré, comptes surveillés, messages retirés après livraison : [protection du courrier](protection-courrier.md).
 
 Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md). Outlook et Thunderbird : [logiciels de messagerie](outlook.md).
 

@@ -52,6 +52,9 @@ d'erreur. L'état est dans la page Nœuds Boîtes ; les alertes suivent les surv
 | sauvegarde en échec, ou aucune réussie depuis 48 heures | Sauvegarde planifiée en échec |
 | muet depuis 15 minutes | Serveur de messagerie injoignable |
 
+## Messages à retirer
+Chaque minute, le nœud demande aussi à la passerelle s'il y a des messages livrés à mettre de côté : voir [protection du courrier](protection-courrier.md).
+
 ## Rompre
 Des deux côtés, bouton **Rompre l'appairage** (nœud : aussi `sudo spambuntu-boxes-link unpair`). Le certificat est refusé aussitôt et l'adresse quitte les réseaux de confiance (rompu depuis le nœud : sauf réseau plus large, voir plus haut). Les domaines
 gardent leur destination : changez-la dans Messagerie si besoin. Rompu depuis le nœud, la passerelle déclarée avant l'appairage revient ; s'il n'y en

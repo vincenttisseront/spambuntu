@@ -6,6 +6,8 @@ After=rspamd.service
 Type=oneshot
 ExecStart=/usr/local/sbin/spambuntu-threats collect
 ExecStart=/usr/local/sbin/spambuntu-reports process
+# Messages remis aux nœuds Boîtes, retraits après un verdict tardif. Sans nœud appairé, rien.
+ExecStart=-/usr/local/sbin/spambuntu-recall auto
 Nice=10
 IOSchedulingClass=idle
 TimeoutStartSec=15min

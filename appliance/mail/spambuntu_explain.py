@@ -75,8 +75,9 @@ _SYMBOLS = tuple((re.compile(pattern), code) for pattern, code in (
 ))
 # La règle appliquée dit ce qui a compté : sa raison passe en premier.
 _RULES = {"user_block": "blocked", "inbound_blocked": "org_block", "inbound_malware": "malware", "inbound_impostor": "impostor", "inbound_phish": "phish", "policy_att": "attachment",
-          "policy_url": "links", "policy_auth": "identity", "inbound_dmarc": "identity", "policy_rep": "reputation", "inbound_bulk": "bulk"}
-_NEUTRAL_RULES = ("policy_fraud", "policy_reject", "policy_tag", "inbound_spam", "inbound_spam_definite", "inbound_junk", "inbound_safe", "user_safe", "inbound_lowpriority", "inbound_notspam")
+          "policy_url": "links", "policy_auth": "identity", "inbound_dmarc": "identity", "policy_rep": "reputation", "inbound_bulk": "bulk",
+          "internal_malware": "malware", "internal_phish": "phish"}
+_NEUTRAL_RULES = ("policy_fraud", "policy_reject", "policy_tag", "internal_policy", "internal_spam", "internal_ok", "inbound_spam", "inbound_spam_definite", "inbound_junk", "inbound_safe", "user_safe", "inbound_lowpriority", "inbound_notspam")
 
 
 _CATEGORIES = {"Pièces jointes": "attachment", "Sandbox": "malware", "Liens": "links", "Authentification": "identity", "Identité": "impostor", "Réputation": "reputation"}

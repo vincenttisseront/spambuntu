@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% import "_forms.html" as f with context %}
+{% from "_retraits.html" import ask, outcome with context %}
 {% block title %}Fiche d'un message · Menaces · Spambuntu{% endblock %}
 {% block content %}
 <h1>Fiche du message</h1>
@@ -89,6 +90,11 @@
         {% if can('journal.read') and (m.qid or m.mid) %}<a class="btn wide" href="{{ url_for('journal_trace', id=m.qid or m.mid) }}">{{ icon('journal') }}Détail technique</a>{% endif %}
       </div>
     </section>
+    {% if recalls is not none and (recalls or (m.qid and not d.held and m.category in ('delivered', 'tagged', 'quarantined') and can('quarantine.act'))) %}
+    <section class="card"><h2>Retrait des boîtes</h2>
+      {% for r in recalls %}<p class="small"><span class="pill {{ r.level }}">{{ r.label }}</span> {{ outcome(r) }}</p>{% endfor %}
+      {% if not recalls|selectattr('state', 'in', ['asked', 'searching', 'done', 'restoring'])|list and can('quarantine.act') %}{{ ask(m) }}{% endif %}
+      {% if recalls %}<a class="btn wide" href="{{ url_for('threat_recalls') }}">{{ icon('archive') }}Tous les retraits</a>{% endif %}</section>{% endif %}
     {% if d.campaign_info %}{% set c = d.campaign_info %}
     <section class="card"><h2>Campagne</h2>
       <p class="small">Ce message fait partie d'un groupe de <strong>{{ c.n|num }}</strong> messages semblables, reçus par {{ c.recipients|num }} personne{{ 's' if c.recipients > 1 }}.</p>

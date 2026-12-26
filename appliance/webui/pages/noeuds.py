@@ -28,7 +28,7 @@ def register(app, kit):
         result = kit.tool("spambuntu-nodes", ["list"])
         host = request.host.split("]")[0] + "]" if request.host.startswith("[") else re.sub(r":\d+$", "", request.host)
         return kit.no_store(render_template("noeuds.html", active="nodes", data=result, code=code, gateway=host, error=error, typed=typed or {}, units=nodes.UNITS,
-                                            certificates=nodes.CERTIFICATES, port=nodes.PORT), status)
+                                            certificates=nodes.CERTIFICATES, internal=nodes.INTERNAL, port=nodes.PORT), status)
 
     @app.get("/noeuds")
     @kit.require("config.read")

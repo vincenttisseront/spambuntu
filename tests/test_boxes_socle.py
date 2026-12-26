@@ -59,11 +59,13 @@ def test_boxes_role_installs_only_its_parts(boxes):
                      "spambuntu-boxes-link.service", "spambuntu-boxes-link.path", "spambuntu-boxes-link.timer",
                      "spambuntu-boxes-autoconf.service", "spambuntu-boxes-clients.service", "spambuntu-boxes-clients.path",
                      "spambuntu-boxes-sso.service", "spambuntu-boxes-sso.socket", "spambuntu-boxes-directory.service",
-                     "spambuntu-boxes-directory-check.service", "spambuntu-boxes-directory-check.timer"}
+                     "spambuntu-boxes-directory-check.service", "spambuntu-boxes-directory-check.timer",
+                     "spambuntu-boxes-watch.service", "spambuntu-boxes-watch.timer"}
     wrappers = {p.name for p in (dest / "usr/local/sbin").iterdir()}
     assert wrappers == {"spambuntu-update", "spambuntu-passwd", "spambuntu-boxes", "spambuntu-boxes-firewall",
                         "spambuntu-boxes-backup", "spambuntu-boxes-migrate", "spambuntu-boxes-link", "spambuntu-boxes-clients",
-                        "spambuntu-boxes-identity", "spambuntu-accounts", "spambuntu-audit", "spambuntu-local"}
+                        "spambuntu-boxes-identity", "spambuntu-boxes-flow", "spambuntu-boxes-recall", "spambuntu-boxes-guard",
+                        "spambuntu-accounts", "spambuntu-audit", "spambuntu-local"}
     assert (dest / "etc/spambuntu/webui.json").is_file()
     assert _mode(dest / "var/vmail") == "0o750"
     assert (dest / "var/lib/spambuntu/boxes/user").is_dir()
@@ -83,8 +85,9 @@ def test_boxes_sudoers_only_start_known_units(boxes):
     commands = re.findall(r"^\s+(/\S+ \S+?),?(?: \\)?$", text.replace("start --no-block ", ""), re.M)
     assert [c for c in commands if "systemctl" not in c] == [f"/usr/local/sbin/spambuntu-{c}" for c in (
         "accounts login", "accounts code", "accounts self", "accounts manage", "audit append", "audit list", "audit verify",
-        "boxes-link pair", "boxes-link unpair", "boxes-identity apply", "boxes-identity test", "boxes-identity accept")]
-    assert len(re.findall(r"^\s+/", text, re.M)) == 19 and "*" not in text
+        "boxes-link pair", "boxes-link unpair", "boxes-identity apply", "boxes-identity test", "boxes-identity accept",
+        "boxes-flow set", "boxes-recall list", "boxes-recall restore", "boxes-guard list", "boxes-guard decide")]
+    assert len(re.findall(r"^\s+/", text, re.M)) == 24 and "*" not in text
     if shutil.which("visudo"):
         run(["visudo", "-cf", str(ROOT / "appliance/sudoers/spambuntu-boxes")])
 
@@ -278,7 +281,7 @@ def test_postfix_settings(boxes):
     assert get("relayhost") == "[10.0.0.5]:25"                             # réglage du lot 2 : intact
     before = run(["postconf", "-c", conf, "-P"]).stdout
     for service, tls in (("submissions", "smtpd_tls_wrappermode = yes"), ("submission", "smtpd_tls_security_level = encrypt")):
-        for option in (tls, "smtpd_sasl_auth_enable = yes", "smtpd_sender_restrictions = reject_sender_login_mismatch",
+        for option in (tls, "smtpd_sasl_auth_enable = yes", "smtpd_sender_restrictions = check_sasl_access,texthash:/etc/postfix/spambuntu/held,reject_sender_login_mismatch",
                        "smtpd_relay_restrictions = permit_sasl_authenticated,reject"):
             assert f"{service}/inet/{option}" in before
     assert "\nsmtp/inet/smtpd_sasl" not in "\n" + before
