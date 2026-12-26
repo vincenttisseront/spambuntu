@@ -3,6 +3,7 @@ import contextlib
 import importlib.util
 import json
 import re
+import socket
 import stat
 import subprocess
 import sys
@@ -45,10 +46,11 @@ class Machine:
         self.m = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.m)
         self.m.ETC, self.m.STATE_DIR, self.m.SPOOL = root / "secours", root / "etat", root / "annonces"
-        for name in ("KNOWN", "NODE", "SEEN", "CLOSED", "STRIP"):
+        for name in ("KNOWN", "NODE", "SEEN", "CLOSED", "STRIP", "REFUSED"):
             setattr(self.m, name, str(root / "postfix" / Path(getattr(self.m, name)).name))
         self.m.audit = lambda event, payload, **detail: self.events.append((event, detail))
-        self.m.collect_report = lambda current, now: {**SENT, "relay_since": current.get("relay_since", 0), "config": current.get("config", {}), "takeovers": current.get("takeovers", [])}
+        self.m.collect_report = lambda current, now: {**SENT, "relay_since": current.get("relay_since", 0), "config": current.get("config", {}), "takeovers": current.get("takeovers", []),
+                                                      "relays": [{"relay": r, **v} for r, v in current.get("relays", {}).items()]}
         self.m.collect_messages = lambda now: ({"held": [], "journal": []}, 3)
         self.m.count_since = lambda start, now: 7
         self.events, self.refuse = [], None
@@ -72,6 +74,7 @@ class Machine:
         p(config.get("links"), "MASTER_KEY", r / "portail" / "portal.key")
         p(config.get("links"), "SHARED_KEY", r / "secours" / "links.key")
         p(config.get("secours"), "secours", self.m)
+        p(config.get("reputation"), "secours", self.m)
         return self
 
     def __exit__(self, *exc):
@@ -84,8 +87,10 @@ class Machine:
         mail = mailcfg.load_config()
         plan = mailcfg.render(mail)
         extra = config.build_overlay()(mail, plan, "mx.exemple.fr", False)
+        options = extra.files.get("/etc/rspamd/override.d/options.inc")
+        self.options = options.text if options else ""
         self.applied.append({**plan["postconf"], **extra.postconf})
-        for path in (self.m.KNOWN, self.m.NODE, self.m.SEEN, self.m.CLOSED, self.m.STRIP):
+        for path in (self.m.KNOWN, self.m.NODE, self.m.SEEN, self.m.CLOSED, self.m.STRIP, self.m.REFUSED):
             if extra.files.get(path):
                 Path(path).write_text(extra.files[path].text)
 
@@ -144,10 +149,12 @@ def pair(tmp_path, monkeypatch):
         with second:
             return second.m.join({"gateway": "localhost", "code": value, **kw}, port=port, apply=second.apply, wait=20, pause=pause)
 
-    def tick(up=True, relay=True, now=None):
+    asked = []
+
+    def tick(up=True, relay=True, now=None, refused=""):
         with second:
-            return second.m.tick_secours(now or time.time(), prober=lambda host, p: up if host == "localhost" else relay, apply=second.apply, run=second.run)
-    yield SimpleNamespace(first=first, second=second, server=server, port=port, code=code, join=join, publish=publish, tick=tick)
+            return second.m.tick_secours(now or time.time(), prober=lambda host, p: up if host == "localhost" else relay, apply=second.apply, run=second.run, asker=lambda *a: asked.append(a) or refused)
+    yield SimpleNamespace(first=first, second=second, server=server, port=port, code=code, join=join, publish=publish, tick=tick, asked=asked)
     server.shutdown()
     server.server_close()
 
@@ -244,7 +251,7 @@ def test_recipient_control_comes_after_the_relay_control(pair):
     recipients_of(pair, known=["marie@exemple.fr", "x@ailleurs.test"], closed={"exemple.fr": 0, "ailleurs.test": 0})
     pair.join()
     order = [x.split()[-1].split("/")[-1] for x in pair.second.applied[-1]["smtpd_recipient_restrictions"].split(", ")]
-    assert order == ["permit_mynetworks", "reject_non_fqdn_recipient", "reject_unauth_destination", "secours_known", "secours_nodes}", "secours_seen", "secours_closed.regexp", "reject_unverified_recipient"]
+    assert order == ["permit_mynetworks", "reject_non_fqdn_recipient", "reject_unauth_destination", "secours_refused.regexp", "secours_nodes}", "secours_known", "secours_seen", "secours_closed.regexp", "reject_unverified_recipient"]
     tables = pair.second.root / "postfix"
     assert "ailleurs" not in "".join(p.read_text() for p in tables.iterdir())       # un domaine non protégé n'entre dans aucune table
     assert (tables / "secours_closed.regexp").read_text().splitlines()[1:] == ["/@exemple\\.fr$/ 550 5.1.1 User unknown"]
@@ -260,7 +267,7 @@ def test_closed_domains_are_refused_whatever_the_mode(tmp_path, monkeypatch, raw
     with machine:
         mail = mailcfg.load_config()
         post = config.build_overlay(only=("nodes", "smtp"))(mail, mailcfg.render(mail), "mx.fr", False).postconf["smtpd_recipient_restrictions"]
-        out = machine.m.restrictions(post)
+        out = machine.m.restrictions(post)["smtpd_recipient_restrictions"]
     at = [out.index(x) for x in ("reject_unauth_destination", "secours_known", "secours_closed")]
     assert at == sorted(at) and out.count("secours_closed") == 1 and out.count("reject_unauth_destination") == 1
     assert not expected or out.index("secours_closed") < out.index(expected)
@@ -276,6 +283,89 @@ def test_unreachable_server_accepts_only_verified_addresses(pair):
     assert "marie@exemple.fr OK" in seen.read_text() and ["postqueue", "-f"] not in pair.second.runs
     pair.tick(relay=True)
     assert "marie" not in seen.read_text() and ["postqueue", "-f"] in pair.second.runs
+
+
+def test_a_server_that_refuses_the_backup_defers_instead_of_bouncing(pair):
+    recipients_of(pair, known=["marie@exemple.fr"], node=["jean@exemple.fr"])
+    pair.join()
+    table, tick = pair.second.root / "postfix" / "secours_refused.regexp", pair.tick
+    now = time.time()
+    tick(now=now)
+    assert "450" not in table.read_text() and pair.asked[-1] == ("10.0.0.9", 25, "mx2.exemple.fr", ["jean@exemple.fr", "marie@exemple.fr"])
+    count = len(pair.asked)
+    tick(now=now + 60)
+    assert len(pair.asked) == count                                                 # toutes les cinq minutes, pas chaque minute
+    tick(now=now + 400, refused="530 5.7.57 Client was not authenticated")
+    assert "/@exemple\\.fr$/ 450 4.3.5" in table.read_text()
+    pair.publish()
+    for side, text in ((pair.second, "refuse le courrier de cette passerelle"), (pair.first, "est refusée par le serveur 10.0.0.9:25")):
+        with side:
+            assert any(text in p["title"] and p["severity"] == "critical" and "5.7.57" in p["detail"] for p in side.m.problems())
+    tick(now=now + 460)                                                             # réinterrogé à chaque passage tant qu'il refuse
+    assert "450" not in table.read_text() and ["postqueue", "-f"] in pair.second.runs
+
+
+@pytest.mark.parametrize("mode, relays, expected", [
+    ("failover", {"a:25": {"ok": True, "refused": "550"}, "b:25": {"ok": True}}, True), ("failover", {"a:25": {"ok": True}, "b:25": {"ok": True, "refused": "550"}}, False),
+    ("balance", {"a:25": {"ok": True}, "b:25": {"ok": True, "refused": "550"}}, True), ("failover", {"a:25": {"ok": False}, "b:25": {"ok": True, "refused": "550"}}, True),
+    ("failover", {"a:25": {"ok": False}, "b:25": {"ok": False}}, False), ("failover", {}, False),
+])
+def test_refusing_domains(mode, relays, expected):
+    mail = {"domains": [{"name": "exemple.fr", "relay": "a:25"}]}
+    assert real.refusing(mail, {"routes": {"exemple.fr": {"servers": ["b:25"], "mode": mode}}}, relays) == (["exemple.fr"] if expected else [])
+
+
+@pytest.mark.parametrize("answers, expected", [
+    ({}, ""), ({"MAIL": "530 5.7.57 Client was not authenticated"}, "530 5.7.57"), ({"RCPT": "550 5.7.54 Unable to relay"}, "550 5.7.54"), ({"RCPT": "550 relaying denied"}, "550 relaying"),
+    ({"RCPT": "550 5.1.1 User unknown"}, ""), ({"RCPT": "450 4.7.1 Greylisted"}, ""), ({"": "554 5.7.1 Access denied"}, "554 5.7.1"), ({"MAIL": "nimporte\x1b"}, ""), ({"": None}, ""),
+])
+def test_refusal_is_told_apart_from_an_unknown_recipient(answers, expected):
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        sock, _ = listener.accept()
+        with sock, sock.makefile("rb") as lines:
+            if answers.get("", "") is None:
+                return
+            sock.sendall((answers.get("") or "220 final").encode() + b"\r\n")
+            for line in lines:
+                sock.sendall(answers.get(line[:4].decode().upper(), "250 ok").encode() + b"\r\n")
+    threading.Thread(target=serve, daemon=True).start()
+    out = real.refusal("127.0.0.1", listener.getsockname()[1], "mx2.exemple.fr", ["a@exemple.fr", "b@exemple.fr"], 3)
+    listener.close()
+    assert out.startswith(expected) and bool(out) == bool(expected)
+
+
+def test_harvesters_stay_blocked_for_known_recipients(pair):
+    """La principale bloque un récolteur d'adresses même vers un destinataire valide ; et un destinataire valide ne compte pas comme un essai."""
+    recipients_of(pair, known=["marie@exemple.fr"], node=["jean@exemple.fr"], closed={"exemple.fr": 0})
+    pair.first.store("smtp", {"harvest": {"mode": "refuse"}, "recipient_check": "directory"})
+    pair.join()
+    post = pair.second.applied[-1]
+    order = post["smtpd_recipient_restrictions"]
+    assert order.index("secours_nodes") < order.index("policy_context=before") < order.index("secours_known") < order.index("secours_seen") < order.index("secours_closed")
+    assert post["smtpd_restriction_classes"] == "secours_valid" and "policy_context=after" in post["secours_valid"] and post["secours_valid"].endswith(", permit")
+    assert "marie@exemple.fr secours_valid" in (pair.second.root / "postfix" / "secours_known").read_text()
+    assert "jean@exemple.fr OK" in (pair.second.root / "postfix" / "secours_nodes").read_text()
+
+
+def test_private_addresses_are_not_internal_on_the_backup(pair):
+    pair.first.store("reputation", {"dns": {"mode": "servers", "servers": ["10.0.0.53"], "private": [], "postfix": False}})
+    pair.join()
+    assert 'local_addrs = ["127.0.0.0/8", "::1"];' in pair.second.options and "10.0.0.53" in pair.second.options
+    with pair.first:
+        pair.first.apply()
+    assert "local_addrs" not in pair.first.options
+
+
+def test_a_deleted_account_of_a_node_is_not_accepted_from_an_old_verification(tmp_path, monkeypatch):
+    machine = Machine(tmp_path / "m", monkeypatch, domains=[{"name": "exemple.fr", "relay": "10.0.0.9"}, {"name": "autre.fr", "relay": "10.0.0.8"}])
+    with machine:
+        monkeypatch.setattr(nodes, "load_state", lambda: {"nodes": [{"id": "a" * 12}]})
+        monkeypatch.setattr(nodes, "served", lambda node, mail: ["exemple.fr"])
+        monkeypatch.setattr(nodes, "recipients_of", lambda node, domains, now: (["jean@exemple.fr"], True))
+        machine.m.verified = lambda names, run: ["parti@exemple.fr", "x@autre.fr"]
+        assert machine.m.recipients(time.time(), machine.run)["seen"] == ["x@autre.fr"]
 
 
 def test_a_stale_node_list_no_longer_refuses(pair):
@@ -496,6 +586,64 @@ def test_forged_or_replayed_settings_are_refused(pair):
         m.unseal("recipients", sealed, where, 0)
 
 
+def test_a_service_that_withholds_new_settings_is_noticed(pair, monkeypatch):
+    """« Rien de changé », répété par un service compromis, ne suffit pas : root signe chaque minute l'état publié."""
+    pair.join()
+    now = time.time()
+    pair.publish()
+    pair.tick(now=now)
+    old = {n: (pair.first.m.STATE_DIR / n).read_text() for n in ("config.json", "recipients.json", "pulse.json")}
+    pair.first.edit(lists={"block": ["nouveau.test"], "safe": []})
+    pair.publish()
+    for name, text in old.items():                                                  # le service continue de servir l'ancien
+        (pair.first.m.STATE_DIR / name).write_text(text)
+    pair.tick(now=now + 600)
+    with pair.second:
+        assert not pair.second.m.problems(now + 600)
+        pair.tick(now=now + real.SILENT + 60)
+        assert any("ne confirme plus" in p["title"] for p in pair.second.m.problems(now + real.SILENT + 60))
+    pair.publish()
+    pair.first.edit(lists={"block": ["encore.test"], "safe": []})
+    pair.publish()
+    pair.tick(now=now + real.SILENT + 120)
+    with pair.second:
+        assert not pair.second.m.problems(now + real.SILENT + 120) and "encore.test" in json.dumps(pair.second.mail["lists"])
+
+
+def test_a_clock_set_back_does_not_freeze_the_settings(pair):
+    pair.join()
+    with pair.first:
+        for later, name in ((86400, "a.test"), (0, "b.test")):                      # l'horloge avançait d'un jour, puis est remise à l'heure
+            pair.first.edit(lists={"block": [name], "safe": []})
+            pair.first.m.tick_principal(time.time() + later, pair.first.run)
+            pair.tick()
+            pair.first.__enter__()
+    assert "b.test" in json.dumps(pair.second.mail["lists"]) and not pair.second.m.live()["link_error"]
+
+
+def test_a_new_account_is_published_at_once(pair):
+    pair.first.store("smtp", {"recipient_check": "directory"})
+    pair.first.store("directory", {"recipients": [{"address": "marie@exemple.fr", "name": "", "aliases": []}]})
+    pair.join()
+    pair.first.store("directory", {"recipients": [{"address": a, "name": "", "aliases": []} for a in ("marie@exemple.fr", "nouveau@exemple.fr")]})
+    pair.publish()
+    pair.tick()
+    assert "nouveau@exemple.fr" in (pair.second.root / "postfix" / "secours_known").read_text()
+
+
+def test_a_join_that_fails_late_restores_files_and_services(pair, monkeypatch):
+    before, write = pair.second.mail, mailcfg.write_atomic
+
+    def full(path, *args, **kw):
+        if Path(path).name == "avant.json":
+            raise OSError("disque plein")
+        return write(path, *args, **kw)
+    monkeypatch.setattr(mailcfg, "write_atomic", full)
+    with pytest.raises(pair.second.m.SecoursError, match="disque plein"):
+        pair.join()
+    assert pair.second.mail == before and "10.9.0.0/24" in pair.second.applied[-1]["mynetworks"] and pair.second.m.load_state()["role"] == ""
+
+
 @pytest.mark.parametrize("change", [
     lambda p: p.update(v=2), lambda p: p.pop("mail"), lambda p: p["sections"].pop("smtp"), lambda p: p["mail"].update(domains=[{"name": "x\ny.fr", "relay": "a"}]),
     lambda p: p["ai"].update(token="a\nb"), lambda p: p["ai"]["config"].update(ca_file="/etc/shadow"), lambda p: p.update(links_key="../x"), lambda p: p.update(keep_days=900),
@@ -515,7 +663,7 @@ def test_reports_are_cleaned():
     out = real.clean_report({"version": "<b>", "hostname": "a b", "console": -1, "relay_since": "x", "services": [{"unit": "x", "state": "active"}, {"unit": [], "state": "active"}, 3],
                              "relays": [{"relay": "a\x1b[1m", "ok": "oui"}] * 200, "config": {"error": "x\ny", "digest": 5}, "disks": "x", "queue": [], "takeovers": [{"from": True}], "autre": 1})
     assert out["version"] == "" and out["hostname"] == "" and out["console"] == 0 and out["relay_since"] == 0 and out["services"] == [] and len(out["relays"]) == 50
-    assert out["relays"][0] == {"relay": "a [1m", "ok": False, "since": 0} and out["config"]["error"] == "x y" and "autre" not in out
+    assert out["relays"][0] == {"relay": "a [1m", "ok": False, "since": 0, "refused": ""} and out["config"]["error"] == "x y" and "autre" not in out
     assert real.clean_report(None)["queue"] == {"waiting": 0, "deferred": 0, "oldest": 0}
     held = real.clean_messages({"held": [{"subject": "a\u202eb", "rcpts": [1, "x@y.fr"], "score": float("inf")}] * 500, "journal": 3})
     assert len(held["held"]) == real.MAX_RECENT and held["held"][0]["subject"] == "a b" and held["held"][0]["score"] is None and held["journal"] == []

@@ -11,7 +11,7 @@
 {%- endmacro %}
 
 {% macro servers(items) -%}
-{% for r in items %}{{ f.status_row('ok' if r.ok else 'error', r.relay, 'Répond' if r.ok else 'Injoignable depuis le ' ~ r.since|timestamp ~ ' : son courrier attend dans la file') }}{% endfor %}
+{% for r in items %}{{ f.status_row('ok' if r.ok and not r.refused else 'error', r.relay, 'Refuse le courrier de cette passerelle : ' ~ r.refused if r.ok and r.refused else 'Répond' if r.ok else 'Injoignable depuis le ' ~ r.since|timestamp ~ ' : son courrier attend dans la file') }}{% endfor %}
 {%- endmacro %}
 
 {% block content %}

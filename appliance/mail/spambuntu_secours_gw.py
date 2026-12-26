@@ -5,7 +5,8 @@ Il n'écoute qu'à partir du premier code d'appairage, puis reste ouvert : une p
 
   sans certificat   GET  /v1/ca          certificat de l'autorité (vérifié grâce au code d'appairage)
                     POST /v1/pair        {code, csr, name} -> {cert, signer} : un code, une passerelle, 15 minutes
-  avec certificat   POST /v1/config      {kind, have} -> {same} ou {head, body, signature} : réglages ou destinataires
+  avec certificat   POST /v1/config      {kind, have} -> {same} ou {head, body, signature} : réglages, destinataires,
+                                         ou « pulse », leurs empreintes signées chaque minute
                     POST /v1/status      {report} : état
                     POST /v1/messages    {held, journal} : derniers messages, pour consultation
                     POST /v1/leave       elle rompt l'appairage
@@ -102,7 +103,7 @@ class Handler(nodes_gw.Handler):
     def on_config(self, _peer: dict):
         data = self.small(4096)
         kind = data.get("kind")
-        if kind not in ("config", "recipients"):
+        if kind not in ("config", "recipients", "pulse"):
             raise StoreError("Demande invalide")
         try:
             text = (secours.STATE_DIR / f"{kind}.json").read_text(encoding="utf-8")

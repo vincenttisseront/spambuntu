@@ -20,11 +20,13 @@ serveurs de messagerie. Un message n'est donc accepté que par une seule des deu
 Jamais une porte plus faible que la principale :
   - mêmes domaines, mêmes règles, mêmes listes ; un réglage changé sur place est remis à la minute suivante ;
   - aucun réseau de confiance : elle ne relaie que vers les domaines de la principale, pour personne d'autre ;
+  - une adresse privée n'y est pas tenue pour interne, et un récolteur d'adresses y est bloqué comme sur la principale ;
+  - un serveur de messagerie qui refuse cette machine fait différer le courrier, jamais le refuser pour de bon ;
   - un destinataire inconnu est refusé d'après les mêmes listes. Quand le serveur de messagerie est injoignable, seules les adresses déjà
     vérifiées par la principale sont acceptées ; les autres sont différées, jamais acceptées à l'aveugle.
 
 Ce que le service du port 8447 (compte « spambuntu-secours », sans privilège) transmet est chiffré pour la passerelle de secours et signé par root :
-il ne peut ni lire les secrets, ni modifier un réglage.
+il ne peut ni lire les secrets, ni modifier un réglage, ni taire longtemps un changement (« pulse », signé chaque minute).
 """
 from __future__ import annotations
 
@@ -37,7 +39,9 @@ import hashlib
 import json
 import os
 import re
+import smtplib
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -69,7 +73,9 @@ FAILS = 2                                                   # essais manqués de
 LATE = 30 * 60
 HEX64 = re.compile(r"[0-9a-f]{64}")
 POSTFIX = str(mailcfg.POSTFIX_DIR)
-KNOWN, NODE, SEEN, CLOSED, STRIP = (f"{POSTFIX}/{n}" for n in ("secours_known", "secours_nodes", "secours_seen", "secours_closed.regexp", "secours_address.regexp"))
+KNOWN, NODE, SEEN, CLOSED, STRIP, REFUSED = (f"{POSTFIX}/{n}" for n in ("secours_known", "secours_nodes", "secours_seen", "secours_closed.regexp", "secours_address.regexp", "secours_refused.regexp"))
+VALID = "secours_valid"                                     # classe de restrictions : destinataire reconnu, l'essai ne compte pas comme une récolte d'adresses
+RECHECK = 300                                               # un serveur qui répond est réinterrogé toutes les cinq minutes : accepte-t-il notre courrier ?
 HEAD = "# Géré par Spambuntu : ne pas modifier\n"
 UNITS = {"postfix.service": "Transport du courrier (Postfix)", "rspamd.service": "Analyse du courrier (Rspamd)", "redis-server.service": "Mémoire des moteurs (Redis)",
          "spambuntu-webui.service": "Console"}
@@ -172,6 +178,12 @@ def link_info() -> dict:
 
 def role() -> str:
     return link_info()["role"]
+
+
+def rspamd_options() -> str:
+    """Complément de « options.inc » sur une passerelle de secours (écrit par la section « reputation »). Rspamd tient d'origine toute adresse privée
+    (10.0.0.0/8…) pour interne et lui épargne l'essentiel de ses contrôles : ici, seule la machine elle-même est interne."""
+    return 'local_addrs = ["127.0.0.0/8", "::1"];\n' if role() == "secours" else ""
 
 
 def locked(section: str, fields) -> bool:
@@ -339,6 +351,19 @@ def recipients(now: float, run=mailcfg._run) -> dict:
         confirmed = nodes._int(nodes.spool_dict(f"confirm-{node['id']}.json").get("at"))
         for name in {a.rsplit("@", 1)[1] for a in addresses} if fresh else ():
             out["closed"][name] = confirmed + nodes.STALE
+    # La liste d'un nœud l'emporte sur ce que Postfix a vérifié autrefois : un compte supprimé depuis serait accepté pendant une panne, puis renvoyé.
+    out["seen"] = [a for a in out["seen"] if a.rsplit("@", 1)[1] not in out["closed"]]
+    return out
+
+
+def inputs() -> list:
+    """Date des listes dont dépendent les destinataires : un compte créé est transmis à la minute suivante, pas dix minutes plus tard."""
+    import spambuntu_config as config
+    import spambuntu_ldap as ldapdir
+    out = []
+    for path in (ldapdir.STATE_DIR / "source.json", config.CONF_DIR / "directory.json", *(nodes.SPOOL / n for n in nodes.spool_names("recipients"))):
+        with contextlib.suppress(OSError):
+            out.append([path.name, os.lstat(path).st_mtime_ns])
     return out
 
 
@@ -490,7 +515,7 @@ def tick_principal(now: float, run=mailcfg._run) -> str:
 
 
 def unpublish() -> None:
-    for name in ("config.json", "recipients.json", "published.json"):
+    for name in ("config.json", "recipients.json", "pulse.json", "published.json"):
         with contextlib.suppress(OSError):
             (STATE_DIR / name).unlink()
     spool_drop("report.json", "messages.json")
@@ -498,18 +523,26 @@ def unpublish() -> None:
 
 def publish(state: dict, now: float, run=mailcfg._run) -> bool:
     known, changed = mailcfg.read_json(STATE_DIR / "published.json", {}) or {}, False
+    # Toujours croissante, même si l'horloge recule : la passerelle de secours refuse ce qui est plus ancien que ce qu'elle a reçu.
+    at, stamp = max(int(now), nodes._int(known.get("at")) + 1), inputs()
+
+    def put(kind: str, content: dict) -> None:
+        path = STATE_DIR / f"{kind}.json"
+        mailcfg.write_atomic(path, json.dumps(seal(kind, content, state["peer"], ETC / "pki" / "signer.key", at)), 0o640)
+        _group(path)
     for kind, build in (("config", lambda: bundle(state)), ("recipients", lambda: recipients(now, run))):
-        if kind == "recipients" and now - nodes._int(known.get("recipients_at")) < REFRESH and not changed and (STATE_DIR / "recipients.json").is_file():
+        fresh = 0 <= now - nodes._int(known.get("recipients_at")) < REFRESH and known.get("inputs") == stamp
+        if kind == "recipients" and fresh and not changed and (STATE_DIR / "recipients.json").is_file():
             continue
         content = build()
         mark = digest(content)
         if known.get(kind) != mark or not (STATE_DIR / f"{kind}.json").is_file():
-            sealed = seal(kind, content, state["peer"], ETC / "pki" / "signer.key", now)
-            path = STATE_DIR / f"{kind}.json"
-            mailcfg.write_atomic(path, json.dumps(sealed), 0o640)
-            _group(path)
+            put(kind, content)
             changed = True
         known.update({kind: mark, f"{kind}_at": int(now)})
+    # Signée chaque minute : sans elle, un service compromis pourrait taire indéfiniment les nouveaux réglages en répondant « rien de changé ».
+    put("pulse", {k: known[k] for k in ("config", "recipients")})
+    known.update(at=at, inputs=stamp)
     _store("published.json", known)
     return changed
 
@@ -571,7 +604,7 @@ def clean_report(raw) -> dict:
         "services": [{"unit": s["unit"], "state": s["state"]} for s in _rows(raw, "services", 10) if s.get("unit") in tuple(UNITS) and s.get("state") in nodes.UNIT_STATES],
         "queue": {k: number(queue.get(k)) for k in ("waiting", "deferred", "oldest")},
         "disks": [{"path": clean_text(d.get("path"), 60), "percent": min(number(d.get("percent")), 100), "free": number(d.get("free"))} for d in _rows(raw, "disks", 8)],
-        "relays": [{"relay": clean_text(r.get("relay"), 260), "ok": r.get("ok") is True, "since": number(r.get("since"))} for r in _rows(raw, "relays", 50)],
+        "relays": [{"relay": clean_text(r.get("relay"), 260), "ok": r.get("ok") is True, "since": number(r.get("since")), "refused": clean_text(r.get("refused"))} for r in _rows(raw, "relays", 50)],
         "config": {"digest": conf["digest"] if isinstance(conf.get("digest"), str) and HEX64.fullmatch(conf["digest"]) else "", "at": number(conf.get("at")), "error": clean_text(conf.get("error"), 300)},
         "takeovers": [{k: number(t.get(k)) for k in ("from", "to", "messages")} for t in _rows(raw, "takeovers", 20)],
     }
@@ -732,6 +765,17 @@ def install(payload: dict, apply=None) -> None:
 
 # --------------------------------------------------------------------------- passerelle de secours : Postfix
 
+def refusing(mail: dict, smtp: dict, relays: dict) -> list:
+    """Domaines dont le serveur répond, mais refuse le courrier de cette passerelle (son adresse n'y est pas autorisée)."""
+    import spambuntu_config as config
+    out = []
+    for d in mail["domains"]:
+        up = [bool(relays[s].get("refused")) for s in config.get("smtp").servers_of(d, smtp) if relays.get(s, {}).get("ok")]
+        if any(up) if (smtp["routes"].get(d["name"]) or {}).get("mode") == "balance" else up[:1] == [True]:         # secours : seul le premier qui répond compte
+            out.append(d["name"])
+    return out
+
+
 def tables(mail: dict, smtp: dict, now: float | None = None) -> dict:
     """Tables de Postfix {chemin: contenu}."""
     import spambuntu_config as config
@@ -744,21 +788,31 @@ def tables(mail: dict, smtp: dict, now: float | None = None) -> dict:
     for name, until in sorted((data.get("closed") or {}).items()):
         if name in names:                                   # liste trop ancienne : on interroge le serveur au lieu de refuser
             lines.append(f"{nodes._exactly(name)} " + ("550 5.1.1 User unknown" if until == 0 or now < until else "reject_unverified_recipient") + "\n")
-    known = {path: HEAD + "".join(f"{a} OK\n" for a in clean_addresses(data.get(key) or [], wanted)) for path, key, wanted in ((KNOWN, "known", names), (NODE, "node", names), (SEEN, "seen", down))}
-    return {**known, CLOSED: HEAD + "".join(lines), STRIP: HEAD + "/^([^+@]+)(\\+[^@]*)?@([^@]+)$/ ${1}@${3}\n"}
+    valid = VALID if smtp["harvest"]["mode"] != "off" else "OK"
+    known = {path: HEAD + "".join(f"{a} {result}\n" for a in clean_addresses(data.get(key) or [], wanted))
+             for path, key, wanted, result in ((KNOWN, "known", names, valid), (NODE, "node", names, "OK"), (SEEN, "seen", down, valid))}
+    # Un serveur qui nous refuse répondrait 550 à tout : ce serait un refus définitif pour l'expéditeur. Différé, il s'adresse à la principale.
+    refused = "".join(f"{nodes._exactly(name)} 450 4.3.5 Mail server does not accept this gateway yet, try again later\n" for name in refusing(mail, smtp, relays))
+    return {**known, CLOSED: HEAD + "".join(lines), STRIP: HEAD + "/^([^+@]+)(\\+[^@]*)?@([^@]+)$/ ${1}@${3}\n", REFUSED: HEAD + refused}
 
 
-def restrictions(current: str) -> str:
-    """Contrôle des destinataires de la section « smtp », complété par les listes de la principale. Toujours après « reject_unauth_destination »."""
-    known = f"check_recipient_access texthash:{KNOWN}, check_recipient_access pipemap:{{regexp:{STRIP},texthash:{NODE}}}, check_recipient_access texthash:{SEEN}"
-    closed = f"check_recipient_access regexp:{CLOSED}"
+def restrictions(current: str) -> dict:
+    """Contrôle des destinataires de la section « smtp », complété par les listes de la principale. Toujours après « reject_unauth_destination », et
+    après le blocage des récolteurs d'adresses pour tout ce que la principale y soumet."""
     if "reject_unauth_destination" not in current:
         raise SecoursError("Contrôle des destinataires inattendu")
-    out = current.replace("reject_unauth_destination", f"reject_unauth_destination, {known}", 1)
-    for mark in (", reject_unverified_recipient", ", reject_unlisted_recipient"):
-        if mark in out:
-            return out.replace(mark, f", {closed}{mark}", 1)
-    return f"{out}, {closed}"
+    first = f"check_recipient_access regexp:{REFUSED}, check_recipient_access pipemap:{{regexp:{STRIP},texthash:{NODE}}}"
+    known = f"check_recipient_access texthash:{KNOWN}, check_recipient_access texthash:{SEEN}"
+    out, post = current.replace("reject_unauth_destination", f"reject_unauth_destination, {first}", 1), {}
+    before, after = (re.search(r"check_policy_service \{[^{}]*policy_context=" + when + r" *\}", out) for when in ("before", "after"))
+    if before and after:
+        out = out.replace(before.group(), f"{before.group()}, {known}", 1)
+        post[VALID] = f"{after.group()}, permit"
+    else:
+        out = out.replace(first, f"{first}, {known}", 1)
+    closed = f"check_recipient_access regexp:{CLOSED}"
+    mark = next((m for m in (", reject_unverified_recipient", ", reject_unlisted_recipient") if m in out), None)
+    return {**post, "smtpd_recipient_restrictions": out.replace(mark, f", {closed}{mark}", 1) if mark else f"{out}, {closed}"}
 
 
 def refresh_tables(run=mailcfg._run) -> bool:
@@ -814,6 +868,53 @@ def probe(host: str, port: int, wait: float = 15) -> bool:
     return False
 
 
+def refusal(host: str, port: int, name: str, rcpts: list, wait: float = 8) -> str:
+    """Ce serveur accepterait-il notre courrier ? Sa réponse s'il refuse cette machine, "" sinon (ou s'il ne répond pas : probe() s'en charge).
+    Le dialogue s'arrête avant DATA. Un destinataire inconnu n'est pas un refus de la machine : une adresse a pu être supprimée."""
+    def said(answer) -> str:
+        return clean_text(f"{answer[0]} {answer[1].decode('utf-8', 'replace')}")
+    refused = ""
+    try:
+        with smtplib.SMTP(host, port, local_hostname=name, timeout=wait) as session:
+            session.ehlo_or_helo_if_needed()
+            if session.has_extn("starttls"):                # comme Postfix en livraison : chiffré si possible. Rien de confidentiel n'est envoyé.
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+                session.starttls(context=context)
+                session.ehlo()
+            answer = session.mail(f"double-bounce@{name}")       # l'expéditeur des vérifications de Postfix
+            refused = said(answer) if answer[0] >= 500 else ""
+            for rcpt in [] if refused else rcpts[:3]:
+                answer = session.rcpt(rcpt)
+                if answer[0] < 500:
+                    refused = ""
+                    break
+                if not re.match(rb"5\.[12]\.", answer[1]):
+                    refused = said(answer)
+    except smtplib.SMTPResponseException as exc:            # bannière ou EHLO refusés
+        if exc.smtp_code >= 500 and not refused:
+            refused = said((exc.smtp_code, exc.smtp_error if isinstance(exc.smtp_error, bytes) else str(exc.smtp_error).encode()))
+    except (OSError, ValueError, smtplib.SMTPException):    # coupure en plein dialogue : ce qui a déjà été dit compte
+        pass
+    return refused
+
+
+def samples(mail: dict, smtp: dict) -> dict:
+    """{serveur: adresses valides connues de ses domaines, au plus trois}. À défaut, « postmaster », que tout domaine doit accepter."""
+    import spambuntu_config as config
+    data, by_domain, out = mailcfg.read_json(STATE_DIR / "received-recipients.json", {}) or {}, {}, {}
+    for key in ("seen", "node", "known"):
+        for address in data.get(key) or []:
+            found = by_domain.setdefault(str(address).rpartition("@")[2], [])
+            if len(found) < 3:
+                found.append(address)
+    for d in mail["domains"]:
+        for server in config.get("smtp").servers_of(d, smtp):
+            out[server] = [*out.get(server, []), *clean_addresses(by_domain.get(d["name"], []), [d["name"]])][:3]
+            out.setdefault(f"postmaster {server}", [f"postmaster@{d['name']}"])
+    return {s: v or out[f"postmaster {s}"] for s, v in out.items() if not s.startswith("postmaster ")}
+
+
 def count_since(start: float, now: float) -> int:
     import spambuntu_logs as logs
     with contextlib.suppress(Exception):                    # noqa: BLE001 - un simple compteur
@@ -821,7 +922,7 @@ def count_since(start: float, now: float) -> int:
     return 0
 
 
-def watch(state: dict, current: dict, now: float, prober=probe) -> list:
+def watch(state: dict, current: dict, now: float, prober=probe, asker=refusal) -> list:
     """Essaie la principale et les serveurs de messagerie. Met `current` à jour ; renvoie les serveurs revenus."""
     import spambuntu_config as config
     mail, smtp = mailcfg.load_config(), config.load("smtp")
@@ -830,12 +931,16 @@ def watch(state: dict, current: dict, now: float, prober=probe) -> list:
         first = pool.submit(prober, state["primary"]["host"], 25)
         found = dict(zip(servers, pool.map(lambda s: prober(s.rsplit(":", 1)[0], int(s.rsplit(":", 1)[1])), servers)))
         up = first.result()
-    old, back = current.get("relays", {}), []
-    current["relays"] = {}
+        old, ask = current.get("relays", {}), samples(mail, smtp)
+        due = [s for s, ok in found.items() if ok and (not old.get(s, {}).get("ok") or old[s].get("refused") or not 0 <= now - old[s].get("asked", 0) < RECHECK)]
+        answers = dict(zip(due, pool.map(lambda s: asker(s.rsplit(":", 1)[0], int(s.rsplit(":", 1)[1]), hostname(mail), ask[s]), due)))
+    back, current["relays"] = [], {}
     for server, ok in found.items():
         same = old.get(server, {}).get("ok") is ok
         current["relays"][server] = {"ok": ok, "since": old[server].get("since", int(now)) if same else int(now)}
-        if ok and old.get(server, {}).get("ok") is False:
+        if ok:
+            current["relays"][server].update(refused=answers.get(server, ""), asked=int(now) if server in answers else old[server].get("asked", 0))
+        if ok and not current["relays"][server]["refused"] and (old.get(server, {}).get("ok") is False or old.get(server, {}).get("refused")):
             back.append(server)
     if up:
         current.update(fails=0, primary_ok=int(now))
@@ -871,6 +976,9 @@ def exchange(state: dict, current: dict, now: float) -> None:
             if fresh:
                 _store(f"received-{kind}.json", fresh[0])
                 current["received"][kind] = {"digest": digest(fresh[0]), "at": fresh[1]}
+        content, at = fetch(client, "pulse", "", current.get("pulse", {}).get("at", 0))
+        if at > current.get("pulse", {}).get("at", 0) and all(content.get(k) == current.get("received", {}).get(k, {}).get("digest") for k in ("config", "recipients")):
+            current["pulse"] = {"at": at, "seen": int(now)}
         current.update(link_ok=int(now), link_error="", refused=False)
     except link.Refused as exc:
         current.update(link_error=str(exc)[:300], refused=True)
@@ -907,12 +1015,12 @@ def settle(current: dict, now: float, apply=None) -> bool:
         return False
 
 
-def tick_secours(now: float, prober=probe, apply=None, run=mailcfg._run) -> str:
+def tick_secours(now: float, prober=probe, apply=None, run=mailcfg._run, asker=refusal) -> str:
     state, current = load_state(), live()
-    back = watch(state, current, now, prober)
+    back = watch(state, current, now, prober, asker)
     exchange(state, current, now)
     with mailcfg.lock():
-        if load_state()["role"] != "secours":
+        if load_state()["primary"] != state["primary"]:     # rompu, ou appairée à une autre, pendant l'échange
             return "Appairage rompu"
         _store("live.json", current)                        # les tables dépendent de l'état des serveurs
         changed = settle(current, now, apply)
@@ -995,7 +1103,12 @@ def join(payload: dict, port: int = PORT, apply=None, wait: float = 60, pause=ti
     except (SecoursError, link.LinkError, mailcfg.MailError, OSError, subprocess.SubprocessError) as exc:
         with contextlib.suppress(link.LinkError, SecoursError):
             link.ask(client_of(primary), "/v1/leave", {}, 10)
-        write_state(state)
+        with mailcfg.lock():
+            write_state(state)
+            if before is not None:                          # échec après l'écriture des réglages : fichiers et services reviennent ensemble
+                put_back(before)
+                with contextlib.suppress(mailcfg.MailError, OSError, subprocess.SubprocessError):
+                    (apply or nodes.apply_all)()
         forget()
         raise SecoursError(f"Appairage annulé, rien n'a changé ici : {exc}") from None
     audit("secours.joined", payload, principale=host, authority=pki.fingerprint(ca)[:16])
@@ -1100,6 +1213,12 @@ def problems(now: float | None = None, limits: dict | None = None) -> list:
             add("external", "liaison", "warning", f"La passerelle principale {host} a rompu l'appairage", "Cette passerelle filtre avec les derniers réglages reçus. Retirez son enregistrement MX, puis rompez l'appairage ici.")
         elif now - current.get("link_ok", state["primary"]["paired_at"]) > SILENT:
             add("external", "liaison", "warning", f"Les réglages de {host} ne sont plus recopiés", f"{current.get('link_error') or 'Pas de réponse'}. Port {PORT} ouvert vers la principale ?")
+        elif now - current.get("pulse", {}).get("seen", state["primary"]["paired_at"]) > SILENT:
+            add("external", "liaison", "warning", f"{host} répond, mais ne confirme plus que ses réglages sont à jour", "Cette passerelle filtre peut-être avec d'anciens réglages. Sur la principale, voyez l'état du "
+                "service « Passerelle de secours, contrôle » ; s'il fonctionne, le service du port 8447 est peut-être compromis.")
+        for server, r in sorted(current.get("relays", {}).items()):
+            if r.get("refused"):
+                add("external", f"refus-{server}", "critical", f"Le serveur {server} refuse le courrier de cette passerelle", f"« {r['refused']} ». Autorisez-y son adresse comme celle de la principale. Ses domaines sont différés d'ici là.")
         if current.get("config", {}).get("error"):
             add("external", "reglages", "warning", "Les derniers réglages de la principale n'ont pas pu être appliqués", current["config"]["error"])
         return out
@@ -1117,6 +1236,8 @@ def problems(now: float | None = None, limits: dict | None = None) -> list:
     for r in report["relays"]:
         if not r["ok"] and now - r["since"] > 180:
             add("external", f"serveur-{r['relay']}", "warning", f"{name} ne joint pas le serveur {r['relay']}", "Le courrier qu'elle reçoit attendrait. Autorisez son adresse sur le port 25 de ce serveur.")
+        if r["refused"]:
+            add("external", f"refus-{r['relay']}", "critical", f"{name} est refusée par le serveur {r['relay']}", f"« {r['refused']} ». Autorisez-y l'adresse {peer['address']} comme celle de cette passerelle. D'ici là, elle diffère le courrier au lieu de le prendre.")
     for s in report["services"]:
         if s["state"] in ("failed", "inactive"):
             add("service", s["unit"], "warning", f"{name} : service « {UNITS[s['unit']]} » arrêté", "Voir sa console.")
