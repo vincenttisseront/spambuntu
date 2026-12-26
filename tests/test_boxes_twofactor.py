@@ -300,6 +300,56 @@ def test_provider_session_must_be_recent_to_change_anything(node, monkeypatch):
     assert b.go("POST", "/sso/compte/creer", nom="Autre").status == 403 and "/sso/reconnexion" in b.html
 
 
+def test_moving_to_the_webmail_is_not_a_new_proof(node):
+    """Une page piégée du webmail rajeunissait la session par /sso/webmail, puis créait un mot de passe d'application."""
+    node.write(jean={"protected": True, "required": True})
+    node.service.provider = SimpleNamespace()
+    b, value = node.browser(), "v" * 43
+    node.service.store.open(JEAN, "s1", value, "oidc", {"refresh": ""}, True)
+    b.http.set_cookie(sso.COOKIE, value, domain="boites.exemple.fr", secure=True)
+    node.service.store.run("UPDATE sessions SET created = created - 700, checked = checked - 700")
+    kept = tuple(node.service.store.run("SELECT created, checked FROM sessions").fetchone())
+    b.go("GET", "/sso/compte")
+    assert b.go("POST", "/sso/webmail").status == 303 and tuple(node.service.store.run("SELECT created, checked FROM sessions").fetchone()) == kept
+    b.go("GET", "/sso/compte")
+    assert b.go("POST", "/sso/compte/creer", nom="Autre").status == 403 and not node.factors.apps(JEAN, "local")
+
+
+# ------------------------------------------------------------------ étapes gardées par un intrus
+
+def taken_back(node, how):
+    if how == "mot de passe changé":
+        node.write(jean={"protected": True, "required": True, "stamp": "s9"})
+    else:
+        node.factors.remove(JEAN, cut=True)
+
+
+@pytest.mark.parametrize("how", ["mot de passe changé", "réinitialisation"])
+def test_pages_left_open_are_worth_nothing_once_the_account_is_taken_back(node, how):
+    node.write(jean={"protected": True, "required": True})
+    waiting, enrolled = node.browser().login(), node.browser().login().enrol()       # une page QR ouverte ; un second facteur enregistré, sans continuer
+    assert len(enrolled.codes) == 10
+    taken_back(node, how)
+    assert enrolled.go("POST", "/sso/continuer").status == 400 and not node.opened
+    node.factors.remove(JEAN)
+    waiting.enrol()
+    assert waiting.status == 400 and not waiting.codes and not node.service.enrolled(JEAN)
+
+
+@pytest.mark.parametrize("how", ["mot de passe changé", "fermeture"])
+def test_code_page_left_open(node, how):
+    b = node.enrolled()
+    intruder = node.browser("192.0.2.9").login()
+    assert "Code de vérification" in intruder.html
+    node.write(jean={"stamp": "s9"}) if how != "fermeture" else node.factors.cut(JEAN)
+    assert intruder.go("POST", "/sso/verification", code=now_code(b.key)).status == 400 and not node.opened
+
+
+def test_portal_enrolment_does_not_open_a_second_session(node):
+    b = node.enrolled()
+    assert b.codes and b.go("POST", "/sso/continuer").status == 400 and not node.opened
+
+
 # ------------------------------------------------------------------ retrait, titulaire, sauvegarde
 
 def test_stop_and_close(node):
@@ -312,6 +362,27 @@ def test_stop_and_close(node):
     b.go("GET", "/sso/compte")
     assert b.go("POST", "/sso/compte/fermer").status == 200 and node.service.owner(token) is None
     assert f"imap:{JEAN}" in node.factors.state()["cuts"]
+
+
+def test_person_disabled_in_the_directory_loses_application_passwords(node, monkeypatch):
+    node.enrolled(MARIE)
+    password, asked = node.app_password(MARIE), []
+    state = {"answer": True}
+
+    def present(account, *a):
+        asked.append(1)
+        if state["answer"] is None:
+            raise sso.Unavailable("annuaire injoignable")
+        return state["answer"]
+    node.service.directory.present = present
+    assert node.grant(MARIE, password) and node.grant(MARIE, password) and len(asked) == 1
+    clock = time.monotonic()
+    monkeypatch.setattr(sso.time, "monotonic", lambda: clock + sso.RECENT_TTL + 1)
+    state["answer"] = None                                                  # annuaire en panne : la dernière synchronisation fait foi
+    assert node.grant(MARIE, password)
+    monkeypatch.setattr(sso.time, "monotonic", lambda: clock + 2 * sso.RECENT_TTL + 2)
+    state["answer"] = False
+    assert not node.grant(MARIE, password) and node.dav(MARIE, password).status_code == 401
 
 
 def test_former_holder_leaves_nothing(node):

@@ -52,8 +52,9 @@ class Sentinel:
         answer = self._call("POST", "/politique?command=allow", {"protocol": service, "remote": ip, "login": login, "pwhash": self.mark(login, password)})
         return answer is None or answer.get("status") != -1
 
-    def tell(self, service: str, ip: str, login: str, ok: bool, password: str | None = None, method: str = "", rejected: bool = False) -> None:
-        self._call("POST", "/evenement", {"service": service, "remote": ip, "login": login, "success": ok, "method": method, "policy_reject": rejected,
+    def tell(self, service: str, ip: str, login: str, ok: bool, password: str | None = None, method: str = "", rejected: bool = False, final: bool = True) -> None:
+        """`final` faux : le mot de passe est bon, mais rien n'est encore ouvert."""
+        self._call("POST", "/evenement", {"service": service, "remote": ip, "login": login, "success": ok, "method": method, "policy_reject": rejected, "final": final,
                                           "pwhash": self.mark(login, password) if password is not None else ""})
 
     def changed(self, kind: str, ip: str, login: str) -> None:

@@ -43,7 +43,7 @@ son mot de passe d'annuaire : IMAP, envoi (465, 587), webmail, CalDAV, CardDAV. 
 | Événement | Nouvelle connexion | Sessions ouvertes (IMAP, webmail) |
 | --- | --- | --- |
 | compte désactivé dans la console | refusée aussitôt | fermées aussitôt |
-| compte désactivé, expiré ou supprimé dans l'annuaire | refusée en 2 minutes au plus | fermées à la synchronisation suivante (15 minutes, réglable à partir de 5) |
+| compte désactivé, expiré ou supprimé dans l'annuaire | refusée en 2 minutes au plus, mots de passe d'application compris | fermées à la synchronisation suivante (15 minutes, réglable à partir de 5) |
 | mot de passe changé dans l'annuaire | l'ancien est refusé en 2 minutes au plus | fermées à la synchronisation suivante (OpenLDAP : seulement avec le module `ppolicy`, qui date les changements) |
 
 Pour couper tout de suite : **Synchroniser maintenant**. Certains contrôleurs de domaine acceptent eux-mêmes l'ancien mot de passe pendant une heure après un

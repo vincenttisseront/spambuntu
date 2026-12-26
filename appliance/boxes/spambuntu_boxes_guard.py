@@ -399,6 +399,10 @@ def compose(kind: str, fields: dict, for_user: bool) -> tuple:
         head = "votre messagerie" if for_user else f"la boîte {fields['user']}"
         return "Mot de passe connu d'un tiers ?", (f"Quelqu'un a donné le bon mot de passe pour {head}, puis plusieurs codes de vérification faux. La messagerie n'a pas été ouverte.\n\n{where}\n"
                                                     "Si ce n'est pas la personne elle-même, son mot de passe est connu : changez-le.\n")
+    if kind == "enrolement":
+        return "Double authentification activée depuis un endroit inconnu", (f"Un second facteur vient d'être enregistré pour la boîte {fields['user']}, depuis une adresse d'où personne ne s'était connecté.\n\n{where}\n"
+                                                                               "Vérifiez auprès de la personne, de vive voix : celui qui connaît son mot de passe a pu enregistrer son propre téléphone. Dans ce cas, "
+                                                                               "changez le mot de passe, puis réinitialisez le second facteur dans la console.\n")
     if kind in CHANGES:
         subject, text = CHANGES[kind]
         who = "Opération faite par votre administrateur." if fields.get("by") == "administrateur" else f"Adresse IP : {fields.get('ip') or 'inconnue'}"
@@ -566,7 +570,12 @@ class Guard:
         """Changement de second facteur : la personne est toujours prévenue, quels que soient les réglages des avis."""
         if kind not in CHANGES or not self.account(user):
             return False
-        found = address(ip)
+        found, now = address(ip), time.time()
+        if kind == "activation" and found and by != "administrateur":
+            with self.lock:
+                usual = self.journal.seen(user, surroundings(found)) or self.judge.exempt(visitor(found)) or self.judge.is_known(visitor(found), now)
+                if not usual:               # la personne serait prévenue dans une boîte que l'intrus vient de prendre
+                    self.notify("enrolement", {"at": now, "ip": str(found), "service": "webmail", "user": user}, "", True, DAY, user)
         return self.mailbag.put(user, *compose(kind, {"at": time.time(), "ip": str(found) if found else "", "by": by}, True))
 
     def blocks(self) -> list:
@@ -641,7 +650,7 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR, backg
     def event():
         data = body()
         guard.event(text(data, "service", 20), login(data), text(data, "remote", 60), data.get("success") is True, text(data, "pwhash", 16), text(data, "method", 20),
-                    data.get("policy_reject") is True)
+                    data.get("policy_reject") is True, data.get("final") is not False)
         return jsonify(ok=True)
 
     @app.post("/avis")

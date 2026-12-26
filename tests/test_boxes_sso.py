@@ -372,7 +372,7 @@ def watched(node, tmp_path, monkeypatch):
     app = sso.create_app(conf, tmp_path / "run")
     node.service.config = app.extensions["sso"].config
     s = node.service
-    s.watched, node.told, node.refuse, node.checks = True, [], set(), []
+    s.watched, node.told, node.good, node.refuse, node.checks = True, [], [], set(), []
 
     class Witness:
         healthy = enabled = True
@@ -380,8 +380,8 @@ def watched(node, tmp_path, monkeypatch):
         def allow(self, service, ip, login, password):
             return (login, password) not in node.refuse
 
-        def tell(self, service, ip, login, ok, password=None, method="", rejected=False):
-            node.told.append((service, ip, login, ok, method, rejected))
+        def tell(self, service, ip, login, ok, password=None, method="", rejected=False, final=True):
+            (node.told if final else node.good).append((service, ip, login, ok, method, rejected))
     s.sentinel = Witness()
     s.local_check = lambda address, password, client, path=None, service="webmail": node.checks.append(service) or (address, password) == ("jean@exemple.fr", "motdepasselocal")
     return node
@@ -395,6 +395,9 @@ def test_webmail_is_told_once_the_session_is_open(watched):
     assert watched.told == []                                                   # Dovecot l'a déjà annoncé
     watched.login("marie@exemple.fr", "faux")
     assert watched.told == [("webmail", "198.51.100.1", "marie@exemple.fr", False, "", False)]
+    # Le bon mot de passe d'annuaire est annoncé comme tel : sinon un collègue qui en essaie d'autres fermerait le webmail à la personne.
+    watched.login("marie@exemple.fr", GOOD)
+    assert [g[:4] for g in watched.good] == [("webmail", "198.51.100.1", "marie@exemple.fr", True)]
 
 
 def test_refused_try_does_not_reach_the_directory(watched):
@@ -408,6 +411,15 @@ def test_office_is_not_locked_out_of_the_login_page(watched):
     assert watched.login("jean@exemple.fr", "motdepasselocal").status_code == 303
     watched.service.sentinel.healthy = False                                    # surveillance arrêtée : l'ancien plafond revient
     assert watched.login("jean@exemple.fr", "motdepasselocal").status_code == 403
+
+
+def test_nothing_unreadable_reaches_sogo_behind_the_guard(watched):
+    """SOGo lit ce que ce service refuse de lire : espace dans le base64, fin en trop, tabulation."""
+    value = base64.b64encode(b"jean@exemple.fr:essai").decode()
+    for header in (f"Basic {value[:8]} {value[8:]}", f"Basic {value}====", f"Basic\t{value}", f"Basic {value[:8]}!{value[8:]}", "Basic " + base64.b64encode(b"jean@exemple.fr:\xe9").decode(), "Basic", "Bearer x",
+                   "Basic " + base64.b64encode(b"sans-separateur").decode()):
+        answer = watched.client.get("/interne/dav", headers={"Authorization": header})
+        assert answer.status_code == 401 and "X-Sso-Authorization" not in answer.headers, header
 
 
 def test_calendar_of_local_accounts_is_checked_at_the_door(watched):

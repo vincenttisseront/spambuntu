@@ -286,6 +286,26 @@ def test_webmail_password_alone_is_not_a_connection(node):
     assert node.client.get("/journal").json["rows"][0]["methode"] == "motdepasse" and node.guard.judge.known
 
 
+def test_good_webmail_password_keeps_working_while_a_colleague_guesses(node):
+    node.client.post("/evenement", json={"service": "webmail", "login": "jean@exemple.fr", "remote": "203.0.113.9", "success": True, "pwhash": "0bbb", "final": False})
+    assert not node.guard.judge.known and not node.client.get("/journal").json["rows"]
+    node.report(True, user="marie@exemple.fr")                                  # le bureau est connu
+    for i in range(10):
+        node.report(False, mark=f"m{i}")
+    assert node.allow(mark="0ccc") == -1 and node.allow(mark="0bbb") == 0
+
+
+def test_enrolment_from_nowhere_warns_the_administrator(node):
+    """L'intrus lit l'avis envoyé à la personne : l'administrateur doit le recevoir aussi."""
+    def enrol(ip, by=""):
+        node.client.post("/avis", json={"kind": "activation", "remote": ip, "login": "jean@exemple.fr", "by": by})
+        return [m["to"] for m in node.mails()]
+    assert enrol("198.51.100.7", "administrateur") == ["jean@exemple.fr"]
+    node.report(True, user="marie@exemple.fr")
+    assert "chef@ailleurs.fr" not in enrol("203.0.113.9")                       # bureau connu
+    assert enrol("198.51.100.7").count("chef@ailleurs.fr") == 1 and enrol("198.51.100.8").count("chef@ailleurs.fr") == 1
+
+
 def test_distributed_attack_is_reported(node):
     for i in range(guard.TARGETED):
         node.report(False, ip=f"203.0.{i}.9", mark=f"{i:04x}")

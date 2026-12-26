@@ -26,6 +26,8 @@ Courrier (IMAP), envoi (465, 587), webmail, agendas, contacts et console sont co
 - La console garde aussi son propre blocage (8 échecs), qui agit le premier.
 - Dovecot faisait attendre jusqu'à 15 secondes toutes les connexions d'une adresse après des échecs, donc tout un bureau pour un seul téléphone mal
   réglé : ce délai est retiré quand la protection est active.
+- Les mots de passe des agendas et des contacts n'entrent que par `/SOGo/dav`, écrit normalement : les autres écritures que SOGo comprend (`/SOGo.woa/dav`…) ne lui
+  transmettent plus d'identifiants.
 
 ### Ce que cela ne fait pas
 
@@ -43,6 +45,7 @@ parfois un mot de passe tapé dans la mauvaise case. Les adresses IP sont des do
 | --- | --- | --- |
 | connexion depuis un réseau jamais utilisé (/16 en IPv4, /32 en IPv6), après 7 jours d'apprentissage, une fois par jour au plus | oui | |
 | connexion depuis un réseau inconnu après 5 mots de passe refusés | oui | oui |
+| second facteur activé depuis une adresse d'où personne ne s'était connecté, et un réseau que la personne n'a jamais utilisé | oui | oui |
 | adresse bloquée (une fois par heure au plus), compte attaqué, essais sur de nombreux comptes | | oui |
 
 L'avis arrive dans la boîte concernée, donc aussi chez un intrus : indiquez une adresse d'administrateur. Il n'y a pas de pays : les bases gratuites
@@ -64,13 +67,14 @@ secours, mots de passe d'application, dernières connexions, fermeture de toutes
 
 - **Rendre obligatoire** coupe aussitôt Outlook et les téléphones des comptes concernés, jusqu'à ce que la personne ait créé un mot de passe d'application :
   prévenez-la avant. La console demande une confirmation. À la connexion suivante au webmail, l'activation est imposée.
-- Entre l'obligation et l'activation, celui qui connaît le mot de passe peut enregistrer **son** téléphone à la place de la personne. Elle en est avertie par courriel, et la page
+- Entre l'obligation et l'activation, celui qui connaît le mot de passe peut enregistrer **son** téléphone à la place de la personne. Elle en est avertie par courriel, dans une boîte que l'intrus
+  lit aussi : l'administrateur l'est donc également quand l'activation vient d'une adresse d'où personne ne s'était connecté. La page
   compte ceux qui ne l'ont pas encore fait : demandez-leur de le faire sans attendre.
 - Quand une personne l'active elle-même, son mot de passe habituel cesse de fonctionner en IMAP et à l'envoi en quelques secondes (4 s constatées).
 - Copieurs, logiciels métier : créez-leur un mot de passe d'application dans la console.
 - **Téléphone perdu** : code de secours, sinon bouton **Réinitialiser** (ou `sudo spambuntu-boxes-access reset ADRESSE`). Vérifiez l'identité de la personne : la connexion
   suivante n'a besoin que du mot de passe. Toutes ses sessions sont fermées ; ses mots de passe d'application aussi sont retirés, sauf si vous décochez la case.
-- **Compte compromis** : changez le mot de passe **et** réinitialisez. Changer le mot de passe seul ne retire pas les mots de passe d'application.
+- **Compte compromis** : changez le mot de passe **puis** réinitialisez. Les pages de code ou d'activation qu'un intrus aurait laissées ouvertes ne valent plus rien. Changer le mot de passe seul ne retire pas les mots de passe d'application.
 - Un mot de passe d'application ouvre le courrier, l'envoi, les agendas et les contacts, sans distinction. Un par appareil, 20 au plus.
 - Un compte supprimé, ou une adresse attribuée à une autre personne de l'annuaire, perd second facteur et mots de passe d'application.
 - Si vous désactivez toute la fonction, chacun revient à son mot de passe habituel partout, et les mots de passe d'application cessent de fonctionner. Ils reviennent si vous la
