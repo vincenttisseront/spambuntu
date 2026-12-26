@@ -270,9 +270,10 @@ class Session:
             return [await self.recipient(strings(data)[0].strip("<> "))]
         if command == b"L":
             name, value = (strings(data) + ["", ""])[:2]
-            if self.login and name.lower() == "from":
+            name = name.strip().lower()             # « From : » est encore un en-tête From pour un logiciel de messagerie
+            if self.login and name == "from":
                 self.sent_from.append(value)
-            elif self.login and name.lower() == "sender":
+            elif self.login and name == "sender":
                 self.senders.append(value)
             return [CONTINUE]
         if command == b"E":
@@ -301,8 +302,10 @@ class Session:
     async def finish(self) -> list:
         if sum(map(len, self.sent_from)) > MAX_FROM or len(self.sent_from) > 1:
             return [self.refused("From", "550 5.7.1 En-tête From refusé")]
-        behalf = None
-        for address in sorted(visible_addresses(self.sent_from[0]) if self.sent_from else ()):
+        behalf, shown = None, visible_addresses(self.sent_from[0]) if self.sent_from else set()
+        if self.sent_from and not shown:            # rien qu'un nom : il pourrait être celui de n'importe qui
+            return [self.refused("From", "550 5.7.1 En-tête From sans adresse")]
+        for address in sorted(shown):
             if address.rpartition("@")[2] not in self.service.store.read().get("domains", ()):
                 continue                            # adresse d'ailleurs : la passerelle et DMARC s'en occupent
             right = (await self.service.policy(address)).may_send(self.login, address)

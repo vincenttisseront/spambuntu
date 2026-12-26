@@ -293,7 +293,8 @@ namespace boite_@ID@ {
   prefix = Partages/@ADDRESS@/
   mail_path = @VMAIL@/@DOMAIN@/@LOCAL@/Maildir
   subscriptions = no
-  list = children
+  # « children » cacherait une boîte sans sous-dossier.
+  list = yes
   disabled = yes
   acl membres {
     id = group=boite.@ID@.e

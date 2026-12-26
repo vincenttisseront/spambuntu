@@ -145,6 +145,9 @@ def test_milter_accepts_own_and_shared_refuses_the_rest(service):
     assert talk(service, *message("carol@ex.fr", "contact@ex.fr"))[2][0].startswith(b"y550")
     assert talk(service, *message("carol@ex.fr", "carol@ex.fr", ("From", "contact@ex.fr")))[-1][0].startswith(b"y550")
     assert talk(service, *message("bob@ex.fr", "bob@ex.fr", ("From", "bob@ex.fr"), ("From", "bob@ex.fr")))[-1][0].startswith(b"y550")
+    for value in ('"contact@ex.fr" <>', "Service contact", ""):
+        assert talk(service, *message("bob@ex.fr", "bob@ex.fr", ("From", value)))[-1][0].startswith(b"y550"), value
+    assert talk(service, *message("bob@ex.fr", "bob@ex.fr", ("From ", "alice@ex.fr")))[-1][0].startswith(b"y550")
     assert talk(service, *message("bob@ex.fr", "", ("From", "bob@ex.fr")))[-1] == [b"c"]                # accusé de lecture
     assert talk(service, *message("bob@ex.fr", "", ("From", "alice@ex.fr")))[-1][0].startswith(b"y550")
     assert talk(service, *message("bob@ex.fr", "bob@ex.fr", ("From", "bob@perso.net")))[-1] == [b"c"]   # l'affaire de la passerelle

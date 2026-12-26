@@ -113,7 +113,7 @@ def test_rights_live_in_the_member_account():
     assert fields["bob@ex.fr"] == f" userdb_acl_groups=boite.{ident}.e userdb_namespace/boite_{ident}/disabled=no"
     assert f"boite.{ident}.l" in fields["carol@ex.fr"] and set(fields) == {"bob@ex.fr", "carol@ex.fr"}
     text = sharing.render_dovecot(found["shared"])
-    assert text.count("disabled = yes") == 1 and "imap_acl_allow_anyone = no" in text
+    assert text.count("disabled = yes") == 1 and "  list = yes\n" in text and "imap_acl_allow_anyone = no" in text
     # Aucun droit d'administration, et la boîte de réception ne peut pas être supprimée.
     assert "rights = lrwstipekx\n" in text and "mailbox INBOX {" in text and "rights = lrwstipe\n" in text
 
