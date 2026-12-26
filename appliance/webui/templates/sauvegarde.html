@@ -9,13 +9,17 @@
 <section class="card ad-narrow">
   <h2>Exporter la configuration</h2>
   <p>Un seul fichier chiffré, à restaurer sur cette appliance ou sur une neuve. Il ne contient ni courrier, ni quarantaine, ni journaux.</p>
-  <form method="post" action="{{ url_for('backup_create') }}" class="form" data-keep-enabled>{{ f.csrf() }}
-    <fieldset class="field"><legend>Contenu</legend>
+  <form method="post" action="{{ url_for('backup_create') }}" class="form" data-keep-enabled data-wizard="{{ 'edit' if error else 'create' }}" data-review="off">{{ f.csrf() }}
+    {% call f.step('Contenu', 'Que voulez-vous sauvegarder ?') %}
+    <fieldset class="field" data-one="Choisissez au moins un élément"><legend>Contenu</legend>
       {% for key, label, locked in groups %}<label class="check{{ ' muted' if locked }}"><input type="checkbox" name="groups" value="{{ key }}" {% if key in chosen %}checked{% endif %} {% if locked %}disabled{% endif %}> {{ label }}{% if locked %} (réservé aux rôles qui gèrent les administrateurs){% endif %}</label>{% endfor %}
     </fieldset>
+    {% endcall %}
+    {% call f.step('Phrase secrète', 'Quelle phrase secrète protégera le fichier ?') %}
     <div class="field"><label for="f-passphrase">Phrase secrète</label><input id="f-passphrase" name="passphrase" type="password" minlength="{{ minimum }}" autocomplete="new-password" required aria-describedby="h-passphrase">
       <p class="hint-text" id="h-passphrase">Au moins {{ minimum }} caractères. Sans elle, le fichier est définitivement illisible : rangez-la ailleurs que la sauvegarde.</p></div>
-    <div class="field"><label for="f-again">Phrase secrète, une seconde fois</label><input id="f-again" name="again" type="password" autocomplete="new-password" required></div>
+    <div class="field"><label for="f-again">Phrase secrète, une seconde fois</label><input id="f-again" name="again" type="password" autocomplete="new-password" data-same="passphrase" required></div>
+    {% endcall %}
     <div class="actions form-actions"><button type="submit" class="primary">{{ icon('download') }}Créer et télécharger</button></div>
   </form>
 </section>

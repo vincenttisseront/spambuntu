@@ -7,24 +7,23 @@
 {{ f.tabs(tabs, tab) }}
 {{ f.form_error(error) }}{{ f.config_state(state) }}
 <div class="split wide-left">
-<form method="post" action="{{ url_for('alerts_save') }}" class="form">{{ f.csrf() }}
-<section class="card">
-  <h2>Courriel</h2>
+<form method="post" action="{{ url_for('alerts_save') }}" class="card form" data-wizard="{{ 'edit' if cfg.enabled or cfg.webhook or error else 'create' }}">{{ f.csrf() }}
+  {% call f.step('Courriel', 'Qui prévenir par courriel ?') %}
   {{ f.toggle('enabled', 'Prévenir par courriel', cfg.enabled, 'Une alerte par problème, puis un rappel, puis le retour à la normale.') }}
-  {{ f.lines('recipients', 'Destinataires', cfg.recipients, 'Une adresse par ligne. Si Postfix est arrêté, l\'alerte part directement vers le serveur de messagerie de vos domaines : prévoyez au moins une adresse d\'un domaine protégé.', 2, 'admin@exemple.fr') }}
+  {{ f.lines('recipients', 'Destinataires', cfg.recipients, 'Si Postfix est arrêté, l\'alerte part directement vers le serveur de messagerie de vos domaines : prévoyez au moins une adresse d\'un domaine protégé.', 2, 'admin@exemple.fr', list='email', needed='enabled') }}
   {{ f.text('sender', 'Expéditeur', cfg.sender, 'Vide : alertes@ suivi du nom de la passerelle.', type='email') }}
-</section>
-<section class="card">
-  <h2>Webhook</h2>
+  {% endcall %}
+
+  {% call f.step('Webhook', 'Prévenir aussi une messagerie d\'équipe ?') %}
   {{ f.toggle('webhook', 'Prévenir dans une messagerie d\'équipe', cfg.webhook, 'Teams, Slack, Mattermost ou tout logiciel qui reçoit du JSON en HTTPS.') }}
   <div data-show-if="webhook=on">
   {{ f.secret('webhook_url', 'Adresse du webhook', 'webhook_url' in state.secrets, 'Elle commence par https:// et n\'est jamais réaffichée : la connaître suffit pour écrire dans le canal.') }}
   {{ f.select('webhook_format', 'Format', m.FORMATS.items(), cfg.webhook_format) }}
   <div data-show-if="webhook_format=custom">{{ f.lines('webhook_template', 'Modèle JSON', cfg.webhook_template, 'Champs remplacés : ' ~ m.PLACEHOLDERS|join(', ') ~ ', à écrire entre doubles accolades.', 6, '{"message": "{{title}}", "details": "{{text}}"}') }}</div>
   </div>
-</section>
-<section class="card">
-  <h2>Quand prévenir</h2>
+  {% endcall %}
+
+  {% call f.step('Moment', 'Quand prévenir ?') %}
   <div class="grid">
     {{ f.select('min_severity', 'À partir de la gravité', m.SEVERITIES.items(), cfg.min_severity) }}
     {{ f.number('group_minutes', 'Regrouper pendant', cfg.group_minutes, 0, 120, unit='minutes', hint='Un problème critique part aussitôt.') }}
@@ -36,12 +35,13 @@
     {{ f.text('quiet_start', 'De', cfg.quiet_start, type='time') }}
     {{ f.text('quiet_end', 'À', cfg.quiet_end, type='time') }}</div>
     {{ f.toggle('quiet_critical', 'Envoyer quand même les alertes critiques', cfg.quiet_critical) }}</div>
-</section>
-<section class="card">
-  <h2>Ce qui est surveillé</h2>
+  {% endcall %}
+
+  {% call f.step('Surveillance', 'Que faut-il surveiller ?') %}
   {% macro limit(name, value, low, high, unit) %}<span class="inline-limit"><input name="{{ name }}" type="number" min="{{ low }}" max="{{ high }}" value="{{ value }}" aria-label="{{ unit }}"><span class="unit">{{ unit }}</span></span>{% endmacro %}
+  <div data-lines data-review="Surveillé">
   {% for key, label in m.CHECKS.items() %}
-  <div class="check-line">{{ f.check('checks', label, key in cfg.checks, key) }}
+  <div class="check-line" data-line>{{ f.check('checks', label, key in cfg.checks, key) }}
     {% if key == 'queue' %}{{ limit('queue_max', cfg.queue_max, 1, 1000000, 'messages en attente') }}
     {% elif key == 'disk' %}{{ limit('disk_percent', cfg.disk_percent, 50, 99, '% occupés') }}
     {% elif key == 'signature' %}{{ limit('signature_days', cfg.signature_days, 1, 60, 'jours') }}
@@ -50,9 +50,10 @@
     {% elif key == 'rejected' %}{{ limit('rejected_hour', cfg.rejected_hour, 1, 10000000, 'par heure') }}
     {% elif key == 'login' %}{{ limit('login_failures', cfg.login_failures, 3, 10000, 'par heure') }}{% endif %}</div>
   {% endfor %}
+  </div>
   <p class="hint-text">Les pics comptent s'ils dépassent le seuil et trois fois la moyenne habituelle.</p>
+  {% endcall %}
   {% if can('config.write') %}{{ f.save() }}{% endif %}
-</section>
 </form>
 <div>
   <section class="card">
