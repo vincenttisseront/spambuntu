@@ -4,14 +4,17 @@
 Il n'écoute qu'à partir du premier code d'appairage. Une fois un nœud connu, il reste ouvert : un nœud dont l'appairage est rompu doit
 l'apprendre. Les nœuds appellent la passerelle ; elle ne les joint que pour livrer le courrier.
 
-  sans certificat   GET  /v1/ca          certificat de l'autorité (vérifié par le nœud grâce au code d'appairage)
+  sans certificat   GET  /v1/ca          certificat de l'autorité et clé de root (vérifiés par le nœud grâce au code d'appairage)
                     POST /v1/pair        {code, csr, name, domains} -> {cert} : un code, un nœud, 15 minutes
   avec certificat   POST /v1/status      {report} -> {approved, waiting} : supervision et domaines hébergés
                     POST /v1/recipients  {hash} -> {need}, puis {addresses} : destinataires valides des domaines accordés
+                    POST /v1/wait        {wait, protocol} -> {id, order, signature} ou 204 : le nœud attend un ordre, 25 secondes au plus
+                    POST /v1/result      ?id= : la réponse à l'ordre qui l'attend
                     POST /v1/leave       le nœud rompt l'appairage
 
 Ce service ne fait que déposer ces annonces dans son répertoire. Ce qu'elles changent est décidé par spambuntu-nodes, en root, d'après
-ce que l'administrateur a accordé (voir spambuntu_nodes.py).
+ce que l'administrateur a accordé (voir spambuntu_nodes.py). De même, il transmet les ordres que root a signés et les réponses, sans pouvoir en
+fabriquer, en modifier ni en rejouer un (voir spambuntu_nodes_orders.py).
 """
 from __future__ import annotations
 
@@ -28,6 +31,7 @@ HERE = Path(os.path.abspath(__file__)).parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "sandbox")]            # exécuté avec python3 -I
 import spambuntu_mail as mailcfg  # noqa: E402
 import spambuntu_nodes as nodes  # noqa: E402
+import spambuntu_nodes_orders as orders  # noqa: E402
 import spambuntu_sandbox_gw as base  # noqa: E402
 import spambuntu_sandbox_pki as pki  # noqa: E402
 from spambuntu_sandbox_store import StoreError  # noqa: E402
@@ -35,9 +39,10 @@ from spambuntu_sandbox_store import StoreError  # noqa: E402
 BIND = ("0.0.0.0", nodes.PORT)
 MAX_FAILURES = 10                       # par adresse
 MAX_GUESSES = 20_000                    # toutes adresses confondues : une chance sur 2^45 de tomber juste
-MAX_STRANGERS, PER_STRANGER, PER_NODE = 32, 8, 4                    # connexions simultanées ; le reste des 64 est réservé aux nœuds appairés
+MAX_STRANGERS, PER_STRANGER, PER_NODE = 24, 8, 5                    # connexions simultanées ; les 40 autres sont aux huit nœuds : une attente d'ordre, quatre annonces
 STRANGER_SECONDS, NODE_SECONDS = 30, 180                            # durée totale d'une connexion, même si elle avance octet par octet
 MAX_REPORT = 1 << 20                    # un nœud peut héberger des milliers de domaines
+TICK = 0.2                              # secondes entre deux regards sur l'ordre attendu
 LIST_EVERY = 10                         # secondes entre deux listes d'un même nœud, ou deux réveils par ses annonces : chacun fait travailler root
 
 
@@ -115,19 +120,22 @@ class Handler(base.Handler):
     def do_GET(self):
         if self.path != "/v1/ca":
             return self.reply(404, {"error": "Inconnu"})
-        return self.reply(200, {"ca": self.server.ca, "time": int(time.time())})
+        return self.reply(200, {"ca": self.server.ca, "relay": pki.relay_key(self.server.pki).decode("ascii"), "time": int(time.time())})
 
     def do_POST(self):
         try:
             if self.path == "/v1/pair":
                 return self.pair()
-            if self.path not in ("/v1/status", "/v1/recipients", "/v1/leave"):
+            path, _, query = self.path.partition("?id=")
+            if path not in ("/v1/status", "/v1/recipients", "/v1/leave", "/v1/wait", "/v1/result"):
                 return self.reply(404, {"error": "Inconnu"})
             node = self.node()
             if node is None:
                 return None
-            data = self.body(nodes.MAX_LIST if self.path == "/v1/recipients" else MAX_REPORT)
-            return getattr(self, "on_" + self.path[4:])(node, data)
+            if path == "/v1/result":
+                return self.result(node, query)
+            data = self.body({"/v1/recipients": nodes.MAX_LIST, "/v1/wait": 1024}.get(path, MAX_REPORT))
+            return getattr(self, "on_" + path[4:])(node, data)
         except StoreError as exc:
             return self.reply(409, {"error": str(exc)})
         except nodes.NodesError as exc:
@@ -179,6 +187,36 @@ class Handler(base.Handler):
         wake()
         return self.reply(200, {"need": False, "count": len(addresses)})
 
+    def on_wait(self, node: dict, data: dict):
+        """L'ordre dès qu'il est là, sinon rien. Une attente par nœud, la dernière arrivée : après une coupure, l'ancienne rend sa place."""
+        ident, mine, limit = node["id"], object(), time.monotonic() + orders.POLL
+        self.server.waits[ident] = mine
+        save(f"waiting-{ident}.json", {"at": int(time.time()), "wait": str(data.get("wait"))[:64], "protocol": data.get("protocol")})
+        while self.server.waits.get(ident) is mine and time.monotonic() < limit and not self.server.stopping.is_set():
+            found = orders.pending(ident)
+            if found and not (nodes.SPOOL / f"result-{found['id']}.json").exists():
+                return self.reply(200, found)
+            self.server.stopping.wait(TICK)
+        return self.reply(204)
+
+    def result(self, node: dict, ident: str):
+        """Réponse d'un nœud, déposée telle quelle pour root. Acceptée seulement pour l'ordre qui l'attend, une fois : rien n'est lu sinon."""
+        found, name = orders.pending(node["id"]), f"result-{ident}.json"
+        with self.server.counting:
+            free = found is not None and found["id"] == ident and node["id"] not in self.server.answering and not (nodes.SPOOL / name).exists()
+            if free:
+                self.server.answering.add(node["id"])
+        if not free:
+            raise StoreError("Aucun ordre n'attend cette réponse")
+        try:
+            mailcfg.write_atomic(nodes.SPOOL / name, self.raw_body(orders.MAX_RESULT).decode("utf-8"), 0o600)
+        except UnicodeDecodeError:
+            raise StoreError("Réponse illisible") from None
+        finally:
+            with self.server.counting:
+                self.server.answering.discard(node["id"])
+        return self.reply(204)
+
     def on_leave(self, node: dict, _data: dict):
         save(f"leave-{node['id']}.json", {"at": int(time.time())})
         if self.server.may_wake(("leave", node["id"])):
@@ -193,6 +231,7 @@ class Server(base.Server):
     def __init__(self, bind=BIND, directory: Path | None = None):
         self.pairing, self.lists, self.last_list = Pairing(), threading.Lock(), {}
         self.parsing, self.counting, self.open, self.last_wake = threading.Lock(), threading.Lock(), {}, {}
+        self.waits, self.answering = {}, set()                  # par nœud : attente en cours, réponse en cours de lecture
         super().__init__(bind, object(), directory or nodes.ETC / "pki")
         self.slots = threading.BoundedSemaphore(1000)           # les limites de ce service sont dans process_request
 
