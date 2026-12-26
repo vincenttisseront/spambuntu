@@ -9,6 +9,7 @@ worker vérifie qu'il parle à la bonne passerelle avant de lui envoyer quoi que
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import os
@@ -38,7 +39,17 @@ def _openssl(*args: str, stdin: bytes | None = None) -> bytes:
 
 
 def fingerprint(pem_or_der: bytes) -> str:
-    der = ssl.PEM_cert_to_DER_cert(pem_or_der.decode("ascii")) if pem_or_der.lstrip()[:10] == b"-----BEGIN" else pem_or_der
+    """SHA-256 d'un certificat. En PEM, un seul certificat : Python 3.12 (Ubuntu 24.04) ignore ce qui suit le premier, alors qu'OpenSSL ferait
+    confiance aux deux. Une fausse passerelle passerait en ajoutant sa propre autorité derrière la vraie, qui est publique."""
+    der = pem_or_der
+    if b"-----BEGIN" in pem_or_der:
+        found = re.fullmatch(rb"\s*-----BEGIN CERTIFICATE-----\s([A-Za-z0-9+/\s]+={0,2})\s*-----END CERTIFICATE-----\s*", pem_or_der)
+        try:
+            der = base64.b64decode(b"".join(found.group(1).split()), validate=True) if found else b""
+        except ValueError:
+            der = b""
+        if not der:
+            raise PkiError("Certificat illisible, ou accompagné d'un autre")
     return hashlib.sha256(der).hexdigest()
 
 
