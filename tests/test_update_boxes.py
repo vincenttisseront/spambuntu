@@ -170,7 +170,7 @@ def authority(tmp_path_factory):
 
 @pytest.fixture
 def scene(tmp_path, authority, monkeypatch):
-    for name, value in (("STEP", 0.05), ("STARTING", 0.2), ("PATIENCE", 1.5), ("SILENCE", 1.0), ("ANNOUNCE_EVERY", 0.3), ("ANNOUNCE_WAIT", 1.0), ("LOCK_WAIT", 1.0)):
+    for name, value in (("STEP", 0.05), ("STARTING", 0.6), ("PATIENCE", 1.0), ("SILENCE", 1.0), ("ANNOUNCE_EVERY", 0.3), ("ANNOUNCE_WAIT", 1.0), ("LOCK_WAIT", 1.0)):
         monkeypatch.setattr(node, name, value)
     monkeypatch.setenv("TEST_MARKER", str(tmp_path / "hooks.log"))
     monkeypatch.delenv("TEST_FAIL_HOOK", raising=False)

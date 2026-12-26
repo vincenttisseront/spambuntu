@@ -85,7 +85,6 @@ class Node:
     UNITS = ("spambuntu-sandbox-vmm.service", "spambuntu-sandbox-worker.service")
     NEEDS = (SELF,)                                                 # sans quoi une version ne saurait plus en recevoir d'autre
     FRESH = 90                                                      # âge du dernier contact qui prouve que cette machine travaille
-    SLOW = 1                                                        # ses services sont-ils longs à démarrer ? (multiple de STARTING)
 
     def __init__(self, cfg: upd.Config, gateway: client.Gateway | None = None, sleep=time.sleep):
         self.cfg, self.sleep = cfg, sleep
@@ -136,10 +135,10 @@ class Node:
         """Ce qui marche avant la mise à jour, donc devra marcher après."""
         return ["engine"] if seen["worker"]["engine"] else []
 
-    def trouble(self, version: str) -> str:
-        """Ce qui ne marche pas sur cette machine, vu d'ici ; vide si tout va bien."""
+    def trouble(self, version: str) -> tuple:
+        """(ce qui ne marche pas sur cette machine, vu d'ici ; secondes laissées pour que cela s'arrange). Motif vide si tout va bien."""
         stopped = self.stopped(self.UNITS)
-        return f"{stopped[0]} ne démarre pas en version {upd.version_label(version)}" if stopped else ""
+        return (f"{stopped[0]} ne démarre pas en version {upd.version_label(version)}" if stopped else ""), STARTING
 
     def at_work(self, told: dict, version: str, since: float) -> bool:
         """La passerelle voit-elle cette machine au travail, dans cette version, depuis moins de `since` secondes ?"""
@@ -342,7 +341,7 @@ class Node:
         self.announce()
         announced = start
         while True:
-            trouble = self.trouble(version)
+            trouble, allowed = self.trouble(version)
             if time.monotonic() - announced > ANNOUNCE_EVERY:
                 self.announce()
                 announced = time.monotonic()
@@ -351,7 +350,7 @@ class Node:
             except client.WorkerError:
                 seen = None
             now = time.monotonic()
-            if trouble and now - start > STARTING * self.SLOW:
+            if trouble and now - start > allowed:
                 raise upd.UpdateError(trouble)
             if seen is None:
                 if now - start > SILENCE and not trouble:
@@ -360,9 +359,9 @@ class Node:
                     p.log("La passerelle ne répond pas : les services tournent, le contrôle sera fini à son retour")
                     self.save(unconfirmed=version)
                     return
-            else:
+            elif not trouble:                                       # sinon, c'est ce trouble qui sera dit, pas le silence qu'il explique
                 told = seen["worker"]
-                if not trouble and self.at_work(told, version, now - start + STEP):
+                if self.at_work(told, version, now - start + STEP):
                     code = self.probe_new()
                     if code == 0:
                         p.log(f"La passerelle voit {self.ME} au travail en version {upd.version_label(version)}")
@@ -415,7 +414,7 @@ class Boxes(Node):
     UNITS = ("dovecot.service", "postfix.service", "sogo.service", "nginx.service", "postgresql.service", "spambuntu-boxes-cache.service", "spambuntu-webui.service")
     ANNOUNCE = "spambuntu-boxes-link.service"
     NEEDS = (SELF, "systemd/spambuntu-boxes-update.service", "boxes/spambuntu_boxes_link.py")
-    FRESH, SLOW = 400, 3
+    FRESH = 400
     LOCKS = {"migration.lock": "Une reprise de messages est en cours", "backup.lock": "Une sauvegarde ou une restauration est en cours"}
 
     def address(self, conf: dict) -> str:
@@ -467,14 +466,15 @@ class Boxes(Node):
         stopped = self.stopped(self.UNITS)
         self.save(expects=[u for u in self.UNITS if u not in stopped] + (["announce"] if heard else []))
 
-    def trouble(self, version: str) -> str:
-        """Services de messagerie, puis console : ceux qui marchaient avant doivent marcher après."""
+    def trouble(self, version: str) -> tuple:
+        """Services de messagerie, puis console : ceux qui marchaient avant doivent marcher après. Les premiers sont déjà relancés quand ce contrôle
+        commence ; la console vient de l'être, et peut mettre plus longtemps sur une petite machine."""
         stopped = self.stopped([u for u in self.UNITS if u in self.state["expects"]])
         if stopped:
-            return f"{stopped[0]} ne démarre pas en version {upd.version_label(version)}"
+            return f"{stopped[0]} ne démarre pas en version {upd.version_label(version)}", STARTING
         url = self.cfg.resolve_health_url()
         error = upd.console_error(url, version) if url else ""
-        return f"La console de ce nœud ne répond pas en version {upd.version_label(version)} ({error})" if error else ""
+        return (f"La console de ce nœud ne répond pas en version {upd.version_label(version)} ({error})" if error else ""), 3 * STARTING
 
     def at_work(self, told: dict, version: str, since: float) -> bool:
         return "announce" not in self.state["expects"] or told["version"] == version and 0 <= told["age"] <= since
