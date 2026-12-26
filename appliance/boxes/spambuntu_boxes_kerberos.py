@@ -12,6 +12,8 @@ import re
 import struct
 from pathlib import Path
 
+from spambuntu_boxes_identity import fold
+
 AES = {17: "AES128-SHA1", 18: "AES256-SHA1", 19: "AES128-SHA256", 20: "AES256-SHA384"}       # RC4 et DES : refusés
 MAX_KEYTAB, MAX_TOKEN = 64 * 1024, 64 * 1024
 KRB5_CONF = """# Généré par le service de connexion.
@@ -115,4 +117,4 @@ class Acceptor:
         user, _, realm = principal.rpartition("@")
         if realm != self.realm or not user or re.search(r"[/\\@\x00-\x1f]", user) or len(user) > 256:
             raise KerberosError(f"identité refusée : {principal[:200]!r}")
-        return user.lower()
+        return fold(user)

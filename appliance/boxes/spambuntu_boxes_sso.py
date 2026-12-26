@@ -56,6 +56,7 @@ IDLE_TTL, SESSION_TTL = 12 * 3600, 7 * 86400
 RECENT_TTL = 120                    # un mot de passe vérifié n'est pas revérifié pendant ce délai (CalDAV l'envoie à chaque requête)
 REFUSED_TTL = 300                   # le même mauvais mot de passe n'est pas représenté à l'annuaire : un logiciel resté sur l'ancien le verrouillerait
 MAX_FAILURES, FAILURE_WINDOW = 5, 600           # par compte, avant de cesser d'interroger l'annuaire (qui, sinon, verrouillerait le compte)
+DIRECTORY_WINDOW = 1800                         # délai après lequel Active Directory oublie d'ordinaire les échecs : 5 par tranche de 10 minutes en feraient 15
 MAX_CLIENT_FAILURES = 30                        # par adresse IP, page de connexion et CalDAV
 DOWN_TTL = 15                       # annuaire injoignable : nouvel essai après ce délai, sans faire attendre chaque connexion
 MAX_PASSWORD = 256
@@ -123,7 +124,7 @@ class Accounts:
     def resolve(self, name: str) -> str | None:
         """Adresse du compte désigné par une identité PROUVÉE : son adresse, ou l'identifiant d'annuaire qui n'appartient qu'à lui. Une
         identité qui désigne deux comptes (l'identifiant de l'un est l'adresse de l'autre) n'en ouvre aucun."""
-        data, name = self._all(), name.strip().lower()
+        data, name = self._all(), identity.fold(name)
         found = set(data["names"].get(name, ())) | ({name} if name in data["accounts"] else set())
         if len(found) != 1:
             return None
@@ -131,8 +132,9 @@ class Accounts:
         return address if self.get(address) else None
 
     def login_name(self, name: str) -> str | None:
-        """Pour Kerberos : l'identifiant de l'annuaire (sAMAccountName) seulement, jamais une adresse."""
-        found = {a for a in self._all()["names"].get(name.lower(), ()) if name.lower() in self._all()["accounts"][a].get("logins", [])}
+        """Pour Kerberos : l'identifiant de l'annuaire seulement, jamais une adresse. Directory.present() vérifie que c'est bien son sAMAccountName."""
+        data, name = self._all(), identity.fold(name)
+        found = {a for a in data["names"].get(name, ()) if name in data["accounts"][a].get("logins", [])}
         return found.pop() if len(found) == 1 and self.get(next(iter(found))) else None
 
 
@@ -166,6 +168,15 @@ class Limiter:
             self.seen.pop(key, None)
 
 
+def visitor(client: str) -> str:
+    """Un visiteur : son adresse IPv4, ou son réseau /64 en IPv6, où il dispose d'autant d'adresses qu'il veut."""
+    try:
+        address = ipaddress.ip_address(client)
+    except ValueError:
+        return client
+    return str(address) if address.version == 4 else str(ipaddress.ip_network((address, 64), strict=False))
+
+
 class Directory:
     """Vérifie un mot de passe par une vraie connexion à l'annuaire. Rien de ce que tape l'utilisateur n'entre dans une recherche : l'entrée
     est retrouvée par son identifiant permanent, noté à la synchronisation."""
@@ -176,7 +187,8 @@ class Directory:
         self.recent: dict = {}
         self.refused: dict = {}
         self.known: dict = {}               # dernier bon mot de passe : il passe même quand un tiers a bloqué le compte
-        self.failures = Limiter(MAX_FAILURES, FAILURE_WINDOW)
+        self.failures = Limiter(MAX_FAILURES, DIRECTORY_WINDOW)
+        self.turns: dict = {}
         self.down_until = 0.0
         self.lock = threading.Lock()
         self.slots = Slots("annuaire")
@@ -184,9 +196,32 @@ class Directory:
     def _mark(self, address: str, account: dict, password: str) -> bytes:
         return hashlib.blake2b(json.dumps([address, account["stamp"], password]).encode(), key=self.key).digest()
 
+    @contextlib.contextmanager
+    def turn(self, address: str):
+        """Une seule vérification à la fois par compte : sinon une rafale de mots de passe passe tout entière avant que le premier échec soit compté."""
+        with self.lock:
+            entry = self.turns.setdefault(address, [threading.Lock(), 0])
+            entry[1] += 1
+        taken = entry[0].acquire(timeout=SLOT_WAIT)
+        try:
+            if not taken:
+                raise Unavailable("annuaire : trop de demandes en attente pour ce compte")
+            yield
+        finally:
+            if taken:
+                entry[0].release()
+            with self.lock:
+                entry[1] -= 1
+                if not entry[1]:
+                    self.turns.pop(address, None)
+
     def verify(self, address: str, account: dict, password: str) -> bool:
         if not password or len(password) > MAX_PASSWORD or "\x00" in password:       # vide : l'annuaire dirait oui (connexion anonyme)
             return False
+        with self.turn(address):
+            return self._verify(address, account, password)
+
+    def _verify(self, address: str, account: dict, password: str) -> bool:
         mark, now = self._mark(address, account, password), time.monotonic()
         with self.lock:
             kept = self.recent.get(address)
@@ -247,33 +282,38 @@ class Directory:
         self.down_until = time.monotonic() + DOWN_TTL
         raise Unavailable("annuaire injoignable")
 
-    def present(self, account: dict) -> bool:
-        """L'entrée existe-t-elle encore, active ?"""
+    def present(self, account: dict, login: str = "", realm: str = "") -> bool:
+        """L'entrée existe-t-elle encore, active ? `login`, `realm` : et porte-t-elle, en ce moment, ce sAMAccountName dans ce domaine ? Un identifiant a pu
+        être redonné à quelqu'un d'autre depuis la synchronisation, et un catalogue global contient les homonymes des autres domaines."""
         import spambuntu_ldap as ldapdir
         if time.monotonic() < self.down_until:
             raise Unavailable("annuaire injoignable")
         for host in self.cfg["servers"]:
             try:
-                return bool(self._current_dn(ldapdir, host, account))
+                return bool(self._current_dn(ldapdir, host, account, login, realm))
             except Exception as exc:                            # noqa: BLE001
                 print(f"Annuaire {host} : {ldapdir._explain(exc)}", file=sys.stderr)
         self.down_until = time.monotonic() + DOWN_TTL
         raise Unavailable("annuaire injoignable")
 
-    def _current_dn(self, ldapdir, host: str, account: dict) -> str:
+    def _current_dn(self, ldapdir, host: str, account: dict, login: str = "", realm: str = "") -> str:
         """DN actuel de l'entrée, ou "" si elle a disparu ou est désactivée depuis la dernière synchronisation."""
         wanted = self._filter(account["id"])
         if not wanted:
-            return account["dn"]
+            return "" if login else account["dn"]
         conn = ldapdir._connect(self.cfg, host)
         try:
-            found = list(ldapdir._search(conn, self.cfg, wanted, list(identity.EXTRA), 2))
+            found = list(ldapdir._search(conn, self.cfg, wanted, [*identity.EXTRA, "sAMAccountName"], 2))
         finally:
             with contextlib.suppress(Exception):
                 conn.unbind()
         if len(found) != 1:
             return ""
         raw = {k.lower(): v for k, v in (found[0].get("raw_attributes") or {}).items()}
+        if login:
+            domain = ".".join(part[3:] for part in re.split(r"(?<!\\),", found[0]["dn"]) if part[:3].upper() == "DC=")
+            if [identity.fold(v.decode("utf-8", "replace")) for v in raw.get("samaccountname", [])] != [login] or domain.lower() != realm.lower():
+                return ""
         return "" if identity.disabled({a: raw.get(a.lower(), []) for a in identity.EXTRA}) else found[0]["dn"]
 
 
@@ -451,18 +491,26 @@ class Service:
         if account is None or self.directory is None:
             print(f"Connexion Windows : aucun compte actif pour {name[:200]!r}", file=sys.stderr)
             return None, answer
-        try:
-            # Un ticket reste valable des heures après la désactivation du compte : l'annuaire est interrogé.
-            return (address if self.directory.present(account) else None), answer
-        except Unavailable:
-            return address, answer                  # l'état de la dernière synchronisation vient d'être vérifié
+        # Un ticket reste valable des heures après la désactivation du compte : l'annuaire est interrogé, et sans lui personne n'entre.
+        with self.directory.slots:
+            return (address if self.directory.present(account, name, self.kerberos.realm) else None), answer
+
+    def gone(self, address: str) -> bool:
+        """Compte de l'annuaire désactivé ou supprimé depuis la dernière synchronisation, alors que le fournisseur d'identité l'accepte encore. L'annuaire
+        injoignable ne bloque pas la connexion unique : la dernière synchronisation fait foi."""
+        account = self.accounts.get(address)
+        if account is None or not account["directory"] or self.directory is None:
+            return account is None
+        with contextlib.suppress(Unavailable), self.directory.slots:
+            return not self.directory.present(account)
+        return False
 
     def form_login(self, name: str, password: str, client: str) -> str | None:
         """Adresse du compte, ou None. Réponse identique quel que soit le motif du refus."""
-        if self.clients.blocked(client):
+        if self.clients.blocked(visitor(client)):
             return None
         # L'adresse d'abord : c'est le mot de passe qui prouve l'identité, une ambiguïté ne doit pas empêcher son titulaire d'entrer.
-        address = name.lower() if self.accounts.get(name.lower()) else self.accounts.resolve(name)
+        address = identity.fold(name) if self.accounts.get(identity.fold(name)) else self.accounts.resolve(name)
         account = self.accounts.get(address) if address else None
         if account and account["directory"]:
             ok = self.directory_password(address, password)
@@ -472,7 +520,7 @@ class Service:
                 ok = self.local_check(address or "inconnu@invalid", password, client)
         if ok and account:
             return address
-        self.clients.fail(client)
+        self.clients.fail(visitor(client))
         return None
 
     # ------------------------------------------------------------------ jetons
@@ -540,6 +588,9 @@ class Service:
             except oidc.OidcError as exc:
                 print(f"Jeton de messagerie refusé : {exc}", file=sys.stderr)
                 return None
+            address = self.accounts.resolve(name)
+            if address is None or self.gone(address):
+                return None
             with self.lock:
                 self.bearers[key] = (name, now + BEARER_TTL)
         return self.accounts.resolve(name)
@@ -563,6 +614,9 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
 
     def client() -> str:
         return request.headers.get("X-Real-IP", "")
+
+    def same(given: str, expected: str) -> bool:
+        return hmac.compare_digest(given.encode("utf-8", "surrogatepass"), expected.encode())
 
     # ------------------------------------------------------------------ pages publiques
 
@@ -639,6 +693,9 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
             return page
         try:
             address, answer = service.windows_login(token.strip())
+        except Unavailable as exc:
+            print(f"Connexion Windows : {exc}", file=sys.stderr)
+            return form("La vérification de votre compte est momentanément indisponible. Réessayez dans une minute.", status=503)
         except krb.KerberosError as exc:
             print(f"Connexion Windows refusée : {exc}", file=sys.stderr)
             return form("Votre session Windows n'a pas été acceptée. Connectez-vous avec votre adresse et votre mot de passe.", status=403)
@@ -684,7 +741,7 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
             print(f"Connexion unique refusée : {exc}", file=sys.stderr)
             return form("La réponse du service de connexion de l'entreprise n'a pas été acceptée. Prévenez votre administrateur.", status=403)
         address = service.accounts.resolve(name)
-        if address is None:
+        if address is None or service.gone(address):
             print(f"Connexion unique : aucun compte actif pour {name[:200]!r}", file=sys.stderr)
             return form("Votre identité est reconnue, mais aucune boîte aux lettres active ne lui correspond sur ce serveur.", status=403)
         return enter(address, "oidc", upstream)
@@ -696,7 +753,7 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
     @app.post("/sso/connexion")
     def login():
         value = browser()
-        if not value or not hmac.compare_digest(request.form.get("csrf", ""), csrf(value)):
+        if not value or not same(request.form.get("csrf", ""), csrf(value)):
             return form("La page avait expiré : recommencez.", status=400)
         if not passwords_allowed():
             return form("La connexion par mot de passe est désactivée.", status=403)
@@ -706,14 +763,14 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
         except Unavailable:
             return form("La vérification des mots de passe est momentanément indisponible. Réessayez dans une minute.", name, 503)
         if address is None:
-            return form("Adresse ou mot de passe refusé. Après plusieurs échecs, attendez dix minutes.", name, 403)
+            return form("Adresse ou mot de passe refusé. Après plusieurs échecs, attendez une demi-heure.", name, 403)
         return enter(address, "motdepasse")
 
     @app.post("/sso/code")
     def second_factor():
         """Code de double authentification du webmail (réglé par l'utilisateur dans ses préférences) : c'est SOGo qui le vérifie."""
         value = browser()
-        if not value or not hmac.compare_digest(request.form.get("csrf", ""), csrf(value)):
+        if not value or not same(request.form.get("csrf", ""), csrf(value)):
             return form("La page avait expiré : recommencez.", status=400)
         with service.lock:
             waiting = service.pending.pop(digest(value), None)
@@ -754,16 +811,16 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
             name, sep, password = base64.b64decode(value.strip(), validate=True).decode("utf-8").partition(":")
         except (binascii.Error, UnicodeDecodeError):
             return untouched
-        address = name.replace("%40", "@").strip().lower()
+        address = identity.fold(name.replace("%40", "@").strip())
         account = service.accounts.get(address)
         if not sep or account is None or not account["directory"]:
             return untouched
         refused = Response(status=401, headers={"WWW-Authenticate": 'Basic realm="SOGo"'})
-        if service.clients.blocked(client()):
+        if service.clients.blocked(visitor(client())):
             return refused
         try:
             if not service.directory_password(address, password):
-                service.clients.fail(client())
+                service.clients.fail(visitor(client()))
                 return refused
         except Unavailable:
             return "", 503
@@ -784,7 +841,7 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
     def token():
         kind = request.form.get("grant_type", "")
         if kind == "password":                                  # Dovecot
-            address = request.form.get("username", "").lower()
+            address = identity.fold(request.form.get("username", ""))
             try:
                 ok = service.directory_password(address, request.form.get("password", ""))
             except Unavailable:

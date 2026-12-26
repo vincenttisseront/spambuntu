@@ -44,6 +44,7 @@ SETTINGS_PATH = Path("/etc/spambuntu/identity.json")
 SECRETS_PATH = Path("/etc/spambuntu/secrets/identity.json")
 SOURCE_PATH = boxes.DIRECTORY_PATH
 STATE_DIR = Path("/var/lib/spambuntu/directory")
+VMAIL = Path("/var/vmail")
 SSO_DIR = Path("/etc/spambuntu-sso")
 DOVECOT_CONF = Path("/etc/dovecot/spambuntu/identite.conf")
 NGINX_CONF = Path("/etc/nginx/spambuntu/sso.conf")
@@ -255,6 +256,12 @@ def _text(values, limit: int = 1000) -> str:
     return (value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value))[:limit]
 
 
+def fold(value: str) -> str:
+    """Minuscules, sans qu'un caractère étranger devienne une lettre ordinaire : le signe Kelvin « \u212a » s'abaisse en « k », et une adresse écrite
+    avec lui, attribuée à quelqu'un d'autre par le fournisseur d'identité, désignerait la boîte du voisin."""
+    return "".join(c if not c.isascii() and c.lower()[:1].isascii() else c.lower() for c in value)
+
+
 def disabled(raw: dict, now: float | None = None) -> bool:
     """Compte désactivé, expiré ou verrouillé sans limite de durée (Active Directory, OpenLDAP, 389 Directory Server)."""
     control, expires = _text(raw.get("userAccountControl")), _text(raw.get("accountExpires"))
@@ -276,10 +283,14 @@ def record(info: dict) -> dict:
         ident = f"uuid:{uuid}"
     else:
         ident = f"dn:{raw['dn'].lower()}"
-    logins = [_text(raw.get(a), 256).strip().lower() for a in ("sAMAccountName", "uid", "userPrincipalName")]
-    changed = _text(raw.get("pwdLastSet")) + "|" + _text(raw.get("pwdChangedTime"))
+    # Active Directory : « uid » y est un champ libre, qui peut valoir le sAMAccountName de quelqu'un d'autre.
+    names = ("sAMAccountName", "userPrincipalName") if raw.get("sAMAccountName") else ("uid", "userPrincipalName")
+    logins = [fold(_text(raw.get(a), 256).strip()) for a in names]
+    # L'identifiant en fait partie : sans date de mot de passe (OpenLDAP sans ppolicy), les sessions du précédent titulaire vaudraient pour le suivant.
+    changed = ident + "|" + _text(raw.get("pwdLastSet")) + "|" + _text(raw.get("pwdChangedTime"))
     return {"name": clean_name(info["name"]), "aliases": info["aliases"], "id": ident, "dn": raw["dn"], "logins": sorted({v for v in logins if v}),
-            "disabled": disabled(raw), "stamp": hashlib.sha256(changed.encode()).hexdigest()[:32]}
+            "disabled": disabled(raw), "stamp": hashlib.sha256(changed.encode()).hexdigest()[:32],
+            **({"rivals": [record(r) for r in info["rivals"]]} if info.get("rivals") else {})}
 
 
 def clean_name(value: str) -> str:
@@ -287,17 +298,37 @@ def clean_name(value: str) -> str:
     return " ".join(kept.split())[:boxes.MAX_NAME].strip()
 
 
-def accept_users(found: dict, owners: dict) -> tuple:
+def leftovers(owners: dict, local: dict) -> set:
+    """Boîtes déjà sur le disque sans compte de la console ni entrée de l'annuaire connue : messages d'un compte supprimé."""
+    known = {a["address"] for a in local["accounts"]} | set(owners)
+    return {address for path in VMAIL.glob("[!.]*/*") if (address := f"{path.name}@{path.parent.name}") not in known}
+
+
+def accept_users(found: dict, owners: dict, orphans=frozenset()) -> tuple:
     """(utilisateurs, propriétaires, remarques). Une boîte appartient à la première entrée de l'annuaire qui a porté son adresse : une
-    adresse réattribuée à quelqu'un d'autre ne lui ouvre pas le courrier du précédent, et une personne qui change d'adresse garde sa boîte."""
+    adresse réattribuée à quelqu'un d'autre ne lui ouvre pas le courrier du précédent, et une personne qui change d'adresse garde sa boîte.
+    `orphans` : boîtes laissées par des comptes supprimés de la console ; elles ne s'ouvrent à une entrée de l'annuaire que sur demande."""
     owners, users, notes = dict(owners), {}, []
     home = {ident: address for address, ident in owners.items() if ident}        # "" : boîte libérée par cmd_release
+    single = {}
+    for address, user in found.items():
+        # Plusieurs entrées portent cette adresse : celle qui possède déjà la boîte, sinon aucune. L'ordre de l'annuaire ne décide de rien.
+        claims = [{k: v for k, v in u.items() if k != "rivals"} for u in (user, *user.get("rivals", []))]
+        if len(claims) > 1:
+            notes.append(f"{address} : {len(claims)} entrées de l'annuaire portent cette adresse, corrigez l'annuaire")
+            claims = [u for u in claims if u["id"] == owners.get(address)]
+        if claims:
+            single[address] = claims[0]
+    found = single
     for address, user in sorted(found.items()):
         old = home.get(user["id"])
         if old and old != address and old not in found:
             user = {**user, "aliases": [a for a in dict.fromkeys([address, *user["aliases"]]) if a != old]}
             notes.append(f"{address} : la boîte garde son adresse d'origine, {old} ; la nouvelle adresse y mène")
             address = old
+        elif address in orphans:
+            notes.append(f"{address} : des messages d'un compte supprimé sont encore là. Pour les donner à cette personne : spambuntu-boxes-identity release {address}")
+            continue
         elif owners.get(address) not in (None, "", user["id"]):
             notes.append(f"{address} : cette boîte appartenait à une autre entrée de l'annuaire. Si c'est voulu : spambuntu-boxes-identity release {address}")
             continue
@@ -408,10 +439,13 @@ def _stamp(account: dict) -> str:
 def sso_accounts(cfg: dict, managed: dict) -> dict:
     """Ce que le service de connexion sait des comptes : jamais une empreinte. « stamp » change avec le mot de passe ou l'état du compte."""
     out = {}
+    # Seulement les alias en service : une adresse secondaire écartée (la console l'a donnée à quelqu'un d'autre) ne désigne pas cette personne.
+    served = {a["address"]: a["targets"] for a in cfg["aliases"]}
     for account in cfg["accounts"]:
         user = managed.get(account["address"])
         out[account["address"]] = {"enabled": account["enabled"], "stamp": _stamp(account), "directory": user is not None,
-                                   **({"id": user["id"], "dn": user["dn"], "logins": user["logins"], "aliases": user["aliases"]} if user else {})}
+                                   **({"id": user["id"], "dn": user["dn"], "logins": user["logins"],
+                                       "aliases": [a for a in user["aliases"] if served.get(a) == [account["address"]]]} if user else {})}
     return {"accounts": out}
 
 
@@ -628,15 +662,16 @@ def cmd_test(payload: dict, reader=None) -> dict:
     settings = validate(raw)
     merged = merge_secrets({}, payload.get("secrets") or {}, settings, before, stored)
     found = read_users(settings, merged["bind_password"], reader)
-    users, _, notes = accept_users(found["users"], load_source()["owners"])
-    _, managed, more = effective(boxes.load_config(), settings, {"users": users, "groups": found["groups"], "owners": {}})
+    owners, local = load_source()["owners"], boxes.load_config()
+    users, _, notes = accept_users(found["users"], owners, leftovers(owners, local))
+    _, managed, more = effective(local, settings, {"users": users, "groups": found["groups"], "owners": {}})
     return {"ok": True, "server": found["server"], "users": len(users), "usable": len(managed), "ignored": found["ignored"], "notes": (notes + more)[:30],
             "sample": [{"address": a, "name": u["name"], "aliases": u["aliases"][:5], "disabled": u["disabled"]} for a, u in list(managed.items())[:12]]}
 
 
 def install(found: dict, source: dict) -> tuple:
     """Remplace le contenu de l'annuaire ; n'applique la configuration que si les comptes en service changent."""
-    users, owners, notes = accept_users(found["users"], source["owners"])
+    users, owners, notes = accept_users(found["users"], source["owners"], leftovers(source["owners"], boxes.load_config()))
     new = {"synced_at": found["synced_at"], "users": users, "groups": found["groups"], "owners": owners}
     changed = any(new[k] != source.get(k) for k in ("users", "groups", "owners"))
     if changed:
@@ -662,10 +697,11 @@ def cmd_sync(reader=None, now: float | None = None, force: dict | None = None) -
         except IdentityError as exc:
             return _state(ok=False, at=now, held=False, message=f"{exc}. Les comptes déjà connus restent en place.")
         # Comptés après le contrôle de propriété : un annuaire reconstruit rend les mêmes adresses, mais toutes appartiennent à d'autres entrées.
-        accepted, _, notes = accept_users(found["users"], load_source()["owners"])
+        owners = load_source()["owners"]
+        accepted, _, notes = accept_users(found["users"], owners, leftovers(owners, boxes.load_config()))
         reason = ldapdir.held_back(len(accepted), len(known), settings["directory"]["max_drop"])
         if reason and len(accepted) < len(found["users"]):
-            reason = f"{len(found['users']) - len(accepted)} boîte(s) appartenaient à d'autres entrées de l'annuaire (annuaire remplacé ? voir « spambuntu-boxes-identity release --all »)"
+            reason = f"{len(found['users']) - len(accepted)} boîte(s) appartenaient à d'autres personnes ou entrées de l'annuaire (annuaire remplacé ? voir « spambuntu-boxes-identity release --all »)"
         if reason:
             if found["users"]:
                 boxes.write_atomic(pending, json.dumps(found, ensure_ascii=False), 0o600)
@@ -690,11 +726,12 @@ def cmd_release(address: str, everything: bool = False) -> dict:
     address = address.strip().lower()
     with boxes._lock(boxes.STATE_DIR):
         source = load_source()
-        chosen = set(source["owners"]) if everything else {address} & set(source["owners"])
+        available = set(source["owners"]) | leftovers(source["owners"], boxes.load_config())
+        chosen = available if everything else {address} & available
         if not chosen:
             raise IdentityError(f"{address[:200] or 'Cette boîte'} n'est liée à aucune entrée de l'annuaire")
         # Les comptes restent en service jusque-là ; l'adresse reste connue, pour les alias qui la visent.
-        _write_source({**source, "owners": {a: "" if a in chosen else i for a, i in source["owners"].items()}})
+        _write_source({**source, "owners": {**source["owners"], **dict.fromkeys(sorted(chosen), "")}})
     return {"ok": True, "message": f"{len(chosen)} boîte(s) : attribuée(s) à la prochaine synchronisation à l'entrée qui porte leur adresse"}
 
 

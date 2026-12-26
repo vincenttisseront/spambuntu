@@ -38,7 +38,7 @@ def tree(tmp_path, monkeypatch):
 
     def p(path):
         return tmp_path / str(path).lstrip("/")
-    for module, names in ((identity, ("SETTINGS_PATH", "SECRETS_PATH", "SOURCE_PATH", "STATE_DIR")), (boxes, ("CONF_PATH", "DIRECTORY_PATH", "STATE_DIR"))):
+    for module, names in ((identity, ("SETTINGS_PATH", "SECRETS_PATH", "SOURCE_PATH", "STATE_DIR", "VMAIL")), (boxes, ("CONF_PATH", "DIRECTORY_PATH", "STATE_DIR"))):
         for name in names:
             monkeypatch.setattr(module, name, p(getattr(module, name)))
     run = lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")      # noqa: E731
@@ -123,7 +123,54 @@ def test_record_keeps_a_permanent_identifier():
     assert identity.record({"name": "", "aliases": [], "raw": {"dn": "UID=A", "entryUUID": ["x)(uid=*"]}})["id"] == "dn:uid=a"
 
 
+def test_uid_of_active_directory_is_not_a_login():
+    """« uid » est un champ libre d'Active Directory : le titulaire du sAMAccountName « amartin » ouvrait par Kerberos la boîte d'Alice, dont uid=amartin."""
+    raw = {"dn": "CN=Alice", "objectGUID": [bytes(16)], "sAMAccountName": [b"alice"], "uid": [b"amartin"]}
+    assert identity.record({"name": "", "aliases": [], "raw": raw})["logins"] == ["alice"]
+    assert identity.record({"name": "", "aliases": [], "raw": {"dn": "uid=alice", "uid": [b"alice"]}})["logins"] == ["alice"]
+
+
+def test_sessions_of_the_former_holder_do_not_fit_the_next_one():
+    one, two = (identity.record({"name": "", "aliases": [], "raw": {"dn": "x", "entryUUID": [u.encode()]}}) for u in ("a" * 36, "b" * 36))
+    assert one["stamp"] != two["stamp"]             # OpenLDAP sans ppolicy : aucune date de mot de passe
+
+
+def test_foreign_letters_do_not_become_ordinary_ones():
+    import spambuntu_ldap as ldapdir
+    assert identity.fold("Karl.\u00c9@X.fr") == "karl.\u00e9@x.fr"
+    assert identity.fold("\u212aarl") != "karl" and identity.fold("\u0130sa")[0] != "i"
+    assert ldapdir._mail("\u212aarl@exemple.fr") == "" and ldapdir._mail("SMTP:Karl@Exemple.fr") == "karl@exemple.fr"
+
+
 # ------------------------------------------------------------------ propriété des boîtes
+
+def test_two_entries_with_the_same_address():
+    """Une seconde entrée qui prend l'adresse de quelqu'un ne gagne ni ne perd rien, quel que soit l'ordre de lecture."""
+    victim, thief = user(), user("guid:" + "b" * 32)
+    for first, second in ((victim, thief), (thief, victim)):
+        found = {"marie@exemple.fr": {**first, "rivals": [second]}}
+        users, _, notes = identity.accept_users(found, {"marie@exemple.fr": victim["id"]})
+        assert users == {"marie@exemple.fr": victim} and "2 entrées" in notes[0]
+        users, owners, _ = identity.accept_users(found, {})
+        assert users == {} and owners == {}
+
+
+def test_directory_reader_reports_rivals():
+    import spambuntu_ldap as ldapdir
+    entry = lambda n: {"type": "searchResEntry", "dn": f"CN={n}", "raw_attributes": {"mail": [b"marie@exemple.fr"], "objectGUID": [bytes([n]) * 16]}}      # noqa: E731
+    conn = type("C", (), {"result": {"result": 0}})()
+    conn.extend = type("E", (), {"standard": type("S", (), {"paged_search": staticmethod(lambda *a, **k: [entry(1), entry(2)])})})
+    cfg = {**settings()["directory"], "group_filter": ""}
+    found = identity.read_users(settings(), "x", lambda q: (ldapdir.read_directory(cfg, conn, identity.EXTRA), "dc1"))["users"]["marie@exemple.fr"]
+    assert found["id"] == "guid:" + "01" * 16 and [r["id"] for r in found["rivals"]] == ["guid:" + "02" * 16]
+    assert "rivals" not in ldapdir.read_directory(cfg, conn)["users"]["marie@exemple.fr"]
+
+
+def test_only_served_aliases_designate_a_person():
+    """« contact@ » est donnée à Jean par la console : la connexion unique ne doit pas la prendre pour Marie."""
+    users = {"marie@exemple.fr": user(aliases=["m@exemple.fr", "contact@exemple.fr", "marie@ailleurs.fr"])}
+    cfg, managed, _ = identity.effective(boxes.validate(LOCAL), settings(), source(users))
+    assert identity.sso_accounts(cfg, managed)["accounts"]["marie@exemple.fr"]["aliases"] == ["m@exemple.fr"]
 
 def test_reassigned_address_does_not_open_the_former_mailbox():
     users, owners, notes = identity.accept_users({"marie@exemple.fr": user("guid:" + "b" * 32)}, {"marie@exemple.fr": "guid:" + "a" * 32})
@@ -276,6 +323,20 @@ def test_release(tree):
     identity.cmd_release("", True)
     assert boxes.directory_known() == {"marie@exemple.fr"}
     assert identity.cmd_sync(rebuilt)["accounts"] == 1 and identity.load_source()["owners"] == {"marie@exemple.fr": "guid:" + "ff" * 16}
+
+
+def test_mail_of_a_deleted_local_account_waits_for_a_decision(tree):
+    """Un compte supprimé dans la console laisse ses messages : un homonyme de l'annuaire ne doit pas les recevoir tout seul."""
+    configure(tree)
+    for name in ("paul", "jean"):                   # Jean a toujours son compte local
+        (identity.VMAIL / "exemple.fr" / name / "Maildir").mkdir(parents=True)
+    state = identity.cmd_sync(found(["marie@exemple.fr", "paul@exemple.fr", "jean@exemple.fr"]))
+    assert state["accounts"] == 1 and any("paul@exemple.fr" in n and "release" in n for n in state["notes"])
+    assert "paul@exemple.fr" not in tree.read(boxes.USERS_PATH) and "paul@exemple.fr" not in identity.load_source()["owners"]
+    (identity.VMAIL / "exemple.fr" / "marie" / "Maildir").mkdir(parents=True)      # première livraison : la boîte est déjà la sienne
+    identity.cmd_release("paul@exemple.fr")
+    assert identity.cmd_sync(found(["marie@exemple.fr", "paul@exemple.fr", "jean@exemple.fr"]))["accounts"] == 2
+    assert "paul@exemple.fr" in tree.read(boxes.USERS_PATH)
 
 
 def test_sogo_conf_with_and_without_the_service():

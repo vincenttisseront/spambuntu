@@ -116,6 +116,40 @@ def test_failures_stop_before_the_directory_locks_the_account(node):
     assert node.grant("marie@exemple.fr", GOOD).json["active"]              # le vrai mot de passe passe quand même
 
 
+def test_burst_does_not_lock_the_account(node, monkeypatch):
+    """Soixante mots de passe envoyés ensemble passaient tous avant que le premier échec soit compté : le compte Active Directory se verrouillait."""
+    real = ldapdir._connect
+
+    def slow(cfg, host):
+        threading.Event().wait(0.02)
+        return real(cfg, host)
+    monkeypatch.setattr(ldapdir, "_connect", slow)
+    verify, account = node.service.directory.verify, node.service.accounts.get("marie@exemple.fr")
+    threads = [threading.Thread(target=verify, args=("marie@exemple.fr", account, f"essai{i}")) for i in range(40)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len(node.binds) == sso.MAX_FAILURES and not node.service.directory.turns
+
+
+def test_slow_guesses_stay_under_the_usual_lockout_threshold(node, monkeypatch):
+    """Active Directory compte les échecs sur 30 minutes en général : 5 par tranche de 10 minutes atteignaient le seuil courant de 10."""
+    now = [1000.0]
+    monkeypatch.setattr(sso.time, "monotonic", lambda: now[0])
+    for i in range(29):
+        for j in range(10):
+            node.service.directory.verify("marie@exemple.fr", ACCOUNTS["marie@exemple.fr"], f"essai{i}-{j}")
+        now[0] += 60
+    assert len(node.binds) == sso.MAX_FAILURES
+
+
+def test_parallel_good_logins_share_one_check(node):
+    verify, account, results = node.service.directory.verify, node.service.accounts.get("marie@exemple.fr"), []
+    threads = [threading.Thread(target=lambda: results.append(verify("marie@exemple.fr", account, GOOD))) for _ in range(20)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert results == [True] * 20 and len(node.binds) == 1
+
+
 def test_disabled_since_last_sync(node):
     node.control = b"514"
     assert not node.grant("marie@exemple.fr", GOOD).json["active"] and node.binds == []
@@ -158,7 +192,7 @@ def test_refusals_look_the_same(node):
 def test_form_needs_its_own_token(node):
     client = node.app.test_client()
     client.get("/sso/connexion", base_url="https://boites.exemple.fr")
-    for data in ({}, {"csrf": "0" * 64}):
+    for data in ({}, {"csrf": "0" * 64}, {"csrf": "é"}):
         assert client.post("/sso/connexion", base_url="https://boites.exemple.fr", data={**data, "adresse": "marie@exemple.fr", "motdepasse": GOOD}).status_code == 400
     assert not node.connected
 
@@ -168,6 +202,13 @@ def test_one_address_cannot_try_forever(node):
         node.login(f"inconnu{i}@exemple.fr", "x")
     assert node.login("marie@exemple.fr", GOOD).status_code == 403
     assert node.login("marie@exemple.fr", GOOD, ip="198.51.100.2").status_code == 303
+
+
+def test_one_ipv6_network_is_one_visitor(node):
+    for i in range(sso.MAX_CLIENT_FAILURES):
+        node.login(f"inconnu{i}@exemple.fr", "x", ip=f"2001:db8:1:1::{i:x}")
+    assert node.login("marie@exemple.fr", GOOD, ip="2001:db8:1:1:ffff::1").status_code == 403
+    assert node.login("marie@exemple.fr", GOOD, ip="2001:db8:1:2::1").status_code == 303
 
 
 def test_second_factor_of_the_webmail_is_kept(node):

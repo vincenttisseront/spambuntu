@@ -287,3 +287,71 @@ def test_issuer_format():
     assert oidc.valid_issuer("https://sso.exemple.fr/realms/x") and oidc.valid_issuer("https://sso.exemple.fr:8443/application/o/x/")
     for bad in ("http://sso.exemple.fr", "https://u:p@sso.exemple.fr", "https://sso.exemple.fr/?a=1", "https://sso.exemple.fr/#a", "https://", "https://a b/", "file:///etc/passwd"):
         assert not oidc.valid_issuer(bad)
+
+
+# ------------------------------------------------------------------ relecture de sécurité
+
+def test_foreign_letter_is_someone_else(node):
+    """Le signe Kelvin s'abaisse en « k » : l'adresse d'une autre personne ne doit pas ouvrir la boîte de karl@."""
+    n = node()
+    path = n.service.accounts.path
+    path.write_text(json.dumps({"accounts": {**ACCOUNTS, "karl@exemple.fr": {"enabled": True, "stamp": "k", "directory": False}}}))
+    n.idp.claims = {"email": "\u212aarl@exemple.fr"}
+    assert n.login().status_code == 403 and not n.opened
+    n.idp.claims = {"email": "Karl@Exemple.fr"}
+    assert n.login().status_code == 303
+
+
+def test_directory_account_disabled_since_last_sync(node):
+    n = node()
+    n.idp.claims = {"email": "j@exemple.fr"}
+    answers = {"value": False}
+
+    def present(account):
+        if answers["value"] is None:
+            raise sso.Unavailable("panne")
+        return answers["value"]
+    n.service.directory = SimpleNamespace(present=present, slots=sso.Slots("annuaire"))
+    assert n.login().status_code == 403 and not n.check(n.idp.token())["active"] and not n.opened
+    answers["value"] = None                         # annuaire en panne : la connexion unique continue, sur la dernière synchronisation
+    assert n.login().status_code == 303
+
+
+def test_unreachable_provider_does_not_hold_everyone(idp, monkeypatch):
+    """Chaque visiteur attendait à son tour la fin du délai, derrière un même verrou : le service entier, IMAP compris, s'arrêtait."""
+    provider, calls = oidc.Provider(idp.cfg), []
+
+    def silent(*a, **k):
+        calls.append(1)
+        time.sleep(0.3)
+        raise TimeoutError
+    monkeypatch.setattr(provider.opener, "open", silent)
+    failed, start = [], time.monotonic()
+
+    def visit():
+        try:
+            provider.authorization_url("https://x/", "s", "n", "v")
+        except oidc.ProviderDown:
+            failed.append(1)
+    threads = [threading.Thread(target=visit) for _ in range(20)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len(failed) == 20 and len(calls) == 1 and time.monotonic() - start < 2
+
+
+def test_forged_token_does_not_choose_the_algorithm(idp, monkeypatch):
+    """Clés publiées sans « alg » : un jeton forgé, présenté le premier, fixait l'algorithme et faisait refuser tous les vrais."""
+    provider, real = oidc.Provider(idp.cfg), oidc.Provider.fetch
+
+    def fetch(self, url, *a, **k):
+        status, data = real(self, url, *a, **k)
+        for item in data.get("keys", []):
+            if isinstance(item, dict):
+                item.pop("alg", None)
+        return status, data
+    monkeypatch.setattr(oidc.Provider, "fetch", fetch)
+    with pytest.raises(oidc.OidcError):
+        provider.claims(idp.token(key=OTHER, algorithm="PS256"), "messagerie")
+    assert provider.claims(idp.token(), "messagerie")["sub"] == "u1"
+    with pytest.raises(oidc.OidcError):
+        provider.key("k1", "ES256")

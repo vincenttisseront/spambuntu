@@ -175,7 +175,10 @@ def _mail(value: str) -> str:
         if prefix.lower() != "smtp":
             return ""
         value = rest
-    value = value.strip().lower()
+    value = value.strip()
+    if not value.isascii():                              # le signe Kelvin s'abaisserait en « k » : ce serait l'adresse de quelqu'un d'autre
+        return ""
+    value = value.lower()
     return value if ADDRESS_RE.fullmatch(value) else ""
 
 
@@ -214,7 +217,8 @@ def read_directory(cfg: dict, conn, extra: tuple = ()) -> dict:
         if extra:
             raw = {k.lower(): v if isinstance(v, list) else [v] for k, v in (entry.get("raw_attributes") or {}).items()}
             info["raw"] = {"dn": entry["dn"], **{a: raw.get(a.lower(), []) for a in (*ATTRIBUTES_ID, *extra)}}
-        users.setdefault(primary, info)
+        if users.setdefault(primary, info) is not info and extra:
+            users[primary].setdefault("rivals", []).append(info)        # même adresse sur deux entrées : l'appelant tranche
         by_dn[entry["dn"].lower()] = primary
         for attribute in ATTRIBUTES_ID:
             for value in _values(entry, attribute):

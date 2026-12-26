@@ -26,7 +26,8 @@ son mot de passe d'annuaire : IMAP, envoi (465, 587), webmail, CalDAV, CardDAV. 
   l'annuaire en gardant son quota et ses messages : utile après une migration.
 - Une boîte appartient à la première entrée de l'annuaire qui a porté son adresse (`objectGUID`, `entryUUID`). Si l'adresse est réattribuée à
   quelqu'un d'autre, elle ne lui ouvre pas le courrier du précédent : la page le signale, et `spambuntu-boxes-identity release ADRESSE` la
-  libère. Une personne qui change d'adresse garde sa boîte et son identifiant ; la nouvelle adresse y mène.
+  libère. Il en va de même quand l'adresse était celle d'un compte supprimé dans la console, dont les messages sont encore là. Si deux entrées portent la même
+  adresse, celle qui a déjà la boîte la garde ; sinon aucune ne l'obtient. Une personne qui change d'adresse garde sa boîte et son identifiant ; la nouvelle adresse y mène.
 - Si l'annuaire a été reconstruit, toutes les entrées changent : la synchronisation est retenue. `release --all` puis une synchronisation.
 
 ## Quand l'annuaire ne répond pas
@@ -43,13 +44,14 @@ son mot de passe d'annuaire : IMAP, envoi (465, 587), webmail, CalDAV, CardDAV. 
 | --- | --- | --- |
 | compte désactivé dans la console | refusée aussitôt | fermées aussitôt |
 | compte désactivé, expiré ou supprimé dans l'annuaire | refusée en 2 minutes au plus | fermées à la synchronisation suivante (15 minutes, réglable à partir de 5) |
-| mot de passe changé dans l'annuaire | l'ancien est refusé en 2 minutes au plus | fermées à la synchronisation suivante |
+| mot de passe changé dans l'annuaire | l'ancien est refusé en 2 minutes au plus | fermées à la synchronisation suivante (OpenLDAP : seulement avec le module `ppolicy`, qui date les changements) |
 
 Pour couper tout de suite : **Synchroniser maintenant**. Certains contrôleurs de domaine acceptent eux-mêmes l'ancien mot de passe pendant une heure après un
 changement (`OldPasswordAllowedPeriod` ; constaté avec Samba) : le nœud suit leur réponse.
 
-Un mauvais mot de passe n'est présenté qu'une fois à l'annuaire par tranche de 5 minutes, et 5 échecs suspendent les essais 10 minutes : un logiciel resté sur
-l'ancien mot de passe ne verrouille pas le compte dans Active Directory. Gardez un seuil de verrouillage supérieur à 5.
+Un mauvais mot de passe n'est présenté qu'une fois à l'annuaire par tranche de 5 minutes, et 5 échecs suspendent les essais 30 minutes : ni un logiciel resté sur
+l'ancien mot de passe, ni un tiers qui essaie des mots de passe, ne verrouille le compte dans Active Directory. Gardez un seuil de verrouillage supérieur à 5, et un
+délai de remise à zéro du compteur de 30 minutes au plus. Pendant la suspension, le dernier mot de passe accepté passe toujours ; un appareil neuf doit attendre.
 
 ## Connexion unique : Keycloak, Authentik, AD FS
 
@@ -68,7 +70,7 @@ doit exister (console ou annuaire) : le fournisseur ne crée aucun compte. Ces r
 | AD FS | `https://adfs.exemple.fr/adfs` | `upn` ou `email` | « Exiger une adresse vérifiée » ne s'applique qu'au champ `email`, qu'AD FS n'atteste pas |
 
 Le champ désigne le compte par son adresse, un alias personnel de l'annuaire, ou l'identifiant de l'annuaire (`sAMAccountName`, UPN). Une valeur qui désigne deux
-comptes n'en ouvre aucun.
+comptes n'en ouvre aucun. Avec un champ autre que `email`, vérifiez que les personnes ne peuvent pas le choisir elles-mêmes chez le fournisseur.
 
 - **Vérifications** : certificat, émetteur, signature (algorithmes asymétriques), destinataire, dates, `nonce`, `state` lié au navigateur, PKCE.
 - **Compte désactivé chez le fournisseur** : le webmail redemande l'accord du fournisseur toutes les 5 minutes et se ferme s'il refuse. Injoignable, le fournisseur
@@ -98,7 +100,8 @@ afficherait une fenêtre de mot de passe.
 - Le ticket est vérifié par le service de connexion lui-même (`python3-gssapi`), pas par un module de nginx : aucune identité ne circule dans un en-tête qu'un client pourrait
   imiter. Le keytab, réduit aux clés AES de ce nœud, n'est lisible que par ce service.
 - Seuls les comptes du domaine Kerberos du keytab sont admis ; un domaine approuvé est refusé (le même identifiant y désigne quelqu'un d'autre).
-- Un ticket reste valable des heures après la désactivation du compte : l'annuaire est donc interrogé à chaque ouverture.
+- Un ticket reste valable des heures après la désactivation du compte : l'annuaire est donc interrogé à chaque ouverture, et vérifie que le ticket porte bien le
+  `sAMAccountName` actuel de la personne. Annuaire injoignable : la connexion attend, comme avec un mot de passe.
 
 Ce que cela ne couvre pas :
 

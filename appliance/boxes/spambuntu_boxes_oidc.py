@@ -20,6 +20,7 @@ SYSTEM_CA = "/etc/ssl/certs/ca-certificates.crt"
 ALGORITHMS = ("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA")      # jamais « none » ni HMAC
 MAX_BODY, TIMEOUT, LEEWAY = 1024 * 1024, 8, 60
 METADATA_TTL, KEYS_RETRY = 3600, 60
+DOWN_TTL = 15                       # injoignable : nouvel essai après ce délai, sinon chaque requête attendrait à son tour et occuperait tout le service
 ENDPOINTS = ("authorization_endpoint", "token_endpoint", "jwks_uri", "userinfo_endpoint", "introspection_endpoint", "end_session_endpoint")
 
 
@@ -46,6 +47,7 @@ class Provider:
         self.lock = threading.RLock()
         self._metadata, self._read_at = None, 0.0
         self._keys, self._keys_at = {}, 0.0
+        self._down_until = 0.0
 
     # ------------------------------------------------------------------ échanges
 
@@ -53,6 +55,8 @@ class Provider:
         """(code HTTP, objet JSON). ProviderDown si le fournisseur est injoignable ou en panne."""
         if urlsplit(url).scheme != "https":
             raise OidcError(f"adresse refusée, HTTPS obligatoire : {url[:200]}")
+        if time.monotonic() < self._down_until:
+            raise ProviderDown(f"{urlsplit(url).netloc} : injoignable il y a un instant")
         body = urlencode(data).encode() if data is not None else None
         request = urllib.request.Request(url, data=body, headers={"Accept": "application/json", **(headers or {})})
         try:
@@ -62,6 +66,7 @@ class Provider:
             except urllib.error.HTTPError as exc:
                 status, text = exc.code, exc.read(MAX_BODY + 1)
         except (OSError, ValueError, urllib.error.URLError) as exc:
+            self._down_until = time.monotonic() + DOWN_TTL
             detail = "certificat refusé" if "CERTIFICATE_VERIFY_FAILED" in str(exc) else type(getattr(exc, "reason", exc)).__name__
             raise ProviderDown(f"{urlsplit(url).netloc} : {detail}") from None
         if status >= 500 or len(text) > MAX_BODY:
@@ -119,15 +124,18 @@ class Provider:
                 for item in data.get("keys", [])[:50] if status == 200 and isinstance(data.get("keys"), list) else []:
                     if not isinstance(item, dict) or item.get("use", "sig") != "sig" or item.get("kty") not in ("RSA", "EC", "OKP"):
                         continue
-                    try:
-                        keys[item.get("kid")] = jwt.PyJWK(item, algorithm=item.get("alg") or algorithm)
-                    except (jwt.PyJWTError, ValueError, TypeError, KeyError):
-                        continue
+                    if isinstance(item.get("kid"), (str, type(None))):
+                        keys[item.get("kid")] = item
                 self._keys, self._keys_at = keys, now
                 found = keys.get(kid)
-        if found is None or found.algorithm_name != algorithm:
+        # L'algorithme de la clé, s'il est annoncé ; sinon celui du jeton, que PyJWK refuse si le type de clé ne convient pas. Rien n'en est retenu : le
+        # premier jeton venu, même forgé, fixerait celui des suivants.
+        if found is None or found.get("alg", algorithm) != algorithm:
             raise OidcError("clé de signature inconnue")
-        return found.key
+        try:
+            return jwt.PyJWK(found, algorithm=algorithm).key
+        except (jwt.PyJWTError, ValueError, TypeError, KeyError):
+            raise OidcError("clé de signature inutilisable") from None
 
     def claims(self, token: str, audience: str | None) -> dict:
         """Contenu d'un jeton signé par le fournisseur, dates et émetteur vérifiés ; `audience` None : l'appelant vérifie le destinataire."""

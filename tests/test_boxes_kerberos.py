@@ -89,7 +89,8 @@ def node(tmp_path, monkeypatch):
     n = SimpleNamespace(app=app, service=app.extensions["sso"], opened=[], present=True)
     n.service.sogo = lambda address, *a: (n.opened.append(address), (200, {}, ["XSRF-TOKEN=x"]))[1]
 
-    def present(account):
+    def present(account, login="", realm=""):
+        assert login == login.lower() and login and realm == "CORP.EXEMPLE.FR"
         if n.present is None:
             raise sso.Unavailable("panne")
         return n.present
@@ -114,8 +115,22 @@ def test_other_tickets_open_nothing(node, ticket):
 def test_disabled_since_the_ticket_was_issued(node):
     node.present = False
     assert node.get("/sso/windows", b"marie@CORP.EXEMPLE.FR").status_code == 403 and not node.opened
-    node.present = None                                                     # annuaire en panne : dernière synchronisation
-    assert node.get("/sso/windows", b"marie@CORP.EXEMPLE.FR").status_code == 303
+    node.present = None                                                     # annuaire en panne : rien ne dit que le compte est encore actif
+    assert node.get("/sso/windows", b"marie@CORP.EXEMPLE.FR").status_code == 503 and not node.opened
+
+
+@pytest.mark.parametrize("dn, name, control, expected", [
+    ("CN=Marie\\, C,OU=X,DC=corp,DC=exemple,DC=fr", b"Marie", b"512", True), ("CN=Marie,DC=corp,DC=exemple,DC=fr", b"marie", b"514", False),
+    ("CN=Marie,DC=corp,DC=exemple,DC=fr", b"marie.ancienne", b"512", False),        # identifiant redonné à quelqu'un d'autre depuis la synchronisation
+    ("CN=Marie,DC=filiale,DC=corp,DC=exemple,DC=fr", b"marie", b"512", False),     # homonyme d'un autre domaine de la forêt (catalogue global)
+    ("CN=Marie,DC=corp,DC=exemple,DC=fr", "marie\u212a".encode(), b"512", False)])
+def test_ticket_name_is_the_current_account_name(monkeypatch, dn, name, control, expected):
+    import spambuntu_ldap as ldapdir
+    monkeypatch.setattr(ldapdir, "_connect", lambda cfg, host: SimpleNamespace(unbind=lambda: None))
+    monkeypatch.setattr(ldapdir, "_search", lambda *a: [{"dn": dn, "raw_attributes": {"sAMAccountName": [name], "userAccountControl": [control]}}])
+    directory = sso.Directory({"servers": ["dc1"]})
+    assert directory.present({"id": "guid:" + "ab" * 16, "dn": dn}, "marie", "CORP.EXEMPLE.FR") is expected
+    assert directory.present({"id": "dn:x", "dn": dn}, "marie", "CORP.EXEMPLE.FR") is False
 
 
 def test_no_ticket_shows_the_ordinary_page(node):
