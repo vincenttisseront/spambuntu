@@ -94,7 +94,7 @@ def test_gateway_console_is_unchanged(web):  # noqa: F811
 def test_boxes_console_only_has_its_pages(admin):
     html = admin.get("/")
     assert re.findall(r'</svg>([^<]+)</a>', html.split("<nav")[1].split("</nav>")[0]) == [
-        "Tableau de bord", "Comptes", "Alias", "Domaines", "Réglages", "Annuaire", "Migration", "Administrateurs", "Journal d&#39;audit", "Mises à jour"]
+        "Tableau de bord", "Comptes", "Alias", "Domaines", "Réglages", "Annuaire", "Connexion unique", "Migration", "Administrateurs", "Journal d&#39;audit", "Mises à jour"]
     for path in ("/quarantaine", "/journal", "/regles", "/ia", "/messagerie", "/authentification", "/connexion-smtp", "/supervision", "/sauvegarde", "/administrateurs/annuaire", "/administrateurs/jetons",
                  "/digest/x", "/mes-messages/x"):
         assert admin.client.get(path).status_code == 404, path
@@ -395,3 +395,25 @@ def test_directory_actions(directory):
     assert directory.started == ["spambuntu-boxes-directory.service"]
     directory.post("/annuaire/accepter")
     assert directory.calls[-1][:2] == ("spambuntu-boxes-identity", ["accept"])
+
+
+# ------------------------------------------------------------------ connexion unique
+
+SSO = {"enabled": "on", "issuer": "https://sso.exemple.fr/realms/x", "client_id": "messagerie", "scopes": "openid email", "claim": "email", "require_verified": "on",
+       "label": "Entreprise", "auto": "on", "password_form": "on"}
+
+
+def test_sso_page(directory):
+    page = directory.get("/connexion-unique")
+    assert "https://boites.exemple.fr/sso/retour" in page
+    assert directory.post("/connexion-unique", **SSO, client_secret="secret-tape").status_code == 302
+    program, args, sent = directory.calls[-1]
+    assert args == ["apply"] and sent["secrets"] == {"client_secret": "secret-tape"} and sent["settings"]["oidc"]["issuer"] == SSO["issuer"]
+    directory.answers["test"] = {"ok": False, "error": "certificat <refusé>"}
+    html = directory.post("/connexion-unique", **SSO, client_secret="secret-tape", test="1").get_data(as_text=True)
+    assert directory.calls[-1][2]["what"] == "oidc" and "secret-tape" not in html and "certificat &lt;refusé&gt;" in html
+
+
+@pytest.mark.parametrize("change", [{"issuer": "http://sso.exemple.fr"}, {"issuer": "https://u:p@sso.exemple.fr"}, {"client_id": ""}, {"scopes": "email"}, {"claim": "a b"}, {"label": "<b>"}, {"private_ca": "x"}])
+def test_sso_settings_refused(directory, change):
+    assert directory.post("/connexion-unique", **{**SSO, **change}, client_secret="x").status_code == 422 and not directory.calls

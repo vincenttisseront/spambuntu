@@ -51,6 +51,36 @@ changement (`OldPasswordAllowedPeriod` ; constaté avec Samba) : le nœud suit l
 Un mauvais mot de passe n'est présenté qu'une fois à l'annuaire par tranche de 5 minutes, et 5 échecs suspendent les essais 10 minutes : un logiciel resté sur
 l'ancien mot de passe ne verrouille pas le compte dans Active Directory. Gardez un seuil de verrouillage supérieur à 5.
 
+## Connexion unique : Keycloak, Authentik, AD FS
+
+Page **Configuration, Connexion unique**. Une personne déjà connectée chez votre fournisseur OpenID Connect ouvre son webmail sans rien ressaisir. La boîte
+doit exister (console ou annuaire) : le fournisseur ne crée aucun compte. Ces réglages se combinent avec l'annuaire.
+
+1. Renseignez le nom d'hôte de messagerie (Réglages) : les personnes doivent joindre le webmail par ce nom.
+2. Chez le fournisseur, créez un client **confidentiel** (avec secret), flux « code d'autorisation », PKCE S256, adresse de retour
+   `https://<nom d'hôte>/sso/retour`, retour de déconnexion `https://<nom d'hôte>/sso/connexion`.
+3. Dans la console : adresse de l'émetteur, identifiant et secret du client, puis **Tester sans enregistrer**.
+
+| | Émetteur | Champ | Remarques |
+| --- | --- | --- | --- |
+| Keycloak | `https://sso.exemple.fr/realms/<royaume>` | `email` | cochez « Email verified » sur les utilisateurs, ou fédérez l'annuaire avec « Trust email » |
+| Authentik | `https://sso.exemple.fr/application/o/<application>/` | `email` | ajoutez `offline_access` aux étendues ; si le fournisseur annonce `email_verified: false`, corrigez sa correspondance d'étendue plutôt que de décocher le contrôle |
+| AD FS | `https://adfs.exemple.fr/adfs` | `upn` ou `email` | « Exiger une adresse vérifiée » ne s'applique qu'au champ `email`, qu'AD FS n'atteste pas |
+
+Le champ désigne le compte par son adresse, un alias personnel de l'annuaire, ou l'identifiant de l'annuaire (`sAMAccountName`, UPN). Une valeur qui désigne deux
+comptes n'en ouvre aucun.
+
+- **Vérifications** : certificat, émetteur, signature (algorithmes asymétriques), destinataire, dates, `nonce`, `state` lié au navigateur, PKCE.
+- **Compte désactivé chez le fournisseur** : le webmail redemande l'accord du fournisseur toutes les 5 minutes et se ferme s'il refuse. Injoignable, le fournisseur
+  est toléré une heure. S'il ne délivre pas de jeton de renouvellement, la session dure 4 heures.
+- **Déconnexion** : ferme le webmail ; un bouton ferme aussi la session de l'entreprise.
+- **Double authentification** : si le fournisseur l'impose, décochez « Permettre aussi l'adresse et le mot de passe », sinon le mot de passe d'annuaire seul ouvre
+  encore le webmail. IMAP, envoi et CalDAV utilisent toujours le mot de passe.
+- **Outlook classique, iPhone, clients CalDAV** : ils ne savent pas utiliser votre fournisseur. Ils se connectent avec l'adresse et le mot de passe, celui de l'annuaire ou
+  celui du compte local. Avec un fournisseur seul, sans annuaire, donnez donc un mot de passe local à ces personnes.
+- **Logiciels capables de XOAUTH2 ou OAUTHBEARER** : « Accepter les jetons des logiciels de messagerie ». Le jeton (JWT) doit être destiné à ce client (`aud` ou `azp`) ;
+  il est aussi présenté à l'introspection du fournisseur. Une connexion IMAP déjà ouverte dure jusqu'à ce que le logiciel la ferme.
+
 ## Service de connexion
 
 `spambuntu-boxes-sso.service` (127.0.0.1:11350, compte `spambuntu-sso`) tourne dès que l'annuaire ou la connexion unique sont activés. Il vérifie les mots de

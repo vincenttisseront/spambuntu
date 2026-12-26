@@ -9,6 +9,8 @@ console web de l'appliance au moment de proposer la mise à jour.
 - **Annuaire** : les comptes, les alias et les mots de passe peuvent venir d'Active Directory ou d'OpenLDAP (LDAPS ou StartTLS, certificat toujours
   vérifié), pour l'IMAP, l'envoi, le webmail, les agendas et les contacts. Les comptes créés dans la console continuent de fonctionner. Page
   « Annuaire », désactivée par défaut (voir `docs/boites-annuaire.md`). La mise à jour installe `python3-ldap3` et `python3-jwt`.
+- **Connexion unique** : le webmail s'ouvre avec le compte de l'entreprise par OpenID Connect (Keycloak, Authentik, AD FS). Un compte désactivé chez le
+  fournisseur perd son webmail en cinq minutes. Les logiciels qui savent utiliser un jeton (XOAUTH2, OAUTHBEARER) peuvent être acceptés en IMAP et à l'envoi.
 - **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
   repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les
   contacts. L'analyse préalable ne modifie rien ; l'import se relance sans écraser ce qui a changé sur le nœud.

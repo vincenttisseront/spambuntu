@@ -67,10 +67,14 @@ CONNECTION = ("enabled", "kind", "servers", "port", "security", "private_ca", "b
 DEFAULTS = {
     "directory": {"enabled": False, "kind": "ad", "servers": [], "port": 0, "security": "ldaps", "private_ca": "", "bind_dn": "", "base_dn": "",
                   **PRESETS["ad"], "max_drop": 30, "interval": 15, "quota_mb": boxes.DEFAULT_QUOTA_MB, "adopt_local": False, "group_aliases": False},
+    # Fournisseur OpenID Connect : Keycloak, Authentik, AD FS.
+    "oidc": {"enabled": False, "issuer": "", "client_id": "", "private_ca": "", "scopes": "openid email profile", "claim": "email", "require_verified": True,
+             "label": "Connexion de l'entreprise", "auto": True, "password_form": True, "client_tokens": False},
 }
-SECRET_NAMES = ("bind_password",)
+SECRET_NAMES = ("bind_password", "client_secret")
 # Un secret enregistré n'est réutilisé que vers la même destination : sinon un essai suffirait à l'envoyer ailleurs.
-SECRET_TARGETS = {"bind_password": ("directory", ("servers", "port", "security", "bind_dn", "private_ca"))}
+SECRET_TARGETS = {"bind_password": ("directory", ("servers", "port", "security", "bind_dn", "private_ca")),
+                  "client_secret": ("oidc", ("issuer", "client_id", "private_ca"))}
 
 
 class IdentityError(boxes.BoxesError):
@@ -121,10 +125,39 @@ def _directory(raw: dict) -> dict:
     return cfg
 
 
+def _oidc(raw: dict) -> dict:
+    import spambuntu_boxes_oidc as oidc
+    import spambuntu_config as config
+    cfg = _section(raw, "oidc")
+    _flag(cfg, "enabled", "require_verified", "auto", "password_form", "client_tokens")
+    for name, label, limit, pattern in (("client_id", "Identifiant du client", 200, r"[A-Za-z0-9._~:/@+-]*"), ("claim", "Champ qui porte l'adresse", 100, r"[A-Za-z0-9_.:/-]+"),
+                                        ("scopes", "Étendues", 300, r"[A-Za-z0-9_.:/ -]+"), ("label", "Texte du bouton", 60, r"[^\x00-\x1f\x7f<>]+")):
+        value = cfg[name].strip() if isinstance(cfg[name], str) else None
+        if value is None or len(value) > limit or not re.fullmatch(pattern, value):
+            raise IdentityError(f"Connexion unique : {label.lower()} invalide")
+        cfg[name] = " ".join(value.split())
+    cfg["issuer"] = cfg["issuer"].strip() if isinstance(cfg["issuer"], str) else ""
+    if cfg["issuer"] and not oidc.valid_issuer(cfg["issuer"]):
+        raise IdentityError("Connexion unique : adresse de l'émetteur invalide (https://…)")
+    if "openid" not in cfg["scopes"].split():
+        raise IdentityError("Connexion unique : l'étendue « openid » est obligatoire")
+    try:
+        cfg["private_ca"] = config.get("directory").validate({"private_ca": cfg["private_ca"]})["private_ca"]
+    except config.ConfigError as exc:
+        raise IdentityError(str(exc)) from None
+    if cfg["enabled"] and not (cfg["issuer"] and cfg["client_id"]):
+        raise IdentityError("Connexion unique : indiquez l'adresse de l'émetteur et l'identifiant du client")
+    return cfg
+
+
+def redirect_uri(hostname: str) -> str:
+    return f"https://{hostname}/sso/retour"
+
+
 def validate(raw) -> dict:
     if not isinstance(raw, dict) or set(raw) - set(DEFAULTS) - {"stored"}:
         raise IdentityError("Réglages mal formés")
-    return {"directory": _directory(raw)}
+    return {"directory": _directory(raw), "oidc": _oidc(raw)}
 
 
 def active(settings: dict) -> bool:
@@ -178,6 +211,8 @@ def merge_secrets(raw: dict, new: dict, settings: dict, before: dict, stored: di
             out[name] = value
     if settings["directory"]["enabled"] and not out.get("bind_password"):
         raise IdentityError("Annuaire : saisissez le mot de passe du compte de lecture")
+    if settings["oidc"]["enabled"] and not out.get("client_secret"):
+        raise IdentityError("Connexion unique : saisissez le secret du client")
     return out
 
 
@@ -416,7 +451,11 @@ def plan(cfg: dict, p=Path) -> tuple:
     if not re.fullmatch(r"[0-9a-f]{64}", stored.get("relay_secret", "")):
         raise IdentityError(f"Secrets de l'annuaire incomplets ({SECRETS_PATH}) : enregistrez de nouveau la page Annuaire")
     directory = settings["directory"]
+    oidc = settings["oidc"]
+    if oidc["enabled"] and not cfg["hostname"]:
+        raise IdentityError("Connexion unique : renseignez d'abord le nom d'hôte de messagerie (page Réglages)")
     config = {"hostname": cfg["hostname"], "relay_secret": stored["relay_secret"],
+              "oidc": {**oidc, "client_secret": stored.get("client_secret", "")} if oidc["enabled"] else None,
               "directory": {**{k: directory[k] for k in CONNECTION}, "verify": True, "bind_password": stored.get("bind_password", "")} if directory["enabled"] else None}
     dovecot = DOVECOT_TEMPLATE.replace("@INTROSPECTION@", textwrap.indent(INTROSPECTION, "  "))
     if directory["enabled"]:
@@ -524,7 +563,22 @@ def _apply(payload: dict) -> dict:
     return settings
 
 
+def cmd_test_oidc(payload: dict) -> dict:
+    import spambuntu_boxes_oidc as oidc
+    raw = payload.get("settings")
+    if isinstance(raw, dict) and isinstance(raw.get("oidc"), dict):
+        raw = {**raw, "oidc": {**raw["oidc"], "enabled": True}}
+    settings = validate(raw)
+    merged = merge_secrets({}, payload.get("secrets") or {}, settings, load(), load_secrets())
+    try:
+        return {"ok": True, **oidc.check({**settings["oidc"], "client_secret": merged["client_secret"], "redirect_uri": redirect_uri(boxes.load_config()["hostname"])})}
+    except oidc.OidcError as exc:
+        raise IdentityError(f"Fournisseur d'identité : {exc}") from None
+
+
 def cmd_test(payload: dict, reader=None) -> dict:
+    if payload.get("what") == "oidc":
+        return cmd_test_oidc(payload)
     before, stored = load(), load_secrets()
     raw = payload.get("settings")
     if isinstance(raw, dict) and isinstance(raw.get("directory"), dict):

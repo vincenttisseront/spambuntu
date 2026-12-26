@@ -240,6 +240,7 @@ def register(app, kit) -> None:
     kit.nav("Courrier", "domains", "Domaines", "globe", "boites.domains_page", order=30)
     kit.nav("Configuration", "settings", "Réglages", "settings", "boites.settings_page", order=10)
     kit.nav("Configuration", "directory", "Annuaire", "database", "boites.directory_page", order=15)
+    kit.nav("Configuration", "sso", "Connexion unique", "key", "boites.sso_page", order=16)
     kit.nav("Configuration", "migration", "Migration", "download", "boites.migration_page", order=20)
 
     @app.get("/")

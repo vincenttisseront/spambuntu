@@ -43,6 +43,7 @@ HERE = Path(os.path.abspath(__file__)).parent
 sys.path[:0] = [str(HERE)] + [p for p in (str(HERE.parent / d) for d in ("mail", "config", "common")) if p not in sys.path]
 
 import spambuntu_boxes_identity as identity  # noqa: E402
+import spambuntu_boxes_oidc as oidc  # noqa: E402
 
 CONFIG_DIR = Path("/etc/spambuntu-sso")
 STATE_DIR = Path("/run/spambuntu-boxes-sso")
@@ -56,6 +57,11 @@ MAX_FAILURES, FAILURE_WINDOW = 5, 600           # par compte, avant de cesser d'
 MAX_CLIENT_FAILURES = 30                        # par adresse IP, page de connexion et CalDAV
 DOWN_TTL = 15                       # annuaire injoignable : nouvel essai après ce délai, sans faire attendre chaque connexion
 MAX_PASSWORD = 256
+
+
+RECHECK_EVERY, RECHECK_LIMIT = 300, 3600        # le fournisseur d'identité est réinterrogé ; injoignable, il l'est encore pendant une heure au plus
+WITHOUT_REFRESH = 4 * 3600          # durée d'une session quand le fournisseur ne permet pas de le réinterroger
+BEARER_TTL = 60
 
 
 class Unavailable(Exception):
@@ -333,6 +339,22 @@ class Store:
             self.run("UPDATE sessions SET seen = ? WHERE token = ?", now, row["token"])
         return row
 
+    def checked(self, hashed: str, upstream: dict) -> None:
+        self.run("UPDATE sessions SET checked = ?, upstream = ? WHERE token = ?", time.time(), json.dumps(upstream), hashed)
+
+    def new_flow(self, browser: str) -> tuple:
+        """Départ vers le fournisseur : (state, nonce, verifier), à usage unique et liés à ce navigateur."""
+        self.clean()
+        state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
+        self.run("INSERT INTO flows VALUES (?,?,?,?,?)", digest(state), digest(browser), nonce, verifier, time.time())
+        return state, nonce, verifier
+
+    def take_flow(self, state: str, browser: str) -> sqlite3.Row | None:
+        with self.lock:
+            row = self.run("SELECT * FROM flows WHERE state = ?", digest(state)).fetchone()
+            self.run("DELETE FROM flows WHERE state = ?", digest(state))
+        return row if row and browser and row["browser"] == digest(browser) and row["created"] > time.time() - 600 else None
+
     def drop(self, hashed: str) -> None:
         self.run("DELETE FROM sessions WHERE token = ?", hashed)
 
@@ -351,6 +373,9 @@ class Service:
         self.accounts = Accounts(config_dir / "comptes.json")
         self.store = Store(state_dir / "sessions.db")
         self.directory = Directory(self.config["directory"]) if self.config.get("directory") else None
+        self.provider = oidc.Provider(self.config["oidc"]) if self.config.get("oidc") else None
+        self.bearers: dict = {}
+        self.rechecks: dict = {}
         self.clients = Limiter(MAX_CLIENT_FAILURES, FAILURE_WINDOW)
         self.codes = Limiter(MAX_FAILURES, FAILURE_WINDOW)
         self.local_check = dovecot_check
@@ -397,12 +422,66 @@ class Service:
             return None
         row = self.store.session(token)
         if row is None:
-            return None
+            return self.bearer(token) if token.count(".") == 2 else None
         account = self.accounts.get(row["address"])
         if account is None or not hmac.compare_digest(account["stamp"], row["stamp"]):
             self.store.drop(row["token"])
             return None
+        if row["method"] == "oidc" and not self.recheck(row):
+            self.store.drop(row["token"])
+            return None
         return row["address"]
+
+    def recheck(self, row) -> bool:
+        """La personne est-elle toujours autorisée par le fournisseur ? Une question toutes les cinq minutes, posée par une seule requête à la fois : un
+        jeton de renouvellement ne sert souvent qu'une fois."""
+        now, upstream = time.time(), json.loads(row["upstream"])
+        if self.provider is None:
+            return False
+        if not upstream.get("refresh"):
+            return now - row["created"] < WITHOUT_REFRESH
+        if now - row["checked"] < RECHECK_EVERY:
+            return True
+        with self.lock:
+            lock = self.rechecks.setdefault(row["token"], threading.Lock())
+        if not lock.acquire(blocking=False):
+            return now - row["checked"] < RECHECK_LIMIT
+        try:
+            current = self.store.run("SELECT * FROM sessions WHERE token = ?", row["token"]).fetchone()
+            if current is None:
+                return False
+            if now - current["checked"] < RECHECK_EVERY:
+                return True
+            self.store.checked(row["token"], self.provider.refresh(json.loads(current["upstream"])))
+            return True
+        except oidc.ProviderDown as exc:
+            print(f"Fournisseur d'identité : {exc}", file=sys.stderr)
+            return now - row["checked"] < RECHECK_LIMIT
+        except oidc.OidcError as exc:
+            print(f"Session fermée par le fournisseur d'identité : {exc}", file=sys.stderr)
+            return False
+        finally:
+            lock.release()
+            with self.lock:
+                self.rechecks.pop(row["token"], None)
+
+    def bearer(self, token: str) -> str | None:
+        """Jeton d'accès du fournisseur présenté par un logiciel de messagerie, si l'administrateur l'a permis."""
+        if self.provider is None or not self.config["oidc"]["client_tokens"]:
+            return None
+        key, now = digest(token), time.monotonic()
+        with self.lock:
+            self.bearers = {k: v for k, v in self.bearers.items() if v[1] > now}
+            name = self.bearers.get(key, ("",))[0]
+        if not name:
+            try:
+                name = self.provider.bearer(token)
+            except oidc.OidcError as exc:
+                print(f"Jeton de messagerie refusé : {exc}", file=sys.stderr)
+                return None
+            with self.lock:
+                self.bearers[key] = (name, now + BEARER_TTL)
+        return self.accounts.resolve(name)
 
 
 SECURITY_HEADERS = {
@@ -437,10 +516,14 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
     def csrf(value: str) -> str:
         return hmac.new(service.config["relay_secret"].encode(), f"formulaire:{value}".encode(), "sha256").hexdigest()
 
-    def form(error: str = "", name: str = "", status: int = 200, signed_out: bool = False, ask_code: bool = False):
+    def form(error: str = "", name: str = "", status: int = 200, signed_out: bool = False, ask_code: bool = False, provider_logout: str = ""):
         value = browser() or secrets.token_urlsafe(32)
-        page = render_template("connexion.html", error=error, name=name, csrf=csrf(value), signed_out=signed_out, ask_code=ask_code)
+        page = render_template("connexion.html", error=error, name=name, csrf=csrf(value), signed_out=signed_out, ask_code=ask_code, passwords=passwords_allowed(),
+                               provider=service.config["oidc"]["label"] if service.provider else "", provider_logout=provider_logout)
         return with_browser(app.make_response((page, status)), value)
+
+    def passwords_allowed() -> bool:
+        return service.provider is None or service.config["oidc"]["password_form"]
 
     def enter(address: str, method: str, upstream: dict | None = None, code: str = ""):
         """Identité prouvée : ouvre la session dans SOGo et remet ses cookies à ce navigateur."""
@@ -474,7 +557,48 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
     @app.get("/sso/ouvrir")
     def start():
         """SOGo envoie ici toute personne sans session."""
+        if service.provider and service.config["oidc"]["auto"]:
+            return to_provider()
         return form()
+
+    @app.get("/sso/fournisseur")
+    def to_provider():
+        """Départ vers le fournisseur d'identité, depuis le nom d'hôte officiel : c'est le seul qu'il connaisse."""
+        if service.provider is None:
+            return form(status=404)
+        hostname = service.config["hostname"]
+        if request.host != hostname:
+            return redirect(f"https://{hostname}/sso/fournisseur", 302)
+        value = browser() or secrets.token_urlsafe(32)
+        state, nonce, verifier = service.store.new_flow(value)
+        try:
+            url = service.provider.authorization_url(identity.redirect_uri(hostname), state, nonce, verifier)
+        except oidc.OidcError as exc:
+            print(f"Fournisseur d'identité : {exc}", file=sys.stderr)
+            return form("Le service de connexion de l'entreprise ne répond pas. Réessayez dans une minute.", status=503)
+        return with_browser(redirect(url, 302), value)
+
+    @app.get("/sso/retour")
+    def from_provider():
+        flow = service.store.take_flow(request.args.get("state", ""), browser())
+        if service.provider is None or flow is None:
+            return form("Cette connexion a expiré ou n'a pas commencé dans ce navigateur : recommencez.", status=400)
+        if "code" not in request.args:
+            return form("La connexion a été annulée ou refusée par le service de votre entreprise.", status=403)
+        try:
+            claims, upstream = service.provider.redeem(request.args["code"], flow["verifier"], identity.redirect_uri(service.config["hostname"]), flow["nonce"])
+            name = service.provider.name(claims)
+        except oidc.ProviderDown as exc:
+            print(f"Fournisseur d'identité : {exc}", file=sys.stderr)
+            return form("Le service de connexion de l'entreprise ne répond pas. Réessayez dans une minute.", status=503)
+        except oidc.OidcError as exc:
+            print(f"Connexion unique refusée : {exc}", file=sys.stderr)
+            return form("La réponse du service de connexion de l'entreprise n'a pas été acceptée. Prévenez votre administrateur.", status=403)
+        address = service.accounts.resolve(name)
+        if address is None:
+            print(f"Connexion unique : aucun compte actif pour {name[:200]!r}", file=sys.stderr)
+            return form("Votre identité est reconnue, mais aucune boîte aux lettres active ne lui correspond sur ce serveur.", status=403)
+        return enter(address, "oidc", upstream)
 
     @app.get("/sso/connexion")
     def login_page():
@@ -485,6 +609,8 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
         value = browser()
         if not value or not hmac.compare_digest(request.form.get("csrf", ""), csrf(value)):
             return form("La page avait expiré : recommencez.", status=400)
+        if not passwords_allowed():
+            return form("La connexion par mot de passe est désactivée.", status=403)
         name = request.form.get("adresse", "").strip()[:254]
         try:
             address = service.form_login(name, request.form.get("motdepasse", ""), client())
@@ -513,10 +639,12 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
 
     @app.get("/sso/fin")
     def logout():
-        value = browser()
-        if value:
-            service.store.drop_browser(value)
-        return form(signed_out=True)
+        value, url = browser(), ""
+        for row in service.store.drop_browser(value) if value else []:
+            if row["method"] == "oidc" and service.provider:
+                with contextlib.suppress(oidc.OidcError):
+                    url = service.provider.logout_url(json.loads(row["upstream"]), f"https://{service.config['hostname']}/sso/connexion")
+        return form(signed_out=True, provider_logout=url)
 
     @app.get("/sso/style.css")
     def style():

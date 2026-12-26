@@ -1,4 +1,4 @@
-"""Page « Annuaire » du nœud Boîtes : comptes et mots de passe d'Active Directory ou d'OpenLDAP.
+"""Pages « Annuaire » et « Connexion unique » du nœud Boîtes.
 
 La console n'écrit rien et ne voit aucun secret enregistré : elle transmet les réglages au programme root spambuntu-boxes-identity, qui
 les valide, les applique et répond en JSON. Les routes rejoignent le blueprint de boites.py.
@@ -85,6 +85,38 @@ def routes(bp, kit, working_config) -> None:
         current_app.extensions["spambuntu"].audit("config.update", section="annuaire", fields=changed_fields(current["directory"], checked["directory"]))
         kit.flash("success", "Annuaire enregistré : la synchronisation démarre." if checked["directory"]["enabled"] else "Réglages enregistrés")
         return redirect(url_for("boites.directory_page"))
+
+    # ------------------------------------------------------------------ connexion unique
+
+    def sso_page_for(section: dict, error=None, status=200, **extra):
+        hostname = working_config()["hostname"]
+        return render_template("boites_sso.html", active="sso", cfg=section, error=error, hostname=hostname, stored=stored_secrets(),
+                               redirect_uri=identity.redirect_uri(hostname or "NOM-D-HÔTE"), **extra), status
+
+    @bp.get("/connexion-unique")
+    @kit.require("config.read")
+    def sso_page():
+        return sso_page_for(identity.load(path_of)["oidc"])
+
+    @bp.post("/connexion-unique")
+    @kit.require("config.write")
+    def sso_save():
+        form, current = request.form, identity.load(path_of)
+        raw = {**{name: form_bool(form, name) for name in ("enabled", "require_verified", "auto", "password_form", "client_tokens")},
+               **{name: form_text(form, name) for name in ("issuer", "client_id", "scopes", "claim", "label")}, "private_ca": form.get("private_ca", "")}
+        secret = form.get("client_secret", "")
+        try:
+            checked = identity.validate({**current, "oidc": raw})
+        except boxcfg.BoxesError as exc:
+            return sso_page_for({**current["oidc"], **raw}, str(exc), 422)
+        if "test" in form:
+            return sso_page_for(checked["oidc"], trial=submit("test", checked, {"client_secret": secret}, what="oidc"), typed_password=bool(secret))
+        result = submit("apply", checked, {"client_secret": secret})
+        if not result.get("ok"):
+            return sso_page_for(checked["oidc"], str(result.get("error") or "Réglages refusés"), 422)
+        current_app.extensions["spambuntu"].audit("config.update", section="connexion-unique", fields=changed_fields(current["oidc"], checked["oidc"]))
+        kit.flash("success", "Réglages appliqués. Le webmail redémarre : comptez une vingtaine de secondes.")
+        return redirect(url_for("boites.sso_page"))
 
     @bp.post("/annuaire/synchroniser")
     @kit.require("config.write")

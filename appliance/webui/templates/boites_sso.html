@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Connexion unique · Spambuntu{% endblock %}
+{% block content %}
+<h1>Connexion unique</h1>
+{{ f.form_error(error) }}
+
+{% if trial %}
+<section class="card" id="essai" role="status">
+  <h2>Résultat de l'essai</h2>
+  {% if not trial.ok %}{{ f.status_row('error', 'L\'essai a échoué', trial.error) }}
+  {% else %}
+  {{ f.status_row('ok', 'Le fournisseur répond et accepte ce client', trial.issuer ~ ', signatures ' ~ trial.algorithms|join(', ')) }}
+  {% if trial.missing_scopes %}{{ f.status_row('warn', 'Étendues inconnues du fournisseur : ' ~ trial.missing_scopes|join(', ')) }}{% endif %}
+  {% if not trial.refresh %}{{ f.status_row('warn', 'Le fournisseur ne propose pas le renouvellement des sessions', 'Une session du webmail dure alors 4 heures, et un compte désactivé chez le fournisseur la garde jusque-là.') }}{% endif %}
+  {% endif %}
+  <p class="muted small">Rien n'a été enregistré.{% if typed_password %} Saisissez de nouveau le secret avant d'appliquer.{% endif %}</p>
+</section>
+{% endif %}
+
+<form method="post" action="{{ url_for('boites.sso_save') }}" class="card form">
+  <h2>Fournisseur d'identité (Keycloak, Authentik, AD FS)</h2>{{ f.csrf() }}
+  {% if not hostname %}<p class="banner warning" role="status">Renseignez d'abord le nom d'hôte de messagerie dans <a href="{{ url_for('boites.settings_page') }}">Réglages</a>.</p>{% endif %}
+  {{ f.toggle('enabled', 'Ouvrir le webmail avec le compte de l\'entreprise', cfg.enabled, 'La personne connectée chez le fournisseur ouvre son webmail sans ressaisir de mot de passe. Sa boîte doit déjà exister : compte de la console ou de l\'annuaire.') }}
+  <div class="grid">
+    {{ f.text('issuer', 'Adresse de l\'émetteur', cfg.issuer, 'Celle dont dépend /.well-known/openid-configuration.', placeholder='https://sso.exemple.fr/realms/entreprise', mono=True) }}
+    {{ f.text('client_id', 'Identifiant du client', cfg.client_id, mono=True) }}
+    <div class="field"><label for="f-client_secret">Secret du client</label>
+      <input id="f-client_secret" name="client_secret" type="password" autocomplete="new-password"{% if 'client_secret' in stored %} placeholder="Valeur enregistrée : laisser vide pour la garder"{% endif %}>
+      <p class="hint-text">La console ne peut pas le relire. Il est redemandé si l'émetteur ou le client change.</p></div>
+  </div>
+  <p>Adresse de retour à déclarer chez le fournisseur :</p>
+  <pre class="preview">{{ redirect_uri }}</pre>
+  {{ f.lines('private_ca', 'Autorité privée', cfg.private_ca, 'Format PEM, si le certificat du fournisseur n\'est pas reconnu publiquement. Il est toujours vérifié.', 3, '-----BEGIN CERTIFICATE-----') }}
+
+  <h2>Correspondance avec les boîtes</h2>
+  <div class="grid">
+    {{ f.text('claim', 'Champ qui désigne le compte', cfg.claim, 'email, preferred_username ou upn : une adresse, ou l\'identifiant de l\'annuaire.', mono=True) }}
+    {{ f.text('scopes', 'Étendues demandées', cfg.scopes, mono=True) }}
+  </div>
+  {{ f.toggle('require_verified', 'Exiger une adresse vérifiée', cfg.require_verified, 'Avec le champ « email », refuse une adresse que le fournisseur n\'a pas vérifiée (email_verified). Sans ce contrôle, une personne qui peut changer son adresse chez le fournisseur ouvrirait la boîte d\'une autre.') }}
+
+  <h2>Page de connexion</h2>
+  {{ f.text('label', 'Texte du bouton', cfg.label) }}
+  {{ f.toggle('auto', 'Aller directement chez le fournisseur', cfg.auto, 'Sinon, la page de connexion propose un bouton. Elle reste accessible à /sso/connexion.') }}
+  {{ f.toggle('password_form', 'Permettre aussi l\'adresse et le mot de passe', cfg.password_form, 'Nécessaire aux comptes qui n\'existent que sur ce nœud. Désactivez-la si le fournisseur impose une double authentification que le mot de passe seul contournerait.') }}
+  {{ f.toggle('client_tokens', 'Accepter les jetons des logiciels de messagerie', cfg.client_tokens, 'IMAP et envoi par XOAUTH2 ou OAUTHBEARER, avec un jeton destiné à ce client. Outlook classique ne sait pas le faire avec votre fournisseur : il utilise l\'adresse et le mot de passe du compte.') }}
+  <div class="actions form-actions"><button type="submit" class="primary">Appliquer</button><button type="submit" name="test" value="1">{{ icon('plug') }}Tester sans enregistrer</button></div>
+</form>
+{% endblock %}
