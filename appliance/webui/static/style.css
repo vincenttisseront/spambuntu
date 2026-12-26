@@ -1390,7 +1390,7 @@ table.list td.addr a:hover { text-decoration: underline; }
 /* ---------------------------------------------------------------- assistants pas à pas (static/wizard.js) */
 .form fieldset[data-step] { border: 0; padding: 0; margin: 0; min-width: 0; }
 .form fieldset[data-step] > legend { float: left; width: 100%; padding: 0; margin: 1.25rem 0 .5rem; font-size: 1.05rem; font-weight: 600; }
-.form fieldset[data-step] > legend + * { clear: both; }
+.form fieldset[data-step] > legend ~ * { clear: both; }
 .form.wizard-on fieldset[data-step] > legend { margin-top: 0; }
 .wizard-intro { margin: 0 0 .5rem; max-width: 70ch; }
 .wizard-steps { display: flex; gap: .35rem; list-style: none; margin: -1.1rem -1.25rem 1.1rem; padding: .6rem 1.25rem; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: thin; }
@@ -1427,3 +1427,22 @@ table.list td.addr a:hover { text-decoration: underline; }
   .review dl { grid-template-columns: 1fr; gap: 0; }
   .review dd { margin-bottom: .5rem; }
 }
+.wizard-steps { position: relative; scroll-margin-top: 4.5rem; }
+.form.wizard-on .form-actions > a.btn { order: -1; } .form.wizard-on .form-actions > .primary[type=submit] { order: 1; }
+.form.wizard-on fieldset[data-step] > h2 { margin-top: 1.25rem; }
+.form.wizard-on fieldset[data-step] > h2:first-of-type, .form.wizard-on fieldset[data-step] h2.plain-title { margin-top: 1.25rem; }
+.rows-entry .rows-row, .rows-hash .rows-row { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) 2.1rem !important; }
+.rows-zone .rows-row { grid-template-columns: repeat(3, minmax(0, 1fr)) 2.1rem !important; }
+.edit-table .row-remove { width: 2.6rem; padding-right: 0; }
+.add-card > summary { display: flex; align-items: center; gap: .5rem; margin: 0; color: var(--text); font-weight: 500; cursor: pointer; list-style: none; }
+.add-card > summary::-webkit-details-marker { display: none; }
+.add-card[open] > summary { margin-bottom: 1rem; }
+.add-card .wizard-steps { margin: 0 0 1.1rem; padding: .6rem 0; border-top: 1px solid var(--line); }
+@media (max-width: 40rem) {
+  .rows-entry .rows-row, .rows-hash .rows-row, .rows-zone .rows-row { grid-template-columns: minmax(0, 1fr) 2.1rem !important; }
+  .edit-table .row-remove { display: block; width: auto; text-align: right; }
+}
+.side-wizard .wizard-steps { margin: 0 0 1rem; padding: 0 0 .6rem; }
+.detail-aside .wizard-steps button:not([aria-current]) .t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.detail-aside .review dl { grid-template-columns: 1fr; gap: 0; }
+.detail-aside .review dd { margin-bottom: .5rem; }

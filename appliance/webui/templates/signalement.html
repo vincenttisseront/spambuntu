@@ -47,14 +47,18 @@
       <h2>{{ 'Décision' if r.state == 'new' else 'Traité' }}</h2>
       {% if r.state == 'done' %}<p>{{ r.decision_name }}, par {{ r.decided_by }}, {{ r.decided_at|ago }}.</p>{% if r.comment %}<p class="quote">{{ r.comment }}</p>{% endif %}<p class="muted small">{{ r.replied }} réponse(s) envoyée(s).</p>
       {% elif can('quarantine.act') %}
-      <form method="post" action="{{ url_for('report_decide', rid=r.id) }}" class="stack decide">{{ f.csrf() }}
+      <form method="post" action="{{ url_for('report_decide', rid=r.id) }}" class="form side-wizard decide" data-wizard="create">{{ f.csrf() }}
+        {% call f.step('Décision', 'Quel est ce message ?') %}
         <fieldset><legend>Ce message est</legend>
           {% for k, name in decisions.items() %}<label class="mn-choice"><input type="radio" name="decision" value="{{ k }}" required> {{ name }}</label>{% endfor %}</fieldset>
+        {% endcall %}
+        {% call f.step('Suites', 'Que faire ensuite ?') %}
         {% if can('config.write') and r.sender and r.sender != r.reporter %}<div class="field"><label for="f-block">Bloquer aussi</label><select id="f-block" name="block"><option value="">Ne rien bloquer</option><option value="sender">{{ r.sender }}</option><option value="domain">Tout le domaine {{ r.sender.rpartition('@')[2] }}</option></select><p class="hint-text">Sans effet si le message est légitime.</p></div>{% endif %}
         <div class="field"><label for="f-comment">Note interne (facultatif)</label><input id="f-comment" name="comment" maxlength="300" autocomplete="off"></div>
         {% if reply.enabled and reply.possible %}<label class="check"><input type="checkbox" name="reply" checked> Répondre {{ 'aux ' ~ r.count ~ ' personnes' if r.count > 1 else 'à ' ~ r.reporter }}</label>
         {% else %}<p class="muted small">{{ "Pas de réponse : les réponses sont désactivées." if not reply.enabled else "Pas de réponse : l'auteur du signalement n'est pas vérifié." }}</p>{% endif %}
-        <button type="submit" class="primary wide">Classer le signalement</button>
+        {% endcall %}
+        {{ f.save('Classer le signalement') }}
       </form>
       <p class="muted small">Hameçonnage et spam entraînent le filtre à reconnaître ce message ; légitime, à l'accepter.</p>
       {% else %}<p class="muted">Vous n'avez pas le droit de décider.</p>{% endif %}

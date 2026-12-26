@@ -9,8 +9,8 @@
 
 {% if tab == 'clamav' %}
 <div class="card"><h2>État</h2>{{ f.status_row(summary.level, summary.title, summary.detail) }}</div>
-<form method="post" action="{{ url_for('antivirus_save', tab='clamav') }}" class="card form">{{ f.csrf() }}
-  <h2>Antivirus ClamAV</h2>
+<form method="post" action="{{ url_for('antivirus_save', tab='clamav') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('ClamAV', 'Quand ClamAV doit-il tourner ?') %}
   {{ f.select('clamav', 'Fonctionnement', [('auto', 'Automatique : actif si la mémoire suffit'), ('on', 'Toujours actif'), ('off', 'Désactivé')], cfg.clamav,
               'ClamAV occupe environ 1,3 Go de mémoire. Sur une petite machine, le mode automatique protège la messagerie en le laissant à l’arrêt.') }}
   <div data-show-if="clamav=auto|on">
@@ -18,16 +18,25 @@
       {{ f.select('clamav_action', 'Quand un virus est trouvé', choices.action, cfg.clamav_action) }}
       {{ f.number('clamav_max_mb', 'Taille maximale analysée', cfg.clamav_max_mb, 1, 200, unit='Mo', hint='Une pièce plus grosse est livrée sans contrôle de ClamAV.') }}
     </div>
-    <h2 class="plain-title">Détections supplémentaires</h2>
+  </div>
+  {% endcall %}
+  {% call f.step('Détections', 'Que détecter en plus des virus ?') %}
+  <p class="muted" data-show-if="clamav=off">ClamAV est désactivé : rien à régler ici.</p>
+  <div data-show-if="clamav=auto|on">
     {{ f.toggle('clamav_heuristics', 'Heuristiques', cfg.clamav_heuristics, 'Fichiers aux caractéristiques anormales, programmes abîmés.') }}
     {{ f.toggle('clamav_pua', 'Programmes indésirables (PUA)', cfg.clamav_pua, 'Outils d’administration, compresseurs, publiciels. Signale aussi des logiciels légitimes.') }}
     {{ f.toggle('clamav_macros', 'Documents avec macros', cfg.clamav_macros, 'Signale tout document à macros, même inoffensif. La page Pièces jointes offre un réglage plus fin.') }}
     {{ f.toggle('clamav_encrypted', 'Archives et documents chiffrés', cfg.clamav_encrypted, 'Signale tout contenu chiffré. La page Pièces jointes offre un réglage plus fin.') }}
     {{ f.select('clamav_doubtful', 'Pour ces détections', choices.doubtful, cfg.clamav_doubtful, 'Les virus identifiés suivent le réglage du haut.') }}
-    <h2 class="plain-title">Mémoire</h2>
+  </div>
+  {% endcall %}
+  {% call f.step('Mémoire', 'Comment charger de nouvelles signatures ?') %}
+  <p class="muted" data-show-if="clamav=off">ClamAV est désactivé : rien à régler ici.</p>
+  <div data-show-if="clamav=auto|on">
     {{ f.select('clamav_reload', 'À l’arrivée de nouvelles signatures', [('economy', 'Économe : analyse suspendue pendant le chargement'), ('seamless', 'Sans interruption : mémoire doublée pendant le chargement')], cfg.clamav_reload,
                 'En mode économe, les messages reçus pendant ce chargement (environ une minute) sont livrés sans contrôle de ClamAV, avec les autres contrôles. Sans interruption : prévoyez 6 Go de mémoire.') }}
   </div>
+  {% endcall %}
   {{ f.save() }}
 </form>
 
@@ -49,11 +58,12 @@
   <tbody>{% for b in clam.databases %}<tr><td class="mono">{{ b.name }}</td><td class="num">{{ b.version or '–' }}</td><td class="num">{{ '{:,}'.format(b.signatures).replace(',', '\u202f') if b.signatures else '–' }}</td><td class="nowrap">{{ b.built|timestamp if b.built else '–' }}</td><td class="nowrap">{{ b.modified|timestamp }}</td></tr>{% endfor %}</tbody>
 </table></div></div>
 {% endif %}
-<form method="post" action="{{ url_for('antivirus_save', tab='signatures') }}" class="card form">{{ f.csrf() }}
-  <h2>Mises à jour</h2>
+<form method="post" action="{{ url_for('antivirus_save', tab='signatures') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('Mises à jour', 'Tenir les signatures à jour ?') %}
   {{ f.toggle('updates', 'Télécharger les signatures automatiquement', cfg.updates, 'Depuis database.clamav.net, ou le miroir indiqué ci-dessous.') }}
   {{ f.number('updates_per_day', 'Vérifications par jour', cfg.updates_per_day, 1, 24) }}
-  <h2>Accès à Internet</h2>
+  {% endcall %}
+  {% call f.step('Internet', 'Comment la passerelle accède-t-elle à Internet ?', "Laissez tout vide si elle y accède directement.") %}
   {{ f.text('mirror', 'Miroir privé', cfg.mirror, "Pour une passerelle sans accès à Internet : un serveur interne tenu à jour avec l'outil cvdupdate de ClamAV. Vide : serveurs publics de ClamAV.", placeholder='https://miroir.exemple.fr/clamav') }}
   <div class="grid">
     {{ f.text('proxy_host', 'Proxy HTTP', cfg.proxy_host, placeholder='proxy.exemple.fr') }}
@@ -61,8 +71,10 @@
     {{ f.text('proxy_user', 'Utilisateur du proxy', cfg.proxy_user) }}
   </div>
   {{ f.secret('proxy_password', 'Mot de passe du proxy', 'proxy_password' in state.secrets) }}
-  <h2>Bases supplémentaires</h2>
-  {{ f.lines('custom_urls', 'Adresses de bases de signatures', cfg.custom_urls, "Une adresse par ligne, vers un fichier .ndb, .hdb, .ldb, .cvd, .yar… Chaque base occupe de la mémoire et peut provoquer de fausses alertes : n'ajoutez que des sources que vous connaissez.", 4, 'https://signatures.exemple.fr/societe.ndb') }}
+  {% endcall %}
+  {% call f.step('Bases', 'Ajouter des bases de signatures ?') %}
+  {{ f.lines('custom_urls', 'Adresses de bases de signatures', cfg.custom_urls, "Adresses de fichiers .ndb, .hdb, .ldb, .cvd, .yar… Chaque base occupe de la mémoire et peut provoquer de fausses alertes : n'ajoutez que des sources que vous connaissez.", 4, 'https://signatures.exemple.fr/societe.ndb', list='url') }}
+  {% endcall %}
   {{ f.save() }}
 </form>
 
@@ -83,20 +95,23 @@
   </table></div>
   {% else %}<p class="muted">Aucune règle personnalisée. Ajoutez les vôtres, ou déposez un fichier .yar publié par un centre de réponse aux incidents.</p>{% endif %}
 </div>
-<form method="post" action="{{ url_for('antivirus_save', tab='yara') }}" class="card form">{{ f.csrf() }}
-  <h2>Effet des règles</h2>
+<form method="post" action="{{ url_for('antivirus_save', tab='yara') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('Effet', 'Que faire quand une règle YARA répond ?') %}
   {{ f.toggle('yara_enabled', 'Appliquer les règles YARA', cfg.yara_enabled, "Elles s'appliquent à chaque fichier, au contenu des archives et au code décodé (macros, scripts, JavaScript des PDF).") }}
   <div class="grid">
     {{ f.select('yara_malicious', 'Règle de gravité « malveillant »', choices.action, cfg.yara_malicious) }}
     {{ f.select('yara_suspicious', 'Règle de gravité « suspect »', choices.suspicious, cfg.yara_suspicious) }}
   </div>
   <p class="hint-text">Une règle de gravité « observation » est seulement notée dans l'analyse du message.</p>
-  <h2>Règles fournies ({{ total - off }} actives sur {{ total }})</h2>
+  {% endcall %}
+  {% call f.step('Règles fournies', 'Quelles règles fournies garder ? (' ~ (total - off) ~ ' actives sur ' ~ total ~ ')') %}
   {% for family, rules in families.items() %}
-  <h3>{{ family }}</h3>
+  <fieldset><legend>{{ family }}</legend>
   {% for r in rules %}<div class="rule-toggle"><input type="checkbox" id="r-{{ r.name }}" name="rules" value="{{ r.name }}"{% if r.name not in cfg.yara_disabled %} checked{% endif %}>
-    <label for="r-{{ r.name }}">{{ r.description }}<span class="rule-name">{{ r.name }}</span></label><span class="pill {{ levels[r.severity] }}">{{ severities[r.severity] }}</span></div>{% endfor %}
+    <label for="r-{{ r.name }}">{{ r.description }} <span class="rule-name">{{ r.name }}</span></label><span class="pill {{ levels[r.severity] }}">{{ severities[r.severity] }}</span></div>{% endfor %}
+  </fieldset>
   {% endfor %}
+  {% endcall %}
   {{ f.save() }}
 </form>
 {% endif %}

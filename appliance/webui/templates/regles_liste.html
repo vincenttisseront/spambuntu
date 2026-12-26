@@ -19,24 +19,28 @@
 </section>
 
 {% if can('config.write') %}
-<div class="lists-grid">
-<form method="post" action="{{ url_for('rules_list_add', ident=item.id) }}" class="card form">{{ f.csrf() }}
-  <h2>Ajouter des entrées</h2>
-  {{ f.lines('entries', 'Entrées', '', 'Une par ligne. Un commentaire peut suivre après « # ».', 4, {'senders': 'client.fr  # partenaire historique', 'domains': 'concurrent.example', 'ip': '203.0.113.0/24', 'words': 'virement urgent'}.get(item.kind, 'pirate@evil.example  # campagne de juin')) }}
-  <div class="grid">
-    {{ f.text('comment', 'Commentaire') }}
-    {{ f.text('expires', 'Expire le', '', "Vide : jamais. L'entrée cesse d'agir à la fin de ce jour.", type='date') }}
-  </div>
-  <div class="actions"><button type="submit" class="primary">Ajouter</button></div>
+{% call f.adder('Ajouter des entrées', open=not item.entries) %}
+<form method="post" action="{{ url_for('rules_list_add', ident=item.id) }}" class="form" data-wizard="create">{{ f.csrf() }}
+  {% call f.step('Entrées', 'Quelles entrées ajouter ?', 'Une entrée par ligne ; vous pouvez coller plusieurs lignes d\'un coup.') %}
+  {{ f.lines('entries', 'Entrées', '', 'Le commentaire est facultatif.', 4, {'senders': 'client.fr  # partenaire historique', 'domains': 'concurrent.example', 'ip': '203.0.113.0/24', 'words': 'virement urgent'}.get(item.kind, 'pirate@evil.example  # campagne de juin'), list='entry', required=True) }}
+  {% endcall %}
+  {% call f.step('Durée', 'Commentaire commun et expiration', 'Facultatif : passez à la suite si ces entrées n\'expirent pas.') %}
+  {{ f.text('comment', 'Commentaire commun', hint='Pour les entrées sans commentaire propre.') }}
+  {{ f.text('expires', 'Expire le', '', "Vide : jamais. L'entrée cesse d'agir à la fin de ce jour.", type='date') }}
+  {% endcall %}
+  {{ f.save('Ajouter') }}
 </form>
-<form method="post" action="{{ url_for('rules_list_import', ident=item.id) }}" enctype="multipart/form-data" class="card form">{{ f.csrf() }}
-  <h2>Importer un fichier CSV</h2>
+{% endcall %}
+{% call f.adder('Importer un fichier CSV', symbol='upload') %}
+<form method="post" action="{{ url_for('rules_list_import', ident=item.id) }}" enctype="multipart/form-data" class="form" data-wizard="create">{{ f.csrf() }}
+  {% call f.step('Fichier', 'Quel fichier importer ?') %}
   <div class="field"><label for="f-file">Fichier</label><input id="f-file" type="file" name="file" accept=".csv,.txt,text/csv,text/plain" required aria-describedby="h-file">
     <p class="hint-text" id="h-file">Colonnes : valeur ; commentaire ; expiration (31/01/2027). Seule la première est obligatoire.</p></div>
   {{ f.select('mode', "Que faire des entrées actuelles ?", [('add', 'Les garder et ajouter celles du fichier'), ('replace', 'Les remplacer par celles du fichier')], 'add') }}
-  <div class="actions"><button type="submit">{{ icon('upload') }}Importer</button></div>
+  {% endcall %}
+  {{ f.save('Importer') }}
 </form>
-</div>
+{% endcall %}
 {% endif %}
 
 <form method="get" class="card filters"><div class="filter-main">

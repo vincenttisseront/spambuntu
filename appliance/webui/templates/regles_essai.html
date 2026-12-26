@@ -71,29 +71,25 @@
   conservé, ni appris ; il passe par tous les moteurs actifs, y compris le sandbox et l'IA.</p>
 {% endif %}
 
-<form method="post" action="{{ url_for('rules_test_run') }}" enctype="multipart/form-data" class="card form test-form">{{ f.csrf() }}
-  <h2>{{ 'Nouvel essai' if r else 'Message à tester' }}</h2>
-  <div class="test-grid">
-    <div>
-      <div class="field"><label for="f-file">Fichier .eml</label><input id="f-file" type="file" name="file" accept=".eml,.txt,message/rfc822,text/plain"{% if r and r.origin %} aria-describedby="h-file"{% endif %}>
-        {% if r and r.origin %}<p class="hint-text" id="h-file">Dernier essai : {{ r.origin }}. Choisissez-le à nouveau pour recommencer.</p>{% endif %}</div>
-      <div class="field rg-wide-field"><label for="f-message">ou source complète du message</label>
-        <textarea id="f-message" name="message" rows="14" spellcheck="false" autocomplete="off" placeholder="{{ sample }}">{{ form.message }}</textarea>
-        <p class="hint-text">En-têtes compris (« Afficher la source » dans votre messagerie).</p></div>
-    </div>
-    <div>
-      {{ f.text('ip', "Adresse IP du serveur d'envoi", form.ip or '', "Une adresse d'un réseau de confiance fait évaluer les règles sortantes.", placeholder='203.0.113.10') }}
-      {{ f.text('sender', "Expéditeur d'enveloppe", form.sender or '', placeholder='expediteur@exemple.org') }}
-      {{ f.text('rcpts', 'Destinataires', form.rcpts or '', "Plusieurs adresses possibles, séparées par des virgules.", placeholder='marie@' ~ domain) }}
-      <details{% if form.helo or form.hostname or form.user %} open{% endif %}><summary>Plus de détails</summary>
-        {{ f.text('hostname', "Nom DNS du serveur d'envoi", form.hostname or '', placeholder='mail.exemple.org') }}
-        {{ f.text('helo', 'Nom annoncé (HELO)', form.helo or '', placeholder='mail.exemple.org') }}
-        {{ f.text('user', 'Compte authentifié', form.user or '', "Un compte fait évaluer les règles sortantes.", placeholder='marie') }}
-      </details>
-      <p class="muted small">Ce qui reste vide est repris des en-têtes du message.</p>
-    </div>
-  </div>
-  <div class="actions"><button type="submit" class="primary">{{ icon('play') }}Analyser</button></div>
+<form method="post" action="{{ url_for('rules_test_run') }}" enctype="multipart/form-data" class="card form" data-wizard="create">{{ f.csrf() }}
+  {% call f.step('Message', 'Quel message analyser ?' if not r else 'Nouvel essai : quel message analyser ?', 'Déposez un fichier .eml, ou collez la source complète du message.') %}
+  <div class="field"><label for="f-file">Fichier .eml</label><input id="f-file" type="file" name="file" accept=".eml,.txt,message/rfc822,text/plain"{% if r and r.origin %} aria-describedby="h-file"{% endif %}>
+    {% if r and r.origin %}<p class="hint-text" id="h-file">Dernier essai : {{ r.origin }}. Choisissez-le à nouveau pour recommencer.</p>{% endif %}</div>
+  <div class="field rg-wide-field"><label for="f-message">ou source complète du message</label>
+    <textarea id="f-message" name="message" rows="14" data-either="file" spellcheck="false" autocomplete="off" placeholder="{{ sample }}" aria-describedby="h-message">{{ form.message }}</textarea>
+    <p class="hint-text" id="h-message">En-têtes compris (« Afficher la source » dans votre messagerie). Le fichier l'emporte si vous donnez les deux.</p></div>
+  {% endcall %}
+  {% call f.step('Envoi', 'D\'où vient-il, et pour qui ?', 'Tout est facultatif : ce qui reste vide est repris des en-têtes du message.') %}
+  {{ f.text('ip', "Adresse IP du serveur d'envoi", form.ip or '', "Une adresse d'un réseau de confiance fait évaluer les règles sortantes.", placeholder='203.0.113.10') }}
+  {{ f.text('sender', "Expéditeur d'enveloppe", form.sender or '', placeholder='expediteur@exemple.org') }}
+  {{ f.lines('rcpts', 'Destinataires', (form.rcpts or '')|replace(', ', '\n'), rows=2, placeholder='marie@' ~ domain, list='address') }}
+  <details{% if form.helo or form.hostname or form.user %} open{% endif %}><summary>Plus de détails</summary>
+    {{ f.text('hostname', "Nom DNS du serveur d'envoi", form.hostname or '', placeholder='mail.exemple.org') }}
+    {{ f.text('helo', 'Nom annoncé (HELO)', form.helo or '', placeholder='mail.exemple.org') }}
+    {{ f.text('user', 'Compte authentifié', form.user or '', "Un compte fait évaluer les règles sortantes.", placeholder='marie') }}
+  </details>
+  {% endcall %}
+  {{ f.save('Analyser') }}
 </form>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='rules.js') }}"></script>{% endblock %}

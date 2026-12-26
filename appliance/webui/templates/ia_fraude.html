@@ -11,11 +11,14 @@
 {% if cfg.sender_mode == 'off' %}<div class="banner warning" role="status">Rien n'est observé pour le moment : activez d'abord le <a href="{{ url_for('ai_senders') }}">contexte de l'expéditeur</a>, au moins en observation.</div>{% endif %}
 {% if not banners and 'banner' in (cfg.iban_action, cfg.thread_action) %}<div class="banner warning" role="status">Les bannières sont désactivées : le message est livré sans avertissement. Activez-les dans la page <a href="{{ url_for('banners_page') }}">Bannières</a>.</div>{% endif %}
 {% set effects = [('observe', 'Journal seulement : noté, sans effet sur le message'), ('signal', "Signal seulement : suit l'effet choisi pour le contexte de l'expéditeur"), ('banner', "Bannière : un avertissement dans le message ; l'indice compte aussi dans le score d'usurpation"), ('quarantine', 'Quarantaine : le message attend votre décision')] %}
-<form method="post" action="{{ url_for('ai_fraud_save') }}" class="card form">{{ f.csrf() }}
-  <h2>Réglages</h2>
+<form method="post" action="{{ url_for('ai_fraud_save') }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('IBAN', 'Que faire d\'un IBAN inhabituel ?') %}
   {{ f.select('iban_action', 'IBAN inhabituel', [('observe', "Imitateurs au journal seulement ; un nouvel IBAN d'un correspondant suit l'effet du contexte de l'expéditeur")] + effects[1:], cfg.iban_action, "Un IBAN différent de ceux du correspondant, ou envoyé par une adresse qui l'imite. Lu dans le texte et dans les pièces jointes PDF, Word, Excel, OpenDocument et texte ; un IBAN dessiné dans une image n'est pas vu.") }}
-  {{ f.select('thread_action', 'Échange repris par un imitateur', effects, cfg.thread_action, "Réponse à un message que la passerelle a vu passer, depuis un domaine ressemblant ou sous le nom d'un participant.") }}
   {{ f.number('iban_trust_days', 'Croire un nouvel IBAN non contesté après', cfg.iban_trust_days, 0, 365, unit='jours', hint="0 : jamais sans votre confirmation. L'IBAN envoyé par une adresse imitatrice n'est jamais cru sans elle.") }}
+  {% endcall %}
+  {% call f.step('Échanges', 'Que faire d\'un échange repris par un imitateur ?') %}
+  {{ f.select('thread_action', 'Échange repris par un imitateur', effects, cfg.thread_action, "Réponse à un message que la passerelle a vu passer, depuis un domaine ressemblant ou sous le nom d'un participant.") }}
+  {% endcall %}
   {% if can('config.write') %}{{ f.save() }}{% endif %}
 </form>
 <section class="card"><h2>IBAN à vérifier</h2>

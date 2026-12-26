@@ -42,6 +42,13 @@
 </fieldset>
 {%- endmacro %}
 
+{# Formulaire d'ajout replié sur une page de liste : {% call f.adder('Ajouter une exception', open=error) %}<form class="form" data-wizard="create">…</form>{% endcall %} #}
+{% macro adder(label, open=False, id='', symbol='plus') -%}
+<details class="card add-card"{% if id %} id="{{ id }}"{% endif %}{% if open %} open{% endif %}><summary>{{ icon(symbol) }}{{ label }}</summary>
+{{ caller() }}
+</details>
+{%- endmacro %}
+
 {# choices : [(valeur, libellé)] #}
 {% macro select(name, label, choices, value, hint='') -%}
 <div class="field"><label for="f-{{ name }}">{{ label }}</label>
@@ -59,9 +66,9 @@
 <label class="check"><input type="checkbox" name="{{ name }}" value="{{ value }}"{% if checked %} checked{% endif %}> {{ label }}</label>
 {%- endmacro %}
 
-{% macro lines(name, label, value, hint='', rows=4, placeholder='', list='') -%}
+{% macro lines(name, label, value, hint='', rows=4, placeholder='', list='', required=False) -%}
 <div class="field"><label for="f-{{ name }}">{{ label }}</label>
-<textarea id="f-{{ name }}" name="{{ name }}" rows="{{ rows }}"{% if list %} data-list="{{ list }}"{% endif %} spellcheck="false" autocomplete="off"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if hint %} aria-describedby="h-{{ name }}"{% endif %}>{{ value if value is string else value|join('\n') }}</textarea>
+<textarea id="f-{{ name }}" name="{{ name }}" rows="{{ rows }}"{% if list %} data-list="{{ list }}"{% endif %}{% if required %} required{% endif %} spellcheck="false" autocomplete="off"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if hint %} aria-describedby="h-{{ name }}"{% endif %}>{{ value if value is string else value|join('\n') }}</textarea>
 {% if hint %}<p class="hint-text" id="h-{{ name }}">{{ hint }}</p>{% endif %}</div>
 {%- endmacro %}
 

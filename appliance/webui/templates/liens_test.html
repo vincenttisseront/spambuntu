@@ -6,10 +6,11 @@
 <h1>Tester un lien</h1>
 {{ f.tabs(tabs, tab) }}
 {{ f.form_error(error) }}
-<form method="post" class="card form">{{ f.csrf() }}
-  <h2>Analyser une adresse</h2>
-  {{ f.text('url', 'Adresse du lien', url, 'Collez l\'adresse copiée du message (clic droit, « Copier l\'adresse du lien »).', placeholder='https://', mono=True) }}
+<form method="post" class="card form" data-wizard="create">{{ f.csrf() }}
+  {% call f.step('Adresse', 'Quelle adresse analyser ?') %}
+  {{ f.text('url', 'Adresse du lien', url, 'Collez l\'adresse copiée du message (clic droit, « Copier l\'adresse du lien »).', placeholder='https://', mono=True, required=True) }}
   {{ f.toggle('explore', 'Visiter la page', explore, 'La passerelle ouvre le lien, même si l\'exploration est désactivée : le site saura que l\'adresse a été ouverte.') }}
+  {% endcall %}
   {{ f.save('Analyser') }}
 </form>
 {% if result %}

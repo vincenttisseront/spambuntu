@@ -56,33 +56,30 @@
 </section>
 {% endif %}
 
-<form method="post" action="{{ (url_for('rule_create', sens='sortant') if out else url_for('rule_create')) if creating else url_for('rule_update', rule_id=original_id) }}" class="form rule-form"
+<form method="post" action="{{ (url_for('rule_create', sens='sortant') if out else url_for('rule_create')) if creating else url_for('rule_update', rule_id=original_id) }}" class="card form rule-form" data-wizard="{{ 'create' if creating else 'edit' }}"
       data-rule-form data-catalog="{{ catalog|tojson|forceescape }}" data-check="{{ url_for('rule_check', sens='sortant') if out else url_for('rule_check') }}">
   {{ f.csrf() }}<input type="hidden" name="original_id" value="{{ original_id or '' }}">
 
-  <section class="card">
-  <h2>Identification</h2>
+  {% call f.step('Nom', 'Comment s\'appelle cette règle ?', 'Le nom technique apparaît dans l\'en-tête X-Spambuntu-Rule, la quarantaine et le journal ; la description, dans la liste des règles.') %}
   <div class="grid">
-    <label>Classification
-      <input name="id" value="{{ rule.id }}" maxlength="40" pattern="[a-z][a-z0-9_]{2,39}" required spellcheck="false" autocomplete="off" title="Minuscules, chiffres et _"
-             placeholder="{{ 'outbound_facture' if out else 'inbound_facture' }}" {% if protected or locked %}readonly{% endif %}></label>
-    <label>Description
-      <input name="description" value="{{ rule.description }}" maxlength="80" required autocomplete="off" placeholder="Courrier de facturation douteux"></label>
-    {% if not always_on %}<label class="rank-field">Rang dans la liste
-      <input name="position" type="number" min="1" max="{{ position_max }}" value="{{ position }}"></label>{% endif %}
+    <div class="field"><label for="f-description">Description</label>
+      <input id="f-description" name="description" value="{{ rule.description }}" maxlength="80" required autocomplete="off" placeholder="Courrier de facturation douteux"></div>
+    <div class="field"><label for="f-id">Nom technique</label>
+      <input id="f-id" name="id" value="{{ rule.id }}" maxlength="40" pattern="[a-z][a-z0-9_]{2,39}" required spellcheck="false" autocomplete="off" title="Trois caractères au moins : minuscules, chiffres et _, en commençant par une lettre" aria-describedby="h-id"
+             placeholder="{{ 'outbound_facture' if out else 'inbound_facture' }}" {% if protected or locked %}readonly{% endif %}>
+      <p class="hint-text" id="h-id">{% if protected or locked %}Règle fournie avec l'appliance : son nom technique ne change pas.{% else %}Minuscules, chiffres et _.{% endif %}</p></div>
+    {% if not always_on %}{{ f.number('position', 'Rang dans la liste', position, 1, position_max, hint='La première règle qui correspond décide.') }}{% endif %}
   </div>
-  <p class="muted small">La classification est l'identifiant technique : minuscules, chiffres et <code>_</code>. Elle apparaît dans l'en-tête <code>X-Spambuntu-Rule</code>, la quarantaine et le journal.
-    {% if protected or locked %}Cette règle est fournie avec l'appliance : sa classification ne change pas.{% endif %}</p>
   {% if always_on %}
   <p class="muted small">Cette règle est toujours active et toujours la dernière : elle livre tout ce qu'aucune autre règle n'a retenu.</p>
   {% else %}
   {{ f.toggle('enabled', 'Règle active', rule.enabled) }}
   {{ f.toggle('observe', 'Observation seulement', rule.observe, "La règle compte les messages concernés (colonne « 24 h » de la liste), mais ne change rien à leur sort. Utile avant de rejeter ou de supprimer.") }}
   {% endif %}
-  </section>
+  {% endcall %}
 
-  <section class="card">
-  <h2>Condition</h2>
+  {% call f.step('Conditions', 'Quels messages sont concernés ?') %}
+  <div data-review="no">
   {% if locked %}
   <div class="locked-conds">
     {{ description_text }}
@@ -104,14 +101,11 @@
     séparés par des virgules ; jour et heure « lun-ven 08:00-18:00 » ; contenu sensible « iban, card, nir ; min 2 ». Laissez vides les lignes inutilisées.</p>
     <details><summary>Valeurs acceptées par les champs à choix</summary><dl class="facts">{% for key, field in catalog.fields.items() if field.choices and field.choices|length < 30 %}<dt>{{ field.label }}</dt><dd>{% for c in field.choices %}{{ c[0] }} ({{ c[1] }}){{ ', ' if not loop.last }}{% endfor %}</dd>{% endfor %}<dt>Listes</dt><dd>{% for l in catalog.lists %}{{ l.id }} ({{ l.name }}){{ ', ' if not loop.last }}{% endfor %}</dd></dl></details></noscript>
   {% endif %}
-  </section>
+  </div>
+  {% endcall %}
 
-  <section class="card">
-  <h2>Action</h2>
-  <label class="disposition">Quand la règle s'applique
-    <select name="disposition">
-      {% for key, label in dispositions %}<option value="{{ key }}" {% if rule.disposition == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
-    </select></label>
+  {% call f.step('Action', 'Que faire de ces messages ?') %}
+  {{ f.select('disposition', "Quand la règle s'applique", dispositions, rule.disposition) }}
   {% if not quarantine_enabled %}<p class="muted small" data-show-if="disposition=quarantine">La quarantaine est désactivée dans « Messagerie » : le message sera marqué à la place.</p>{% endif %}
   <div class="folder-block" data-show-if="disposition=quarantine">
     <div class="field"><label for="f-folder">Dossier de quarantaine</label>
@@ -124,14 +118,15 @@
     {{ f.text('message', "Message renvoyé au serveur d'envoi", rule.message or '', "Facultatif. L'expéditeur le lira dans l'avis de non-remise ; les accents sont retirés à l'envoi.", placeholder='Pièce jointe refusée, écrivez à postmaster@exemple.fr') }}
   </div>
   <div data-show-if="disposition=redirect">
-    {{ f.text('redirect', 'Rediriger vers', (rule.redirect or [])|join(', '), 'Une ou plusieurs adresses (5 au plus). Les destinataires d\'origine ne reçoivent rien.', placeholder='securite@' ~ (domains[0] if domains else 'exemple.fr')) }}
+    {{ f.lines('redirect', 'Rediriger vers', rule.redirect or [], 'Cinq adresses au plus. Les destinataires d\'origine ne reçoivent rien.', 2, list='address', placeholder='securite@' ~ (domains[0] if domains else 'exemple.fr')) }}
   </div>
   <p class="banner warning" data-show-if="disposition=discard">Le serveur d'envoi croit le message remis, personne n'est prévenu et rien n'est conservé. Réservez cette action à ce qui est certain, après une période d'observation.</p>
   <p class="muted small" data-show-if="disposition=defer">Un serveur ordinaire réessaie pendant plusieurs jours, puis prévient l'expéditeur si la règle s'applique toujours.</p>
-  </section>
+  {% endcall %}
 
-  <section class="card" data-show-if="disposition=deliver|tag|redirect|continue">
-  <h2>Modifier le message livré</h2>
+  {% call f.step('Message livré', 'Faut-il modifier le message livré ?', 'Tout est facultatif.') %}
+  <p class="muted" data-show-if="disposition=quarantine|reject|defer|discard">Avec l'action choisie, le message n'est pas livré : il n'y a rien à modifier ici.</p>
+  <div data-show-if="disposition=deliver|tag|redirect|continue">
   <div class="grid">
     {{ f.text('subject_prefix', "Texte ajouté devant l'objet", rule.subject_prefix or '', placeholder='[EXTERNE]') }}
     {% if banners is not none %}{{ f.select('banner', 'Bannière', [('', 'Aucune')] + banners + ([(rule.banner, rule.banner ~ ' (introuvable)')] if rule.banner and rule.banner not in banners|map('first')|list else []), rule.banner or '') }}
@@ -139,19 +134,19 @@
   </div>
   <div class="grid">
     {{ f.select('strip', 'Pièces jointes à retirer', [('', 'Aucune'), ('all', 'Toutes'), ('ext', 'Celles dont l\'extension est…')], 'all' if rule.strip == 'all' else ('ext' if rule.strip else '')) }}
-    <div data-show-if="strip=ext">{{ f.text('strip_ext', 'Extensions', (rule.strip|join(', ')) if rule.strip and rule.strip != 'all' else '', placeholder='exe, js, iso') }}</div>
+    <div data-show-if="strip=ext">{{ f.lines('strip_ext', 'Extensions', rule.strip if rule.strip and rule.strip != 'all' else [], rows=2, placeholder='exe', list='extension') }}</div>
   </div>
   <p class="muted small">Une archive est retirée en entier si elle contient un fichier de ce type. Ces changements ne concernent que les messages livrés.</p>
-  {{ f.text('bcc', 'Copie cachée à', (rule.bcc or [])|join(', '), "Les destinataires ne la voient pas. Si cette adresse refuse la copie, l'expéditeur reçoit un avis qui la mentionne : utilisez une boîte fiable.", placeholder='archives@' ~ (domains[0] if domains else 'exemple.fr')) }}
-  </section>
+  {{ f.lines('bcc', 'Copie cachée à', rule.bcc or [], "Les destinataires ne la voient pas. Si cette adresse refuse la copie, l'expéditeur reçoit un avis qui la mentionne : utilisez une boîte fiable.", 2, list='address', placeholder='archives@' ~ (domains[0] if domains else 'exemple.fr')) }}
+  </div>
+  {% endcall %}
 
-  <section class="card">
-  <h2>Prévenir et étiqueter</h2>
-  {{ f.text('notify', "Prévenir l'administrateur à", (rule.notify or [])|join(', '), "Une alerte par courriel, sans le contenu du message. Les suivantes sont regroupées par quart d'heure.", placeholder='admin@' ~ (domains[0] if domains else 'exemple.fr')) }}
+  {% call f.step('Alerte', 'Qui prévenir, et comment étiqueter le message ?', 'Tout est facultatif.') %}
+  {{ f.lines('notify', "Prévenir l'administrateur à", rule.notify or [], "Une alerte par courriel, sans le contenu du message. Les suivantes sont regroupées par quart d'heure.", 2, list='address', placeholder='admin@' ~ (domains[0] if domains else 'exemple.fr')) }}
   {{ f.toggle('external', "Autoriser l'envoi hors de mes domaines", rule.external, "Nécessaire si une redirection, une copie ou une alerte part vers une adresse extérieure" ~ (" à " ~ domains|join(', ') if domains and domains|length < 5 else "") ~ ".") }}
   <details class="more-headers" {% if rule.headers or rule.remove_headers or not rule.explain %}open{% endif %}><summary>En-têtes du message</summary>
     {{ f.toggle('explain', 'Ajouter X-Spambuntu-Rule et X-Spambuntu-Scores', rule.explain, "Recommandé : le destinataire de votre serveur peut retrouver la règle appliquée.") }}
-    <fieldset data-grow="Ajouter un en-tête"><legend class="field-legend">En-têtes ajoutés</legend>
+    <fieldset data-grow="Ajouter un en-tête" data-review="rows" aria-label="En-têtes ajoutés"><legend class="field-legend">En-têtes ajoutés</legend>
       {% for h in headers %}
       <div class="hdr-row">
         <input name="hdr_name_{{ loop.index0 }}" value="{{ h.name }}" maxlength="50" autocomplete="off" spellcheck="false" placeholder="X-Mon-En-Tete" aria-label="Nom de l'en-tête {{ loop.index }}">
@@ -160,18 +155,20 @@
       {% endfor %}
     </fieldset>
     <p class="muted small">Leur nom commence par <code>X-</code>. Un en-tête de même nom envoyé par l'expéditeur est remplacé.</p>
-    {{ f.text('remove_headers', 'En-têtes retirés', (rule.remove_headers or [])|join(', '), "Par exemple Disposition-Notification-To (demande d'accusé de lecture) ou X-Originating-IP. Les en-têtes indispensables ne peuvent pas être retirés.") }}
+    {{ f.lines('remove_headers', 'En-têtes retirés', rule.remove_headers or [], "Par exemple Disposition-Notification-To (demande d'accusé de lecture) ou X-Originating-IP. Les en-têtes indispensables ne peuvent pas être retirés.", 2, 'X-Originating-IP', list='header') }}
   </details>
-  </section>
+  {% endcall %}
 
-  <section class="card rule-summary" aria-live="polite" data-summary hidden>
-    <h2>Résumé</h2>
-    <p data-sentence></p>
-    <p class="row-error" data-summary-error hidden></p>
-    <ul class="bullets warnings" data-warnings hidden></ul>
-  </section>
+  <fieldset data-step="Vérifier" data-review-step><legend>Vérifiez la règle</legend>
+    <div class="rule-summary" aria-live="polite" data-summary hidden>
+      <p data-sentence></p>
+      <p class="row-error" data-summary-error hidden></p>
+      <ul class="bullets warnings" data-warnings hidden></ul>
+    </div>
+    <noscript><p class="muted small">Le serveur contrôle la règle à l'enregistrement.</p></noscript>
+  </fieldset>
 
-  <div class="actions sticky-actions">
+  <div class="actions form-actions">
     {% if can('config.write') %}<button type="submit" class="primary">{{ 'Ajouter la règle' if creating else 'Enregistrer' }}</button>
     {% if not out %}<button type="submit" formaction="{{ url_for('rule_replay') }}">Rejouer sur 30 jours</button>{% endif %}{% endif %}
     <a class="btn" href="{{ url_for('rules_out_page') if out else url_for('rules_page') }}">Annuler</a>
