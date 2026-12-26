@@ -130,7 +130,7 @@ Il lit les rapports et le DNS, et ne publie rien : vous recopiez l'enregistremen
 * **Sources** : « C'est nous » donne la correction adaptée à ce que les destinataires ont vu (signature au nom du prestataire, SPF non aligné, clé invalide, aucune preuve). Une source
   inconnue de moins de 20 messages et de moins de 1 % du total ne bloque pas l'étape : elle est comptée à part.
 * **Retour en arrière** : si un service légitime échoue sous `quarantine` ou `reject`, l'assistant propose l'enregistrement de l'étape précédente.
-* **Faux rapports** : l'adresse est publique. Seuls valident une étape les fichiers que vous déposez et les rapports envoyés, preuve DMARC à l'appui, par Google, Microsoft, Yahoo, Amazon SES, Mail.ru, Comcast,
+* **Faux rapports** : l'adresse est publique. Le retour en arrière n'est conseillé que sur la foi des rapports ci-dessous. Un rapport relayé par un serveur de confiance, sans contrôle DMARC, ne vaut pas preuve : déposez-le. Seuls valident une étape les fichiers que vous déposez et les rapports envoyés, preuve DMARC à l'appui, par Google, Microsoft, Yahoo, Amazon SES, Mail.ru, Comcast,
   GMX, Web.de et Fastmail (liste `KNOWN` de `spambuntu_dmarcguide.py`). Les autres rapports prouvés comptent pour les sources et la conformité : ils peuvent retarder une étape, pas l'accélérer. Supprimez un rapport douteux
   dans « Rapports reçus ».
 * **`pct` n'est plus proposé** : la norme DMARC de 2026 (RFC 9989) l'a retiré. Un destinataire à jour l'ignore et applique la politique à tous les messages : une « quarantaine à 25 % » n'est donc plus progressive. Un `pct` ou

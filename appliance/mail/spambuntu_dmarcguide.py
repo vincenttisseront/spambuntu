@@ -47,6 +47,13 @@ def _summary(found: list) -> tuple:
     return total, passed, round(100 * passed / total, 1) if total else 0.0
 
 
+def _failures(found: list, total: int) -> tuple:
+    """(sources non conformes, celles d'entre elles qui sont à identifier)"""
+    limit = max(NOISE_COUNT, total * NOISE_SHARE)
+    failing = [s for s in found if s["passed"] < s["total"] * MIN_RATE / 100]
+    return failing, [s for s in failing if not s["decision"] and s["total"] - s["passed"] >= limit]
+
+
 def evidence(db, domain: str, now: float, days: int = DAYS) -> dict:
     """Ce que les rapports prouvent sur un domaine. Les rapports dont l'expéditeur n'est pas prouvé sont écartés."""
     since = reports._since(days, now)                        # noqa: SLF001 - même découpage en jours que les autres vues
@@ -55,15 +62,20 @@ def evidence(db, domain: str, now: float, days: int = DAYS) -> dict:
     trusted = [r for r in proven if _known(r)]
     everything = reports.sources(db, since, domain, [r["id"] for r in proven])
     total, passed, rate = _summary(everything)
-    sure_total, _, sure_rate = _summary(reports.sources(db, since, domain, [r["id"] for r in trusted])) if len(trusted) != len(proven) else (total, passed, rate)
-    limit = max(NOISE_COUNT, total * NOISE_SHARE)
-    failing = [s for s in everything if s["passed"] < s["total"] * MIN_RATE / 100]
-    unknown = [s for s in failing if not s["decision"] and s["total"] - s["passed"] >= limit]
+    surest = reports.sources(db, since, domain, [r["id"] for r in trusted]) if len(trusted) != len(proven) else everything
+    sure_total, _, sure_rate = _summary(surest)
+    # Jugé deux fois, avec et sans les rapports d'inconnus : des millions de faux succès ne doivent pas noyer un échec réel.
+    failing, unknown = _failures(everything, total)
+    if surest is not everything:
+        more, notable = _failures(surest, sure_total)
+        failing += [s for s in more if s["key"] not in {f["key"] for f in failing}]
+        unknown += [s for s in notable if s["key"] not in {u["key"] for u in unknown}]
     return {
         "total": total, "passed": passed, "rate": min(rate, sure_rate) if sure_total else rate, "days": len({r["day"] for r in trusted}), "sure_total": sure_total,
         "refused": len(rows) - len(proven), "others": len(proven) - len(trusted), "reporters": sorted({r["org"] for r in trusted})[:12],
+        "sure_fix": [s for s in _failures(surest, sure_total)[0] if s["decision"] == "legit"],
         "unknown": unknown[:MAX_LISTED], "fix": [s for s in failing if s["decision"] == "legit"][:MAX_LISTED],
-        "noise": sum(s["total"] - s["passed"] for s in failing if not s["decision"] and s not in unknown), "spoofed": sum(s["total"] - s["passed"] for s in everything if s["decision"] == "spoof"),
+        "noise": sum(s["total"] - s["passed"] for s in failing if not s["decision"] and s["key"] not in {u["key"] for u in unknown}), "spoofed": sum(s["total"] - s["passed"] for s in everything if s["decision"] == "spoof"),
         "policies": [(r["day"], r["p"], r["pct"]) for r in trusted],
     }
 
@@ -153,7 +165,8 @@ def assess(db, domain: str, published: dict | None, address: str, now: float) ->
         if published is not None:
             out["next"] = {**record("none"), "stage": "observe", "ready": True}
         return out
-    broken = [s for s in proof["fix"] if s["total"] - s["passed"] >= max(5, proof["total"] * 0.005)]
+    # Revenir en arrière affaiblit la protection : seuls les rapports sûrs peuvent le conseiller, sinon un faux rapport ferait lever p=reject.
+    broken = [s for s in proof["sure_fix"] if s["total"] - s["passed"] >= max(5, proof["sure_total"] * 0.005)]
     if stage in BACK and broken and published is not None:
         out["back"] = {**record(BACK[stage]), "stage": {"none": "observe"}.get(BACK[stage], BACK[stage]), "sources": [s["key"] for s in broken][:5], "lost": sum(s["total"] - s["passed"] for s in broken)}
     if stage not in NEXT:
@@ -162,7 +175,7 @@ def assess(db, domain: str, published: dict | None, address: str, now: float) ->
     plural = lambda n, one, many: f"{n} {one if n < 2 else many}"                                                # noqa: E731
     say("reports", proof["days"], f"Rapports de grands destinataires reçus ({', '.join(proof['reporters'][:4])})" if proof["reporters"] else "Aucun rapport d'un grand destinataire (Google, Microsoft, Yahoo…) pour l'instant")
     say("time", held >= MIN_DAYS, f"{plural(held, 'jour', 'jours')} de rapports avec la politique actuelle, sur {MIN_DAYS} attendus")
-    say("volume", proof["total"], f"{plural(proof['total'], 'message vu', 'messages vus')} par les destinataires en {DAYS} jours, hors usurpations")
+    say("volume", proof["sure_total"], f"{plural(proof['total'], 'message vu', 'messages vus')} par les destinataires en {DAYS} jours, hors usurpations")
     say("known", not proof["unknown"], "Toutes les sources notables sont identifiées" if not proof["unknown"] else f"{plural(len(proof['unknown']), 'source', 'sources')} à identifier : est-ce vous, ou une usurpation ?")
     say("fixed", not proof["fix"], "Tous vos services identifiés sont conformes" if not proof["fix"] else f"{plural(len(proof['fix']), 'service légitime échoue', 'services légitimes échouent')} encore")
     say("rate", proof["total"] and proof["rate"] >= MIN_RATE, f"{proof['rate']:g} % de conformité, sur {MIN_RATE:g} % attendus".replace(".", ","))

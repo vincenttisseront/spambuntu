@@ -316,12 +316,14 @@ def ingest(data: bytes, db, conf: dict, now: float | None = None) -> dict:
         # Le premier en-tête est celui que la passerelle vient d'ajouter ; ceux de l'expéditeur sont plus bas.
         # « none » seul : message interne, remis par la passerelle elle-même ou par un réseau de confiance.
         checked = " ".join(str(message.get("Authentication-Results", "")).lower().split())
-        verified = int("dmarc=pass" in checked or bool(re.fullmatch(r"[^;]+; none", checked)))
+        # Chaque résultat DMARC doit être « pass » : l'adresse d'enveloppe, choisie par l'expéditeur, y est recopiée et peut contenir « dmarc=pass ».
+        proven = {"pass"} == set(re.findall(r";\s*dmarc\s*=\s*(\w+)", checked))
+        verified = int(proven or bool(re.fullmatch(r"[^;]+; none", checked)))
         if len(data) > MAX_MESSAGE:
             refused = ["message trop volumineux"]
         else:
             stored, refused = add_files(db, message_files(message), "mail", conf.get("domains", []), verified, now,
-                                        _host(email.utils.parseaddr(sender)[1].rpartition("@")[2]))         # prouvé par DMARC si « verified »
+                                        _host(email.utils.parseaddr(sender)[1].rpartition("@")[2]) if proven else "")      # un message interne ne prouve pas qu'il vient de Google
     except (ValueError, LookupError, TypeError, AttributeError, RecursionError, MemoryError) as exc:
         refused.append(f"message illisible ({type(exc).__name__})")
     if not stored and not refused:

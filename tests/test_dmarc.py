@@ -325,6 +325,33 @@ def test_forged_reports_never_make_the_guide_advance(db):
     assert situation(db)["rate"] == 50.0
 
 
+def test_forged_successes_do_not_turn_a_real_failure_into_noise(db):
+    feed(db, 30, [row(count=990), row(ip="198.51.100.5", count=12, dkim="fail", spf="fail")])            # 98,8 % : seule la source inconnue bloque
+    assert failing(situation(db)) == ["known"]
+    feed(db, 30, [row(count=900000), row(ip="198.51.100.5", count=9000)], org="yahoo", sender="pirate.test")
+    s = situation(db)
+    assert failing(s) == ["known"] and not s["next"]["ready"] and s["noise"] == 0
+
+
+def test_a_forged_report_never_asks_to_lower_the_policy(db):
+    record = f"v=DMARC1; p=reject; {RUA}"
+    feed(db, 28, [row(count=50), row(ip="198.51.100.5", count=50)], policy="reject")
+    dmarc.classify(db, "198.51.100.0/24", "legit", NOW)
+    feed(db, 28, [row(ip="198.51.100.5", count=5000, dkim="fail", spf="fail", disposition="reject")], policy="reject", sender="pirate.test")
+    s = situation(db, record)
+    assert s["back"] is None and s["fix"]                                       # le service reste affiché, sans conseil d'affaiblir la protection
+
+
+@pytest.mark.parametrize("auth, verified, kept", [
+    ("gw; dkim=none; dmarc=none; spf=pass (gw: domain of dmarc=pass@pirate.test designates 192.0.2.1 as permitted sender) smtp.mailfrom=dmarc=pass@pirate.test", 0, ""),
+    ('gw; dkim=none; dmarc=none; spf=pass smtp.mailfrom="x; dmarc=pass"@pirate.test', 0, ""),
+    ("gw; dkim=pass header.d=google.com; dmarc=pass (policy=reject) header.from=google.com; spf=pass smtp.mailfrom=google.com", 1, "google.com"),
+    ("gw; none", 1, "")])
+def test_the_proof_is_the_gateway_verdict_not_a_copied_address(db, auth, verified, kept):
+    assert dmarc.ingest(message(gzip.compress(xml()), auth=auth), db, CONF, NOW)["stored"]
+    assert tuple(db.execute("SELECT verified, sender FROM reports").fetchone()) == (verified, kept)
+
+
 def test_guide_advises_to_step_back(db):
     feed(db, 28, [row(count=50), row(ip="198.51.100.5", count=10, dkim="fail", spf="fail", disposition="reject")], policy="reject")
     dmarc.classify(db, "198.51.100.0/24", "legit", NOW)
