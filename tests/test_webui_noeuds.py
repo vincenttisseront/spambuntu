@@ -401,7 +401,7 @@ def test_the_security_role_cannot_open_a_mailbox_nor_touch_a_machine(one):
     """Il modifie les réglages de filtrage ; changer le mot de passe d'une boîte permettrait de la lire."""
     client, token = account(one, "vigie", "security")
     page = client.get(at("/comptes/jean@exemple.fr/modifier")).get_data(as_text=True)
-    assert "Votre rôle permet de consulter" in page and "<fieldset disabled" in page.split('name="password"')[0].rsplit("<form", 1)[1]
+    assert "Votre rôle permet de consulter" in page and '<fieldset class="readonly" disabled>' in page.split('name="password"')[0].rsplit("<form", 1)[1]
     machine = client.get(f"/noeuds/{ONE}").get_data(as_text=True)
     assert "Mettre à jour ce nœud" not in machine and "Rompre l'appairage" in html.unescape(machine)
     one.machines.calls.clear()
