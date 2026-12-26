@@ -18,7 +18,6 @@ import socket
 import subprocess
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from flask import Blueprint, abort, current_app, make_response, redirect, render_template, request, url_for
 
@@ -377,14 +376,9 @@ def create_blueprint(kit) -> Blueprint:
                                apply=apply_state(), **shown)
 
     def mobile_link(hostname: str, address: str) -> str:
-        """Lien absolu : le nom vient des réglages (jamais de l'en-tête Host), le port est celui par lequel
-        l'administrateur joint la console."""
-        try:
-            port = urlsplit(request.host_url).port
-        except ValueError:
-            port = None
-        path = url_for("boites.mobile_profile", token=mobiles.make_token(current_app.config["SECRET_KEY"], address))
-        return f"https://{hostname}{f':{port}' if port else ''}{path}"
+        """Lien absolu : le nom vient des réglages (jamais de l'en-tête Host). Port 443 : nginx transmet cette seule adresse à la console, qui
+        peut être fermée aux autres machines."""
+        return f"https://{hostname}{url_for('boites.mobile_profile', token=mobiles.make_token(current_app.config['SECRET_KEY'], address))}"
 
     @bp.get("/mobile/<token>")
     def mobile_profile(token):

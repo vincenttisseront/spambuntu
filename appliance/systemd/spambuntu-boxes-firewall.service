@@ -8,6 +8,8 @@ Wants=network-pre.target
 Before=network-pre.target shutdown.target
 Conflicts=shutdown.target
 After=local-fs.target systemd-modules-load.service
+# Relancée à chaque ouverture ou fermeture de la console, par l'agent et par l'unité .path : la limite de systemd (cinq en dix secondes) la bloquerait.
+StartLimitIntervalSec=0
 
 [Service]
 # Pas de RemainAfterExit : l'unité doit pouvoir être relancée par spambuntu-boxes-firewall.path.

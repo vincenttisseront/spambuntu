@@ -1,0 +1,47 @@
+[Unit]
+Description=Spambuntu - exécute les ordres signés de la passerelle (nœud Boîtes)
+After=network-online.target spambuntu-boxes-firewall.service
+Wants=network-online.target
+ConditionPathExists=/opt/spambuntu/current/boxes/spambuntu_boxes_orders.py
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/spambuntu/current/boxes/spambuntu_boxes_orders.py
+# Sans appairage, il attend. Après un arrêt imprévu : 2 secondes, puis de plus en plus, jusqu'à 5 minutes.
+Restart=always
+RestartSec=2
+RestartSteps=8
+RestartMaxDelaySec=5min
+# Un ordre en cours se termine : seul l'agent est prévenu, pas les programmes qu'il a lancés (postfix check, copie des comptes du webmail).
+KillMode=mixed
+TimeoutStopSec=3min
+UMask=0022
+# root : il écrit les comptes de Dovecot et les tables de Postfix, recharge ces services et copie les comptes du webmail (runuser vers postgres :
+# changement de compte, et limites reposées par PAM).
+# Tout le reste de la machine est en lecture seule. Le pare-feu, les sauvegardes et la reprise sont lancés par systemd, hors de ces limites.
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_SETUID CAP_SETGID CAP_KILL CAP_AUDIT_WRITE CAP_SYS_RESOURCE
+ProtectSystem=strict
+ReadWritePaths=/etc/spambuntu /etc/postfix /etc/dovecot/spambuntu /var/lib/spambuntu
+ReadWritePaths=-/var/lib/postfix -/var/spool/postfix
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+# netlink : Postfix énumère les interfaces de la machine
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

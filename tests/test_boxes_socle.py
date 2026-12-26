@@ -57,7 +57,7 @@ def test_boxes_role_installs_only_its_parts(boxes):
                      "spambuntu-boxes-backup.service", "spambuntu-boxes-backup.timer",
                      "spambuntu-boxes-migrate-plan.service", "spambuntu-boxes-migrate.service",
                      "spambuntu-boxes-link.service", "spambuntu-boxes-link.path", "spambuntu-boxes-link.timer",
-                     "spambuntu-boxes-update.service", "spambuntu-boxes-update-poll.service", "spambuntu-boxes-update.timer"}
+                     "spambuntu-boxes-update.service", "spambuntu-boxes-update-poll.service", "spambuntu-boxes-update.timer", "spambuntu-boxes-agent.service"}
     wrappers = {p.name for p in (dest / "usr/local/sbin").iterdir()}
     assert wrappers == {"spambuntu-update", "spambuntu-passwd", "spambuntu-boxes", "spambuntu-boxes-firewall",
                         "spambuntu-boxes-backup", "spambuntu-boxes-migrate", "spambuntu-boxes-link", "spambuntu-accounts", "spambuntu-audit", "spambuntu-local"}
@@ -365,6 +365,7 @@ def test_firewall_syntax_is_accepted_by_nft(tmp_path):
 def test_firewall_units_can_be_retriggered_and_do_not_loop_at_boot():
     unit = (ROOT / "appliance/systemd/spambuntu-boxes-firewall.service").read_text()
     assert not re.search(r"^RemainAfterExit", unit, re.M)
+    assert "StartLimitIntervalSec=0" in unit                                # la passerelle ouvre et ferme la console : cinq fois en dix secondes, c'est vite fait
     assert "DefaultDependencies=no" in unit and "Before=network-pre.target" in unit
     path = (ROOT / "appliance/systemd/spambuntu-boxes-firewall.path").read_text()
-    assert "PathChanged=/etc/spambuntu/boxes.json" in path
+    assert "PathChanged=/etc/spambuntu/boxes.json" in path and "PathChanged=/etc/spambuntu/link/link.json" in path

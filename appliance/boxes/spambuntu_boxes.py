@@ -499,23 +499,26 @@ def _lock(state_dir: Path):
         yield
 
 
+def install(cfg: dict, applier: Applier, conf: Path) -> None:
+    """Écrit une configuration validée et l'applique ; en cas d'échec la précédente est remise. À appeler sous le verrou."""
+    previous, group = conf.read_text(encoding="utf-8") if conf.is_file() else None, applier.group("spambuntu")
+    write_atomic(conf, dump_config(cfg), 0o640, group)
+    try:
+        applier.apply(cfg)
+    except BaseException:
+        if previous is None:
+            conf.unlink(missing_ok=True)
+        else:
+            write_atomic(conf, previous, 0o640, group)
+        raise
+
+
 def _apply_request(applier: Applier, conf: Path, request: Path) -> None:
     """Valide la demande, l'installe et l'applique ; en cas d'échec la configuration précédente est remise."""
     st = request_stat(request)          # si la lecture échoue, c'est cette demande-là qui est retirée, pas une suivante
     try:
         data, st = read_request(request)
-        cfg = validate(data)
-        previous = conf.read_text(encoding="utf-8") if conf.is_file() else None
-        group = applier.group("spambuntu")
-        write_atomic(conf, dump_config(cfg), 0o640, group)
-        try:
-            applier.apply(cfg)
-        except BaseException:
-            if previous is None:
-                conf.unlink(missing_ok=True)
-            else:
-                write_atomic(conf, previous, 0o640, group)
-            raise
+        install(validate(data), applier, conf)
     finally:
         # Retirée même après un refus : la console ne doit pas repartir d'une demande rejetée, et elle contient des empreintes.
         discard_request(request, st)
