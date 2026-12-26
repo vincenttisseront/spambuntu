@@ -21,7 +21,7 @@ Il est activé par un nouvel appairage. Un nœud déjà appairé ne change pas :
 Rien n'est jamais rejeté. Les autres politiques par type (macros, archive chiffrée) et le retrait de pièces ne s'appliquent pas entre collègues. Un message envoyé à la fois à une
 boîte et à l'extérieur subit les quatre premières règles, puis vos règles sortantes.
 
-**Ce qui n'est pas détourné :** les réponses d'absence et les redirections Sieve (elles suivent un message déjà passé par la passerelle), les avis de non-remise du nœud. Les alias se développent sur le
+**Ce qui n'est pas détourné :** les réponses d'absence et les redirections Sieve (elles suivent un message déjà passé par la passerelle ; une redirection part au nom du compte qui l'a demandée, qui reçoit donc l'avis si elle échoue), les avis de non-remise du nœud. Les alias se développent sur le
 nœud avant l'envoi. Il n'y a pas de boucle : seule la soumission (ports 465 et 587) est détournée, jamais ce qui arrive par le port 25.
 
 **Passerelle arrêtée.** Le courrier interne attend dans la file du nœud et part à son retour. Au bout de quinze minutes, le tableau de bord le dit et le compte choisi reçoit un courriel, remis
@@ -62,7 +62,7 @@ Page Protection du nœud, « Comptes surveillés ». Désactivé au départ. Cha
 | --- | --- |
 | Envoi en nombre | 200 destinataires en une heure (réglable) ; après sept jours d'historique, aussi un envoi d'au moins 50 destinataires, cinq fois le maximum horaire du mois, dont la moitié à des inconnus de ce compte |
 | Rejets en série | 20 adresses refusées en une heure (réglable), par le nœud, par la passerelle ou par avis de non-remise |
-| Filtre qui expédie | redirection vers une adresse hors des domaines du nœud |
+| Filtre qui expédie | redirection ou notification vers une adresse hors des domaines du nœud, filtres inclus compris ; aussi une destination calculée ou un filtre trop long pour être lu |
 | Filtre qui cache | tout le courrier, ou celui qui parle de paiement, de sécurité ou de non-remise, supprimé, marqué lu ou rangé dans un dossier peu consulté |
 
 **Alerte.** Tableau de bord du nœud, journal d'audit, courriel au compte choisi, et page Nœuds Boîtes de la passerelle avec ses alertes (surveillance « Compte d'un nœud Boîtes peut-être compromis » : à cocher
@@ -77,8 +77,8 @@ reçoit toujours. Un filtre n'entraîne jamais d'attente (une redirection est so
 
 Données gardées : nombres par compte et par heure (un mois), empreintes HMAC des destinataires (400 jours sans échange), dans `/var/lib/spambuntu/boxes/guard/` (root seul, pas dans la sauvegarde).
 
-Limites : le contrôle passe toutes les minutes ; un pirate rapide envoie donc jusqu'à une minute avant la mise en attente. Un filtre continue d'expédier tant qu'il n'est pas retiré. Seul le filtre
-actif est lu. Un envoi lent, sous les seuils et vers des correspondants habituels, n'est pas repéré.
+Limites : le contrôle passe toutes les minutes ; un pirate rapide envoie donc jusqu'à une minute avant la mise en attente. Un filtre continue d'expédier tant qu'il n'est pas retiré. Seuls le filtre
+actif et ceux qu'il inclut sont lus. Un envoi lent, sous les seuils et vers des correspondants habituels, n'est pas repéré.
 
 ## Pour les développeurs
 Nœud : `boxes/spambuntu_boxes_flow.py` (réglages `/etc/spambuntu/courrier.json`, détour par `content_filter`), `spambuntu_boxes_recall.py` (retraits, état dans `/etc/spambuntu/retraits/`), `spambuntu_boxes_guard.py`

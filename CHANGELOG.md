@@ -13,6 +13,7 @@ console web de l'appliance au moment de proposer la mise à jour.
   sandbox ou d'un lien ouvert. Il est mis de côté, jamais détruit, et peut être remis à sa place. Un expéditeur ne peut pas faire retirer le message d'un autre.
 - **Comptes surveillés** : envois en nombre inhabituels, adresses refusées en série, filtres qui expédient ou cachent le courrier. Le nœud alerte ; si vous l'activez, il met aussi
   les envois du compte en attente. Un envoi en nombre légitime s'annonce dans la même page. Désactivé au départ.
+- Correction : sur un nœud appairé, une redirection vers l'extérieur d'un message venu de l'extérieur était refusée, et son auteur recevait un avis de non-remise.
 - Règles : les en-têtes ajoutés par la réécriture n'étaient pas posés quand la règle appliquée n'expliquait pas sa décision.
 
 ### Protection
