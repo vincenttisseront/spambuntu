@@ -302,7 +302,8 @@ def store(name: str, cfg: dict, conf_dir: Path, secrets_dir: Path) -> None:
     """Écrit la configuration publique et, à part, les secrets."""
     module = get(name)
     keys = tuple(getattr(module, "SECRETS", ()))
-    public = {k: v for k, v in cfg.items() if k not in keys}
+    recent = getattr(module, "RECENT", ())                      # laissés de côté à leur valeur d'origine : la version précédente refuserait tout le fichier
+    public = {k: v for k, v in cfg.items() if k not in keys and not (k in recent and v == module.DEFAULTS[k])}
     path = conf_dir / f"{name}.json"
     mailcfg.write_atomic(path, json.dumps(public, indent=2, ensure_ascii=False) + "\n", 0o640)
     _chgrp(path)

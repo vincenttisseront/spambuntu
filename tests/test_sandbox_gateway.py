@@ -879,6 +879,17 @@ def test_the_section_writes_the_file_read_by_the_services():
         module.validate({"mode": "x"})
 
 
+def test_settings_saved_here_stay_readable_by_the_previous_version(tmp_path):
+    """Un réglage inconnu ferait refuser toute la configuration par la 0.4.0 lors d'un retour arrière : domaines et règles ajoutés depuis seraient perdus."""
+    module = config.get("sandbox")
+    config.store("sandbox", module.validate({"mode": "enforce"}), tmp_path, tmp_path)
+    saved = json.loads((tmp_path / "sandbox.json").read_text())
+    assert saved["mode"] == "enforce" and "workers_follow" not in saved
+    assert config.load("sandbox", tmp_path)["workers_follow"] is True
+    config.store("sandbox", module.validate({"mode": "enforce", "workers_follow": False}), tmp_path, tmp_path)
+    assert config.load("sandbox", tmp_path)["workers_follow"] is False
+
+
 def test_units_are_confined():
     from conftest import ROOT
     units = ROOT / "appliance/systemd"
