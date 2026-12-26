@@ -76,7 +76,10 @@ def watch(box, tmp_path, monkeypatch):  # noqa: F811
     ns.scan = scan
     ns.open = lambda: [(a["account"], a["kind"]) for a in guard.listing(ns.book, run)["open"]]
     ns.held = lambda: [h["account"] for h in guard.listing(ns.book, run)["held"]]
-    ns.decide = lambda now=NOW, **payload: guard.decide({"actor": "admin", **payload}, ns.book, now, run)
+    def decide(now=NOW, **payload):
+        rows, ns.log.rows = ns.log.rows, []
+        return guard.decide({"actor": "admin", **payload}, ns.book, now, run, iter(rows))
+    ns.decide = decide
 
     def script(text):
         (ns.home / "sieve" / "s.sieve").write_text(text)
@@ -204,6 +207,7 @@ def queued(qid, name="deferred", arrival=NOW - 60):
 
 def test_hold_release_and_delete(gateway, watch):  # noqa: F811
     watch.set(recipients_hour=20, rejects_hour=5, hold=True)
+    watch.postfix.filter = flow.TRANSPORT
     mine, other = watch.log.mail(JEAN, people(30)), watch.log.mail(ZOE, people(3))
     watch.postfix.queue = [queued(mine), queued(other), queued("AAAAAA2CE4AC"), queued(mine, arrival=NOW - 5000), queued("ALL"), {"queue_id": 5, "recipients": []}]
     watch.scan()
@@ -216,6 +220,7 @@ def test_hold_release_and_delete(gateway, watch):  # noqa: F811
     assert guard.listing(watch.book, watch.postfix)["held"][0]["messages"] == 2
     assert "2 message(s)" in watch.decide(NOW + 100, action="release", account=JEAN)["message"]
     assert (["postsuper", "-H", "-", "hold"], f"{mine}\n{later}\n") in watch.stdin and watch.table.read_text() == ""
+    watch.postfix.queue = []
     watch.scan(NOW + 160)
     assert watch.held() == []                                                     # ce que l'administrateur vient de relâcher ne le remet pas en attente
     watch.decide(NOW + 200, action="hold", account=ZOE)
@@ -228,6 +233,79 @@ def test_hold_release_and_delete(gateway, watch):  # noqa: F811
     names = [(e, a) for e, a, _ in gateway.events() if e != "guard.alert"]
     assert names == [("guard.hold", "systeme"), ("guard.release", "admin"), ("guard.hold", "admin"), ("guard.delete", "admin")]
     assert all(e in auditlog.LABELS for e, _ in names)
+
+
+def test_nothing_stays_on_hold_for_ever(gateway, watch):  # noqa: F811
+    """Un envoi retenu depuis le dernier passage, ou pendant que la surveillance est coupée, est relâché comme les autres."""
+    watch.set(enabled=False)
+    watch.decide(action="hold", account=JEAN)
+    first = watch.log.mail(JEAN, people(1), NOW + 10, queued=False)
+    watch.scan(NOW + 60)
+    second = watch.log.mail(JEAN, people(1), NOW + 70, queued=False)                       # pas encore lu par un passage
+    unlogged = {**queued("ZZZZZ2CE4AC", "hold", NOW + 71), "sender": JEAN}
+    watch.postfix.queue = [queued(first, "hold", NOW + 10), queued(second, "hold", NOW + 70), unlogged, {**queued("YYYYY2CE4AC", "hold", NOW + 71), "sender": ZOE}]
+    assert "3 message(s)" in watch.decide(NOW + 80, action="release", account=JEAN)["message"]
+    assert (["postsuper", "-r", "-", "hold"], f"{first}\n{second}\nZZZZZ2CE4AC\n") in watch.stdin       # sans filtrage interne : remis en circuit, sans détour
+    late = watch.log.mail(JEAN, people(1), NOW + 90, queued=False)                         # connexion ouverte avant la décision
+    watch.postfix.queue = [queued(late, "hold", NOW + 90)]
+    watch.set()
+    watch.scan(NOW + 120)
+    assert (["postsuper", "-r", "-", "hold"], late + "\n") in watch.stdin
+
+
+def forged(end, cut=False):
+    start = "NOQUEUE: reject: RCPT from x[203.0.113.9]: 554 5.7.1 <x[203.0.113.9]>: Client host rejected: Access denied; from=<a@x.test> to=<"
+    return start + "A" * (2000 - len(start) - len(end)) + end if cut else start + end
+
+
+def test_nobody_writes_a_colleague_s_name_in_the_log(gateway, watch):  # noqa: F811
+    """Lignes relevées sur un vrai Postfix 3.10 : ligne coupée à 2000 caractères (sans authentification), paramètre AUTH= d'un collègue."""
+    name = f" sasl_method=PLAIN sasl_username={JEAN}"
+    for text in (forged(name, cut=True), forged(f'"x{name}"@y.test> proto=ESMTP helo=<p>'), forged(f'"x helo=<p>{name}"@y.test> proto=ESMTP helo=<p>')):
+        assert not guard.REFUSED_RE.match(text) or len(text) >= guard.CUT
+        for _ in range(9):
+            watch.log.add("submission/smtpd", text, NOW - 60)
+    for n, author in enumerate((f"<x, sasl_username={JEAN}, sasl_sender=z>", f'"x, sasl_username={JEAN}')):
+        for i in range(9):
+            watch.log.add("submission/smtpd", f"{n}{i}AAA2CE4AC: client=p[192.0.2.9], sasl_method=PLAIN, sasl_username={ZOE}, sasl_sender={author}", NOW - 60)
+            watch.log.add("submission/smtpd", f"NOQUEUE: reject: RCPT from p[192.0.2.9]: 550 5.1.1 <i@x.fr>: User unknown; from=<{ZOE}> to=<i@x.fr> proto=ESMTP helo=<p> sasl_method=PLAIN "
+                                              f"sasl_username={ZOE} sasl_sender={author}", NOW - 60)
+    watch.scan()
+    assert watch.book.total("SELECT COUNT(*) FROM facts WHERE account=?", JEAN) == 0
+    assert watch.book.total("SELECT COUNT(*) FROM mails WHERE account=?", JEAN) == 0 and watch.book.total("SELECT COUNT(*) FROM mails WHERE account=?", ZOE) == 18
+
+
+def test_the_answer_of_a_server_is_not_a_result(gateway, watch):  # noqa: F811
+    qid = watch.log.mail(JEAN, [])
+    for i in range(9):
+        watch.log.add("passerelle/smtp", f"{qid}: to=<p{i}@x.fr>, relay=g[10.0.0.2]:25, conn_use=2, delay=0.1, delays=0/0/0/0.1, dsn=2.0.0, status=sent (250 ok, relay=x, delay=1, delays=1, "
+                                         "dsn=5.0.0, status=bounced)", NOW - 60)
+    watch.log.add("passerelle/smtp", f"{qid}: to=<a@x.fr>, orig_to=<b@x.fr>, relay=none, delay=0.1, delays=0/0/0/0.1, dsn=5.1.1, status=bounced (x)", NOW - 60)
+    watch.scan()
+    assert watch.book.total("SELECT COUNT(*) FROM facts WHERE kind='refused'") == 1
+
+
+@pytest.mark.parametrize("text, want", [
+    ('set "x" "a@b.c"; redirect "${x}";', "${x}"), ('require "encoded-character"; redirect "a${hex:40}b.c";', "a@b.c"),
+    ('redirect text: # jean@exemple.fr\na@b.c\n.\n;', "a@b.c"), ('redirect "\\"jean@exemple.fr\\" <a@b.c>";', "a@b.c"), ('redirect "a@b.c (jean@exemple.fr)";', "a@b.c"),
+    ('redirect "\\"x y\\"@b.c";', '"x y"@b.c'), ('notify :message "m" "mailto:a@b.c";', "a@b.c"), ('notify "mailto:jean@exemple.fr?cc=a@b.c";', "a@b.c"),
+    ("if false { stop; }\n" * 9000 + 'redirect "a@b.c";', sieve.TOO_LONG),
+])
+def test_a_filter_cannot_hide_where_it_sends(text, want):
+    """Ces procédés, « cc= » excepté, ont été essayés sur un vrai nœud (Dovecot 2.4.2) : le message est bien parti."""
+    assert [(f["kind"], f["target"]) for f in sieve.findings(text, ["exemple.fr"])] == [("forward", want)]
+
+
+def test_local_destinations_and_partial_rules():
+    for text in ('redirect "Jean <jean@exemple.fr>";', 'notify "mailto:jean@exemple.fr?body=x";', 'if allof(header :contains "from" "x", header :matches "subject" "*") { discard; }'):
+        assert sieve.findings(text, ["exemple.fr"]) == []
+    assert sieve.findings('if header :matches "subject" "*" { discard; }', []) == [{"kind": "hide", "target": "supprimé", "always": True}]
+
+
+def test_included_filters_are_read(watch):
+    (watch.home / "sieve" / "autre.sieve").write_text('require "include"; include "s"; include "../../x"; redirect "a@b.c";')
+    watch.script('require "include"; include :personal "autre"; include "absent";')
+    assert sieve.redirects(sieve.read_active(str(watch.home))) == ["a@b.c"]
 
 
 def test_postfix_refusal_is_reported(gateway, watch):  # noqa: F811

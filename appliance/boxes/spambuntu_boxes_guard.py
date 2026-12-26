@@ -47,11 +47,14 @@ MAX_LINES = 500_000                                         # par passage ; la s
 MAX_OPEN = 1000                                             # alertes affichées
 QID = r"([0-9A-Za-z]{6,25})"
 QID_RE = re.compile(QID)
-LOGIN_RE = re.compile(rf"{QID}: client=.*, sasl_username=([^\s,]+)(?:, sasl_sender=.*)?$")
+# Expéditeur, destinataires, nom annoncé (HELO), paramètre AUTH= et réponse du serveur distant sont choisis par un tiers, qui peut y recopier un bout de journal :
+# chaque expression suit la ligne depuis son début, ou depuis une fin que lui ne peut pas écrire. Postfix coupe ses lignes à 2000 caractères : une fin coupée ne prouve rien.
+CUT = 2000
+LOGIN_RE = re.compile(rf"{QID}: client=\S+, sasl_method=[^\s,]+, sasl_username=([^\s,]+)(?:,|$)")
 QUEUED_RE = re.compile(rf"{QID}: from=<(.*)>, size=\d+, nrcpt=(\d+) \(queue active\)$")
 MID_RE = re.compile(rf"{QID}: message-id=<\d{{14}}\.[0-9A-Za-z]{{6,25}}@[^>]+>$")            # avis de non-remise écrit par un Postfix, d'après son Message-ID
-RESULT_RE = re.compile(rf"{QID}: to=<(.*?)>, .*\bdsn=(\d)\.\d+\.\d+, status=(sent|bounced)\b")
-REFUSED_RE = re.compile(r"(?:NOQUEUE|[0-9A-Za-z]{6,25}): reject: RCPT from .*?: 5\d\d .* sasl_username=([^\s,]+)$")
+RESULT_RE = re.compile(rf"{QID}: to=<(.*?)>, (?:orig_to=<.*?>, )?relay=\S+, (?:conn_use=\d+, )?delay=[\d.]+, delays=[\d./]+, dsn=(\d)\.\d+\.\d+, status=(sent|bounced)\b")
+REFUSED_RE = re.compile(r"(?:NOQUEUE|[0-9A-Za-z]{6,25}): reject: RCPT from .*?: 5\d\d .* helo=<[^<>]*> sasl_method=[^\s,]+ sasl_username=([^\s,]+)$")
 KINDS = {"volume": "Envoi en nombre", "rejects": "Rejets en série", "forward": "Filtre qui expédie le courrier à l'extérieur", "hide": "Filtre qui cache du courrier"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mails(qid TEXT, t INTEGER, account TEXT, rcpts INTEGER, PRIMARY KEY(qid, t)) WITHOUT ROWID;
@@ -145,7 +148,7 @@ def ingest(book: Book, accounts, lines) -> int:
                 continue
             if name.endswith("/smtpd"):
                 m = LOGIN_RE.match(text) if "sasl_username=" in text else None
-                refused = REFUSED_RE.match(text) if m is None and "reject: RCPT" in text else None
+                refused = REFUSED_RE.match(text) if m is None and "reject: RCPT" in text and len(text) < CUT else None
                 if m and m[2].lower() in accounts:
                     db.execute("INSERT OR IGNORE INTO mails VALUES(?,?,?,NULL)", (m[1], t, m[2].lower()))
                 elif refused and refused[1].lower() in accounts:
@@ -269,7 +272,9 @@ def held_ids(book: Book, account: str, names, run=None) -> list:
         qid, arrival = item.get("queue_id"), item.get("arrival_time")
         if item.get("queue_name") in names and isinstance(qid, str) and QID_RE.fullmatch(qid) and isinstance(arrival, int):
             mail = mail_of(book, qid, arrival + 60)
-            if mail and mail["account"] == account and abs(mail["t"] - arrival) <= 120:
+            known = mail is not None and abs(mail["t"] - arrival) <= 120
+            # Ligne de journal absente : l'expéditeur suffit, Postfix n'accepte d'un compte que ses propres adresses.
+            if mail["account"] == account if known else str(item.get("sender") or "").lower() == account:
                 out.append(qid)
     return out
 
@@ -308,12 +313,38 @@ def hold(book: Book, account: str, payload: dict | None, now: int, run=None) -> 
 def end_hold(book: Book, account: str, option: str, payload: dict, now: int, run=None) -> int:
     """Relâche (-H) ou supprime (-d) les envois en attente, puis laisse de nouveau le compte envoyer."""
     ids = held_ids(book, account, ("hold",), run)
-    postsuper(option, ids, "hold", run=run)
+    let_go(option, ids, run)
     book.db.execute("DELETE FROM holds WHERE account=?", (account,))
     write_table(book, run)
     book.db.execute("INSERT OR REPLACE INTO pardon VALUES(?,?)", (account, now))
-    flow.audit("guard.release" if option == "-H" else "guard.delete", payload, account=account, messages=len(ids))
-    return len(ids)
+    late = [i for i in held_ids(book, account, ("hold",), run) if i not in ids]         # arrivés pendant l'opération
+    let_go(option, late, run)
+    flow.audit("guard.release" if option == "-H" else "guard.delete", payload, account=account, messages=len(ids) + len(late))
+    return len(ids) + len(late)
+
+
+def let_go(option: str, ids: list, run=None) -> None:
+    """Un message relâché alors que le courrier interne ne passe plus par la passerelle est remis en circuit (-r) : sinon, il irait encore vers elle."""
+    if ids and option == "-H" and flow.current(run) == "":
+        option = "-r"
+    postsuper(option, ids, "hold", run=run)
+
+
+def forgotten(book: Book, now: int, run=None) -> None:
+    """Une connexion ouverte avant la fin de l'attente garde l'ancienne table : ses messages arrivent encore dans « hold », où plus personne ne les verrait."""
+    for row in book.all("SELECT account FROM pardon WHERE t>? AND account NOT IN (SELECT account FROM holds)", (now - DAY,)):
+        ids = held_ids(book, row["account"], ("hold",), run)
+        if ids:
+            let_go("-H", ids, run)
+            flow.audit("guard.release", None, account=row["account"], messages=len(ids))
+
+
+def catch_up(book: Book, accounts, lines=None) -> None:
+    """Lit la suite du journal."""
+    try:
+        ingest(book, accounts, lines if lines is not None else journal(book.meta("cursor")))
+    except GuardError:
+        ingest(book, accounts, journal(None))
 
 
 # --------------------------------------------------------------------------- passage
@@ -322,16 +353,18 @@ def scan(book: Book | None = None, now: float | None = None, lines=None, run=Non
     now, settings, cfg = int(now or time.time()), flow.load()["guard"], boxes.load_config()
     book = book or Book()
     write_table(book, run)                                  # après une restauration ou un retour arrière, la table suit la base
-    if not settings["enabled"]:
-        book.meta("cursor", "")
-        return publish(book)
     accounts = {a["address"] for a in cfg["accounts"]}
+    if not settings["enabled"]:
+        if book.one("SELECT 1 FROM holds"):                 # compte mis en attente à la main, ou avant de couper la surveillance
+            catch_up(book, accounts, lines)
+        else:
+            book.meta("cursor", "")
+        forgotten(book, now, run)
+        return publish(book)
     if book.meta("started") is None:
         book.meta("started", str(now))
-    try:
-        ingest(book, accounts, lines if lines is not None else journal(book.meta("cursor")))
-    except GuardError:
-        ingest(book, accounts, journal(None))
+    catch_up(book, accounts, lines)
+    forgotten(book, now, run)
     news, held = [], []
     for row in book.all("SELECT DISTINCT account FROM mails WHERE t>? UNION SELECT DISTINCT account FROM facts WHERE t>?", (now - HOUR, now - HOUR)):
         account = row["account"]
@@ -380,7 +413,7 @@ def listing(book: Book | None = None, run=None) -> dict:
     return {"ok": True, **out, "held": held, "started": int(book.meta("started") or 0)}
 
 
-def decide(payload: dict, book: Book | None = None, now: float | None = None, run=None) -> dict:
+def decide(payload: dict, book: Book | None = None, now: float | None = None, run=None, lines=None) -> dict:
     book, now, action = book or Book(), int(now or time.time()), payload.get("action")
     if action == "ack":
         ident = payload.get("id")
@@ -399,8 +432,11 @@ def decide(payload: dict, book: Book | None = None, now: float | None = None, ru
             message = "Alerte traitée"
     else:
         account = payload.get("account")
-        if not isinstance(account, str) or account not in {a["address"] for a in boxes.load_config()["accounts"]} | {r["account"] for r in book.all("SELECT account FROM holds")}:
+        accounts = {a["address"] for a in boxes.load_config()["accounts"]} | {r["account"] for r in book.all("SELECT account FROM holds")}
+        if not isinstance(account, str) or account not in accounts:
             raise GuardError("Compte inconnu")
+        with contextlib.suppress(GuardError, OSError):      # envois de la dernière minute : sans eux, ils resteraient dans « hold » pour toujours
+            catch_up(book, accounts, lines)
         if action == "hold":
             if not hold(book, account, payload, now, run):
                 raise GuardError("Les envois de ce compte sont déjà en attente")
