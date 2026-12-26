@@ -138,7 +138,7 @@ def routes(bp, kit, node=None) -> None:
         return show("boites_partage.html", "shared", state, items=items, pager=pager, q=q)
 
     @bp.post("/partage/reglages")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def sharing_settings():
         args = {name: form_bool(request.form, name) for name in ("enabled", "delegation")}
         return attempt("settings", args, "boites.shared_page", **args)
@@ -160,7 +160,7 @@ def routes(bp, kit, node=None) -> None:
         return box_form(state, {"address": "", "name": "", "quota_mb": boxcfg.DEFAULT_QUOTA_MB, "members": []}, False, create="new")
 
     @bp.post("/partage/boites/nouvelle")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def shared_create():
         from boites import hand_over, used_before
         form, create, reused = request.form, "convert" if request.form.get("create") == "convert" else "new", False
@@ -186,7 +186,7 @@ def routes(bp, kit, node=None) -> None:
         return box_form(state, one(state, "shared", address), True)
 
     @bp.post("/partage/boites/<address>")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def shared_update(address):
         state = node.read()
         old = one(state, "shared", address)
@@ -198,7 +198,7 @@ def routes(bp, kit, node=None) -> None:
         return redirect(url_for("boites.shared_edit", address=address))
 
     @bp.post("/partage/boites/<address>/retirer")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def shared_remove(address):
         if not form_bool(request.form, "confirm"):
             kit.flash("error", "Cochez la case de confirmation")
@@ -228,7 +228,7 @@ def routes(bp, kit, node=None) -> None:
         return list_form(node.read(), {"address": "", "name": "", "members": [], "allowed": [], "senders": "members"}, False)
 
     @bp.post("/partage/listes/nouvelle")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def list_create():
         args = parse_list(request.form)
         try:
@@ -244,7 +244,7 @@ def routes(bp, kit, node=None) -> None:
         return list_form(state, one(state, "lists", address), True)
 
     @bp.post("/partage/listes/<address>")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def list_update(address):
         state, args = node.read(), parse_list(request.form, address)
         old = one(state, "lists", address)
@@ -255,7 +255,7 @@ def routes(bp, kit, node=None) -> None:
         return redirect(url_for("boites.list_edit", address=address))
 
     @bp.post("/partage/listes/<address>/supprimer")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def list_remove(address):
         return attempt("list.remove", {"address": address}, "boites.lists_page", address=address)
 
@@ -276,7 +276,7 @@ def routes(bp, kit, node=None) -> None:
         return show("boites_partages.html", "shares", state, items=items, pager=pager, q=q, total=len(pairs))
 
     @bp.post("/partage/utilisateurs/retirer")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def share_revoke():
         args = {name: form_text(request.form, name) for name in ("owner", "user")}
         return attempt("share.revoke", args, "boites.shares_page", **args)

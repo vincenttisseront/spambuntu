@@ -24,6 +24,7 @@ import spambuntu_health as health  # noqa: E402
 import spambuntu_mail as mailcfg  # noqa: E402
 import spambuntu_nodes as nodes  # noqa: E402
 import spambuntu_nodes_gw as gw  # noqa: E402
+import spambuntu_nodes_orders as orders  # noqa: E402
 import spambuntu_sandbox_pki as pki  # noqa: E402
 
 HASH = "{ARGON2ID}$argon2id$v=19$m=65536,t=3,p=1$" + "b" * 22 + "$" + "b" * 43
@@ -53,6 +54,8 @@ def gateway(tmp_path, authority, monkeypatch):
     (etc / "pki").symlink_to(authority)
     conf.write_text(json.dumps(mailcfg.validate({"domains": [{"name": "ancien.fr", "relay": "10.0.0.9"}]})))
     monkeypatch.setattr(nodes, "ETC", etc)
+    for name, path in (("KEY", authority.parent / "relay.pem"), ("ORDERS", root / "ordres"), ("SERIALS", root / "numeros")):
+        monkeypatch.setattr(orders, name, path)
     monkeypatch.setattr(nodes, "SPOOL", spool)
     monkeypatch.setattr(mailcfg, "CONF_PATH", conf)
     monkeypatch.setattr(mailcfg.load_config, "__defaults__", (conf,))
@@ -124,6 +127,7 @@ def box(tmp_path, monkeypatch):
     postfix = Postfix()
     monkeypatch.setattr(boxes, "_run", postfix)
     monkeypatch.setattr(link, "collect_report", lambda cfg: {**SENT, "domains": cfg["domains"]})
+    monkeypatch.setattr(link, "firewall", lambda run=None: None)
     applied = []
     applier = SimpleNamespace(group=lambda name: None, apply=lambda cfg: applied.append(cfg["gateway"]))
     return SimpleNamespace(root=root, conf=conf, applied=applied, applier=applier, link=root / "link", postfix=postfix,
@@ -268,6 +272,19 @@ def test_revocation_is_immediate(gateway, server, box, pair):
     assert box.status()["state"] == "refused"
     post = gateway.applied[-1].postconf
     assert post["smtpd_restriction_classes"] == ""
+
+
+def test_the_console_menu_only_learns_names(gateway, pair):
+    """Vue lue par la console à chaque page : ni empreinte de certificat, ni domaine, ni code en attente."""
+    view = gateway.root / "console-nodes.json"
+    pair("exemple.fr")
+    (node,) = gateway.state()["nodes"]
+    assert json.loads(view.read_text()) == {"nodes": [{"id": node["id"], "name": node["name"], "address": NODE_IP}]} and stat.S_IMODE(view.stat().st_mode) == 0o640
+    view.unlink()
+    nodes.publish_names(gateway.state())                                         # au démarrage du service, après une restauration
+    assert view.exists()
+    nodes.revoke({"id": node["id"]}, apply=gateway.apply)
+    assert json.loads(view.read_text()) == {"nodes": []}
 
 
 def test_pairing_again_replaces_the_old_entry(gateway, server, box, pair):
@@ -489,7 +506,7 @@ def test_real_report_contains_no_mail_data(tmp_path, monkeypatch):
     data = link.collect_report(boxes.validate(BOXES))
     assert data["queue"]["waiting"] == 1 and data["backup"] == {"state": "failed", "at": 77}
     text = json.dumps(data)
-    assert not re.search(r"@|jean|Jean|ARGON|secret", text) and set(data) == {"version", "domains", "services", "queue", "disks", "backup", "certificates", "courrier"}
+    assert not re.search(r"@|jean|Jean|ARGON|secret", text) and set(data) == {"version", "update", "domains", "services", "queue", "disks", "backup", "certificates", "courrier"}
     clean = nodes.clean_report(data)
     assert clean["disks"] == data["disks"] and len(clean["services"]) == len(link.UNITS) and {*link.UNITS, "spambuntu-boxes-policy.service"} == set(nodes.UNITS)
     assert link.SERVER_NAME == nodes.SERVER_NAME and link.PORT == nodes.PORT
@@ -528,7 +545,8 @@ def test_gateway_page(auth):  # noqa: F811
         calls.append((program, args, json.loads(stdin) if stdin else None))
         return {"list": view, "pair": {"ok": True, "code": "ABCD-EFGH", "expires": 1000, "domains": ["exemple.fr"], "address": ""}}.get(args[0], {"ok": True, "message": "Fait"})
     auth.app.config["TOOL_RUNNER"] = tool
-    page = auth.client.get("/noeuds").get_data(as_text=True)
+    assert f'href="/noeuds/{ident}"' in auth.client.get("/noeuds").get_data(as_text=True)
+    page = auth.client.get(f"/noeuds/{ident}").get_data(as_text=True)
     assert "10.0.0.50" in page and "futur.fr" in page and "Panne" in page and "<b>.fr" not in page and "style=" not in page
     token = csrf(auth.client, "/noeuds")
     post = lambda path, **data: auth.client.post(path, data={**data, "csrf_token": token})  # noqa: E731

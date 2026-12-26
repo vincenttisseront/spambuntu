@@ -43,7 +43,7 @@ def routes(bp, kit, service_config) -> None:
         return page(access.load(path_of)["guard"])
 
     @bp.post("/acces")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def access_save():
         form, current = request.form, access.load(path_of)
         raw = {**{n: form_bool(form, n) for n in ("enabled", "notify_user")}, **{n: form_text(form, n) for n in ("failures", "window", "block_minutes", "retention_days", "admin_email")},
@@ -61,7 +61,7 @@ def routes(bp, kit, service_config) -> None:
         return redirect(url_for("boites.access_page"))
 
     @bp.post("/acces/debloquer")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def access_unblock():
         network = form_text(request.form, "network")
         result = tool("act", {"action": "unblock", "network": network})
@@ -99,7 +99,7 @@ def routes(bp, kit, service_config) -> None:
         return factors(access.load(path_of)["two_factor"])
 
     @bp.post("/acces/double")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def factors_save():
         form, current = request.form, access.load(path_of)
         raw = {"enabled": form_bool(form, "enabled"), "required": form_text(form, "required"), "accounts": [a for _, a in lines(form, "accounts")]}
@@ -117,7 +117,7 @@ def routes(bp, kit, service_config) -> None:
         return redirect(url_for("boites.factors_page"))
 
     @bp.post("/acces/double/<action>")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def factors_act(action):
         address = form_text(request.form, "address")[:254].lower()
         payload = {"reinitialiser": {"action": "reset", "apps": form_bool(request.form, "apps")}, "creer": {"action": "app", "label": form_text(request.form, "label")},

@@ -5,6 +5,14 @@
 {% block content %}
 <h1>Tableau de bord</h1>
 {{ apply_banner(apply, csrf_token) }}
+{% if gateway_url %}
+<section class="card nd-moved">
+  {{ icon('server') }}
+  <div><strong>Ce nœud s'administre depuis la passerelle</strong>
+    <p class="muted">Ses comptes, ses alias et ses réglages s'y trouvent avec ceux des autres machines, à <span class="mono">{{ gateway_url }}</span>. Cette console sert de secours.</p></div>
+  <a class="btn primary" href="{{ gateway_url }}">{{ icon('external') }}Ouvrir la console de la passerelle</a>
+</section>
+{% endif %}
 {% if check.update_available %}
   <p class="banner info">
     La version <strong>{{ check.latest.version }}</strong> est disponible.

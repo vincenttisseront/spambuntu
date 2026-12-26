@@ -42,7 +42,7 @@
   {{ f.lines('exclude', 'Dossiers à ignorer', cfg.exclude, 'Un nom complet par ligne, par exemple Archives/2009.', rows=2) }}
   {{ f.toggle('create', 'Créer les comptes absents de ce nœud', cfg.create, 'Avec un mot de passe par compte, l\'utilisateur garde le sien s\'il compte au moins 10 caractères. Sinon le compte est créé verrouillé.') }}
   {{ f.toggle('keep', 'Garder les identifiants pour un second passage', cfg.keep, 'Sinon ils sont effacés à la fin de l\'import. Dans tous les cas : jamais écrits sur disque, effacés au redémarrage et après trois jours.') }}
-  {% if can('config.write') %}{{ f.save('Enregistrer') }}{% endif %}
+  {% if can('boxes.write') %}{{ f.save('Enregistrer') }}{% endif %}
 </form>
 
 {% if saved %}
@@ -50,7 +50,7 @@
   <h2>3. Analyser puis importer</h2>
   <p>L'analyse se connecte et compte, sans rien modifier d'un côté ni de l'autre. L'import copie le courrier ; relancez-le pour reprendre ce qui a changé : ce qui a été modifié sur ce nœud n'est jamais écrasé.</p>
   {% if missing %}<p class="banner warning">{% if missing == [''] %}Le mot de passe ou le secret n'est plus enregistré : saisissez-le ci-dessus.{% else %}Mot de passe à saisir pour : {{ missing[:20] | join(', ') }}{% if missing|length > 20 %} et {{ missing|length - 20 }} autres{% endif %}.{% endif %}</p>{% endif %}
-  {% if can('config.write') %}
+  {% if can('boxes.write') %}
   <div class="actions">
     <form method="post" action="{{ url_for('boites.imap_run', action='plan') }}">{{ f.csrf() }}<button type="submit"{% if status.running %} disabled{% endif %}>Analyser</button></form>
     <form method="post" action="{{ url_for('boites.imap_run', action='import') }}">{{ f.csrf() }}<button type="submit" class="primary"{% if status.running %} disabled{% endif %}>Importer</button></form>

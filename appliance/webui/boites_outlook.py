@@ -95,7 +95,7 @@ def routes(bp, kit, working_config, apply_state, service_config) -> None:
         return page(settings())
 
     @bp.post("/outlook")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def outlook_save():
         raw = {"enabled": request.form.get("enabled") == "on", "outlook": request.form.get("outlook") == "on",
                "dns_resolver": (request.form.get("dns_resolver") or "").strip()}
@@ -114,7 +114,7 @@ def routes(bp, kit, working_config, apply_state, service_config) -> None:
         return redirect(url_for("boites.outlook_page"))
 
     @bp.post("/outlook/connecteur")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def outlook_connector():
         sent = request.files.get("connecteur")
         data = sent.stream.read(clients.CONNECTOR["size"] + 1) if sent and sent.filename else b""

@@ -16,6 +16,7 @@ import re
 import secrets
 import sqlite3
 import time
+import zlib
 from pathlib import Path
 
 ROOT = Path("/var/lib/spambuntu/sandbox-gw")
@@ -33,6 +34,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS workers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE, created INTEGER NOT NULL,
   last_seen INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0, info TEXT NOT NULL DEFAULT '{}', address TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS retired (fingerprint TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS updates (worker INTEGER PRIMARY KEY, version TEXT NOT NULL, at INTEGER NOT NULL, actor TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS pairing (code TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, actor TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS pairing_failures (t INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS analyses (id INTEGER PRIMARY KEY AUTOINCREMENT, sha256 TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER NOT NULL,
@@ -51,6 +53,7 @@ CREATE INDEX IF NOT EXISTS messages_state ON messages (state);
 CREATE TABLE IF NOT EXISTS parts (message INTEGER NOT NULL, analysis INTEGER NOT NULL, name TEXT NOT NULL, PRIMARY KEY (message, analysis, name));
 CREATE INDEX IF NOT EXISTS parts_analysis ON parts (analysis);
 """
+SCHEMA_MARK = zlib.crc32(SCHEMA.encode()) & 0x7FFFFFFF        # change avec le schéma : une base créée par une version précédente reçoit les nouvelles tables
 # États d'un message : prêt (Rspamd n'a pas encore dit ce qu'il en fait), livré, quarantaine ou rejeté (décision des règles),
 # retenu (attend un verdict), libéré, gardé, traité (sorti de la quarantaine à la main pendant l'analyse).
 
@@ -61,6 +64,48 @@ def _extension(name: str) -> str:
 
 class StoreError(Exception):
     """Opération refusée (message affichable)."""
+
+
+UPDATE_STATES = ("", "current", "pending", "updating", "failed")
+
+
+def clean_update(told) -> dict:
+    """État de mise à jour annoncé par une autre machine (updater/spambuntu_update_node.py) : champs connus, bornés. Le message est un texte
+    libre : à échapper à l'affichage."""
+    told = told if isinstance(told, dict) else {}
+    said = {k: told[k] if isinstance(told.get(k), str) else "" for k in ("state", "version", "message")}
+    at = told.get("at")
+    return {"state": said["state"] if said["state"] in UPDATE_STATES else "", "version": re.sub(r"[^0-9A-Za-z.+-]", "", said["version"])[:60],
+            "message": re.sub(r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]", " ", said["message"])[:600],
+            "at": at if type(at) is int and 0 <= at < 1 << 40 else 0}
+
+
+def update_view(info: dict, version: str, now: float | None = None, follow: bool = True, asked: int = 0, busy: int = 0, who: str = "Ce worker") -> dict:
+    """Où en est un worker ou un nœud par rapport à la version de la passerelle : « current », « pending », « updating » ou « failed ».
+    `asked` : heure de la dernière demande de la console pour cette version. `update_due` : il la prendra sans qu'on lui demande rien de plus."""
+    now, mine = now or time.time(), info.get("version", "")
+    told = info.get("update") or {}
+    about, at = told.get("version") == version, told.get("at", 0)
+    out = {"version": mine, "update_message": told.get("message", "") if about else "", "updated_at": at, "update_due": bool(follow or asked)}
+    if about and told["state"] == "updating":
+        if now - at < 3600:
+            return {**out, "update": "updating"}
+        return {**out, "update": "failed", "update_message": f"La mise à jour a été interrompue : {who[0].lower()}{who[1:]} réessaiera de lui-même"}
+    if mine == version:
+        return {**out, "update": "current"}
+    if about and told["state"] == "failed" and asked <= at:
+        return {**out, "update": "failed"}
+    if not mine:
+        out["update_message"] = f"{who} ne s'est pas encore connecté"
+    elif not told.get("state"):
+        out["update_message"] = f"{who} n'a encore jamais demandé de mise à jour à la passerelle"
+    elif about and told["state"] == "pending" and out["update_message"]:
+        pass                                                        # il a dit lui-même ce qu'il attend
+    elif out["update_due"]:
+        out["update_message"] = f"{who} finit son analyse avant de prendre cette version" if busy else f"{who} prendra cette version dans les deux minutes"
+    else:
+        out["update_message"] = f"{who} attend votre demande"
+    return {**out, "update": "pending"}
 
 
 def clean_workers(raw) -> list:
@@ -96,8 +141,9 @@ class Store:
                 with contextlib.suppress(OSError):
                     os.chmod(self.path, 0o660)
                 conn.execute("PRAGMA journal_mode = WAL")
-            if fresh or not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'parts'").fetchone():
+            if conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_MARK:
                 conn.executescript(SCHEMA)
+                conn.execute(f"PRAGMA user_version = {SCHEMA_MARK}")
             if write:
                 conn.execute("BEGIN IMMEDIATE")
             yield conn
@@ -437,6 +483,30 @@ class Store:
                 raise StoreError("Révoquez d'abord ce worker")
             db.execute("INSERT OR IGNORE INTO retired VALUES (?)", (row["fingerprint"],))          # restaurer une ancienne sauvegarde ne lui rend pas l'accès
             db.execute("DELETE FROM workers WHERE id = ?", (worker,))
+            db.execute("DELETE FROM updates WHERE worker = ?", (worker,))
+
+    # ------------------------------------------------------------------ version des workers
+
+    def request_update(self, worker: int, version: str, actor: str = "", now: float | None = None) -> None:
+        """Demande de la console : ce worker doit passer à cette version, tout de suite s'il vient d'échouer."""
+        with self.db(write=True) as db:
+            if not db.execute("SELECT 1 FROM workers WHERE id = ? AND revoked = 0", (worker,)).fetchone():
+                raise StoreError("Worker introuvable ou révoqué")
+            db.execute("INSERT OR REPLACE INTO updates VALUES (?,?,?,?)", (worker, version[:60], int(now or time.time()), actor[:64]))
+
+    def requested_update(self, worker: int, version: str) -> int:
+        """Heure de la demande qui porte sur cette version, ou 0."""
+        with self.db() as db:
+            row = db.execute("SELECT at FROM updates WHERE worker = ? AND version = ?", (worker, version)).fetchone()
+        return row["at"] if row else 0
+
+    def worker_status(self, worker: int, now: float | None = None) -> dict:
+        """Ce que la passerelle sait de ce worker : version et moteur annoncés, secondes depuis son dernier contact, analyses en cours."""
+        with self.db() as db:
+            row = db.execute("SELECT info, last_seen FROM workers WHERE id = ?", (worker,)).fetchone()
+            busy = db.execute("SELECT count(*) FROM analyses WHERE worker = ? AND state = 'cours'", (worker,)).fetchone()[0]
+        info = json.loads(row["info"]) if row else {}
+        return {"version": info.get("version", ""), "engine": info.get("engine", ""), "busy": busy, "age": max(0, int(now or time.time()) - row["last_seen"]) if row else -1}
 
     # Ce qu'une sauvegarde garde des workers : de quoi les reconnaître. Leur état (dernier contact, moteur) revient à la première connexion.
     def export_workers(self) -> list:

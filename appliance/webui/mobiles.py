@@ -17,7 +17,7 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 LINK_TTL = 15 * 60
 PROFILE_TYPE = "application/x-apple-aspen-config"
 IMAP_PORT, SMTP_PORT, DAV_PORT = 993, 465, 443
-CERTIFICATES = (("mail.crt", "la messagerie"), ("console.crt", "la console"))
+CERTIFICATES = (("mail.crt", "la messagerie"),)            # le profil lui-même est servi par nginx, avec ce certificat
 
 
 # --------------------------------------------------------------------------- lien signé

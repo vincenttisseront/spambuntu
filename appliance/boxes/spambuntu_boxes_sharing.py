@@ -18,7 +18,6 @@ dossiers à la fois, même de ceux créés depuis. Les partages entre utilisateu
 from __future__ import annotations
 
 import argparse
-import contextlib
 import hashlib
 import json
 import os
@@ -794,20 +793,7 @@ def dump(settings: dict) -> str:
 
 def install(cfg: dict, settings: dict, applier=None) -> None:
     """Écrit réglages et comptes, puis applique ; tout revient en place après un échec. Verrou des comptes déjà pris."""
-    files = {SETTINGS_PATH: dump(settings), boxes.CONF_PATH: boxes.dump_config(cfg)}
-    previous = {path: path.read_text(encoding="utf-8") if path.is_file() else None for path in files}
-    try:
-        for path, text in files.items():
-            if text != previous[path]:
-                boxes.write_atomic(path, text, 0o640, "spambuntu")
-        (applier or boxes.Applier()).apply(cfg)
-    except BaseException:
-        for path, text in previous.items():
-            if text is None:
-                path.unlink(missing_ok=True)
-            else:
-                boxes.write_atomic(path, text, 0o640, "spambuntu")
-        raise
+    boxes.install(cfg, applier or boxes.Applier(), boxes.CONF_PATH, {SETTINGS_PATH: dump(settings)})
 
 
 def cmd_change(payload: dict) -> dict:

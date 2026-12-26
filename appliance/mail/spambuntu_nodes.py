@@ -6,6 +6,7 @@
   spambuntu-nodes approve < JSON       accorde des domaines {"id", "domains", "actor", "ip"}
   spambuntu-nodes readdress < JSON     adopte la nouvelle adresse IP du nœud {"id", "address", "actor", "ip"}
   spambuntu-nodes revoke < JSON        rompt l'appairage {"id", "actor", "ip"}
+  spambuntu-nodes order < JSON         ordre signé à un nœud {"id", "command", "args", "ticket", "ip"} (spambuntu_nodes_orders.py)
   spambuntu-nodes sync                 root : prend en compte ce que les nœuds ont annoncé (unité spambuntu-nodes-sync)
   spambuntu-nodes init                 root : crée l'autorité interne si elle n'existe pas
 
@@ -62,12 +63,13 @@ HEAD = "# Géré par Spambuntu : ne pas modifier\n"
 UNITS = {"dovecot.service": "Lecture du courrier (Dovecot)", "postfix.service": "Transport du courrier (Postfix)", "sogo.service": "Webmail et agendas (SOGo)",
          "nginx.service": "Accès web (nginx)", "postgresql.service": "Base de données (PostgreSQL)", "spambuntu-boxes-cache.service": "Cache du webmail",
          "spambuntu-boxes-policy.service": "Contrôle des envois (partage)",
-         "spambuntu-webui.service": "Console du nœud"}
+         "spambuntu-webui.service": "Console du nœud", "spambuntu-boxes-agent.service": "Ordres de la passerelle"}
 DISKS = ("/", "/var", "/var/vmail", "/var/spool/postfix")            # ceux que le nœud annonce (boxes/spambuntu_boxes_link.py)
 UNIT_STATES = ("active", "activating", "reloading", "deactivating", "inactive", "failed")
 INTERNAL = {"active": "Filtré par cette passerelle", "off": "Non filtré : à activer dans la console du nœud, page « Protection »", "domains": "Non filtré : accordez d'abord au nœud tous ses domaines",
             "old": "Non filtré", "refused": "Non filtré", "unpaired": "Non filtré"}
 CERTIFICATES = {"mail": "messagerie et webmail", "console": "console"}
+CONSOLE_VIEW = "console-nodes.json"                         # à côté de mail.json, lisible par la console
 
 
 class NodesError(Exception):
@@ -148,6 +150,18 @@ def write_state(state: dict) -> None:
     with contextlib.suppress(OSError, KeyError, ImportError):
         import grp
         os.chown(path, 0, grp.getgrnam(ACCOUNT).gr_gid)
+    publish_names(state)
+
+
+def publish_names(state: dict) -> None:
+    """Nœuds appairés, pour le menu de la console (id, nom, adresse : rien d'autre) : elle l'affiche sur chaque page et ne lance pas un programme
+    root à chaque fois. Même principe que console-accounts.json. Jamais relu par root."""
+    with contextlib.suppress(OSError):
+        path = mailcfg.CONF_PATH.with_name(CONSOLE_VIEW)
+        mailcfg.write_atomic(path, json.dumps({"nodes": [{k: n[k] for k in ("id", "name", "address")} for n in state["nodes"]]}, ensure_ascii=False) + "\n", 0o640)
+        with contextlib.suppress(KeyError, ImportError):
+            import grp
+            os.chown(path, 0, grp.getgrnam("spambuntu").gr_gid)
 
 
 def digest(secret: str) -> str:
@@ -163,7 +177,8 @@ def _int(value, high: int = 1 << 53) -> int:
 
 
 def clean_report(raw) -> dict:
-    """Ce qu'un nœud dit de lui : des champs connus, des nombres et des mots choisis dans une liste. Aucun texte libre n'est gardé."""
+    """Ce qu'un nœud dit de lui : des champs connus, des nombres et des mots choisis dans une liste. Un seul texte libre, borné et sans caractère
+    de commande : le motif de sa mise à jour (`update.message`), à échapper à l'affichage."""
     raw = raw if isinstance(raw, dict) else {}
 
     def entries(key: str, limit: int) -> list:
@@ -176,10 +191,12 @@ def clean_report(raw) -> dict:
     for name in raw["domains"][:MAX_DOMAINS] if isinstance(raw.get("domains"), list) else []:
         with contextlib.suppress(NodesError):
             domains += [d for d in clean_domains([name]) if d not in domains]
-    queue, backup, courrier = (raw.get(k) if isinstance(raw.get(k), dict) else {} for k in ("queue", "backup", "courrier"))
+    queue, backup, courrier, update = (raw.get(k) if isinstance(raw.get(k), dict) else {} for k in ("queue", "backup", "courrier", "update"))
     inside = courrier.get("internal")
+    import spambuntu_sandbox_store as store
     return {
-        "version": pick(raw.get("version"), r"[0-9A-Za-z.+-]{1,30}"), "domains": domains,
+        "version": pick(raw.get("version"), r"[0-9A-Za-z.+-]{1,60}"), "domains": domains,
+        "update": {**store.clean_update(update), "follow": update.get("follow") is True},
         "services": [{"unit": s["unit"], "state": s["state"]} for s in entries("services", 20)
                      if isinstance(s.get("unit"), str) and s["unit"] in UNITS and isinstance(s.get("state"), str) and s["state"] in UNIT_STATES],
         "queue": {k: _int(queue.get(k)) for k in ("waiting", "deferred", "oldest")},
@@ -208,7 +225,7 @@ def simple(raw: bytes) -> bool:
     return raw.count(b"[") + raw.count(b"{") <= 100 and raw.count(b",") <= MAX_RECIPIENTS + 1000
 
 
-def spool_read(name: str, limit: int = 1 << 20, directory: Path | None = None):
+def spool_read(name: str, limit: int = 1 << 20, directory: Path | None = None, check=simple):
     """JSON déposé par le service, ou None. Fichier ordinaire, jamais un lien ni un tube, taille bornée."""
     try:
         fd = os.open((directory or SPOOL) / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -216,7 +233,7 @@ def spool_read(name: str, limit: int = 1 << 20, directory: Path | None = None):
             if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
                 return None
             data = fh.read(limit + 1)
-        return json.loads(data) if len(data) <= limit and simple(data) else None
+        return json.loads(data) if len(data) <= limit and check(data) else None
     except (OSError, ValueError, RecursionError):
         return None
 
@@ -438,7 +455,7 @@ def new_code(payload: dict, now: float | None = None) -> dict:
     if len(state["nodes"]) >= MAX_NODES and address not in [n["address"] for n in state["nodes"]]:
         raise NodesError(f"{MAX_NODES} nœuds sont déjà appairés : rompez d'abord un appairage")
     init()
-    code, secret = pki.new_code(pki.fingerprint((ETC / "pki" / "ca.crt").read_bytes()))
+    code, secret = pki.new_code(pki.fingerprint((ETC / "pki" / "ca.crt").read_bytes()), pki.relay_key(ETC / "pki"))     # root vient d'écrire les deux
     state["grant"] = {"hash": digest(secret), "created": now, "expires": now + CODE_TTL, "domains": domains, "address": address, "actor": str(payload.get("actor") or "root")}
     state["error"] = ""
     write_state(state)
@@ -612,9 +629,14 @@ def sync_all() -> dict:
 
 
 def purge(state: dict) -> None:
-    """Fichiers de nœuds qui ne sont plus appairés."""
+    """Fichiers de nœuds qui ne sont plus appairés ; ordres et réponses que plus personne n'attend (programme root arrêté net)."""
+    import spambuntu_nodes_orders as orders
     known = {n["id"] for n in state["nodes"]}
-    spool_drop(*(name for kind in ("report", "recipients", "confirm", "recall") for name in spool_names(kind) if name.split("-", 1)[1][:-5] not in known))
+    spool_drop(*(name for kind in ("report", "recipients", "confirm", "recall", "waiting") for name in spool_names(kind) if name.split("-", 1)[1][:-5] not in known))
+    for path in (*(SPOOL / n for n in spool_names("result")), *orders.ORDERS.glob("*.json")):
+        with contextlib.suppress(OSError):
+            if time.time() - os.lstat(path).st_mtime > 600:
+                path.unlink()
 
 
 # --------------------------------------------------------------------------- supervision
@@ -639,9 +661,12 @@ def connections(now: float | None = None) -> list:
     for n in supervision(now):
         minutes = int((now - (n["last_seen"] or n["created"])) // 60)
         waiting = not n["last_seen"] and minutes * 60 < SILENT
-        detail = "Actif" if n["online"] else "Vient d'être appairé" if waiting else f"Muet depuis {minutes} minutes"
+        update = update_of(n, now)
+        late = n["online"] and update["state"] == "failed"
+        detail = (f"Mise à jour en échec : {update['message'][:160]}" if late else "Actif" if n["online"] else "Vient d'être appairé" if waiting else
+                  f"Muet depuis {minutes} minutes")
         out.append({"key": f"node:{n['id']}", "name": "Nœud Boîtes", "target": f"{n['name']} ({n['address']})", "ms": 0, "at": int(now),
-                    "state": "ok" if n["online"] else "warn" if waiting else "error", "detail": detail})
+                    "state": "warn" if late or waiting and not n["online"] else "ok" if n["online"] else "error", "detail": detail})
     return out
 
 
@@ -654,7 +679,7 @@ def problems(node: dict, limits: dict, now: float) -> list:
     for s in node["services"]:
         if s["state"] in ("failed", "inactive"):
             out.append(("service", s["unit"], "critical" if s["unit"] in ("dovecot.service", "postfix.service") else "warning",
-                        f"{name} : service « {UNITS[s['unit']]} » arrêté", "Voir la console du nœud."))
+                        f"{name} : service « {UNITS[s['unit']]} » arrêté", "Voir la page « Nœuds » de la console."))
     if node["queue"]["waiting"] > limits["queue_max"]:
         out.append(("queue", "length", "warning", f"{name} : {node['queue']['waiting']} messages en attente d'envoi", f"Seuil : {limits['queue_max']}."))
     for d in node["disks"]:
@@ -672,16 +697,33 @@ def problems(node: dict, limits: dict, now: float) -> list:
                     f"{held}Voir la console du nœud, page « Protection », « Comptes surveillés »."))
     backup = node["backup"]
     if backup["state"] == "failed":
-        out.append(("backup", "last", "warning", f"{name} : la dernière sauvegarde a échoué", "Le motif est affiché sur le tableau de bord du nœud."))
+        out.append(("backup", "last", "warning", f"{name} : la dernière sauvegarde a échoué", "Le motif est affiché dans la page de ce nœud, rubrique « Nœuds »."))
     elif now - max(backup["at"], node["created"]) > BACKUP_LATE and backup["state"]:
         out.append(("backup", "last", "warning", f"{name} : aucune sauvegarde réussie depuis plus de 48 heures", ""))
     return out
 
 
+def installed_version() -> str:
+    try:
+        return (HERE.parent / "VERSION").read_text(encoding="utf-8").strip()[:60]
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def update_of(node: dict, now: float) -> dict:
+    """Où en est un nœud par rapport à la version de la passerelle : `state` (« current », « pending », « updating », « failed »), `version` visée,
+    `message`, `at`, `follow` (suit-il de lui-même ?)."""
+    import spambuntu_sandbox_store as store
+    mine, follow = installed_version(), node["update"]["follow"]
+    seen = store.update_view({"version": node["version"], "update": node["update"]}, mine, now, follow, who="Ce nœud")
+    return {"state": seen["update"], "version": mine, "message": seen["update_message"], "at": seen["updated_at"], "follow": follow}
+
+
 def view(now: float | None = None) -> dict:
-    """Tout ce qu'affiche la page « Nœuds Boîtes ». Ni empreinte de code, ni adresse de destinataire."""
+    """Tout ce qu'affiche la page « Nœuds ». Ni empreinte de code, ni adresse de destinataire."""
     import spambuntu_config as config
     import spambuntu_dkim as dkimkeys
+    import spambuntu_nodes_orders as orders
     now, state, mail = now or time.time(), load_state(), mailcfg.load_config()
     try:
         limits = config.load("alerts")
@@ -693,14 +735,15 @@ def view(now: float | None = None) -> dict:
         domains, info = served(node, mail), live[node["id"]]
         addresses, fresh = recipients_of(node, domains, now)
         signed = dkimkeys.active_keys(domains) if domains else {}
-        out.append({**info, "domains": [{"name": d, "recipients": sum(a.endswith("@" + d) for a in addresses), "signed": d in signed} for d in domains],
+        out.append({**info, "listening": now - _int(spool_dict(f"waiting-{node['id']}.json").get("at")) <= orders.PRESENT, "update": update_of(info, now),
+                    "domains": [{"name": d, "recipients": sum(a.endswith("@" + d) for a in addresses), "signed": d in signed} for d in domains],
                     "waiting": [{"name": d, "relay": relays.get(d, "")} for d in info["domains"] if d not in domains],
                     "absent": [d for d in node["approved"] if d not in domains and d not in info["domains"]], "fresh": fresh,
                     "moved": info["online"] and info["address_seen"] not in ("", node["address"]),
                     "trusted": f"{node['address']}/32" in mail["trusted_networks"],
                     "problems": [{"severity": p[2], "title": p[3], "detail": p[4]} for p in problems(info, limits, now)]})
     grant = state["grant"]
-    return {"ok": True, "nodes": out, "error": state["error"], "port": PORT, "max": MAX_NODES,
+    return {"ok": True, "nodes": out, "error": state["error"], "port": PORT, "max": MAX_NODES, "version": installed_version(),
             "grant": {k: grant[k] for k in ("expires", "domains", "address")} if grant and grant["expires"] > now else None}
 
 
@@ -710,14 +753,20 @@ def init() -> None:
     import spambuntu_sandbox_pki as pki
     ETC.mkdir(mode=0o750, parents=True, exist_ok=True)
     try:
+        import spambuntu_nodes_orders as orders
         pki.init(ETC / "pki", ACCOUNT, SERVER_NAME, "Boites Spambuntu")
+        public = pki.signing_key(orders.KEY)                        # le service l'annonce aux nœuds, le code d'appairage la garantit
+        if pki.relay_key(ETC / "pki") != public:
+            mailcfg.write_atomic(ETC / "pki" / "relay.pub", public.decode("ascii"))
     except (pki.PkiError, OSError) as exc:
         raise NodesError(f"Autorité interne impossible à créer : {exc}") from None
+    with contextlib.suppress(NodesError):                       # après une restauration ou une mise à jour
+        publish_names(load_state())
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="spambuntu-nodes", description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=("list", "pair", "approve", "readdress", "revoke", "sync", "init"))
+    ap.add_argument("cmd", choices=("list", "pair", "approve", "readdress", "revoke", "order", "sync", "init"))
     cmd = ap.parse_args(argv).cmd
     try:
         if os.geteuid() != 0:
@@ -730,6 +779,9 @@ def main(argv=None) -> int:
             elif cmd == "init":
                 init()
                 result = {"ok": True}
+            elif cmd == "order":                                    # hors du verrou de configuration : il peut attendre un nœud deux minutes
+                import spambuntu_nodes_orders as orders
+                result = orders.run(auditlog.read_stdin(orders.MAX_ORDER))
             else:
                 payload = {} if cmd == "sync" else auditlog.read_stdin()
                 with mailcfg.lock():                            # jamais pendant une application de la configuration

@@ -6,7 +6,7 @@
 <h1>Tableau de bord</h1>
 
 {% if check.update_available and can('system.read') %}
-  <p class="banner info">La version <strong>{{ check.latest.version }}</strong> est disponible. <a href="{{ url_for('update_page') }}">Voir la mise à jour</a></p>
+  <p class="banner info">{% if check.latest.kind == 'branch' %}De nouvelles modifications de la branche <strong>{{ check.latest.branch }}</strong> sont disponibles.{% else %}La version <strong>{{ check.latest.version }}</strong> est disponible.{% endif %} <a href="{{ url_for('update_page') }}">Voir la mise à jour</a></p>
 {% endif %}
 {% if not data %}<div class="banner error" role="alert">Statistiques indisponibles pour le moment. {{ error or '' }}</div>{% endif %}
 

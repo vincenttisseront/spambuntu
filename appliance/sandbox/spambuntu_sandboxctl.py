@@ -11,6 +11,7 @@ Commandes de la console (JSON, autorisées une à une dans sudoers/spambuntu-san
   submit NOM --file CHEMIN --actor NOM                         dépôt manuel (fichier déposé par la console, supprimé ensuite)
   rerun ID --actor NOM                                         relance une analyse
   workers | pair --actor NOM | revoke ID | forget ID           workers et appairage
+  update-worker ID --actor NOM                                 demande à un worker de prendre la version de la passerelle
 
 Lancé en root par sudo, ce programme abandonne ses droits (compte spambuntu-sandboxd) avant de lire la base ou un rapport.
 """
@@ -79,6 +80,14 @@ def take_upload(path: str, limit: int, directory: Path = UPLOADS) -> bytes:
     return data
 
 
+def version() -> str:
+    """Version en service sur la passerelle."""
+    try:
+        return (Path(__file__).resolve().parent.parent / "VERSION").read_text(encoding="utf-8").strip()[:60]
+    except OSError:
+        return ""
+
+
 def view(row: dict) -> dict:
     return {k: v for k, v in row.items() if k not in ("passwords", "lease", "lease_until")}
 
@@ -115,15 +124,19 @@ def run(args, store: storage.Store) -> dict:
     if args.cmd == "rerun":
         return {"id": store.rerun(args.id, args.actor)}
     if args.cmd == "workers":
-        now = time.time()
-        rows = [{**w, "online": not w["revoked"] and w["last_seen"] > now - storage.ALIVE} for w in store.workers()]
-        return {"workers": rows, "pairing": store.pairing_state(), "ca_ready": (pki.DIRECTORY / "ca.crt").is_file()}
+        now, mine, follow = time.time(), version(), sb.load_config()["workers_follow"]
+        rows = [{**w, "online": not w["revoked"] and w["last_seen"] > now - storage.ALIVE,
+                 **storage.update_view(w["info"], mine, now, follow, store.requested_update(w["id"], mine), w["busy"])} for w in store.workers()]
+        return {"workers": rows, "pairing": store.pairing_state(), "ca_ready": (pki.DIRECTORY / "ca.crt").is_file(), "version": mine, "follow": follow}
+    if args.cmd == "update-worker":
+        store.request_update(args.id, version(), args.actor)
+        return {"message": "Mise à jour demandée : ce worker la prendra dans les deux minutes, après son analyse en cours"}
     if args.cmd == "pair":
         try:
-            mark = pki.fingerprint((pki.DIRECTORY / "ca.crt").read_bytes())
+            authority, relay = pki.fingerprint((pki.DIRECTORY / "ca.crt").read_bytes()), pki.relay_key(pki.DIRECTORY)
         except OSError:
             raise storage.StoreError("L'autorité du sandbox n'est pas encore créée : redémarrez le service spambuntu-sandbox-gw") from None
-        code, secret = pki.new_code(mark)
+        code, secret = pki.new_code(authority, relay)
         return {"code": code, "expires": store.new_pairing(secret, args.actor)}
     if args.cmd == "export-workers":
         return {"workers": store.export_workers()}
@@ -176,12 +189,12 @@ def parser() -> argparse.ArgumentParser:
     lk.add_argument("--qid", type=matching(r"[0-9A-Za-z]{6,25}", "identifiant"), default=None)
     lk.add_argument("--arrived", type=bounded(0, 1 << 40), default=0)
     lk.add_argument("--sha256", type=matching(r"[0-9a-f]{64}", "empreinte"), action="append", default=[])
-    for name in ("report", "preview", "rerun", "revoke", "forget"):
+    for name in ("report", "preview", "rerun", "revoke", "forget", "update-worker"):
         sub.add_parser(name).add_argument("id", type=bounded(1, 1 << 53))
     up = sub.add_parser("submit")
     up.add_argument("name")
     up.add_argument("--file", required=True)
-    for name in ("submit", "rerun", "pair", "revoke"):
+    for name in ("submit", "rerun", "pair", "revoke", "update-worker"):
         sub.choices[name].add_argument("--actor", type=actor, default="console")
     return ap
 

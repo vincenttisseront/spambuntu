@@ -6,19 +6,22 @@
   spambuntu-boxes-link unpair [< JSON]                   rompt l'appairage, des deux côtés si la passerelle répond
   spambuntu-boxes-link report                            annonce l'état, les domaines et les destinataires (unité spambuntu-boxes-link)
   spambuntu-boxes-link show                              dernier état de la liaison ; ce qui serait transmis
+  spambuntu-boxes-link console open|close                ouvre ou ferme la console de ce nœud aux autres machines (secours : passerelle en panne)
 
 Le nœud appelle la passerelle (port 8446, TLS mutuel) ; elle n'ouvre aucune connexion vers lui en dehors du courrier. Le code contient
-l'empreinte de l'autorité de la passerelle : elle est vérifiée avant d'envoyer quoi que ce soit. La clé privée est créée ici et n'en sort pas.
+l'empreinte de l'autorité de la passerelle et de la clé qui signe ses ordres : elles sont vérifiées avant d'envoyer quoi que ce soit. La clé
+privée est créée ici et n'en sort pas.
 
-Transmis : version, état des services, longueur de la file, remplissage des disques, date et résultat de la dernière sauvegarde, échéance des
+Transmis : version, état de la mise à jour (et le motif d'un échec), état des services, longueur de la file, remplissage des disques, date et résultat de la dernière sauvegarde, échéance des
 certificats, état du filtrage interne, nombre de comptes à vérifier, noms des domaines, adresses des comptes et des alias des domaines accordés. Jamais : messages, objets, expéditeurs, mots de
-passe, empreintes, noms des personnes. La passerelle répond quels domaines elle accepte ; le reste ne se commande pas, sauf la mise de côté d'un message qu'elle a
-elle-même remis, si l'administrateur du nœud l'accepte (spambuntu_boxes_recall.py).
+passe, empreintes, noms des personnes. Les ordres de la passerelle passent par spambuntu_boxes_orders.py (liste fermée, signés par root) ; la mise de côté d'un message
+qu'elle a elle-même remis, par spambuntu_boxes_recall.py, si l'administrateur du nœud l'accepte.
 """
 from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import hashlib
 import http.client
 import ipaddress
@@ -43,11 +46,16 @@ LINK_DIR = Path("/etc/spambuntu/link")
 BACKUP_NAME = "secours.json"                                # passerelle de secours : le pare-feu lui ouvre le port 25 (spambuntu_boxes_firewall.py)
 STATUS_NAME = "link-status.json"                            # dans boxes.STATE_DIR (root) : la console ne fait que le lire
 TLS_DIR = Path("/etc/spambuntu/tls")
+UPDATE_STATE = Path("/var/lib/spambuntu/update/node.json")      # écrit par root (updater/spambuntu_update_node.py)
 SERVER_NAME = "passerelle.boites.spambuntu.internal"
 PORT = 8446
-UNITS = ("dovecot.service", "postfix.service", "sogo.service", "nginx.service", "postgresql.service", "spambuntu-boxes-cache.service", "spambuntu-webui.service")
+UNITS = ("dovecot.service", "postfix.service", "sogo.service", "nginx.service", "postgresql.service", "spambuntu-boxes-cache.service", "spambuntu-webui.service",
+         "spambuntu-boxes-agent.service")
 DISKS = ("/", "/var", "/var/vmail", "/var/spool/postfix")
 WAIT = 60                                                   # secondes laissées à la passerelle pour enregistrer l'appairage
+FILES = ("link.json", "node.key", "node.crt", "gateway-ca.crt", "relay.pub", "serial", "update.json")        # tout ce que laisse un appairage
+CONSOLE = ("auto", "open", "closed")                        # auto : ouverte jusqu'au premier ordre de la passerelle, qui prouve que le canal marche
+FIREWALL = "spambuntu-boxes-firewall.service"
 
 
 class LinkError(Exception):
@@ -130,7 +138,8 @@ def names(value) -> list:
 def read_link() -> dict | None:
     try:
         link = json.loads((LINK_DIR / "link.json").read_text(encoding="utf-8"))
-        return {"gateway": boxes._gateway(link["gateway"]), "port": int(link["port"]), "previous": str(link.get("previous", "")), "paired_at": int(link["paired_at"])}
+        return {"gateway": boxes._gateway(link["gateway"]), "port": int(link["port"]), "previous": str(link.get("previous", "")), "paired_at": int(link["paired_at"]),
+                "console": link.get("console") if link.get("console") in CONSOLE else "auto"}
     except FileNotFoundError:
         return None
     except (OSError, ValueError, KeyError, TypeError, boxes.BoxesError):
@@ -149,8 +158,55 @@ def sharing_units() -> tuple:
         return ()
 
 
+def update_state() -> dict:
+    """Où en est la mise à jour de ce nœud vers la version de la passerelle, et la suit-il de lui-même ?"""
+    def read(path: Path) -> dict:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+    told, choice = read(UPDATE_STATE), read(LINK_DIR / "update.json")
+    return {**{k: told.get(k, "") for k in ("state", "version", "message")}, "at": told.get("at", 0), "follow": choice.get("follow") is True}
+
+
+@contextlib.contextmanager
+def _lock():
+    """link.json change de plusieurs côtés : agent, ligne de commande, console. Sans verrou, l'un ferait réapparaître ce que l'autre efface."""
+    LINK_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(LINK_DIR / ".lock", "w", encoding="ascii") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
+
+
+def firewall(run=boxes._run) -> None:
+    """Recharge les règles, qui relisent link.json (spambuntu_boxes_firewall.py)."""
+    result = run(["systemctl", "start", FIREWALL])
+    if result.returncode != 0:
+        raise LinkError(f"Le pare-feu n'a pas été mis à jour ({(result.stderr or '').strip()[:200] or FIREWALL}) : la console locale reste comme elle était")
+
+
+def set_console(state: str, only: tuple = CONSOLE) -> bool:
+    """Change l'accès à la console de ce nœud depuis les autres machines, s'il est dans l'un des états `only`. Faux si rien n'a changé."""
+    with _lock():
+        try:
+            link = read_link()
+        except LinkError:
+            firewall()                                      # liaison illisible, donc aucun ordre possible : le pare-feu ouvre la console
+            raise
+        if link is None:
+            raise LinkError("Ce nœud n'est pas appairé : sa console est le seul moyen de l'administrer, elle reste ouverte")
+        if link["console"] not in only:
+            return False
+        if link["console"] != state:
+            boxes.write_atomic(LINK_DIR / "link.json", json.dumps({**link, "console": state}), 0o600)
+    firewall()                                              # même sans changement : redemander l'ouverture doit réparer un pare-feu resté fermé
+    return link["console"] != state
+
+
 def collect_report(cfg: dict) -> dict:
-    """État du nœud. Des nombres et des mots connus : aucun message d'erreur, qui pourrait citer une adresse ou un chemin."""
+    """État du nœud. Des nombres et des mots connus : aucun message d'erreur, qui pourrait citer une adresse ou un chemin, sauf le motif d'une
+    mise à jour qui échoue, écrit par le programme de mise à jour."""
     import spambuntu_health as health
     backup, state = {}, "never"
     with contextlib.suppress(OSError, ValueError, AttributeError):
@@ -160,7 +216,7 @@ def collect_report(cfg: dict) -> dict:
     queue = health.queue_counts()
     version = HERE.parent / "VERSION"
     return {
-        "version": version.read_text(encoding="utf-8").strip() if version.is_file() else "", "domains": cfg["domains"],
+        "version": version.read_text(encoding="utf-8").strip() if version.is_file() else "", "update": update_state(), "domains": cfg["domains"],
         "services": [{"unit": u, "state": health.show(u).get("ActiveState", "")} for u in (*UNITS, *sharing_units())],
         "queue": {k: queue[k] for k in ("waiting", "deferred", "oldest")},
         "disks": [{"path": d["path"], "percent": round(max(d["percent"], d["inodes"])), "free": d["free"], "total": d["total"]} for d in health.disks(DISKS)],
@@ -274,8 +330,8 @@ def report() -> dict:
     if link is None:
         return {"ok": True, "message": "Ce nœud n'est pas appairé"}
     changed = None
-    for _ in range(3):                                      # comptes modifiés pendant l'envoi : systemd ne relancerait pas l'unité
-        before = (_stamp(boxes.CONF_PATH), _stamp(SHARING_PATH))
+    for _ in range(3):                                      # comptes ou mise à jour modifiés pendant l'envoi : systemd ne relancerait pas l'unité
+        before = (_stamp(boxes.CONF_PATH), _stamp(SHARING_PATH), _stamp(UPDATE_STATE))
         if before == changed:
             break
         changed = before
@@ -309,18 +365,14 @@ def set_gateway(gateway: str, applier=None) -> str:
     with boxes._lock(boxes.STATE_DIR):
         cfg = boxes.load_config()
         previous, new = cfg["gateway"], boxes.validate({**cfg, "gateway": gateway})
-        if previous == gateway:
-            return previous
-        boxes.write_atomic(boxes.CONF_PATH, boxes.dump_config(new), 0o640, applier.group("spambuntu"))
-        try:
-            applier.apply(new)
-        except BaseException:
-            boxes.write_atomic(boxes.CONF_PATH, boxes.dump_config(cfg), 0o640, applier.group("spambuntu"))
-            raise
+        if previous != gateway:
+            boxes.install(new, applier, boxes.CONF_PATH)
     return previous
 
 
-def fetch_ca(host: str, port: int, pause=time.sleep) -> bytes:
+def fetch_ca(host: str, port: int, pause=time.sleep, signs: bool = True) -> tuple:
+    """Autorité de la passerelle et clé qui signe ses ordres et ses versions, PAS ENCORE vérifiées. `signs` faux : liaison sans ordres ni versions
+    (passerelle de secours), la clé est vide."""
     for attempt in range(3):                                # la passerelle ouvre le port dans les deux secondes qui suivent la création du code
         try:
             code, answer = Client(host, port).call("GET", "/v1/ca", timeout=15)
@@ -329,10 +381,10 @@ def fetch_ca(host: str, port: int, pause=time.sleep) -> bytes:
             if attempt == 2:
                 raise LinkError(f"La passerelle refuse la connexion sur le port {port} : un code d'appairage y est-il en attente ?") from None
             pause(2)
-    ca = answer.get("ca")
-    if code != 200 or not isinstance(ca, str) or not ca.isascii() or "BEGIN CERTIFICATE" not in ca or len(ca) > 16384:
+    ca, relay = answer.get("ca"), answer.get("relay") if signs else ""
+    if code != 200 or not all(isinstance(v, str) and v.isascii() and mark in v and len(v) <= 16384 for v, mark in ((ca, "BEGIN CERTIFICATE"), (relay, "BEGIN PUBLIC KEY" if signs else ""))):
         raise LinkError("Cette adresse ne répond pas comme une passerelle Spambuntu")
-    return ca.encode("ascii")
+    return ca.encode("ascii"), relay.encode("ascii")
 
 
 def pair(payload: dict, port: int = PORT, applier=None, wait: float = WAIT, pause=time.sleep) -> dict:
@@ -344,8 +396,8 @@ def pair(payload: dict, port: int = PORT, applier=None, wait: float = WAIT, paus
     boxes.validate({**cfg, "gateway": boxes._gateway(host)})        # même contrôle que la page Réglages, avant d'utiliser le code
     try:
         secret, mark = pki.read_code(str(payload.get("code") or "")[:200])
-        ca = fetch_ca(host, port, pause)
-        if pki.ca_mark(pki.fingerprint(ca)) != mark:
+        ca, relay = fetch_ca(host, port, pause)
+        if pki.ca_mark(pki.fingerprint(ca), relay) != mark:
             raise LinkError("Cette passerelle n'est pas celle qui a donné le code : mauvaise adresse, code mal recopié ou connexion interceptée. Rien ne lui a été envoyé.")
         with tempfile.TemporaryDirectory() as tmp:
             key, trusted = Path(tmp) / "node.key", Path(tmp) / "ca.crt"
@@ -362,7 +414,9 @@ def pair(payload: dict, port: int = PORT, applier=None, wait: float = WAIT, paus
     link = {"gateway": boxes._gateway(host), "port": port, "previous": cfg["gateway"], "paired_at": int(time.time())}
     try:
         LINK_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-        for name, text in (("node.key", private), ("node.crt", cert), ("gateway-ca.crt", ca.decode("ascii")), ("link.json", json.dumps(link))):
+        (LINK_DIR / "serial").unlink(missing_ok=True)       # celui d'une autre passerelle ferait refuser les ordres de celle-ci
+        for name, text in (("node.key", private), ("node.crt", cert), ("gateway-ca.crt", ca.decode("ascii")), ("relay.pub", relay.decode("ascii")),
+                           ("link.json", json.dumps(link))):
             boxes.write_atomic(LINK_DIR / name, text, 0o600)
         set_gateway(link["gateway"], applier)
         limit = time.monotonic() + wait
@@ -371,7 +425,7 @@ def pair(payload: dict, port: int = PORT, applier=None, wait: float = WAIT, paus
                 status = send_report(link, pause)
                 break
             except Refused as exc:
-                raise LinkError(f"La passerelle n'a pas enregistré l'appairage ({exc}). Le motif est affiché dans sa page « Nœuds Boîtes ».") from None
+                raise LinkError(f"La passerelle n'a pas enregistré l'appairage ({exc}). Le motif est affiché dans sa page « Nœuds ».") from None
             except LinkError as exc:
                 if time.monotonic() > limit:                # le reste se fera tout seul, à la prochaine annonce
                     status = write_status("error", str(exc)[:300], gateway=link["gateway"], paired_at=link["paired_at"], approved=[], waiting=[], recipients=0)
@@ -391,14 +445,17 @@ def pair(payload: dict, port: int = PORT, applier=None, wait: float = WAIT, paus
     if status["state"] != "ok":
         message += ". La passerelle termine l'enregistrement : l'état se mettra à jour dans quelques minutes"
     elif status["waiting"]:
-        message += f". À accorder sur la passerelle, page « Nœuds Boîtes » : {', '.join(status['waiting'][:10])}"
+        message += f". À accorder sur la passerelle, page « Nœuds » : {', '.join(status['waiting'][:10])}"
     return {"ok": True, "message": message}
 
 
 def forget() -> None:
-    for path in (*(LINK_DIR / n for n in ("link.json", "node.key", "node.crt", "gateway-ca.crt", BACKUP_NAME)), boxes.STATE_DIR / STATUS_NAME):
-        with contextlib.suppress(FileNotFoundError):
-            path.unlink()
+    with _lock():
+        for path in (*(LINK_DIR / n for n in (*FILES, BACKUP_NAME)), boxes.STATE_DIR / STATUS_NAME):
+            with contextlib.suppress(FileNotFoundError):
+                path.unlink()
+    with contextlib.suppress(LinkError, OSError, subprocess.SubprocessError):       # la console rouvre : c'est de nouveau le seul accès
+        firewall()
 
 
 def unpair(payload: dict, applier=None) -> dict:
@@ -415,7 +472,7 @@ def unpair(payload: dict, applier=None) -> dict:
     except LinkError as exc:
         if not (LINK_DIR / "link.json").exists():
             raise
-        told = f" La passerelle n'a pas pu être prévenue ({exc}) : rompez aussi l'appairage dans sa console, page « Nœuds Boîtes »."
+        told = f" La passerelle n'a pas pu être prévenue ({exc}) : rompez aussi l'appairage dans sa console, page « Nœuds »."
     forget()
     if previous != gateway or not gateway:
         set_gateway(previous if gateway else "", applier)
@@ -441,12 +498,18 @@ def main(argv=None) -> int:
     p.add_argument("--code", help="code affiché par la console de la passerelle")
     for name, text in (("unpair", "rompre l'appairage"), ("report", "transmettre l'état maintenant"), ("show", "état de la liaison et données transmises")):
         sub.add_parser(name, help=text)
+    c = sub.add_parser("console", help="ouvrir ou fermer la console de ce nœud aux autres machines")
+    c.add_argument("state", choices=("open", "close"))
     args = ap.parse_args(argv)
     try:
         if os.geteuid() != 0:
             raise LinkError("Cette commande doit être exécutée en root")
         if args.cmd in ("report", "show"):
             result = report() if args.cmd == "report" else show()
+        elif args.cmd == "console":
+            if set_console("open" if args.state == "open" else "closed"):
+                audit("link.console", {}, state=args.state)
+            result = {"ok": True, "message": "Console ouverte (port 8443)" if args.state == "open" else "Console fermée : accessible depuis ce nœud seulement (tunnel SSH)"}
         else:
             import spambuntu_audit as auditlog
             typed = getattr(args, "gateway", None)

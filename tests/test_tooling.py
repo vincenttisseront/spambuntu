@@ -177,7 +177,8 @@ def test_fresh_install_into_destdir_then_login(repo_copy, tmp_path):
     allowed = re.findall(r"/usr/bin/systemctl start --no-block (\S+?)\.service", sudoers.read_text())
     assert allowed == ["spambuntu-update-apply", "spambuntu-update-rollback", "spambuntu-mail-apply", "spambuntu-ai-apply", "spambuntu-config-apply"]   # exactement ces unités
     commands = re.findall(r"^\s+(/\S+)", sudoers.read_text(), re.M)
-    assert set(commands) == {"/usr/bin/systemctl", "/usr/local/sbin/spambuntu-quarantine", "/usr/local/sbin/spambuntu-mailstats"}    # rien d'autre
+    assert set(commands) == {"/usr/bin/systemctl", "/usr/local/sbin/spambuntu-quarantine", "/usr/local/sbin/spambuntu-mailstats", "/usr/local/sbin/spambuntu-update"}    # rien d'autre
+    assert re.findall(r"/usr/local/sbin/spambuntu-update\b([^,\\\n]*)", sudoers.read_text()) == [" source-request"]                                  # un seul verbe, sans argument libre
     assert "spambuntu-quarantine list," in sudoers.read_text().replace("\\\n", "")
     assert "NOPASSWD: ALL" not in sudoers.read_text()
     wrapper = (dest / "usr/local/sbin/spambuntu-update").read_text()
@@ -459,3 +460,37 @@ def test_verify_refuses_without_public_key(env, repo_copy):
     cfg.pubkey.unlink()
     with pytest.raises(upd.UpdateError, match="Clé publique"):
         upd.verify_release(cfg)
+
+
+def test_services_are_enabled_at_once_and_the_boot_recovery_never_restarts_itself(tmp_path):
+    """La reprise après une coupure exécute « install.sh --services » : si elle s'y relançait, systemd la tuerait au milieu, et elle recommencerait sans fin."""
+    text = (ROOT / "appliance/install.sh").read_text(encoding="utf-8")
+    body = text[text.index("enable_services() {"):]
+    body = body[:body.index("\n}\n") + 3]
+    log = tmp_path / "log"
+    units = "a.service spambuntu-webui.service spambuntu-update-recover.service b.timer"
+    script = f"""D= START=1 MODE=$1
+have_systemd() {{ true; }}
+manifest() {{ printf '%s\\n' {units}; }}
+systemctl() {{ echo "$*" >> {log}; }}
+{body}
+enable_services"""
+    run(["bash", "-euc", script, "essai", "services"])
+    assert log.read_text().splitlines() == [f"enable {units}", "restart a.service", "start b.timer"]
+    log.unlink()
+    run(["bash", "-euc", script, "essai", "install"])
+    assert "restart spambuntu-webui.service" in log.read_text() and "restart spambuntu-update-recover" not in log.read_text()
+
+
+def test_nothing_that_starts_before_the_network_waits_for_the_end_of_early_boot():
+    """cloud-init attend le réseau avant sysinit.target. Une unité que le réseau attend ne doit donc pas attendre sysinit.target, ni elle, ni l'unité
+    .path ou .timer qui la déclenche (systemd démarre celle-ci d'abord) : la machine resterait figée au démarrage (vu en Ubuntu 26.04)."""
+    units, seen = ROOT / "appliance/systemd", []
+    for unit in units.glob("*.service"):
+        if re.search(r"^Before=.*\bnetwork-pre\.target", unit.read_text(encoding="utf-8"), re.M):
+            for f in (unit, unit.with_suffix(".path"), unit.with_suffix(".timer")):
+                if f.exists():
+                    seen.append(f.name)
+                    text = f.read_text(encoding="utf-8")
+                    assert re.search(r"^DefaultDependencies=no$", text, re.M) and not re.search(r"^After=.*(sysinit|basic|network)", text, re.M), f.name
+    assert {"spambuntu-boxes-firewall.path", "spambuntu-boxes-firewall.service", "spambuntu-sandbox-firewall.service"} <= set(seen)

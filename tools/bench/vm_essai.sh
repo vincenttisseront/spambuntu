@@ -1,5 +1,6 @@
 #!/bin/bash
 # Exécuté DANS la machine virtuelle de vm.sh, après chaque démarrage : état réel de systemd, puis recette de la passerelle.
+[ -f /etc/systemd/system/vm-essai.service ] || { echo "à lancer seulement dans la machine virtuelle : ce script l'éteint" >&2; exit 1; }
 ROLE="$1"; bad=0
 ko() { echo "ÉCHEC $*"; bad=$((bad + 1)); }
 echo; echo "=== DEBUT ($(uptime -p))"

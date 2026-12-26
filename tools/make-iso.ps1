@@ -74,6 +74,9 @@ rm -f /out/en-cours.iso.sha256
 (cd /out && sha256sum "$NAME" | tee "$NAME.sha256")
 '@
 $envs = @()
+$commit = ''                                              # la console compare ce commit a la branche suivie
+try { $commit = (& git.exe -C $repo rev-parse HEAD) } catch { }
+if ($commit) { $envs += @('-e', "SPAMBUNTU_COMMIT=$commit") }
 if ($NoSandboxImage) { $envs += @('-e', 'NO_SANDBOX_IMAGE=1') }
 if ($RefreshSandboxImage) { $envs += @('-e', 'REFRESH_SANDBOX_IMAGE=1') }
 $inner = $inner.Replace('__CA__', $ca).Replace("`r", '')

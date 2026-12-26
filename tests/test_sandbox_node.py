@@ -30,7 +30,7 @@ def _install(script, dest, *args, check=True):
 
 # ------------------------------------------------------------------ install.sh --role
 
-WORKER_UNITS = {"spambuntu-sandbox-firewall.service", "spambuntu-sandbox-vmm.service", "spambuntu-sandbox-worker.service"}
+WORKER_UNITS = {"spambuntu-sandbox-firewall.service", "spambuntu-sandbox-vmm.service", "spambuntu-sandbox-worker.service", "spambuntu-sandbox-update.service", "spambuntu-sandbox-update.timer"}
 
 
 def test_sandbox_role_installs_only_the_worker_parts(repo_copy, tmp_path):

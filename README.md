@@ -43,8 +43,12 @@ liens, bannières et résumé sont désactivés ; l'analyse des liens et le cont
 | --- | --- | --- |
 | Passerelle | ISO, « Installer Spambuntu » | 4 processeurs, 6 à 8 Go de mémoire, 60 Go de disque |
 | Sandbox (facultatif) | même ISO, « Installer Spambuntu Sandbox » | 4 processeurs, 6 Go, virtualisation matérielle exposée |
-| Boîtes (facultatif, en préparation) | ISO « Boîtes » (Ubuntu 26.04), « Installer Spambuntu Boites » | comptes, webmail, agendas et contacts derrière la passerelle : [boîtes](docs/boites.md) |
+| Boîtes (facultatif) | ISO « Boîtes » (Ubuntu 26.04), « Installer Spambuntu Boites » | 4 processeurs, 8 Go, 100 Go ou plus selon le courrier : comptes, webmail, agendas, contacts ([boîtes](docs/boites.md)) |
 | IA (facultatif) | un serveur Ollama à vous, joint en HTTPS | selon le modèle, un GPU en pratique |
+
+**La passerelle est le nœud principal.** Installez-la d'abord : sa console, `https://<passerelle>:8443`, administre ensuite toutes les
+autres machines. Pour en ajouter une, installez-la, puis ouvrez **Nœuds > Ajouter un nœud** : la page donne un code et la commande à
+taper sur la nouvelle machine. Ordre conseillé : passerelle, Boîtes, DNS, puis sandbox. Voir [nœuds](docs/noeuds.md).
 
 Le découpage actuel et la suite prévue sont décrits dans [docs/architecture.md](docs/architecture.md).
 
@@ -72,8 +76,8 @@ Le découpage actuel et la suite prévue sont décrits dans [docs/architecture.m
 2. **Dépôt privé ?** L'appliance doit alors lire les releases avec un jeton GitHub en lecture
    seule (fine-grained, permission *Contents: Read* sur ce seul dépôt), à placer dans
    `/etc/spambuntu/update.conf` (`token = …` ou `token_file = …`). Un dépôt public n'en a pas besoin.
-3. **Pousser le tag `v0.1.1`** (voir « Publier une version ») : le workflow *Release* publie la
-   première release signée. Sans elle, une appliance fraîchement installée n'a rien à détecter.
+3. **Publier une première version** (voir « Publier une version ») : sans elle, une appliance qui suit les versions publiées n'a
+   rien à détecter.
 4. **Générer l'ISO** (voir ci-dessous).
 
 ## Générer l'ISO d'installation
@@ -111,23 +115,45 @@ spambuntu-update verify        # télécharge la dernière release, contrôle la
 
 ## Mises à jour en ligne
 
+Une modification du dépôt s'installe depuis la console, sans régénérer d'ISO. L'ISO ne sert plus qu'à installer une nouvelle machine.
+
+La page **Mises à jour > Source** propose deux façons de suivre le dépôt :
+
+| Source | Ce qui est proposé | Confiance | Usage |
+| --- | --- | --- | --- |
+| **Versions publiées** (d'origine) | la dernière release GitHub | signature Ed25519 de votre clé, vérifiée avant l'installation | production |
+| **Dernières modifications du dépôt** | chaque commit poussé sur la branche choisie | aucune signature : HTTPS vers GitHub et droits de votre compte GitHub | essai, développement |
+
+Dans les deux cas, l'installation se déroule ainsi :
+
 ```
- poste de dev                    GitHub                          appliance
- ────────────                    ──────                          ─────────
- tools/release.sh 0.2.0   ─►  tag v0.2.0 poussé
-                               │ workflow « Release »
-                               │  · tests
-                               │  · archive spambuntu-0.2.0.tar.gz
-                               │  · signature Ed25519 (secret UPDATE_SIGNING_KEY)
-                               └► release GitHub (archive + .sig + notes du CHANGELOG)
-                                                                  │
-                         console web ► « Mises à jour » ◄─────────┘ détecte (quotidien ou à la demande)
-                               │ clic sur « Installer »
-                               ▼
-              unité systemd (root) : télécharge → vérifie la signature → sauvegarde /etc/spambuntu
-              → pre-update.sh → bascule atomique du lien « current » → post-update.sh (unités, migrations)
-              → redémarre → contrôle de santé ──► échec ? retour automatique à la version précédente
+ GitHub (release signée ou branche)
+        │  recherche quotidienne, à l'ouverture de la page, ou à la demande
+        ▼
+ console > Mises à jour > « Installer »
+        ▼
+ programme root : télécharge → contrôle → sauvegarde /etc/spambuntu et les fichiers système → pre-update.sh
+        → bascule atomique du lien « current » → post-update.sh (unités, migrations) → redémarre → contrôle de santé
+        │                                                            └─ échec : retour automatique à la version précédente
+        ▼
+ workers du sandbox : reprennent la version de la passerelle par leur canal chiffré, avec le même contrôle et le même retour
 ```
+
+Seul un administrateur change la source, et le programme root vérifie sa session. L'adresse du dépôt se change uniquement en root, dans
+`/etc/spambuntu/update.conf`.
+
+### Appliance déjà installée (0.4.0 ou plus ancienne)
+
+Ces versions ne connaissent que les releases signées. Pour suivre une branche sans refaire d'ISO, lancez une fois sur la machine (passerelle ou nœud Boîtes) :
+
+```bash
+cd "$(mktemp -d)"
+curl -fsSL https://github.com/vincenttisseront/spambuntu/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1
+sudo python3 -I appliance/updater/spambuntu_update.py source branch --branch main
+sudo python3 -I appliance/updater/spambuntu_update.py apply
+```
+
+Vos réglages sont repris, et la version d'avant reste disponible pour un retour. Ensuite, tout se fait depuis la console.
 
 Disposition sur l'appliance :
 
@@ -141,33 +167,38 @@ Disposition sur l'appliance :
 
 ### Côté console
 
-Menu **Mises à jour** : version installée, recherche manuelle, notes de la nouvelle version,
-installation avec progression en direct (la console se reconnecte seule après son redémarrage),
-et retour à la version précédente. Une recherche automatique tourne chaque jour
-(`spambuntu-update-check.timer`) ; l'installation reste toujours déclenchée par un administrateur.
+Menu **Mises à jour** : version installée, recherche, notes de la version ou liste des modifications à installer, installation avec
+progression en direct (la console se reconnecte seule après son redémarrage), retour à la version précédente, version de chaque worker.
+La recherche est automatique chaque jour (`spambuntu-update-check.timer`) ; l'installation est toujours déclenchée par un administrateur.
 
-En ligne de commande, avec les mêmes garanties : `spambuntu-update check | apply | rollback | status`.
+En ligne de commande, avec les mêmes garanties : `spambuntu-update check | apply | rollback | status | source`.
 
 ## Publier une version
 
-```bash
-# 1. Décrire les changements dans CHANGELOG.md, section « ## [0.2.0] - AAAA-MM-JJ »
-#    (ce texte est affiché dans la console avant l'installation)
-git commit -am "Notes de la version 0.2.0"
-tools/release.sh 0.2.0            # met à jour VERSION, committe, crée le tag v0.2.0
-git push origin main --follow-tags
+Décrivez les changements dans `CHANGELOG.md`, section `## [Non publié]` : la console affiche ce texte avant l'installation, et
+`publier.ps1` donne à la section le numéro de la version.
+
+**Depuis Windows, sans GitHub Actions** (Docker Desktop et git suffisent) :
+
+```powershell
+.\tools\publier.ps1 -Essai             # construit et signe, n'envoie rien
+.\tools\publier.ps1 -Version 0.5.0     # change VERSION, committe, pousse la branche, signe et publie la release
 ```
 
-Le workflow `Release` publie l'archive signée. Une préversion (`0.3.0-rc.1`) est publiée comme
-*pre-release* et n'est proposée qu'aux appliances configurées avec `channel = beta`.
+La clé de signature reste sur votre poste (`~/.spambuntu-signing`). La release n'est visible qu'une fois ses fichiers envoyés et
+vérifiés. Derrière un proxy qui inspecte le HTTPS, ajoutez `-CaCert C:\chemin\proxy.pem`.
 
-Pour obliger les appliances à passer par une version intermédiaire (migration lourde), mettre
-cette version dans `MIN_FROM_VERSION` avant de publier.
+**Avec GitHub Actions** (secret `UPDATE_SIGNING_KEY`) : `tools/release.sh 0.5.0`, puis `git push origin main --follow-tags`.
+
+Une préversion (`0.5.0-rc.1`) n'est proposée qu'aux appliances où « Proposer aussi les préversions » est coché (`channel = beta`).
+Pour obliger les appliances à passer par une version intermédiaire (migration lourde), mettez-la dans `MIN_FROM_VERSION` avant de publier.
 
 ## Sécurité
 
-- **Aucune version n'est installée sans signature valide** (Ed25519, clé publique locale). Un compte GitHub compromis ne
+- **Versions publiées : rien n'est installé sans signature valide** (Ed25519, clé publique locale). Un compte GitHub compromis ne
   suffit pas : il faut aussi la clé de signature. L'archive est extraite avec contrôle des chemins, des liens et de la taille.
+- **Suivi d'une branche : le code n'est pas signé.** Toute personne qui peut pousser sur cette branche décide de ce que l'appliance
+  exécute. Ce choix est désactivé d'origine et réservé aux administrateurs ; protégez la branche et votre compte GitHub.
 - La console tourne sans privilège. Elle dépose des demandes que des programmes root **revalident** entièrement avant
   d'écrire la configuration ; si Postfix ou Rspamd la refuse, l'ancienne revient.
 - Le portail des utilisateurs est une application séparée, avec son propre compte système et des adresses signées.

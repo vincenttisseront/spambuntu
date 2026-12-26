@@ -88,7 +88,7 @@ def routes(bp, kit, working_config) -> None:
                                choices=[(a, a) for a in sorted(a["address"] for a in boxes["accounts"] if a["enabled"])])
 
     @bp.post("/protection")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def protection_save():
         return run("spambuntu-boxes-flow", "set", {"internal": request.form.get("internal") == "on", "notify": (request.form.get("notify") or "").strip()[:320]},
                    "boites.protection_page")
@@ -104,12 +104,12 @@ def routes(bp, kit, working_config) -> None:
                     linked=bool(state("link-status.json").get("gateway")))
 
     @bp.post("/protection/retraits/reglages")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def recalls_save():
         return run("spambuntu-boxes-flow", "set", {"recall": request.form.get("recall") == "on"}, "boites.recalls_page")
 
     @bp.post("/protection/retraits/remettre")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def recalls_restore():
         if request.form.get("confirm") != "on":
             kit.flash("error", "Cochez la case de confirmation pour remettre le message")
@@ -129,14 +129,14 @@ def routes(bp, kit, working_config) -> None:
                     choices=[(a, a) for a in accounts])
 
     @bp.post("/protection/comptes")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def guard_save():
         form = request.form
         return run("spambuntu-boxes-flow", "set", {"guard": {"enabled": form.get("enabled") == "on", "hold": form.get("hold") == "on", "recipients_hour": number(form.get("recipients_hour")),
                                                              "rejects_hour": number(form.get("rejects_hour"))}}, "boites.guard_page")
 
     @bp.post("/protection/comptes/autoriser")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def guard_allow():
         """Envoi en nombre annoncé : le compte, jusqu'à un jour compris, et un plafond."""
         cfg, error = settings()
@@ -154,7 +154,7 @@ def routes(bp, kit, working_config) -> None:
         return run("spambuntu-boxes-flow", "set", {"guard": {"allow": [*(a for a in cfg["guard"]["allow"] if a["account"] != account), item]}}, "boites.guard_page")
 
     @bp.post("/protection/comptes/retirer")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def guard_disallow():
         cfg, error = settings()
         if error:
@@ -163,7 +163,7 @@ def routes(bp, kit, working_config) -> None:
         return run("spambuntu-boxes-flow", "set", {"guard": {"allow": [a for a in cfg["guard"]["allow"] if a["account"] != request.form.get("account")]}}, "boites.guard_page")
 
     @bp.post("/protection/comptes/decider")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def guard_decide():
         action, ident = request.form.get("action"), request.form.get("id") or ""
         if action not in ("ack", "hold", "release", "delete"):

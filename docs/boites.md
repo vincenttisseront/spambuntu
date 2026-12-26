@@ -57,10 +57,10 @@ Reprise d'un serveur existant : [grommunio](migration-grommunio.md) ; [IMAP, Exc
 - Certificat de messagerie : `/etc/spambuntu/tls/mail.crt` et `mail.key` (root, 0600), jamais écrasés.
 - IMAP 143 et ManageSieve 4190 n'écoutent que sur 127.0.0.1 (pour SOGo) ; `X-Spam: Yes` classe dans `Junk`.
 - Pare-feu : `spambuntu-boxes-firewall render|apply`, relancé à chaque changement de `boxes.json`. Port 25 fermé tant que
-  `gateway` est vide.
+  `gateway` est vide. Le port 8443 se ferme quand la passerelle administre le nœud (`link/link.json`, voir [console unique](noeuds.md)).
 - Cloisonnement local (`spambuntu-local`, comme sur la passerelle) : le compte de la console n'ouvre rien en local que le DNS. Le port 25
   local est de confiance : sans cela, une console détournée enverrait au nom de n'importe qui et la passerelle signerait. Il n'est ouvert qu'à root
-  et à Postfix ; `/usr/sbin/sendmail` qu'à root, `vmail` et `spambuntu-partage` (`authorized_submit_users`). Un autre programme du nœud qui
+  et à Postfix ; `/usr/sbin/sendmail` qu'à root, `vmail`, `spambuntu-partage` et `spambuntu-guard` (`authorized_submit_users`). Un autre programme du nœud qui
   doit envoyer un avis passe par root, ou par 465/587 avec un compte.
 - Réponses d'absence et redirections Sieve : Dovecot les confie à `spambuntu-sieve-send` (`sendmail_path`), qui écarte une réponse dont l'en-tête From n'est pas une
   adresse du compte (journal : `journalctl -t spambuntu-sieve`).
@@ -71,6 +71,15 @@ Reprise d'un serveur existant : [grommunio](migration-grommunio.md) ; [IMAP, Exc
   compte est le champ `userdb_quota_storage_size` ; une livraison peut le dépasser une fois de 10 Mo (`quota_storage_grace`).
   `dovecot_storage_version` décrit le format sur disque : ne le changer que dans une migration.
 - ISO : `tools/build-iso.sh --edition boites` (sur Ubuntu 26.04) ou `tools\make-iso.ps1 -Edition Boites` (Windows, Docker).
+
+## Mises à jour
+- Nœud appairé : il prend la version de la passerelle, par la liaison, sans passer par GitHub. À la demande (page Nœuds de la passerelle), ou de lui-même si vous le choisissez. Les
+  sessions du webmail sont fermées et la messagerie s'arrête quelques secondes ; le courrier reçu entre-temps attend sur la passerelle.
+- En secours, sur le nœud : `sudo systemctl start spambuntu-boxes-update.service`, et `/var/log/spambuntu/update.log` pour le détail.
+- Si un service de messagerie, la console ou la liaison ne marche plus dans la nouvelle version, l'ancienne revient d'elle-même en deux à trois minutes, avec le motif dans la page Mises à jour de la passerelle.
+  Comptes, messages et réglages ne changent pas. Une machine arrêtée en pleine installation revient à l'ancienne version au démarrage.
+- Paquets Ubuntu : le nœud les installe lui-même. S'il ne joint pas les dépôts, rien ne change et le motif cite les paquets.
+- Contrat et fichiers : [console unique](noeuds.md), partie « Mises à jour ». Programme : `updater/spambuntu_update_node.py`, classe `Boxes`.
 
 ## Webmail, agendas, contacts (lot 3)
 - Adresse : `https://<nœud>/` (redirigé vers `/SOGo/`), 80 redirige vers 443. nginx utilise `mail.crt` et `mail.key` ; après un
@@ -162,7 +171,7 @@ Reprise d'un serveur existant : [grommunio](migration-grommunio.md) ; [IMAP, Exc
   d'autre. `--other-holder`, ou la case de la console, donne votre accord ; il est inscrit au journal d'audit. Une sauvegarde plus ancienne que le registre des titulaires est
   acceptée si le compte y figurait et que rien n'indique un changement depuis.
 - Compte supprimé : `--recreate` le recrée avec son mot de passe, son nom et son quota d'alors. Ses alias sont à refaire. Dans la console, il faut en plus le droit
-  « Modifier les réglages ».
+  « Gérer les boîtes aux lettres et leurs mots de passe ».
 - La base sauvegardée est ouverte à part, sous un rôle PostgreSQL provisoire sans aucun droit ailleurs : une copie fabriquée ne peut rien exécuter sur le nœud.
 - Non repris par cette voie (une restauration complète les reprend) : étiquettes de couleur des messages, filtres et réponse d'absence, préférences du
   webmail, partages d'agenda.
@@ -173,12 +182,16 @@ Reprise d'un serveur existant : [grommunio](migration-grommunio.md) ; [IMAP, Exc
 - La console dépose sa demande par `spambuntu-boxes-backup console` (JSON validé en root) ; `spambuntu-boxes-restore.service` l'exécute.
 
 ## Console (lot 4)
-- `webui/boites.py` (blueprint `boites`, gabarits `boites_*.html`) n'est chargé que si le rôle vaut `boxes`, avec les pages communes de
-  `BOXES_PAGES` (app.py) : Administrateurs (rôles, double authentification, règles d'accès), Journal d'audit, Mon compte, Mises à jour.
-  Les autres pages de la passerelle n'y sont pas chargées. Une nouvelle page du nœud va dans ce blueprint, avec `kit.require`.
+- Une fois le nœud appairé, ces pages s'ouvrent dans la console de la passerelle, sous `/boites/<nœud>` ([console unique](noeuds.md)). Celle du nœud sert de
+  secours : son tableau de bord renvoie vers la passerelle.
+- `webui/boites.py` (blueprint `boites`, gabarits `boites_*.html`) sert les deux consoles. Tout accès passe par le nœud de la requête (`webui/boites_noeud.py`) : `Local`
+  ici, `Remote` sur la passerelle. Sur le nœud, elles s'ajoutent aux pages communes de `BOXES_PAGES` (app.py) : Administrateurs (rôles, double authentification, règles d'accès), Journal d'audit, Mon compte, Mises à jour.
+  Les autres pages de la passerelle n'y sont pas chargées. Partage et listes, annuaire, connexion unique, protection du courrier et des accès, Outlook, reprise IMAP et sauvegardes n'existent encore que sur la console du nœud :
+  ouvrez-la depuis la page du nœud, « Console du nœud ». Une nouvelle page du nœud va dans ce blueprint : [comment faire](developpement.md#une-page-du-nœud-boîtes-des-deux-côtés).
 - Connexion **à la console** par annuaire LDAP, jetons d'API, alertes et export SIEM n'existent pas sur ce nœud ; son état est transmis à la passerelle s'il est appairé.
 - Chaque modification est inscrite au journal d'audit : adresse du compte, de l'alias ou nom du domaine, jamais de mot de passe ni d'empreinte.
-- Toute modification passe par `change(edit)` : verrou, demande en attente ou configuration installée, validation, dépôt en
+- Un ordre de la passerelle prend les deux mêmes verrous (`user/console.lock`, puis `apply.lock`) et fait d'abord appliquer une demande de cette console restée en attente.
+- Toute modification est une modification nommée (`boxes/spambuntu_boxes_edit.py`), appliquée par `Local.edit` : verrou, demande en attente ou configuration installée, validation, dépôt en
   0600, démarrage de l'unité. Une configuration illisible bloque les modifications (elle n'est jamais prise pour vide).
 - systemd ignore un démarrage demandé pendant que l'unité tourne : `apply --from-request` recommence donc tant qu'une
   nouvelle demande est arrivée (pendant 60 s au plus). Il reste un très court instant entre la dernière vérification et
@@ -186,14 +199,15 @@ Reprise d'un serveur existant : [grommunio](migration-grommunio.md) ; [IMAP, Exc
 
 ## Mobiles (lot 5)
 - `webui/mobiles.py` ; page `/comptes/<adresse>/mobile` (session exigée) : QR code, lien et réglages Android.
-- `/mobile/<jeton>` est la SEULE page du nœud servie sans session (hors connexion et sonde). Jeton signé avec la clé de la
+- `/mobile/<jeton>` est la SEULE page du nœud servie sans session (hors connexion et sonde), et la seule que nginx transmet à la console : le lien utilise
+  le port 443, même quand le 8443 est fermé. Ni en-tête, ni paramètre, ni corps ne passent ; une demande par seconde et par adresse. Jeton signé avec la clé de la
   console, valable 15 minutes, qui ne porte que l'adresse. Compte supprimé ou désactivé, nom d'hôte vide, configuration
   illisible, jeton faux ou expiré : même réponse 403. Le lien peut être ouvert plusieurs fois ; le journal
   d'accès de la console le masque. Il ne donne que l'adresse, le nom affiché, le nom du serveur et les ports.
 - Le profil suppose IMAP 993, envoi 465 et SOGo sur `https://<nom d'hôte>/SOGo/dav/<adresse>/` (port 443, lot 3). Il n'est pas
   signé (iOS affiche « Non signé ») et ne contient ni mot de passe ni certificat.
 - Certificat : l'auto-signé de l'installation (10 ans, sans usage « serverAuth ») ne remplit pas les exigences d'iOS
-  (825 jours au plus), même approuvé à la main. La page avertit tant que `mail.crt` ou `console.crt` n'est pas reconnu par
+  (825 jours au plus), même approuvé à la main. La page avertit tant que `mail.crt` n'est pas reconnu par
   les autorités de la machine pour ce nom d'hôte. Une autorité privée ajoutée à la machine doit aussi l'être au téléphone.
-- Le téléphone doit joindre la console (port 8443) pour télécharger le profil, puis 993, 465 et 443.
+- Le téléphone doit joindre les ports 443 (profil, agendas, contacts), 993 et 465.
 - QR code : `webui/qrsvg.py`, comme la double authentification (paquet `python3-qrcode`), SVG sans style ni script.

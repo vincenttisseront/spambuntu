@@ -29,10 +29,22 @@ if [ -z "${DESTDIR:-}" ] && [ -f "$NEW/$pkgfile" ]; then
     for pkg in "${packages[@]}"; do
         dpkg -s "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
     done
+    if [ "${#missing[@]}" -gt 0 ] && [ "$pkgfile" = packages-sandbox.txt ]; then
+        # Le pare-feu du worker n'ouvre que la passerelle : apt n'aboutirait pas, après de longues minutes.
+        echo "Erreur : Paquets Ubuntu absents de ce worker, qui n'a pas accès à Internet : ${missing[*]}. Copiez-y leurs fichiers .deb et ceux" \
+             "de leurs dépendances par SSH, puis lancez « sudo apt install ./*.deb ». La mise à jour reprendra seule ; rien n'a été modifié" >&2
+        exit 1
+    fi
     if [ "${#missing[@]}" -gt 0 ]; then
         echo "Installation des paquets manquants : ${missing[*]}"
-        DEBIAN_FRONTEND=noninteractive apt-get update -q
-        DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${missing[@]}"
+        export DEBIAN_FRONTEND=noninteractive
+        said="$( (apt-get update -q && apt-get install -y -q --no-install-recommends "${missing[@]}") 2>&1)" || {
+            echo "$said"
+            echo "Erreur : Paquets Ubuntu impossibles à installer (${missing[*]}) : $(grep -m1 '^E: ' <<< "$said" | cut -c4-200)." \
+                 "Vérifiez l'accès de cette machine aux dépôts Ubuntu, puis réessayez ; la version en place n'a pas changé" >&2
+            exit 1
+        }
+        echo "$said"
     fi
     if [ "$pkgfile" = packages.txt ] && [ -f "$NEW/packages-optional.txt" ]; then
         while read -r pkg; do

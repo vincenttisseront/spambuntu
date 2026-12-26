@@ -80,7 +80,7 @@ GROUPS = {                                                  # ordre d'affichage 
 # (groupe, répertoire, motif des chemins relatifs). Le premier motif qui convient décide du groupe ; ce qui ne correspond à rien n'est ni
 # sauvegardé ni restauré. Un nouveau répertoire /etc/spambuntu-xxx est pris d'office dans « Fichiers de l'appliance ».
 PLACES = (
-    (None, "/etc/spambuntu", r"secrets/(audit\.key|accounts-\d+\.json|\..*)|update-pubkey\.pem|role|console-accounts\.json|siem/.*|(.*/)?\.[^/]*"),
+    (None, "/etc/spambuntu", r"secrets/(audit\.key|accounts-\d+\.json|\..*)|update-pubkey\.pem|role|console-(accounts|nodes)\.json|siem/.*|(.*/)?\.[^/]*"),
     ("mail", "/etc/spambuntu", r"mail\.json"),
     ("accounts", "/etc/spambuntu", r"webui\.json|secrets/accounts\.json"),
     ("sections", "/etc/spambuntu", r"conf\.d/[a-z][a-z0-9_]{1,30}\.(json|secrets)|secrets/[a-z][a-z0-9_]{1,30}\.json"),
@@ -91,20 +91,21 @@ PLACES = (
     ("dkim", "/var/lib/spambuntu/dkim", r"[A-Za-z0-9._/-]+"),
     ("archive", "/etc/spambuntu-archive", r"public\.pem|keys/[0-9a-f]{16}\.pem"),
     ("sandbox", "/etc/spambuntu-sandbox", r"[A-Za-z0-9._/-]+"),
-    ("sandbox", "/etc/spambuntu", r"sandbox/[A-Za-z0-9._/-]+"),
+    ("sandbox", "/etc/spambuntu", r"sandbox/[A-Za-z0-9._/-]+|secrets/relay\.pem"),
     ("sandbox", "/var/lib/spambuntu/sandbox-gw", r"workers\.json"),
     ("system", "/etc/spambuntu", r"webui\.env|update\.conf|secrets/backup_ed25519(\.pub)?"),
 )
 # Pas un fichier : extrait de la base du sandbox, et remis dedans, par spambuntu-sandboxctl qui abandonne root (ce répertoire appartient à un
 # service, root n'y lit ni n'y écrit rien lui-même).
 WORKERS, WORKERS_TOOL = "/var/lib/spambuntu/sandbox-gw/workers.json", "usr/local/sbin/spambuntu-sandboxctl"
-SANDBOX_CA = "/etc/spambuntu-sandbox/pki/ca.crt"
+SANDBOX_CA, RELAY_KEY = "/etc/spambuntu-sandbox/pki/ca.crt", "/etc/spambuntu/secrets/relay.pem"
 UPDATE_CONF, WEBUI_ENV = "/etc/spambuntu/update.conf", "/etc/spambuntu/webui.env"
 # Réglages d'update.conf que le moteur de mise à jour suit en root (programmes, chemins, clé de confiance) : une sauvegarde, même envoyée par
 # un administrateur de la console, ne les choisit pas. Admis : la valeur déjà en place sur cette machine, ou celle de l'installation.
 ROOT_ONLY = {"systemctl": "systemctl", "pubkey": "/etc/spambuntu/update-pubkey.pem", "opt_dir": "/opt/spambuntu", "state_dir": "/var/lib/spambuntu/update",
              "backup_dir": "/var/lib/spambuntu/backups", "config_dir": "/etc/spambuntu", "log_file": "/var/log/spambuntu/update.log",
-             "restart_units": "spambuntu-webui.service", "allow_nonroot": "", "token_file": "/etc/spambuntu/github-token"}
+             "restart_units": "spambuntu-webui.service", "allow_nonroot": "", "token_file": "/etc/spambuntu/github-token",
+             "repo": "vincenttisseront/spambuntu", "api_base": "https://api.github.com", "source": "releases", "branch": "main"}   # une branche n'est pas signée
 RENDERED = {"/etc/spambuntu-portal"}                        # seuls les fichiers cités ci-dessus : le reste est produit par les sections
 
 
@@ -304,9 +305,14 @@ def section_names(files: dict) -> list:
     return sorted(names)
 
 
+def _lines(text: str) -> list:
+    """Lignes telles que les voient ceux qui liront le fichier (Python, systemd) : \r seul en termine une, U+2028 ou \f non."""
+    return re.split(r"\r\n|\r|\n", text)
+
+
 def _update_settings(text: str) -> dict:
     parser = configparser.ConfigParser(interpolation=None)
-    parser.read_string(text)
+    parser.read_string("\n".join(_lines(text)))
     return {k: v.strip() for k, v in parser["update"].items()} if parser.has_section("update") else {}
 
 
@@ -322,7 +328,7 @@ def check_system(files: dict, root: Path) -> None:
             if wanted.get(key, "") not in ("", default, here.get(key, "")):
                 raise BackupError(f"update.conf change « {key} », un réglage réservé à root : modifiez-le sur l'appliance, puis restaurez")
     if WEBUI_ENV in files:
-        for line in files[WEBUI_ENV][0].decode("utf-8").splitlines():
+        for line in _lines(files[WEBUI_ENV][0].decode("utf-8")):
             if line.strip() and not re.fullmatch(r"\s*(#.*|SPAMBUNTU_BIND=[A-Za-z0-9.:\[\]-]+|SPAMBUNTU_TLS_ARGS=(\s*--(certfile|keyfile)=/etc/spambuntu/tls/[A-Za-z0-9._-]+)*)\s*", line):
                 raise BackupError("webui.env contient autre chose que l'adresse d'écoute et le certificat de la console")
 
@@ -372,6 +378,10 @@ def check_sandbox(files: dict) -> None:
                 for name, data in parts.items():
                     (Path(tmp) / name).write_bytes(data)
                 pki.verify(Path(tmp))
+        if RELAY_KEY in files:                                          # sans elle, les workers refuseraient les versions de la passerelle restaurée
+            with tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "relay.pem").write_bytes(files[RELAY_KEY][0])
+                pki.verify_relay(Path(tmp) / "relay.pem")
     except (store.StoreError, pki.PkiError) as exc:
         raise BackupError(str(exc)) from None
 

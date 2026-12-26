@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+TimeoutStartSec=5min
 User=spambuntu
 Group=spambuntu
 ExecStart=/usr/local/sbin/spambuntu-update check

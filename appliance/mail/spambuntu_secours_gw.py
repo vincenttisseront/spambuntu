@@ -59,6 +59,12 @@ class Handler(nodes_gw.Handler):
             self.reply(403 if der else 401, {"error": "Appairage rompu ou refusé par la passerelle principale" if der else "Certificat requis"})
         return None
 
+    def do_GET(self):
+        """Seulement l'autorité : ni version, ni ordre ne passent par cette liaison."""
+        if self.path == "/v1/ca":
+            return self.reply(200, {"ca": self.server.ca, "time": int(time.time())})
+        return self.reply(404, {"error": "Inconnu"})
+
     def do_POST(self):
         try:
             if self.path == "/v1/pair":

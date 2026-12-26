@@ -11,7 +11,7 @@
   <p>Un message peut se révéler dangereux après sa livraison : pièce jugée trop tard, page piégée ensuite. La passerelle demande alors de le retirer.</p>
   {{ f.toggle('recall', 'Accepter ces demandes', cfg.recall, 'La passerelle ne peut désigner que des messages qu\'elle a elle-même remis à ce nœud. Elle ne lit aucune boîte et ne peut rien détruire : le message est mis de côté ici.') }}
   {% if not linked %}<p class="muted small">Sans effet tant que ce nœud n'est pas <a href="{{ url_for('boites.settings_page') }}">appairé avec la passerelle</a>.</p>{% endif %}
-  {% if can('config.write') %}{{ f.save() }}{% endif %}
+  {% if can('boxes.write') %}{{ f.save() }}{% endif %}
 </form>
 {% for r in recalls %}
 <section class="card">
@@ -23,7 +23,7 @@
   </tbody></table></div>
   {% elif r.state == 'refused' %}<p class="muted">Les retraits étaient désactivés : rien n'a été touché.</p>
   {% else %}<p class="muted">{{ 'Pas encore trouvé : nouvelle recherche dans la journée.' if r.state == 'searching' else 'Aucun exemplaire trouvé.' }} Destinataires : {{ r.recipients|join(', ') }}.</p>{% endif %}
-  {% if r.restorable and can('config.write') %}<form method="post" action="{{ url_for('boites.recalls_restore') }}" class="revoke">{{ f.csrf() }}<input type="hidden" name="id" value="{{ r.id }}">
+  {% if r.restorable and can('boxes.write') %}<form method="post" action="{{ url_for('boites.recalls_restore') }}" class="revoke">{{ f.csrf() }}<input type="hidden" name="id" value="{{ r.id }}">
     <label class="check"><input type="checkbox" name="confirm" required> Ce message est sans danger</label>
     <button type="submit">{{ icon('inbox') }}Remettre dans les boîtes</button></form>{% endif %}
 </section>

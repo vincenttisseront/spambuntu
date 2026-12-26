@@ -708,19 +708,7 @@ class Migration:
                     files[self.applier.p(sharing.SETTINGS_PATH)] = sharing.dump(settings)
             if not files:
                 return
-            previous = {path: path.read_text(encoding="utf-8") if path.is_file() else None for path in files}
-            group = self.applier.group("spambuntu")
-            try:
-                for path, text in files.items():
-                    boxes.write_atomic(path, text, 0o640, group)
-                self.applier.apply(new)
-            except BaseException:
-                for path, text in previous.items():
-                    if text is None:
-                        path.unlink(missing_ok=True)
-                    else:
-                        boxes.write_atomic(path, text, 0o640, group)
-                raise
+            boxes.install(new, self.applier, self.conf, {path: text for path, text in files.items() if path != self.conf})
 
     # import
 

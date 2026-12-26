@@ -182,9 +182,12 @@ def _accounts(value, domains: set) -> list:
     return clean
 
 
-def directory_known(path: Path | None = None) -> set:
+def directory_known(path: Path | set | None = None) -> set:
     """Adresses de boîtes qui viennent, ou sont venues, de l'annuaire : un alias peut les viser. Une adresse n'en sort que sur demande de
-    l'administrateur : un départ ne doit pas rendre la configuration invalide."""
+    l'administrateur : un départ ne doit pas rendre la configuration invalide. Un ensemble est rendu tel quel : la passerelle, qui valide la
+    configuration d'un nœud, tient ces adresses de lui."""
+    if isinstance(path, (set, frozenset)):
+        return path
     try:
         data = json.loads(Path(path or DIRECTORY_PATH).read_text(encoding="utf-8"))
         return {a for a in data.get("owners", {}) if isinstance(a, str)}
@@ -237,7 +240,7 @@ def _aliases(value, domains: set, accounts: set, directory: Path | None = None) 
     return [{"address": a, "targets": t} for a, t in graph.items()]
 
 
-def validate(raw, directory: Path | None = None) -> dict:
+def validate(raw, directory: Path | set | None = None) -> dict:
     """Valide et normalise une configuration. Lève BoxesError ; ne renvoie que des valeurs sûres. `directory` : comptes de l'annuaire qui vont avec
     elle (ceux de cette machine par défaut)."""
     if not isinstance(raw, dict):
@@ -267,6 +270,21 @@ def _run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False, **kw)
 
 
+def check_password(password) -> None:
+    """Contrôles d'un nouveau mot de passe, communs aux deux calculs d'empreinte. Les messages ne le citent jamais."""
+    if not isinstance(password, str) or len(password) < MIN_PASSWORD_CHARS:
+        raise BoxesError(f"Le mot de passe doit contenir au moins {MIN_PASSWORD_CHARS} caractères")
+    try:
+        size = len(password.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise BoxesError("Le mot de passe contient un caractère invalide") from None
+    if size > MAX_PASSWORD_BYTES:
+        raise BoxesError(f"Le mot de passe est trop long (maximum {MAX_PASSWORD_BYTES} octets)")
+    # Un saut de ligne tronquerait silencieusement la saisie lue par doveadm.
+    if any(ord(c) < 32 or 127 <= ord(c) < 160 for c in password):
+        raise BoxesError("Le mot de passe contient un caractère de contrôle")
+
+
 def hash_password(password: str, run=_run) -> str:
     """Empreinte ARGON2ID (format Dovecot) d'un nouveau mot de passe, à placer dans « password_hash » de la demande.
 
@@ -281,17 +299,7 @@ def hash_password(password: str, run=_run) -> str:
     L'unité root ne reçoit que l'empreinte et en revérifie le format ; elle ne peut pas juger la robustesse du mot de
     passe, dont le contrôle de longueur se fait donc ici. Les messages d'erreur ne citent jamais le mot de passe.
     """
-    if not isinstance(password, str) or len(password) < MIN_PASSWORD_CHARS:
-        raise BoxesError(f"Le mot de passe doit contenir au moins {MIN_PASSWORD_CHARS} caractères")
-    try:
-        size = len(password.encode("utf-8"))
-    except UnicodeEncodeError:
-        raise BoxesError("Le mot de passe contient un caractère invalide") from None
-    if size > MAX_PASSWORD_BYTES:
-        raise BoxesError(f"Le mot de passe est trop long (maximum {MAX_PASSWORD_BYTES} octets)")
-    # Un saut de ligne tronquerait silencieusement la saisie lue par doveadm.
-    if any(ord(c) < 32 or 127 <= ord(c) < 160 for c in password):
-        raise BoxesError("Le mot de passe contient un caractère de contrôle")
+    check_password(password)
     try:
         res = run(["doveadm", "pw", "-s", "ARGON2ID"], input=f"{password}\n{password}\n", encoding="utf-8")
     except (OSError, subprocess.SubprocessError):
@@ -299,6 +307,25 @@ def hash_password(password: str, run=_run) -> str:
     digest = res.stdout.strip()
     if res.returncode != 0 or not (digest.startswith("{ARGON2ID}") and valid_hash(digest)):
         raise BoxesError(f"Calcul de l'empreinte impossible (doveadm, code {res.returncode})")
+    return digest
+
+
+def hash_password_here(password: str) -> str:
+    """Même empreinte, sans doveadm : la passerelle n'a pas Dovecot, et le mot de passe ne doit pas voyager jusqu'au nœud qui l'a.
+
+    Calculée dans le processus de la console par la bibliothèque de référence d'Argon2 (paquet python3-argon2), avec les coûts de
+    « doveadm pw -s ARGON2ID » : le nœud ne voit aucune différence.
+    """
+    check_password(password)
+    try:
+        from argon2.low_level import Type, hash_secret
+        digest = "{ARGON2ID}" + hash_secret(password.encode("utf-8"), os.urandom(16), time_cost=3, memory_cost=65536, parallelism=1, hash_len=32, type=Type.ID).decode("ascii")
+    except ImportError:
+        raise BoxesError("Calcul de l'empreinte impossible : le paquet python3-argon2 manque sur cette machine (sudo apt install python3-argon2)") from None
+    except Exception as exc:                                    # argon2 ou mémoire : ni détail ni valeur, le message pourrait citer l'entrée
+        raise BoxesError(f"Calcul de l'empreinte impossible ({type(exc).__name__})") from None
+    if not valid_hash(digest):
+        raise BoxesError("Calcul de l'empreinte impossible (format inattendu)")
     return digest
 
 
@@ -585,23 +612,60 @@ def _lock(state_dir: Path):
         yield
 
 
+def _put_back(previous: str | None, conf: Path, group: str | None) -> None:
+    if previous is None:
+        conf.unlink(missing_ok=True)
+    else:
+        write_atomic(conf, previous, 0o640, group)
+
+
+def unfinished(conf: Path = CONF_PATH) -> Path:
+    """Présent pendant une application ; contient la configuration d'avant. S'il reste, l'application a été coupée net."""
+    return conf.with_name(f".{conf.name}.en-cours")
+
+
+def install(cfg: dict, applier: Applier, conf: Path, others: dict | None = None) -> None:
+    """Écrit une configuration validée et l'applique ; en cas d'échec la précédente est remise. À appeler sous le verrou. `others` : {chemin: contenu}
+    des réglages qui changent avec elle (partage), écrits et remis avec elle."""
+    previous, group, mark = conf.read_text(encoding="utf-8") if conf.is_file() else None, applier.group("spambuntu"), unfinished(conf)
+    before = {path: path.read_text(encoding="utf-8") if path.is_file() else None for path in others or {}}
+    write_atomic(mark, json.dumps(previous), 0o600)
+    try:
+        write_atomic(conf, dump_config(cfg), 0o640, group)
+        for path, text in (others or {}).items():
+            write_atomic(path, text, 0o640, group)
+        applier.apply(cfg)
+    except BaseException:
+        _put_back(previous, conf, group)
+        for path, text in before.items():
+            _put_back(text, path, group)
+        mark.unlink(missing_ok=True)
+        raise
+    mark.unlink(missing_ok=True)
+
+
+def repair(applier: Applier, conf: Path) -> bool:
+    """Après une coupure de courant ou un arrêt net en pleine application : la configuration dit une chose (compte désactivé), Dovecot, Postfix ou le
+    webmail peut-être encore une autre. Elle est appliquée de nouveau, ou celle d'avant si elle ne passe pas. À appeler sous le verrou."""
+    mark = unfinished(conf)
+    if not mark.is_file():
+        return False
+    try:
+        applier.apply(load_config(conf))
+    except BoxesError:
+        with contextlib.suppress(ValueError):               # marque illisible : il n'y a pas d'autre configuration à remettre
+            _put_back(json.loads(mark.read_text(encoding="utf-8")), conf, applier.group("spambuntu"))
+        applier.apply(load_config(conf))
+    mark.unlink(missing_ok=True)
+    return True
+
+
 def _apply_request(applier: Applier, conf: Path, request: Path) -> None:
     """Valide la demande, l'installe et l'applique ; en cas d'échec la configuration précédente est remise."""
     st = request_stat(request)          # si la lecture échoue, c'est cette demande-là qui est retirée, pas une suivante
     try:
         data, st = read_request(request)
-        cfg = validate(data)
-        previous = conf.read_text(encoding="utf-8") if conf.is_file() else None
-        group = applier.group("spambuntu")
-        write_atomic(conf, dump_config(cfg), 0o640, group)
-        try:
-            applier.apply(cfg)
-        except BaseException:
-            if previous is None:
-                conf.unlink(missing_ok=True)
-            else:
-                write_atomic(conf, previous, 0o640, group)
-            raise
+        install(validate(data), applier, conf)
     finally:
         # Retirée même après un refus : la console ne doit pas repartir d'une demande rejetée, et elle contient des empreintes.
         discard_request(request, st)

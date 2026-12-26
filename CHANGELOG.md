@@ -5,6 +5,25 @@ console web de l'appliance au moment de proposer la mise à jour.
 
 ## [Non publié]
 
+### Console unique
+- **Toutes les machines s'administrent depuis la passerelle.** Page « Nœuds » : la passerelle, les nœuds Boîtes et les sandbox, avec leur version et leur état. « Ajouter un nœud » donne la commande à taper sur la
+  nouvelle machine et annonce son arrivée.
+- Rubrique « Boîtes aux lettres » dès qu'un nœud est appairé : comptes, alias, domaines, réglages, mobiles et migration, comme sur le nœud. Un mot de passe est haché sur la passerelle : il ne va jamais sur le nœud.
+- La page d'un nœud lance sa sauvegarde et sa mise à jour, et ouvre ou ferme sa propre console, qui sert de secours.
+- Gérer les boîtes aux lettres est un **droit à part** (« Gérer les boîtes aux lettres et leurs mots de passe »), que seul le rôle Administrateur a d'origine : changer le mot de passe
+  d'une boîte permet de la lire. Créez un rôle pour le confier à quelqu'un d'autre. Sauvegarde, mise à jour et console d'un nœud demandent le droit de mettre à jour la passerelle.
+- La mise à jour de la passerelle installe un paquet Ubuntu de plus : `python3-argon2`.
+
+### Mises à jour sans ISO
+- La console peut suivre **les dernières modifications d'une branche du dépôt** : liste des modifications, installation en un clic,
+  retour automatique si la nouvelle version ne démarre pas. Ce code n'est pas signé : le choix est désactivé d'origine et réservé
+  aux administrateurs. Les versions publiées et signées restent le réglage par défaut.
+- Les **workers du sandbox** suivent la version de la passerelle : ils la reçoivent par leur canal chiffré, sans accès à internet.
+- Le **nœud Boîtes** la suit aussi, quand vous le demandez ou de lui-même.
+- Après une coupure de courant en pleine installation, la version précédente est rétablie au démarrage.
+- `tools/publier.ps1` publie une version signée depuis Windows, sans GitHub Actions.
+- Une appliance plus ancienne passe à cette version sans ISO : voir « Appliance déjà installée » dans le README.
+
 ### Passerelle de secours
 - **Second MX** : une seconde passerelle, appairée avec un code (page « Passerelle de secours »), recopie domaines, règles, listes et réglages de la principale, filtre de la
   même façon et livre directement à vos serveurs. Si la principale s'arrête, elle prend le relais ; si vos serveurs s'arrêtent aussi, elle garde le courrier 14 jours (réglable).
@@ -61,6 +80,9 @@ console web de l'appliance au moment de proposer la mise à jour.
 - Garde-fous fixés dans le code et contrôlés pour chaque message : destinataires et expéditeur dans vos domaines, ni texte libre, ni pièce jointe, ni autre lien (voir `docs/sensibilisation.md`).
 
 ### Nœud Boîtes
+- **Démarrage** : la machine pouvait rester figée au démarrage, le réseau, le pare-feu et cloud-init s'attendant l'un l'autre. L'ISO Boîtes de la 0.4.0 est concernée : utilisez celle
+  de cette version. Machine déjà figée : au menu de démarrage, touche `e`, ajoutez `cloud-init=disabled` à la fin de la ligne `linux`, puis Ctrl+X. Une fois connecté, tapez
+  `sudo touch /etc/cloud/cloud-init.disabled` pour les démarrages suivants.
 - **Protection contre la force brute** (page « Protection des accès », désactivée par défaut) : une adresse inconnue qui essaie des mots de passe est coupée par le
   pare-feu, en IMAP, à l'envoi, sur le webmail, les agendas et la console. L'adresse d'un bureau n'est jamais coupée, un logiciel resté sur l'ancien
   mot de passe n'est pas pris pour un attaquant, et la passerelle est toujours épargnée. Exceptions réglables (voir `docs/boites-acces.md`).

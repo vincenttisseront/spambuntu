@@ -425,6 +425,7 @@ def unseal(kind: str, sealed: dict, link: Path, after: float) -> tuple:
 def init() -> None:
     import spambuntu_sandbox_pki as pki
     ETC.mkdir(mode=0o755, parents=True, exist_ok=True)
+    os.chmod(ETC, 0o755)                                        # l'unité systemd restreint les nouveaux répertoires (UMask)
     directory = ETC / "pki"
     try:
         pki.init(directory, ACCOUNT, SERVER_NAME, "Secours Spambuntu")
@@ -1058,7 +1059,7 @@ def join(payload: dict, port: int = PORT, apply=None, wait: float = 60, pause=ti
     where = ETC / "link"
     try:
         secret, mark = pki.read_code(str(payload.get("code") or "")[:200])
-        ca = link.fetch_ca(host, port, pause)
+        ca, _ = link.fetch_ca(host, port, pause, signs=False)
         if pki.ca_mark(pki.fingerprint(ca)) != mark:
             raise SecoursError("Cette passerelle n'est pas celle qui a donné le code : mauvaise adresse, code mal recopié ou connexion interceptée. Rien ne lui a été envoyé.")
         with tempfile.TemporaryDirectory() as tmp:

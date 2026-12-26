@@ -3,10 +3,10 @@
 {% from "_boites.html" import apply_banner %}
 {% block title %}{{ account.address if existing else 'Nouveau compte' }} · Spambuntu{% endblock %}
 {% block content %}
-<p class="back"><a class="btn" href="{{ url_for('boites.accounts_page') }}">{{ icon('arrow-left') }}Comptes</a>{% if existing %} <a class="btn" href="{{ url_for('boites.mobile_page', address=account.address) }}">{{ icon('phone') }}Configurer un mobile</a> <a class="btn" href="{{ url_for('boites.outlook_account', address=account.address) }}">{{ icon('plug') }}Configurer Outlook</a>{% endif %}</p>
+<p class="back"><a class="btn" href="{{ url_for('boites.accounts_page') }}">{{ icon('arrow-left') }}Comptes</a>{% if existing %} <a class="btn" href="{{ url_for('boites.mobile_page', address=account.address) }}">{{ icon('phone') }}Configurer un mobile</a>{% if not noeud.remote %} <a class="btn" href="{{ url_for('boites.outlook_account', address=account.address) }}">{{ icon('plug') }}Configurer Outlook</a>{% endif %}{% endif %}</p>
 <h1>{{ account.address if existing else 'Nouveau compte' }}</h1>
 {{ apply_banner(apply, csrf_token) }}
-{% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+{% if error %}<div class="banner error" role="alert" tabindex="-1" data-autofocus>{{ error }}</div>{% endif %}
 
 <form method="post" action="{{ url_for('boites.account_update', address=account.address) if existing else url_for('boites.account_create') }}" class="card form">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -35,7 +35,7 @@
     <label>Mot de passe<input name="password" type="password" minlength="{{ min_password }}" autocomplete="new-password" {% if not existing %}required{% endif %}></label>
     <label>Confirmation<input name="password2" type="password" minlength="{{ min_password }}" autocomplete="new-password" {% if not existing %}required{% endif %}></label>
   </div>
-  <p class="muted small">{{ min_password }} caractères au minimum.{% if existing %} Laissez vide pour garder le mot de passe actuel. Le changer déconnecte les appareils du compte.{% endif %}</p>
+  <p class="muted small">{% if error and not existing %}Saisissez de nouveau le mot de passe : il n'est jamais réaffiché. {% endif %}{{ min_password }} caractères au minimum.{% if existing %} Laissez vide pour garder le mot de passe actuel. Le changer déconnecte les appareils du compte.{% endif %}</p>
   <div class="actions"><button type="submit" class="primary">{{ 'Enregistrer' if existing else 'Créer le compte' }}</button></div>
 </form>
 
@@ -48,7 +48,7 @@
     {% for a in used_by %}<a href="{{ url_for('boites.alias_edit', address=a) }}">{{ a }}</a>{{ ', ' if not loop.last }}{% endfor %}.
     Retirez-le de ces alias avant de le supprimer.</p>
   {% else %}
-  <p class="muted small">Le courrier déjà reçu reste sur le nœud. Si vous recréez cette adresse un jour, la console vous demandera si c'est pour la même personne.</p>
+  <p class="muted small">Le courrier déjà reçu reste sur le nœud. Si vous recréez cette adresse un jour, {% if noeud.remote %}il faudra dire, dans la console du nœud, si c'est pour la même personne.{% else %}la console vous demandera si c'est pour la même personne.{% endif %}</p>
   <label class="check"><input type="checkbox" name="confirm" required> Je confirme la suppression de {{ account.address }}</label>
   <div class="actions"><button type="submit" class="danger">{{ icon('trash') }}Supprimer</button></div>
   {% endif %}

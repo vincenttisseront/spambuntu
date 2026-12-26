@@ -219,7 +219,7 @@ def test_navigation_lists_every_page_once(auth):  # noqa: F811
     keys = [item.key for item in kit._nav]
     assert len(keys) == len(set(keys))
     for item in kit._nav:
-        if item.permission in webkit_reserved:                              # droit que même un administrateur doit se faire donner
+        if item.when or item.permission in webkit_reserved:     # rubrique d'un nœud appairé (tests/test_webui_noeuds.py) ; droit que même un administrateur doit se faire donner
             assert f">{item.label}</a>" not in unescape(html), item.label
             continue
         assert f">{item.label}</a>" in unescape(html), item.label

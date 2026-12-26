@@ -1,5 +1,5 @@
 """Nœuds Boîtes appairés : tables de Postfix tirées de ce que l'administrateur a accordé (mail/spambuntu_nodes.py). Aucun réglage ici :
-la page « Nœuds Boîtes » passe par le programme root spambuntu-nodes. Sans nœud appairé, la section ne produit rien."""
+la page « Nœuds » passe par le programme root spambuntu-nodes. Sans nœud appairé, la section ne produit rien."""
 from __future__ import annotations
 
 import json

@@ -11,6 +11,8 @@ from pages import sandbox as page
 from test_sandbox_report import SHA, guest, png
 from test_webui import auth, web  # noqa: F401  (fixtures)
 
+import spambuntu_audit as audit  # noqa: E402  (chemin ajouté par test_webui)
+
 EVIL = "<img src=x onerror=alert(1)>"
 
 
@@ -173,6 +175,32 @@ def test_workers_states_and_revocation(ui):
     ui.client.post("/sandbox/workers/1/revoquer", data={"csrf_token": ui.token, "confirm": "on"})
     assert ui.calls[-1][1] == ["revoke", "1"]
     assert ui.client.post("/sandbox/workers/1/detruire", data={"csrf_token": ui.token}).status_code == 404
+
+
+def test_workers_show_their_version_and_what_the_update_became(ui):
+    base = {"name": "w", "created": 1, "last_seen": 1798200000, "revoked": 0, "address": "10.0.0.2", "done": 3, "busy": 0, "online": True, "updated_at": 1798200000, "update_message": "",
+            "version": "0.4.0-rc.1", "info": {"engine": "kvm", "image": "i", "slots": 1, "memory_mb": 1024, "error": ""}}
+    shown = {"current": "À jour", "pending": "Pas à jour", "updating": "Mise à jour en cours", "failed": "Échec de la mise à jour"}
+    for due in (True, False):
+        for state, words in shown.items():
+            ui.answers["workers"] = {"ok": True, "pairing": None, "version": "0.4.0-rc.2.dev.20261225191533.gf620152", "follow": due,
+                                     "workers": [{**base, "id": 1, "update": state, "update_due": due, "update_message": EVIL if state == "failed" else ""}]}
+            html = text(ui, "/sandbox/workers")
+            assert words in html and not any(w in html for k, w in shown.items() if k != state) and "0.4.0-rc.1" in html and EVIL not in html
+            assert ("mettre-a-jour" in html) == (state == "failed" or state == "pending" and not due)
+            assert ("0.4.0-rc.2, modification f620152" in html) == (state != "current") and "dev.2026" not in html
+    ui.answers["workers"]["workers"] = [{**base, "id": 1, "update": "current", "update_due": True, "update_message": "Appairez-le de nouveau", "info": {**base["info"], "update": {"state": "failed"}}}]
+    html = text(ui, "/sandbox/workers")
+    assert "À jour" in html and "ne pourra pas suivre la prochaine version" in html and "Appairez-le de nouveau" in html
+    seen = []
+    ui.app.config["AUDIT_HOOK"] = None
+    ui.app.config["AUDIT_RUNNER"] = lambda action, data: seen.extend(data["entries"]) or {"ok": True}
+    assert ui.client.post("/sandbox/workers/1/mettre-a-jour", data={"csrf_token": ui.token}).status_code == 302
+    assert ui.calls[-1][1][:2] == ["update-worker", "1"] and "--actor" in ui.calls[-1][1]
+    for action in ("revoquer", "retirer"):
+        ui.client.post(f"/sandbox/workers/1/{action}", data={"csrf_token": ui.token, "confirm": "on"})
+    names = [e["event"] for e in seen]
+    assert names == ["sandbox.update_worker", "sandbox.revoke", "sandbox.forget"] and all(audit.EVENT_RE.fullmatch(n) and n in audit.LABELS for n in names)       # sinon l'action ne laisse pas de trace
 
 
 def test_process_tree_survives_loops_and_orphans():

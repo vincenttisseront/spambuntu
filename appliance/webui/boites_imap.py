@@ -60,7 +60,7 @@ def routes(bp, kit) -> None:
         return page()
 
     @bp.post("/migration/imap")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def imap_save():
         form = request.form
         source = {k: form_text(form, k) for k in ("mode", "host", "port", "security", "ca", "master_user", "login", "tenant", "client_id")}
@@ -75,7 +75,7 @@ def routes(bp, kit) -> None:
         return redirect(url_for("boites.imap_page"))
 
     @bp.post("/migration/imap/<any(plan, import, forget):action>")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def imap_run(action):
         if action != "forget" and report().get("running"):
             kit.flash("info", "Une reprise est déjà en cours")
@@ -99,7 +99,7 @@ def routes(bp, kit) -> None:
         return files_page_with()
 
     @bp.post("/migration/fichiers")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def imap_files_send():
         address, contents, total = form_text(request.form, "address")[:320], [], 0
         for item in request.files.getlist("files")[:21]:
@@ -116,7 +116,7 @@ def routes(bp, kit) -> None:
         return redirect(url_for("boites.imap_files_page"))
 
     @bp.post("/migration/fichiers/<any(importer, annuler):action>")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def imap_files_run(action):
         result = ask("files-import", 600) if action == "importer" else ask("files-cancel")
         kit.audit("boxes.imap", action=f"files-{action}", ok=bool(result.get("ok")))

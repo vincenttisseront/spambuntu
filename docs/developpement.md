@@ -170,7 +170,7 @@ def register(app, kit):
   ajout d'un seul champ et connexion restent des formulaires simples.
 * CSP stricte : aucun script ni style en ligne (`style=`, `onclick=` interdits). Graphiques : SVG générés côté serveur.
   Affichage conditionnel : `data-show-if="champ=valeur"`.
-* Classes CSS propres à une page : préfixe de deux lettres (`mn-`, `rg-`, `li-`, `dg-`, `sm-`, `ad-`, `pj-`, `sb-`, `au-`). Une classe sans
+* Classes CSS propres à une page : préfixe de deux lettres (`mn-`, `rg-`, `li-`, `dg-`, `sm-`, `ad-`, `pj-`, `sb-`, `au-`, `nd-`). Une classe sans
   préfixe est partagée par toute la console.
 * Couleurs : jetons de `style.css` seulement, thème clair et sombre. Icônes : `_icons.html`.
 * Textes : français, voix active, ce que l'utilisateur obtient ; une action garde le même nom de bout en bout ; une erreur
@@ -179,6 +179,49 @@ def register(app, kit):
 * Lecture ou action privilégiée : `kit.tool("spambuntu-xxx", [...])`, programme root qui valide ses arguments et répond en JSON,
   autorisé sous-commande par sous-commande dans `sudoers/<composant>`.
 * Chaque page est vérifiée par une capture à 1440 px et 390 px, claire et sombre (`tools/bench/shot.py`).
+
+### Une page du nœud Boîtes, des deux côtés
+
+Les pages du blueprint `boites` sont servies par la console du nœud (`/comptes`) et par celle de la passerelle (`/boites/<nœud>/comptes`), avec le même code. Elles
+ne touchent à aucun fichier, aucune unité systemd, aucun `current_app.config["BOXES_…"]` : elles demandent le nœud de la requête.
+
+```python
+import boites_noeud as noeud
+import spambuntu_boxes as boxcfg
+
+def routes(bp, kit):                                                    # appelé par create_blueprint, comme boites_migration.routes
+    @bp.get("/exemple")
+    @kit.require("config.read")
+    def example_page(error=None, typed=None):
+        cfg = noeud.current().view()["config"]                          # sans empreinte ; lue une fois par requête
+        return render_template("boites_exemple.html", active="example", cfg=cfg, error=error, typed=typed or {}), 422 if error else 200
+
+    @bp.post("/exemple")
+    @kit.require("config.write")
+    def example_save():
+        values = {"hostname": form_text(request.form, "hostname")}
+        try:
+            noeud.current().edit("settings", values)                    # modification nommée : boxes/spambuntu_boxes_edit.py
+        except boxcfg.BoxesError as exc:                                # refus, nœud muet, autre version… : la saisie n'est jamais perdue
+            return example_page(noeud.refusal(exc), values)
+        kit.flash("success", noeud.current().said("Nom d'hôte enregistré"))     # « : application en cours… » sur le nœud, « . » à distance
+        return redirect(url_for("boites.example_page"))
+```
+
+* **Adresses** : `url_for("boites.example_page")` suffit partout ; le nœud est ajouté sur la passerelle. Jamais d'adresse écrite à la main (`/comptes`), ni de lien construit
+  avec un nom donné par le nœud.
+* **Menu** : une ligne `kit.nav` dans `boites.register` (console du nœud) et une entrée dans `boites.GATEWAY_NAV` (passerelle).
+* **Une donnée ou une action qui n'est ni la configuration ni une modification nommée** est une commande du contrat ([console unique](noeuds.md)) : l'ajouter dans
+  `boxes/spambuntu_boxes_orders.py` (exécution sur le nœud), dans `mail/spambuntu_nodes_orders.py` (droit, champs gardés par root), dans `boites_noeud.ORDERS` (champs gardés par la console, retypés et
+  bornés : ce que dit un nœud est hostile) et dans `Local.order`. Un secret n'y passe jamais en clair : un mot de passe est haché avant (`PASSWORD_HASHER`).
+* **Gabarits** : `noeud.remote` dit de quel côté on est, `noeud.name` et `noeud.address` viennent de la passerelle. Ne pas appeler `noeud` une variable de la page.
+* **Seulement sur le nœud** (fichier déposé, page publique) : dans `local_routes`, ou sous `if not remote:` dans `create_blueprint`. Oublier ce point ferait lire à la passerelle ses propres fichiers.
+* **Tests** : `tests/test_webui_boxes.py` pour le nœud, `tests/test_webui_noeuds.py` pour la passerelle (`Machines` joue le contrat et applique les vraies modifications).
+
+Une page écrite avant la console unique (`boites_outlook.py`, branche `feat/outlook`) fonctionne sans changement sur le nœud : `working_config` et `apply_state` restent disponibles dans `boites`. Au moment de la
+fusion, appelez ses routes sous `if not remote:`. Pour l'ouvrir aussi sur la passerelle, elle devra : prendre `noeud.current().view()["config"]` au lieu de `working_config()` et `noeud.current().apply_state()` au lieu de
+`apply_state()` ; remplacer `mobiles.untrusted_certificates` par `noeud.current().bad_certificates(hostname)` ; faire de ses réglages (lecture, dépôt de la demande, état) une commande `outlook` ; garder le dépôt du connecteur sur
+le nœud, un fichier de plusieurs mégaoctets ne tient pas dans un ordre ; dans `boites_compte.html`, n'afficher son bouton que `{% if not noeud.remote %}` d'ici là.
 
 ## Portail utilisateur
 
@@ -201,5 +244,12 @@ Le `systemctl` d'un banc est simulé. Avant une version, `tools/bench/vm.sh gate
 dans une vraie machine virtuelle (noyau et systemd d'Ubuntu, cloud-init, AppArmor, installation comme l'ISO) et y rejouent les recettes. Comptez une
 heure sans KVM. Deux passerelles reliées : `tools/bench/secours.sh net`, `serve`, puis `recette`. Autres scénarios d'un banc : `parcours.py` (résumé et portail), `fraude.py` (IBAN et échanges détournés), `rejeu.py` (le rejeu décide-t-il comme Rspamd ?), `archive.py` (archivage), `sensibilisation.py` (exercices d'hameçonnage), `dmarc.py` (assistant DMARC), `verif_pj.py`, `verif_liens.py`, `regles.py`, `scenario_admin.py`,
 `cloisonnement.py`.
+
+Deux machines : `tools/bench/scenario_noeuds.sh PASSERELLE BOITES` installe une passerelle et un nœud Boîtes (Ubuntu 26.04, `bench.sh base boxes` une fois), les relie et les appaire.
+`tools/bench/scenario_ordres.py PASSERELLE BOITES --durci` y joue ensuite les ordres de la console unique : compte créé puis connecté en IMAP, rejeu, refus, console locale, profil par le port 443, nœud arrêté.
+
+Mises à jour : `tools/bench/github.py monbanc --branche feat/x` donne au banc un GitHub simulé rempli depuis le dépôt local, puis
+`scenario_maj.py suivre installer` change la source et installe par la console. `panne` attend un commit qui empêche la console de démarrer, et
+`retour` revient à la version d'avant.
 
 Un moteur a : des tests unitaires (cas nominal, limites, entrées hostiles, service absent) et une vérification sur le banc.

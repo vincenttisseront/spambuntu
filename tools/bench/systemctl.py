@@ -98,8 +98,14 @@ def pid_alive(pid):
         return False
 
 
+NEW_POSTFIX = os.path.isfile("/lib/systemd/system/postfix@.service") and "debian-systemd-start" in open("/lib/systemd/system/postfix@.service").read()     # Ubuntu 26.04
+PG = ["/usr/bin/pg_ctlcluster", "--skip-systemctl-redirect", *(os.listdir("/etc/postgresql")[:1] if os.path.isdir("/etc/postgresql") else []), "main"]
+os.environ.update(MAIL_CONFIG="/etc/postfix", INVOCATION_ID="banc")
+
+
 def special(name):
-    return {"postfix.service": (["/usr/sbin/postfix", "start"], ["/usr/sbin/postfix", "stop"], ["/usr/sbin/postfix", "reload"])}.get(name)
+    return {"postfix.service": (["/usr/sbin/postfix", "debian-systemd-start" if NEW_POSTFIX else "start"], ["/usr/sbin/postfix", "stop"], ["/usr/sbin/postfix", "reload"], ["/usr/sbin/postfix", "status"]),
+            "postgresql.service": tuple([*PG, verb] for verb in ("start", "stop", "reload", "status"))}.get(name)
 
 
 def remains(u):
@@ -108,7 +114,7 @@ def remains(u):
 
 def active(name):
     if special(name):
-        return subprocess.run(["/usr/sbin/postfix", "status"], capture_output=True).returncode == 0
+        return subprocess.run(special(name)[3], capture_output=True).returncode == 0
     return pid_alive(state(name).get("pid", 0)) or bool(state(name).get("timer") or state(name).get("done"))
 
 
@@ -120,6 +126,10 @@ def log(name):
 def start(name):
     if active(name):
         return 0
+    if name.endswith(".path") and parse(name):
+        p = subprocess.Popen([sys.argv[0], "surveiller", name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        save(name, pid=p.pid)
+        return 0
     if name.endswith((".timer", ".path")):
         save(name, timer=True)
         return 0
@@ -129,6 +139,9 @@ def start(name):
     if u is None:
         print(f"Unit {name} not found.", file=sys.stderr)
         return 5
+    for needed in " ".join(u.get("Requires", [])).split():
+        if needed.startswith("spambuntu-") and start(needed):
+            return 1
     env = environment(u)
     for kind, base in (("RuntimeDirectory", "/run"), ("StateDirectory", "/var/lib"), ("CacheDirectory", "/var/cache"), ("LogsDirectory", "/var/log")):
         for d in " ".join(u.get(kind, [])).split():
@@ -139,7 +152,7 @@ def start(name):
     cwd = (u.get("WorkingDirectory") or ["/"])[-1].lstrip("-")
     for pre in u.get("ExecStartPre", []):
         r = subprocess.run(expand(pre, env), env=env, cwd=cwd, stdout=log(name), stderr=log(name), preexec_fn=None if pre.startswith(("+", "!")) else demote(u))
-        if r.returncode and not pre.startswith("-"):
+        if r.returncode and "-" not in re.match(r"[-+!@:]*", pre)[0]:
             return r.returncode
     kind = (u.get("Type") or ["simple"])[-1]
     if kind == "oneshot":
@@ -172,6 +185,22 @@ def start(name):
                 break
             time.sleep(0.1)
     return 0
+
+
+def watch(name):
+    """Unité .path : démarre son unité quand un fichier surveillé change."""
+    u = parse(name)
+    paths = u.get("PathChanged", []) + u.get("PathModified", [])
+    unit = (u.get("Unit") or [name.replace(".path", ".service")])[-1]
+
+    def marks():
+        return [os.stat(p).st_mtime_ns if os.path.exists(p) else 0 for p in paths]
+    seen = marks()
+    while True:
+        time.sleep(0.3)
+        if marks() != seen:
+            seen = marks()
+            start(unit)
 
 
 def stop(name):
@@ -228,6 +257,8 @@ def main():
     units = [a if "." in a.rsplit("/", 1)[-1] else a + ".service" for a in args[1:]]
     if cmd == "daemon-reload":
         return 0
+    if cmd == "surveiller":
+        watch(args[1])
     if cmd == "start" and "--no-block" in flags:
         subprocess.Popen([sys.argv[0], "start", *units], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         return 0

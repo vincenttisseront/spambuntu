@@ -8,10 +8,14 @@ Le port 25 n'est ouvert qu'à la passerelle (champ « gateway » de /etc/spambun
 si elle en annonce une ; tant qu'elle n'est
 pas déclarée, il est fermé. Lancé au démarrage, puis à chaque changement de boxes.json
 (spambuntu-boxes-firewall.path). Bibliothèque standard uniquement.
+
+La console (port 8443) est fermée aux autres machines quand la passerelle administre ce nœud (« console » de /etc/spambuntu/link/link.json) ;
+la machine elle-même la joint toujours, et SSH reste ouvert : c'est le secours. Au moindre doute sur cet état, elle est ouverte.
 """
 from __future__ import annotations
 
 import argparse
+import fcntl
 import ipaddress
 import json
 import os
@@ -24,6 +28,7 @@ from pathlib import Path
 BOXES_CONF = Path("/etc/spambuntu/boxes.json")
 WEBUI_ENV = Path("/etc/spambuntu/webui.env")
 BACKUP = Path("/etc/spambuntu/link/secours.json")                    # écrit par spambuntu-boxes-link
+LINK_CONF = Path("/etc/spambuntu/link/link.json")
 NFT_CONF = Path("/etc/spambuntu/boxes-nftables.conf")
 DEFAULT_CONSOLE_PORT = 8443
 SSH_PORT = 22
@@ -70,6 +75,16 @@ def read_console_port(env: Path = WEBUI_ENV) -> int:
     return port
 
 
+def console_closed(link: Path = LINK_CONF) -> bool:
+    """Fermée seulement si la liaison est entière : illisible pour l'agent (spambuntu_boxes_link.read_link), aucun ordre ne pourrait la rouvrir."""
+    try:
+        data = json.loads(link.read_text(encoding="utf-8"))
+        int(data["port"]), int(data["paired_at"])
+        return data["console"] == "closed" and bool(HOST_RE.fullmatch(data["gateway"]))          # un nom ou une IPv4
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def _is_ip(value: str) -> bool:
     try:
         ipaddress.ip_address(value)
@@ -103,8 +118,9 @@ def gateway_addresses(gateway: str, saved: Path = NFT_CONF, resolver=socket.geta
     return sorted(found) or _saved_addresses(gateway, saved)
 
 
-def render(gateway: str = "", addresses: list[str] | None = None, console_port: int = DEFAULT_CONSOLE_PORT, backup: str = "") -> str:
-    ports = ", ".join(str(p) for p in sorted({SSH_PORT, *CLIENT_PORTS, console_port}))
+def render(gateway: str = "", addresses: list[str] | None = None, console_port: int | None = DEFAULT_CONSOLE_PORT, backup: str = "") -> str:
+    """`console_port` None : console réservée à la machine elle-même."""
+    ports = ", ".join(str(p) for p in sorted({SSH_PORT, *CLIENT_PORTS, *([console_port] if console_port else [])}))
     lines = [
         "# Géré par Spambuntu : ne pas modifier (spambuntu-boxes-firewall apply)",
         GATEWAY_MARK + gateway,
@@ -130,7 +146,8 @@ def render(gateway: str = "", addresses: list[str] | None = None, console_port: 
     return "\n".join(lines)
 
 
-def build(conf: Path = BOXES_CONF, env: Path = WEBUI_ENV, saved: Path = NFT_CONF, resolver=socket.getaddrinfo, secours: Path = BACKUP) -> str:
+def build(conf: Path = BOXES_CONF, env: Path = WEBUI_ENV, saved: Path = NFT_CONF, resolver=socket.getaddrinfo, link: Path = LINK_CONF,
+          secours: Path = BACKUP) -> str:
     try:
         gateway = read_gateway(conf)
     except FirewallError as exc:
@@ -140,7 +157,7 @@ def build(conf: Path = BOXES_CONF, env: Path = WEBUI_ENV, saved: Path = NFT_CONF
     addresses = gateway_addresses(gateway, saved, resolver)
     if gateway and not addresses:
         print(f"AVERTISSEMENT : passerelle « {gateway} » introuvable ; port 25 fermé", file=sys.stderr)
-    return render(gateway, addresses, read_console_port(env), read_backup(secours))
+    return render(gateway, addresses, None if console_closed(link) else read_console_port(env), read_backup(secours))
 
 
 def apply(text: str, target: Path = NFT_CONF, run=subprocess.run) -> None:
@@ -155,19 +172,27 @@ def apply(text: str, target: Path = NFT_CONF, run=subprocess.run) -> None:
     os.replace(tmp, target)
 
 
+def reload(target: Path = NFT_CONF, run=subprocess.run, **sources) -> None:
+    """Relit la configuration et charge les règles, une demande à la fois : l'agent, l'unité .path et l'installation peuvent se croiser. Lire sous le
+    verrou évite aussi que la plus lente remette un état dépassé (console refermée juste après avoir été ouverte)."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with open(target.with_suffix(".lock"), "w", encoding="ascii") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        apply(build(saved=target, **sources), target, run)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="spambuntu-boxes-firewall", description=__doc__.split("\n\n")[0])
     ap.add_argument("action", choices=["render", "apply"])
     args = ap.parse_args(argv)
-    text = build()
     if args.action == "render":
-        print(text, end="")
+        print(build(), end="")
         return 0
     if os.geteuid() != 0:
         print("Erreur : cette commande doit être exécutée en root.", file=sys.stderr)
         return 1
     try:
-        apply(text)
+        reload()
     except (FirewallError, OSError) as exc:
         print(f"Erreur : {exc}", file=sys.stderr)
         return 1

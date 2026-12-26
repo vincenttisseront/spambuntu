@@ -50,7 +50,7 @@ def test_boxes_role_installs_only_its_parts(boxes):
     assert (dest / "etc/spambuntu/role").read_text() == "boxes\n"
     units = {p.name for p in (dest / "etc/systemd/system").iterdir() if p.is_file()}
     assert units == {"spambuntu-webui.service", "spambuntu-update-check.service", "spambuntu-update-check.timer",
-                     "spambuntu-update-apply.service", "spambuntu-update-rollback.service", "spambuntu-local.service",
+                     "spambuntu-update-apply.service", "spambuntu-update-rollback.service", "spambuntu-update-recover.service", "spambuntu-local.service",
                      "spambuntu-boxes-apply.service", "spambuntu-boxes-firewall.service", "spambuntu-boxes-firewall.path",
                      "spambuntu-boxes-sogo.service", "spambuntu-boxes-cache.service",
                      "spambuntu-boxes-sessions.service", "spambuntu-boxes-sessions.timer",
@@ -66,7 +66,9 @@ def test_boxes_role_installs_only_its_parts(boxes):
                      "spambuntu-boxes-access.service", "spambuntu-boxes-access.path", "spambuntu-boxes-access.timer",
                      "spambuntu-boxes-restore.service", "spambuntu-boxes-imap.service", "spambuntu-boxes-imap-plan.service",
                      "spambuntu-boxes-imap-forget.service", "spambuntu-boxes-imap-forget.timer",
-                     "spambuntu-boxes-policy.service", "spambuntu-boxes-policy.socket", "spambuntu-boxes-revoke.service", "spambuntu-boxes-revoke.socket"}
+                     "spambuntu-boxes-policy.service", "spambuntu-boxes-policy.socket", "spambuntu-boxes-revoke.service", "spambuntu-boxes-revoke.socket",
+                     "spambuntu-boxes-update.service", "spambuntu-boxes-update-poll.service", "spambuntu-boxes-update.timer", "spambuntu-boxes-agent.service"}
+
     wrappers = {p.name for p in (dest / "usr/local/sbin").iterdir()}
     assert wrappers == {"spambuntu-update", "spambuntu-passwd", "spambuntu-boxes", "spambuntu-boxes-firewall",
                         "spambuntu-boxes-backup", "spambuntu-boxes-migrate", "spambuntu-boxes-imap", "spambuntu-boxes-holder", "spambuntu-boxes-link", "spambuntu-boxes-clients",
@@ -91,12 +93,12 @@ def test_boxes_sudoers_only_start_known_units(boxes):
         "spambuntu-boxes-migrate", "spambuntu-boxes-clients", "spambuntu-boxes-directory"]
     commands = re.findall(r"^\s+(/\S+ \S+?),?(?: \\)?$", text.replace("start --no-block ", ""), re.M)
     assert [c for c in commands if "systemctl" not in c] == [f"/usr/local/sbin/spambuntu-{c}" for c in (
-        "accounts login", "accounts code", "accounts self", "accounts manage", "audit append", "audit list", "audit verify",
+        "update source-request", "accounts login", "accounts code", "accounts self", "accounts manage", "audit append", "audit list", "audit verify",
         "boxes-link pair", "boxes-link unpair", "boxes-identity apply", "boxes-identity test", "boxes-identity accept",
         "boxes-flow set", "boxes-recall list", "boxes-recall restore", "boxes-watch list", "boxes-watch decide",
         "boxes-backup console", "boxes-imap console", "boxes-holder decide",
         "boxes-access apply", "boxes-access read", "boxes-access act", "boxes-sharing show", "boxes-sharing change")]
-    assert len(re.findall(r"^\s+/", text, re.M)) == 32 and "*" not in text
+    assert len(re.findall(r"^\s+/", text, re.M)) == 33 and "*" not in text
     if shutil.which("visudo"):
         run(["visudo", "-cf", str(ROOT / "appliance/sudoers/spambuntu-boxes")])
 
@@ -385,6 +387,7 @@ def test_firewall_syntax_is_accepted_by_nft(tmp_path):
 def test_firewall_units_can_be_retriggered_and_do_not_loop_at_boot():
     unit = (ROOT / "appliance/systemd/spambuntu-boxes-firewall.service").read_text()
     assert not re.search(r"^RemainAfterExit", unit, re.M)
+    assert "StartLimitIntervalSec=0" in unit                                # la passerelle ouvre et ferme la console : cinq fois en dix secondes, c'est vite fait
     assert "DefaultDependencies=no" in unit and "Before=network-pre.target" in unit
     path = (ROOT / "appliance/systemd/spambuntu-boxes-firewall.path").read_text()
-    assert "PathChanged=/etc/spambuntu/boxes.json" in path
+    assert "PathChanged=/etc/spambuntu/boxes.json" in path and "PathChanged=/etc/spambuntu/link/link.json" in path

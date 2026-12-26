@@ -51,6 +51,7 @@ PERMISSIONS = {
     "journal.read": "Rechercher dans le journal",
     "config.read": "Voir les réglages",
     "config.write": "Modifier les réglages",
+    "boxes.write": "Gérer les boîtes aux lettres et leurs mots de passe",
     "system.read": "Voir l'état du système",
     "system.write": "Mettre à jour, sauvegarder, redémarrer",
     "admin.users": "Gérer les administrateurs et le journal d'audit",
@@ -60,12 +61,12 @@ PERMISSIONS = {
 }
 ALWAYS = {"account.self"}                       # accordé à tout compte connecté
 IMPLIES = {"quarantine.act": {"quarantine.read"}, "quarantine.danger": {"quarantine.act", "quarantine.read"},
-           "config.write": {"config.read"}, "system.write": {"system.read"}}
+           "config.write": {"config.read"}, "boxes.write": {"config.read"}, "system.write": {"system.read"}}
 # Lire le courrier de tout le monde n'est pas de l'administration : le rôle Administrateur n'a pas ces droits d'office. Il peut les donner (c'est inscrit au journal).
 RESERVED = {"archive.read"}
 ROLES = {
     "admin": ("Administrateur", "Tous les droits, y compris les comptes et le journal d'audit, sauf la lecture de l'archive.", tuple(p for p in PERMISSIONS if p not in RESERVED)),
-    "security": ("Sécurité", "Quarantaine complète, menaces, règles et réglages de filtrage. Ni comptes, ni redémarrage.",
+    "security": ("Sécurité", "Quarantaine complète, menaces, règles et réglages de filtrage. Ni comptes, ni boîtes aux lettres, ni redémarrage.",
                  ("dashboard.read", "quarantine.read", "quarantine.act", "quarantine.danger", "journal.read", "config.read",
                   "config.write", "system.read")),
     "support": ("Assistance", "Quarantaine ordinaire et journal, pour répondre aux utilisateurs. Aucun réglage.",
@@ -427,6 +428,14 @@ class Store:
     def _grantable(self, data: dict, actor: str) -> set:
         """Droits que ce compte peut donner : les siens et, pour un administrateur, ceux que son propre rôle n'a pas."""
         return self.permissions_of(data, actor) | (RESERVED if data["accounts"].get(actor, {}).get("role") == MAIN_ROLE else set())
+
+    def holder(self, ticket, permission: str, now: float | None = None) -> str:
+        """Compte au nom de qui un autre programme root va agir : ticket valable, et droit que son rôle lui donne aujourd'hui. AccountError sinon."""
+        with self.open() as data:
+            user = self._verify(data, "ticket", ticket, now or time.time())["u"]
+            if permission not in self.permissions_of(data, user):
+                raise AccountError(f"Votre compte n'a pas ce droit : {PERMISSIONS[permission].lower()}", "forbidden")
+        return user
 
     def _is_main(self, data: dict, user: str) -> bool:
         account = data["accounts"].get(user)

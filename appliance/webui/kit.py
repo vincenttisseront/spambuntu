@@ -37,7 +37,7 @@ MAIL_UNIT = "spambuntu-mail-apply.service"
 TOOL_DIR = "/usr/local/sbin/"
 
 # Ordre des rubriques de la barre latérale. La première n'a pas de titre.
-NAV_GROUPS = ("", "Courrier", "Menaces", "Protection", "Configuration", "Système")
+NAV_GROUPS = ("", "Courrier", "Boîtes aux lettres", "Menaces", "Protection", "Configuration", "Système")
 
 
 @dataclass(frozen=True)
@@ -49,6 +49,7 @@ class NavItem:
     endpoint: str
     order: int = 50
     permission: str = "config.read"
+    when: object = None     # fonction : l'entrée n'apparaît que si elle répond vrai (rubrique qui dépend d'un nœud appairé)
 
 
 def run_json_via_sudo(program: str, args: list, timeout: int = 60, error: str = "Le service ne répond pas", stdin: str | None = None) -> dict:
@@ -79,16 +80,16 @@ class Kit:
 
     # ------------------------------------------------------------------ navigation
 
-    def nav(self, group: str, key: str, label: str, icon: str, endpoint: str, order: int = 50, permission: str = "config.read") -> None:
+    def nav(self, group: str, key: str, label: str, icon: str, endpoint: str, order: int = 50, permission: str = "config.read", when=None) -> None:
         if group not in NAV_GROUPS:
             raise ValueError(f"rubrique inconnue : {group}")
-        self._nav.append(NavItem(group, key, label, icon, endpoint, order, permission))
+        self._nav.append(NavItem(group, key, label, icon, endpoint, order, permission, when))
 
     def nav_groups(self) -> list:
         """[(titre, [entrées visibles])] pour l'utilisateur courant."""
         out = []
         for group in NAV_GROUPS:
-            items = sorted((i for i in self._nav if i.group == group and self.can(i.permission)), key=lambda i: (i.order, i.label))
+            items = sorted((i for i in self._nav if i.group == group and self.can(i.permission) and (i.when is None or i.when())), key=lambda i: (i.order, i.label))
             if items:
                 out.append((group, items))
         return out
@@ -101,10 +102,10 @@ class Kit:
         return next((i.label for i in self._nav if i.key == key), self._titles.get(key, ""))
 
     def home(self) -> str:
-        """Première page que le compte connecté peut ouvrir."""
+        """Première page que le compte connecté peut ouvrir. Jamais celle d'un nœud, qui peut ne pas répondre."""
         if self.can("dashboard.read"):
             return url_for("index")
-        return next((url_for(item.endpoint) for _, items in self.nav_groups() for item in items), url_for("account_page"))
+        return next((url_for(item.endpoint) for _, items in self.nav_groups() for item in items if item.when is None), url_for("account_page"))
 
     # ------------------------------------------------------------------ accès
 

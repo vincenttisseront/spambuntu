@@ -128,6 +128,21 @@ L'export commence à son activation. Après une coupure, il reprend au premier �
 Ce qu'elle a reçu puis perdu avant de l'écrire est hors de portée de syslog. Un arrêt brutal de l'appliance (coupure de courant) peut renvoyer le dernier lot :
 `event_id` permet de l'écarter. UDP ne garantit rien.
 
+## Mises à jour
+
+* **Source** (onglet du même nom, administrateurs) : versions publiées et signées, ou dernières modifications d'une branche. Le choix est écrit par un programme root
+  qui revérifie la session et l'inscrit lui-même au journal d'audit. Une console compromise ne peut jamais désigner un autre dépôt ; elle ne peut changer la source
+  qu'avec la session d'un administrateur connecté depuis moins de 24 heures, et ce changement laisse une trace.
+* **Suivre une branche** : root demande lui-même à GitHub le dernier commit de la branche enregistrée, et refuse si ce n'est plus celui que la page affichait (« relancez la
+  recherche »). Une branche dont l'historique a été réécrit, ou revenue en arrière, est proposée comme telle.
+* **Numéro de version** : une version de branche s'affiche « 0.4.0, modification f95d066 ». Une version publiée plus récente reste proposée si vous revenez aux versions publiées.
+* **Échec** : si la console ne répond pas dans la nouvelle version, la précédente est rétablie toute seule et la page garde le motif.
+* **Coupure** : une installation arrêtée proprement (extinction, délai dépassé) revient en arrière. Après une coupure de courant pendant les dernières étapes, la
+  version précédente est rétablie au démarrage suivant (`spambuntu-update-recover.service`).
+* **Workers du sandbox** : ils prennent la version de la passerelle quand ils n'ont pas d'analyse en cours ; leur état est affiché sur la même page (voir `docs/sandbox.md`).
+* **Nœuds Boîtes** : à votre demande, ou d'eux-mêmes si vous le choisissez ; leur état est affiché au même endroit (voir `docs/noeuds.md`).
+* **En root** : `spambuntu-update source branch --branch NOM`, `source releases`, `check`, `apply`, `rollback`, `status`.
+
 ## Sauvegarde
 
 * **Exporter** : un fichier `.sbk` chiffré (AES-256-GCM, clé dérivée par scrypt). Sans la phrase secrète, il est perdu. Il contient toute la configuration, secrets, comptes et clés
@@ -140,7 +155,7 @@ Ce qu'elle a reçu puis perdu avant de l'écrire est hors de portée de syslog. 
   déclenche une alerte ; l'essai suivant a lieu à la prochaine échéance. SMB n'est pas pris en charge.
 * **Machine neuve** : installez la même version ou une plus récente, connectez-vous avec le mot de passe initial, ouvrez le fichier, restaurez, reconnectez-vous avec vos
   comptes. En ligne de commande : `spambuntu-backup restore-file sauvegarde.sbk`. Avec la même adresse IP, les workers du sandbox se reconnectent sans nouvel appairage
-  (éléments « Sandbox », les réglages, et « Workers du sandbox », l'autorité et la liste). Un worker révoqué ici le reste, même si la sauvegarde est plus ancienne.
+  (éléments « Sandbox », les réglages, et « Workers du sandbox » : l'autorité, la liste et la clé qui signe leurs mises à jour). Un worker révoqué ici le reste, même si la sauvegarde est plus ancienne.
 
 Les comptes et les fichiers de l'appliance ne sont accessibles qu'aux rôles qui gèrent les administrateurs.
 

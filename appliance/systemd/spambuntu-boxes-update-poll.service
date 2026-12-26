@@ -1,0 +1,11 @@
+[Unit]
+Description=Spambuntu - demande à la passerelle quelle est sa version (nœud Boîtes)
+After=network-online.target spambuntu-webui.service
+Wants=network-online.target
+ConditionPathExists=/etc/spambuntu/link/link.json
+
+[Service]
+# N'installe rien de lui-même, sauf si le suivi automatique est choisi, ou si une demande n'a pas encore pu être suivie.
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-update node
+TimeoutStartSec=2h

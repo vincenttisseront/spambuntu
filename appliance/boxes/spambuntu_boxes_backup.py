@@ -950,7 +950,7 @@ class Backup:
         self.check(["systemctl", action, *units], f"systemctl {action} {' '.join(units)} a échoué")
 
     def stop_services(self) -> None:
-        self.systemctl("stop", "spambuntu-webui.service")
+        self.systemctl("stop", "spambuntu-webui.service", "spambuntu-boxes-agent.service")         # la passerelle aussi peut modifier les comptes
         with boxes._lock(self.p(boxes.STATE_DIR)):          # laisse finir une application en cours
             pass
         self.systemctl("stop", "spambuntu-boxes-sessions.timer", "sogo.service", "postfix.service")
@@ -963,7 +963,7 @@ class Backup:
         failed = []
         for action, unit in (("start", "dovecot.service"), ("start", "postfix.service"), ("start", "sogo.service"),
                              ("start", "spambuntu-boxes-sessions.timer"), ("reload-or-restart", "nginx.service"),
-                             ("start", "spambuntu-webui.service")):
+                             ("start", "spambuntu-webui.service"), ("start", "spambuntu-boxes-agent.service")):
             try:
                 self.systemctl(action, unit)
             except BackupError:

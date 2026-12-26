@@ -57,7 +57,7 @@ LABELS = {
     "queue.flush": "File d'attente relancée", "queue.retry": "Messages en attente relancés", "queue.hold": "Messages en attente retenus",
     "queue.release": "Messages en attente relâchés", "queue.delete": "Messages en attente supprimés",
     "system.reboot": "Redémarrage de la machine", "system.poweroff": "Arrêt de la machine", "system.diagnostic": "Diagnostic créé",
-    "system.update": "Mise à jour lancée", "system.rollback": "Retour à la version précédente lancé",
+    "system.update": "Mise à jour lancée", "system.update_source": "Source des mises à jour modifiée", "system.rollback": "Retour à la version précédente lancé",
     "backup.create": "Sauvegarde créée", "backup.download": "Sauvegarde téléchargée", "backup.open": "Sauvegarde ouverte",
     "backup.open_fail": "Sauvegarde illisible", "backup.restore": "Sauvegarde restaurée", "backup.delete": "Sauvegarde supprimée",
     "node.code": "Code d'appairage créé (nœud Boîtes)", "node.paired": "Nœud Boîtes appairé", "node.refused": "Appairage d'un nœud Boîtes refusé",
@@ -75,6 +75,8 @@ LABELS = {
     "secours.joined": "Cette passerelle est devenue une passerelle de secours", "secours.applied": "Réglages recopiés de la passerelle principale",
     "secours.leave": "Cette passerelle n'est plus une passerelle de secours", "secours.takeover": "Relais pris : la passerelle principale ne répond plus",
     "secours.back": "Fin du relais : la passerelle principale répond de nouveau",
+    "node.order": "Ordre donné à un nœud Boîtes", "node.order_failed": "Ordre à un nœud Boîtes non exécuté",
+    "link.order": "Ordre reçu de la passerelle", "link.console": "Console locale ouverte ou fermée",
     "link.paired": "Appairage avec la passerelle", "link.unpaired": "Appairage avec la passerelle rompu",
     "archive.search": "Archive : recherche", "archive.view": "Archive : message lu", "archive.export": "Archive : export", "archive.hold": "Archive : gel ouvert",
     "archive.release": "Archive : gel levé", "archive.purge": "Archive : messages effacés à échéance",
@@ -82,7 +84,9 @@ LABELS = {
     "boxes.unblock": "Adresse débloquée (nœud Boîtes)", "boxes.factor_reset": "Second facteur d'une boîte réinitialisé",
     "boxes.app_create": "Mot de passe d'application créé", "boxes.app_revoke": "Mot de passe d'application retiré",
     "alert.test": "Alerte d'essai envoyée", "siem.test": "Essai de l'export SIEM", "audit.export": "Journal d'audit exporté",
-    "audit.prune": "Anciens événements purgés",
+    "audit.prune": "Anciens événements purgés", "links.clicks_export": "Clics exportés",
+    "sandbox.submit": "Fichier déposé au sandbox", "sandbox.rerun": "Analyse du sandbox relancée", "sandbox.pair": "Code d'appairage d'un worker généré",
+    "sandbox.revoke": "Worker du sandbox révoqué", "sandbox.forget": "Worker du sandbox retiré de la liste", "sandbox.update_worker": "Mise à jour d'un worker demandée",
 }
 
 
@@ -318,9 +322,9 @@ class Audit:
                     "last": previous and {"n": previous["n"], "t": previous["t"], "hash": previous["hash"]}}
 
 
-def read_stdin() -> dict:
-    raw = sys.stdin.buffer.read(MAX_INPUT + 1)
-    if len(raw) > MAX_INPUT:
+def read_stdin(limit: int = MAX_INPUT) -> dict:
+    raw = sys.stdin.buffer.read(limit + 1)
+    if len(raw) > limit:
         raise AuditError("Demande trop longue")
     try:
         data = json.loads(raw or b"{}")

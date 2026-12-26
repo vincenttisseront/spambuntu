@@ -4,7 +4,8 @@
 # eux-mêmes leur demande (entrée standard).
 Cmnd_Alias SPAMBUNTU_UPDATE = \
     /usr/bin/systemctl start --no-block spambuntu-update-apply.service, \
-    /usr/bin/systemctl start --no-block spambuntu-update-rollback.service
+    /usr/bin/systemctl start --no-block spambuntu-update-rollback.service, \
+    /usr/local/sbin/spambuntu-update source-request
 Cmnd_Alias SPAMBUNTU_BOXES = \
     /usr/bin/systemctl start --no-block spambuntu-boxes-apply.service, \
     /usr/bin/systemctl start --no-block spambuntu-boxes-migrate-plan.service, \

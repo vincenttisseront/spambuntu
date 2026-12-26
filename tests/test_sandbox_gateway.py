@@ -1,4 +1,5 @@
 """Passerelle du sandbox : file, autorité, protocole TLS réel avec un vrai client de worker, verdicts, rétention, IA."""
+import contextlib
 import hashlib
 import json
 import os
@@ -251,6 +252,33 @@ def test_pairing_then_a_complete_analysis(server, store, authority, tmp_path):
     assert store.get_report(a["id"])[0]["behaviors"][0]["id"] == "pdf_launch"
 
 
+@pytest.mark.parametrize("certificate", [False, True])
+def test_one_machine_cannot_keep_the_others_out(server, store, authority, tmp_path, monkeypatch, certificate):
+    """Sans certificat, ou worker compromis : des connexions laissées ouvertes ne privent pas les autres workers du service."""
+    monkeypatch.setattr(gw, "ANONYMOUS", 1)
+    monkeypatch.setattr(gw, "LONGEST", 1)
+    client, _, _, paths = paired(server, store, authority, tmp_path)
+    context = ssl.create_default_context(cafile=str(authority / "ca.crt"))
+    if certificate:
+        context.load_cert_chain(str(paths.conf_dir / "worker.crt"), str(paths.conf_dir / "worker.key"))
+    held = []
+    for _ in range(gw.MAX_PER_HOST):
+        raw = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=5, source_address=("127.0.0.2", 0))
+        held.append(context.wrap_socket(raw, server_hostname=worker.SERVER_NAME))
+        held[-1].sendall(b"POST /v1/hello HTTP/1.1\r\nX: ")
+    with pytest.raises(OSError):                                                                      # la suivante est refusée, pas les autres machines
+        raw = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=5, source_address=("127.0.0.2", 0))
+        context.wrap_socket(raw, server_hostname=worker.SERVER_NAME)
+    assert client.call("/v1/hello", CAPS) == {}
+    limit = time.time() + 5
+    while server.hosts and time.time() < limit:                                                       # au goutte-à-goutte, elles finissent coupées quand même
+        for s in held:
+            with contextlib.suppress(OSError):
+                s.sendall(b"x")
+        time.sleep(0.1)
+    assert not server.hosts
+
+
 def test_a_code_from_another_gateway_sends_nothing(server, store, authority, tmp_path):
     other = tmp_path / "autre-pki"
     pki.init(other)
@@ -321,7 +349,7 @@ def test_oversized_and_malformed_requests(server, store, authority, tmp_path):
         s.sendall(b"GET / HTTP/1.0\r\n\r\n")
         assert client.call("/v1/hello", {**CAPS, "engine": "pirate\n", "slots": -5, "version": "x" * 500, "autre": 1}) == {}
     info = store.workers()[0]["info"]
-    assert info["engine"] == "" and info["slots"] == 0 and len(info["version"]) == 30 and store.alive() == 0
+    assert info["engine"] == "" and info["slots"] == 0 and len(info["version"]) == 60 and store.alive() == 0
 
 
 def test_the_port_only_opens_when_detonation_is_enabled(store, authority, tmp_path, monkeypatch):
@@ -866,3 +894,17 @@ def test_ssl_context_refuses_old_protocols(authority, store):
     srv = gw.Server(("127.0.0.1", 0), store, authority)
     assert srv.context.minimum_version == ssl.TLSVersion.TLSv1_3
     srv.server_close()
+
+
+def test_the_service_can_read_its_authority_whatever_the_umask_of_its_unit(tmp_path):
+    """spambuntu-nodes.service lance « init » avec UMask=0077 : les certificats naissaient en 0600 root, et le port restait fermé."""
+    names, before = ("ca.crt", "ca.key", "passerelle.crt", "passerelle.key"), os.umask(0o077)
+    try:
+        assert pki.init(tmp_path / "pki") is True
+        modes = {n: (tmp_path / "pki" / n).stat().st_mode & 0o777 for n in names}
+        os.chmod(tmp_path / "pki" / "ca.crt", 0o600)                    # déjà posée avec de mauvais droits : réparée au démarrage suivant
+        assert pki.init(tmp_path / "pki") is False
+    finally:
+        os.umask(before)
+    assert set(modes.values()) == {0o640} and (tmp_path / "pki").stat().st_mode & 0o777 == 0o750
+    assert (tmp_path / "pki" / "ca.crt").stat().st_mode & 0o777 == 0o640

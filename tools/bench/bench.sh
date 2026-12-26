@@ -3,10 +3,11 @@
 # système Ubuntu 24.04 isolé (overlay + espaces de noms montage, PID et réseau), sans toucher à la machine hôte.
 # Chaque banc a son propre réseau : plusieurs peuvent tourner en même temps avec les mêmes ports. À lancer en root.
 #
-#   tools/bench/bench.sh base                 construit le système de base (une fois ; accès à archive.ubuntu.com requis)
-#   tools/bench/bench.sh up NOM [--role sandbox]  installe le dépôt courant et démarre les services
+#   tools/bench/bench.sh base [boxes]         construit le système de base (une fois ; accès à archive.ubuntu.com requis) ; boxes : Ubuntu 26.04
+#   tools/bench/bench.sh up NOM [--role sandbox|boxes]  installe le dépôt courant et démarre les services
 #   tools/bench/bench.sh sync NOM             recopie le code, rejoue l'installation et redémarre les services
 #   tools/bench/bench.sh exec NOM CMD...      exécute une commande dans le banc
+#   tools/bench/bench.sh link A B             relie deux bancs par un réseau : A en 10.77.0.1, B en 10.77.0.2
 #   tools/bench/bench.sh down NOM             arrête et supprime le banc
 #   tools/bench/bench.sh list                 bancs en cours
 #
@@ -22,7 +23,7 @@ BASE="${BENCH_BASE:-/srv/bench}"
 ROOTFS="$BASE/base"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 EXTRA="clamav-daemon clamav-freshclam clamdscan yara python3-yara 7zip zbar-tools poppler-utils python3-dnspython python3-dkim
- python3-cryptography python3-ldap3 python3-defusedxml python3-pytest python3-yaml python3-lxml lua5.1 rsyslog nftables strace less curl
+ python3-cryptography python3-argon2 python3-ldap3 python3-defusedxml python3-pytest python3-yaml python3-lxml lua5.1 rsyslog nftables strace less curl
  iproute2 procps netcat-openbsd ca-certificates systemd"
 die() { echo "Erreur : $*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "à lancer en root"
@@ -33,16 +34,22 @@ running() { local d c=0; for d in "$BASE"/run/*/; do if [ -d "$d" ] && alive "$(
 inside() { local n="$1"; shift; nsenter -t "$(pid_of "$n")" -m -n -p -u -i -r -w --  env -i PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 TERM="${TERM:-dumb}" "$@"; }
 
 base() {
+    local release=noble lists="$REPO/appliance/packages.txt $REPO/appliance/packages-optional.txt" script=""
+    if [ "${1:-}" = boxes ]; then
+        release=resolute; lists="$REPO/appliance/packages-boxes.txt"; ROOTFS="$BASE/base-boxes"; script=/usr/share/debootstrap/scripts/gutsy
+        EXTRA="python3-argon2 python3-cryptography python3-pytest rsyslog strace less curl iproute2 procps netcat-openbsd systemd"
+    fi
     [ ! -d "$ROOTFS" ] || die "$ROOTFS existe déjà"
     command -v debootstrap >/dev/null || die "installez debootstrap"
     mkdir -p "$BASE"
-    debootstrap --variant=minbase --include=ca-certificates noble "$ROOTFS" http://archive.ubuntu.com/ubuntu
-    printf 'deb http://archive.ubuntu.com/ubuntu %s main universe restricted multiverse\n' noble noble-updates noble-security > "$ROOTFS/etc/apt/sources.list"
+    # shellcheck disable=SC2086
+    debootstrap --variant=minbase --include=ca-certificates "$release" "$ROOTFS" http://archive.ubuntu.com/ubuntu $script
+    printf 'deb http://archive.ubuntu.com/ubuntu %s main universe restricted multiverse\n' "$release" "$release-updates" "$release-security" > "$ROOTFS/etc/apt/sources.list"
     printf '#!/bin/sh\nexit 101\n' > "$ROOTFS/usr/sbin/policy-rc.d"; chmod +x "$ROOTFS/usr/sbin/policy-rc.d"
     chroot "$ROOTFS" debconf-set-selections < "$REPO/appliance/debconf.preseed"
     # shellcheck disable=SC2086,SC2046
     chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive sh -c 'apt-get update -q && apt-get install -y -q --no-install-recommends "$@" && apt-get clean' sh \
-        $(grep -vhE '^\s*(#|$)' "$REPO"/appliance/packages{,-optional}.txt) $EXTRA
+        $(grep -vhE '^\s*(#|$)' $lists) $EXTRA
 }
 
 copy_code() {
@@ -56,6 +63,7 @@ copy_code() {
 up() {
     local n="$1" role=gateway; name_ok "$n"; shift
     [ "${1:-}" != --role ] || role="$2"
+    [ "$role" != boxes ] || ROOTFS="$BASE/base-boxes"
     alive "$n" && die "le banc $n tourne déjà"
     [ -d "$ROOTFS" ] || die "système de base absent : lancez « bench.sh base »"
     # Au plus BENCH_MAX bancs à la fois (mémoire et processeur de l'hôte) : attend qu'une place se libère.
@@ -102,11 +110,10 @@ up() {
     fi
     # Hôte sans IPv6 : le paquet Postfix laisse alors inet_protocols vide, et n'écoute nulle part.
     [ "$role" != gateway ] || [ -e /proc/net/if_inet6 ] || inside "$n" postconf -e inet_protocols=ipv4
+    if [ "$role" = boxes ]; then mkdir -p "$r/etc/dovecot/spambuntu/local.d"; echo 'listen = *' > "$r/etc/dovecot/spambuntu/local.d/banc.conf"; fi     # noyau sans IPv6
     copy_code "$r"
     inside "$n" env SKIP_PACKAGES=1 SPAMBUNTU_PASSWORD_FILE=/root/console-password bash /opt/src/install.sh --role "$role"
-    if [ "$role" = gateway ]; then
-        inside "$n" python3 /bench/setup.py
-    fi
+    [ "$role" = sandbox ] || inside "$n" python3 /bench/setup.py "$role"
     echo "Banc $n prêt"
 }
 
@@ -117,6 +124,14 @@ sync() {
     inside "$n" env SKIP_PACKAGES=1 bash /opt/src/install.sh
 }
 
+link() {
+    local a="$1" b="$2" i=0 n; name_ok "$a"; name_ok "$b"; alive "$a" && alive "$b" || die "les deux bancs doivent tourner"
+    ip link add bx0 type veth peer name bx1
+    for n in "$a" "$b"; do
+        ip link set "bx$i" netns "$(pid_of "$n")"; inside "$n" ip addr add "10.77.0.$((i + 1))/24" dev "bx$i"; inside "$n" ip link set "bx$i" up; i=$((i + 1))
+    done
+}
+
 down() {
     local n="$1"; name_ok "$n"
     if alive "$n"; then kill -9 "$(pid_of "$n")"; fi
@@ -125,10 +140,11 @@ down() {
 
 cmd="${1:-}"; shift || true
 case "$cmd" in
-    base) base ;;
+    base) base "$@" ;;
     up) up "$@" ;;
     sync) sync "$@" ;;
     exec) n="$1"; name_ok "$n"; shift; alive "$n" || die "le banc $n ne tourne pas"; inside "$n" "$@" ;;
+    link) link "$@" ;;
     down) down "$@" ;;
     list) for d in "$BASE"/run/*/; do n="$(basename "$d")"; alive "$n" && echo "$n (pid $(pid_of "$n"))"; done || true ;;
     *) sed -n '2,24p' "${BASH_SOURCE[0]}"; exit 2 ;;

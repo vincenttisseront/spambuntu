@@ -468,7 +468,7 @@ def test_recreating_an_account_needs_the_settings_right(admin, monkeypatch):  # 
         return {"ok": True, "indexed": True, "folders": [], "messages": [], "total": 0, "page": 1, "pages": 1}
     admin.app.config.update(TOOL_RUNNER=tool)
     allowed = kit.Kit.can
-    monkeypatch.setattr(kit.Kit, "can", lambda self, right: right != "config.write" and allowed(self, right))
+    monkeypatch.setattr(kit.Kit, "can", lambda self, right: right != "boxes.write" and allowed(self, right))
     admin.post("/sauvegardes/boites-20260101T000000Z/restaurer", account=ACCOUNT, what="account", scope="mail", recreate="on")
     assert "extract" not in asked
     admin.post("/sauvegardes/boites-20260101T000000Z/restaurer", account=ACCOUNT, what="account", scope="mail")

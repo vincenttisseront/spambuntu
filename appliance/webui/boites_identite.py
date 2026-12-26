@@ -69,7 +69,7 @@ def routes(bp, kit, working_config) -> None:
         return raw
 
     @bp.post("/annuaire")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def directory_save():
         raw, current = parse_directory(request.form), identity.load(path_of)
         password = request.form.get("bind_password", "")
@@ -104,7 +104,7 @@ def routes(bp, kit, working_config) -> None:
         return sso_page_for(identity.load(path_of)["oidc"])
 
     @bp.post("/connexion-unique")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def sso_save():
         form, current = request.form, identity.load(path_of)
         raw = {**{name: form_bool(form, name) for name in ("enabled", "require_verified", "auto", "password_form", "client_tokens")},
@@ -124,7 +124,7 @@ def routes(bp, kit, working_config) -> None:
         return redirect(url_for("boites.sso_page"))
 
     @bp.post("/connexion-unique/windows")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def windows_save():
         current = identity.load(path_of)
         raw = {"enabled": form_bool(request.form, "enabled"), "networks": [n for _, n in lines(request.form, "networks")]}
@@ -145,14 +145,14 @@ def routes(bp, kit, working_config) -> None:
         return redirect(url_for("boites.sso_page"))
 
     @bp.post("/annuaire/synchroniser")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def directory_sync():
         ok, message = current_app.config["UNIT_STARTER"]("spambuntu-boxes-directory.service")
         kit.flash("info" if ok else "error", "Synchronisation lancée : rechargez la page dans quelques secondes." if ok else f"Synchronisation impossible : {message}")
         return redirect(url_for("boites.directory_page"))
 
     @bp.post("/annuaire/accepter")
-    @kit.require("config.write")
+    @kit.require("boxes.write")
     def directory_accept():
         result = kit.tool(TOOL, ["accept"], timeout=150)
         if result.get("ok"):

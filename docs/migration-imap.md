@@ -72,7 +72,7 @@ téléphone n'est pas doublé. Un fichier CSV n'est pas accepté.
   les droits de `vmail` ; arrêt si le serveur envoie plus qu'annoncé ou s'il reste moins de 1 Go. Ses messages d'erreur ne sont pas affichés, mais
   les noms de ses dossiers le sont. Ses réponses sont lues par un programme root (Python et OpenSSL, sans privilège réduit) : ne reprenez qu'un serveur connu, et tenez le nœud à jour.
 - Une adresse qui désigne le nœud lui-même (locale, ou portée par une de ses cartes réseau) est refusée : la console ne peut pas s'en servir pour atteindre ses services locaux. Elle peut en revanche faire ouvrir une
-  connexion TLS vers une machine du réseau : réservez « Modifier les réglages » à des personnes de confiance.
+  connexion TLS vers une machine du réseau : réservez « Gérer les boîtes aux lettres et leurs mots de passe » à des personnes de confiance.
 - Les messages repris ne repassent pas par l'antispam.
 
 ## Vérifié avec

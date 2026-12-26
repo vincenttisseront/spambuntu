@@ -1,0 +1,14 @@
+[Unit]
+Description=Spambuntu - met ce nœud Boîtes à la version de sa passerelle, à la demande
+# Démarrée par une demande (console de la passerelle, ou systemctl start). La minuterie passe par spambuntu-boxes-update-poll.service : une
+# unité à part, sans quoi une demande faite pendant un de ses passages serait confondue avec lui, et perdue.
+After=network-online.target spambuntu-webui.service
+Wants=network-online.target
+ConditionPathExists=/etc/spambuntu/link/link.json
+
+[Service]
+# Root, comme toute mise à jour. N'installe qu'une archive signée par root sur la passerelle (clé reçue à l'appairage).
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-update node --now
+# Paquets Ubuntu, hooks, contrôle de santé et retour arrière éventuel.
+TimeoutStartSec=2h

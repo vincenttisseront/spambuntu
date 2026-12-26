@@ -9,6 +9,8 @@ Group=spambuntu-sandbox-gw
 UMask=0007
 # Autorité interne des workers : créée une fois, en root, avant le premier démarrage.
 ExecStartPre=+/usr/local/sbin/spambuntu-sandboxctl init
+# Copie signée de la version en service, pour les workers : refaite à chaque démarrage, donc après une mise à jour ou un retour arrière.
+ExecStartPre=+-/usr/local/sbin/spambuntu-update relay
 ExecStart=/usr/bin/python3 -I /opt/spambuntu/current/sandbox/spambuntu_sandbox_gw.py
 Restart=always
 RestartSec=5

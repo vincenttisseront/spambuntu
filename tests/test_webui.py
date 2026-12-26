@@ -139,6 +139,7 @@ def test_apply_requires_prior_check_and_matching_version(auth):
     post(auth, "/api/update/check")
     assert post(auth, "/api/update/apply", {"version": "9.9.9"}).status_code == 400
     assert post(auth, "/api/update/apply", {}).status_code == 400
+    assert post(auth, "/api/update/apply", ["0.2.0"]).status_code == 400
     assert auth.started == []
 
 

@@ -2,6 +2,7 @@
 import contextlib
 import importlib.util
 import json
+import os
 import re
 import socket
 import stat
@@ -822,3 +823,17 @@ def test_console_module_is_registered_with_wizards():
         fields = len(re.findall(r"f\.(?:text|number|select|toggle|lines)\(", form))
         assert fields < 2 or "data-wizard" in form
     assert not re.search(r"\sstyle=|onclick=", text)
+
+
+def test_the_service_can_read_its_authority_whatever_the_umask_of_its_unit(tmp_path, monkeypatch):
+    """spambuntu-secours.service lance « init » avec UMask=0077, et le service (port 8447) n'est pas root."""
+    monkeypatch.setattr(real, "ETC", tmp_path / "etc" / "secours")
+    before = os.umask(0o077)
+    try:
+        real.init()
+        real.init()
+    finally:
+        os.umask(before)
+    pki_dir = real.ETC / "pki"
+    modes = {p.name: p.stat().st_mode & 0o777 for p in (real.ETC, pki_dir, *pki_dir.iterdir())}
+    assert modes == {"secours": 0o755, "pki": 0o750, "ca.crt": 0o640, "ca.key": 0o640, "passerelle.crt": 0o640, "passerelle.key": 0o640, "signer.key": 0o600, "signer.pub": 0o644}

@@ -10,7 +10,7 @@
 <section class="card">
   <h2>Fichiers analysés</h2>
   <p>{{ deposit.address }} : {{ deposit.events }} rendez-vous ou tâche(s), {{ deposit.contacts }} contact(s){% if deposit.refused %}, {{ deposit.refused }} élément(s) illisible(s) ou en double{% endif %}. Rien n'a encore été modifié.</p>
-  {% if can('config.write') %}
+  {% if can('boxes.write') %}
   <div class="actions">
     <form method="post" action="{{ url_for('boites.imap_files_run', action='importer') }}">{{ f.csrf() }}<button type="submit" class="primary">Importer</button></form>
     <form method="post" action="{{ url_for('boites.imap_files_run', action='annuler') }}">{{ f.csrf() }}<button type="submit">Écarter ces fichiers</button></form>
@@ -18,7 +18,7 @@
   {% endif %}
 </section>
 {% endif %}
-{% if can('config.write') %}
+{% if can('boxes.write') %}
 <form method="post" action="{{ url_for('boites.imap_files_send') }}" enctype="multipart/form-data" class="card form">{{ f.csrf() }}
   <h2>Envoyer des fichiers</h2>
   {{ f.text('address', 'Compte de ce nœud', address, placeholder='jean@exemple.fr', required=True) }}

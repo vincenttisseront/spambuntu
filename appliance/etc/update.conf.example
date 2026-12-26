@@ -14,6 +14,12 @@ channel = stable
 # ou, mieux, dans un fichier séparé en 0600 :
 # token_file = /etc/spambuntu/github-token
 
+# releases : versions publiées et signées (recommandé en production)
+# branch   : dernier commit de la branche ci-dessous, à chaque modification du dépôt. Ce code n'est PAS signé : quiconque peut
+#            pousser sur cette branche décide de ce que l'appliance exécute. Se choisit aussi dans la console (Mises à jour).
+source = releases
+branch = main
+
 # Clé publique qui valide les signatures des releases (voir tools/gen-signing-key.sh)
 pubkey = /etc/spambuntu/update-pubkey.pem
 
