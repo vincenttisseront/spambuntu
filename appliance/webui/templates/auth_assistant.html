@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% from "_auth.html" import dns_record %}
+{% block title %}Assistant DMARC · Spambuntu{% endblock %}
+{% macro classify(key) %}{% if can('config.write') %}<form method="post" action="{{ url_for('auth_reports_classify') }}" class="auth-actions">{{ f.csrf() }}<input type="hidden" name="source" value="{{ key }}"><input type="hidden" name="domaine" value="{{ d.domain }}"><input type="hidden" name="retour" value="assistant">{{ caller() }}</form>{% endif %}{% endmacro %}
+{% block content %}
+<h1>Assistant DMARC</h1>
+{{ f.tabs(tabs, tab) }}
+{% if tool_error %}<div class="banner error" role="alert">{{ tool_error }}</div>{% endif %}
+<section class="card lead"><p>DMARC empêche d'écrire en affichant votre adresse, à condition d'avoir d'abord mis en règle tous vos services d'envoi. L'assistant lit les rapports des destinataires et vous dit quand passer à l'étape suivante. Il ne publie rien : vous recopiez l'enregistrement chez votre hébergeur DNS.</p></section>
+{% if not domains %}<section class="card empty">{{ icon('globe') }}<p>Déclarez d'abord un domaine protégé dans <a href="{{ url_for('mail_page') }}">Messagerie</a>.</p></section>{% endif %}
+{% if domains and not receiving %}<div class="banner warning" role="status">La réception des rapports est désactivée. Activez-la dans <a href="{{ url_for('auth_reports') }}">Rapports DMARC</a>, ou déposez-y les fichiers reçus ailleurs.</div>{% endif %}
+{% if data|length > 1 %}<section class="card tablecard"><div class="scroll"><table class="list"><thead><tr><th>Domaine</th><th>Étape</th><th>Suite</th></tr></thead><tbody>
+{% for name, x in data.items() %}<tr{% if d and name == d.domain %} class="current"{% endif %}><td><a class="mono" href="{{ url_for('auth_guide', domaine=name) }}"{% if d and name == d.domain %} aria-current="true"{% endif %}>{{ name }}</a></td><td>{{ stages[order.index(x.stage)][1] }}</td>
+  <td>{% if x.back %}<span class="pill error">Un service légitime échoue</span>{% elif x.next and x.next.ready %}<span class="pill ok">Étape suivante possible</span>{% elif x.stage == 'reject' %}<span class="pill ok">Terminé</span>{% elif x.unknown %}<span class="pill warn">Sources à identifier</span>{% else %}<span class="pill off">Observation en cours</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div></section>{% endif %}
+
+{% if d %}
+<h2 class="auth-domain mono">{{ d.domain }}</h2>
+<section class="card"><h2>Étapes</h2>
+  <ol class="au-steps">{% for key, name, text in stages %}{% set n = loop.index0 %}{% set now = order.index(d.stage) %}<li class="{{ 'done' if n < now or d.stage == 'reject' else 'current' if n == now }}"{% if n == now %} aria-current="step"{% endif %}><strong>{{ name }}</strong><span class="muted small">{{ text }}</span></li>{% endfor %}</ol>
+  {% if d.record %}<p class="muted small auth-label">Publié actuellement{% if d.inherited %}, hérité de {{ d.inherited }}{% endif %}</p><div class="dns-record">{{ d.record }}</div>{% endif %}
+  {% for text in d.notes %}<p class="small auth-note warn">{{ icon('alert') }}<span>{{ text }}</span></p>{% endfor %}
+</section>
+
+{% if d.back %}<section class="card"><h2>Un service légitime échoue</h2>
+  <p>{{ d.back.lost|num }} message(s) de {{ d.back.sources|join(', ') }} en {{ days }} jours n'étaient pas conformes : avec la politique actuelle, ils sont mis de côté ou refusés. Corrigez ce service, ou revenez à l'étape précédente le temps de le faire.</p>
+  {{ dns_record('back', d.back.name, d.back.value) }}</section>{% endif %}
+
+{% if d.criteria %}<section class="card"><h2>Avant de passer à « {{ stages[order.index(d.stage) + 1][1] }} »</h2>
+  <ul class="auth-points-list">{% for c in d.criteria %}<li class="{{ 'ok' if c.ok else 'warn' }}">{{ icon('check' if c.ok else 'alert') }}<span>{{ c.text }}<span class="sr-only"> ({{ 'acquis' if c.ok else 'manquant' }})</span></span></li>{% endfor %}</ul>
+  {% if d.total %}<p class="small">Si cette étape était en place, sur {{ days }} jours : <strong>{{ d.impact.spoofed|num }}</strong> usurpation(s) arrêtée(s), <strong>{{ d.impact.legit|num }}</strong> message(s) légitime(s) touché(s), <strong>{{ d.impact.unknown|num }}</strong> d'origine non identifiée.</p>{% endif %}
+  {% if d.noise %}<p class="muted small">{{ d.noise|num }} message(s) non conforme(s) viennent de sources trop petites pour bloquer l'étape : usurpations éparses, ou messages transférés.</p>{% endif %}
+  {% if d.refused or d.others %}<p class="muted small">{% if d.refused %}{{ d.refused|num }} rapport(s) d'expéditeur non prouvé sont écartés. {% endif %}{% if d.others %}{{ d.others|num }} rapport(s) d'autres destinataires sont pris en compte pour les sources, mais ne suffisent pas à valider une étape : n'importe qui peut en envoyer.{% endif %}</p>{% endif %}
+</section>{% endif %}
+
+{% if d.unknown %}<section class="card"><h2>Est-ce vous ?</h2>
+  <p class="muted small">Ces serveurs écrivent en votre nom sans preuve. Demandez autour de vous : paie, facturation, lettres d'information, photocopieurs, site web.</p>
+  {% for s in d.unknown %}<div class="au-source"><p><strong class="mono">{{ s.key }}</strong> · {{ (s.total - s.passed)|num }} message(s) non conforme(s) sur {{ s.total|num }}{% if s.auth_domains %}<br><span class="muted small">Domaines annoncés : {{ s.auth_domains|join(', ') }}</span>{% endif %}</p>
+    {% call classify(s.key) %}<button type="submit" name="status" value="legit" class="small-btn">C'est nous</button><button type="submit" name="status" value="spoof" class="small-btn danger">Usurpation</button>{% endcall %}</div>{% endfor %}</section>{% endif %}
+
+{% if d.fix %}<section class="card"><h2>Services à mettre en règle</h2>
+  {% for s in d.fix %}<div class="au-source"><p><strong class="mono">{{ s.key }}</strong> · {{ (s.total - s.passed)|num }} message(s) non conforme(s) sur {{ s.total|num }}<br>{{ s.advice }}</p>
+    {% call classify(s.key) %}<button type="submit" name="status" value="none" class="small-btn">Annuler le choix</button>{% endcall %}</div>{% endfor %}</section>{% endif %}
+
+{% if d.next %}<section class="card"><h2>{{ 'À publier maintenant' if d.next.ready else 'Le moment venu' }}</h2>
+  {% if d.next.ready %}{{ dns_record('next', d.next.name, d.next.value) }}
+  {% if d.next.stage == 'reject' %}<p class="small auth-note warn">{{ icon('alert') }}<span>Si vos utilisateurs écrivent à des listes de diffusion, restez en quarantaine : ces listes modifient les messages, et le rejet en ferait perdre. La norme (RFC 9989) le déconseille dans ce cas.</span></p>{% endif %}
+  <p class="muted small">Après publication, rechargez cette page : l'étape change dès que le DNS répond. Les rapports arrivent un à deux jours plus tard.</p>
+  {% else %}<details><summary>Voir l'enregistrement de l'étape suivante</summary>{{ dns_record('next', d.next.name, d.next.value, note='Ne le publiez pas encore : il reste des points à régler ci-dessus.') }}</details>{% endif %}</section>
+{% elif d.stage == 'reject' and not d.back %}<section class="card"><h2>Votre domaine est protégé</h2><p>Gardez la réception des rapports : un nouveau service d'envoi mal réglé y apparaîtra, et cette page vous préviendra.</p></section>{% endif %}
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='auth.js') }}" defer></script>{% endblock %}

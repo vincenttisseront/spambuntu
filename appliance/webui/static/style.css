@@ -753,6 +753,10 @@ table.list td.mn-wrap { overflow-wrap: anywhere; }
 .mn-checks { border: 0; padding: 0; margin: 1rem 0 .3rem; } .mn-checks legend { font-weight: 500; padding: 0; margin-bottom: .3rem; } .form .mn-checks label.check { margin: .35rem 0; }
 .card-foot-details > summary { padding: .7rem 1.25rem; margin: 0; }
 .narrow-form { max-width: 34rem; align-items: flex-start; }
+.au-steps { list-style: none; counter-reset: etape; margin: 0 0 1rem; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .75rem; }
+.au-steps li { counter-increment: etape; display: grid; gap: .2rem; align-content: start; padding: .7rem .8rem; border: 1px solid var(--line); border-top: 3px solid var(--line); border-radius: var(--radius); } .au-steps strong::before { content: counter(etape) ". "; }
+.au-steps li.done { border-top-color: var(--ok); } .au-steps li.current { border-color: var(--accent); background: var(--accent-soft); }
+.au-source { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; padding: .75rem 0; border-top: 1px solid var(--line); } .au-source p { margin: 0; flex: 1 1 20rem; overflow-wrap: anywhere; }
 .fv-item { padding: .9rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .fv-item p { margin: 0 0 .5rem; }
 .fv-form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; } .fv-form label { flex: 1 0 100%; font-weight: 500; font-size: .9rem; } .fv-form input[name=iban] { flex: 1 1 18rem; max-width: 26rem; }
 .sample { border-top: 1px solid var(--line); padding: .8rem 0 .2rem; } .sample header { display: flex; align-items: center; gap: .6rem; } .sample header form { margin-left: auto; } .sample p { margin: .4rem 0; } pre.preview.short { max-height: 9rem; }

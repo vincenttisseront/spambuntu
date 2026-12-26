@@ -133,7 +133,7 @@ def test_overview_groups_sources_and_counts_what_is_left_to_do(db):
     dmarc.classify(db, "2001:db8::/64", "legit", NOW)
     view = dmarc.overview(db, 30, "exemple.fr", NOW)
     assert view["todo"] == 0 and view["spoofed"] == 5
-    assert dmarc.rates(db, 30, NOW)["exemple.fr"] == {"total": 96, "rate": 99.0, "days": 1}
+    assert dmarc.rates(db, 30, NOW)["exemple.fr"] == {"total": 96, "rate": 99.0, "days": 1, "blockers": 1}
     dmarc.classify(db, "198.51.100.0/24", "none", NOW)
     assert dmarc.overview(db, 30, "", NOW)["todo"] == 1
     assert dmarc.overview(db, 30, "autre.fr", NOW)["total"] == 0
@@ -241,3 +241,149 @@ def test_uploads_are_bounded_and_erased(tmp_path, monkeypatch):
     for bad in ("b" * 32, "../x", ""):
         with pytest.raises(dmarc.ReportError):
             dmarc.read_upload(bad)
+
+
+# ------------------------------------------------------------------ assistant
+
+import spambuntu_dmarcguide as guide  # noqa: E402
+
+RUA = "rua=mailto:dmarc@exemple.fr"
+
+
+def feed(db, days, rows=None, policy="none", first=0, org="google.com", sender="google.com", verified=1, pct=100, testing=""):
+    """Un rapport par jour, du plus récent (hier) au plus ancien."""
+    for i in range(first, first + days):
+        data = xml(rows or [row(count=50)], rid=f"{org}-{sender}-{policy}-{i}", org=org, begin=BEGIN - i * DAY)
+        data = data.replace(b"<p>none</p><pct>100</pct>", f"<p>{policy}</p><pct>{pct}</pct>{testing}".encode())
+        dmarc.add_files(db, [data], "mail", ["exemple.fr"], verified, NOW, sender)
+
+
+def situation(db, record=f"v=DMARC1; p=none; {RUA}", address="dmarc@exemple.fr", **conf):
+    def lookup(name, rtype):
+        if record is None:
+            raise dnscheck.DnsError("muet")
+        return [record] if record and name == "_dmarc.exemple.fr" and rtype == "TXT" else []
+    return guide.run(db, {"domains": ["exemple.fr"], "receive": bool(address), "address": address, **conf}, NOW, dnscheck.Resolver(lookup=lookup))[0]
+
+
+def failing(s):
+    return [c["key"] for c in s["criteria"] if not c["ok"]]
+
+
+def test_guide_first_steps(db):
+    s = situation(db, "")
+    assert s["stage"] == "start" and s["next"]["ready"] and s["next"]["value"] == f"v=DMARC1; p=none; {RUA}"
+    assert situation(db, "v=DMARC1; p=none")["stage"] == "start"                    # observer sans rapports n'apprend rien
+    s = situation(db)
+    assert s["stage"] == "observe" and not s["next"]["ready"] and {"reports", "time", "volume", "rate"} == set(failing(s))
+
+
+def test_guide_goes_from_none_to_reject(db):
+    feed(db, 27)
+    s = situation(db)
+    assert failing(s) == ["time"] and not s["next"]["ready"]
+    feed(db, 1, first=27)
+    s = situation(db)
+    assert s["next"]["ready"] and s["next"]["value"] == f"v=DMARC1; p=quarantine; {RUA}"          # jamais pct : retiré de la norme
+    s = situation(db, f"v=DMARC1; p=quarantine; {RUA}")                               # à peine publié : on recommence à observer
+    assert s["stage"] == "quarantine" and s["held"] == 0 and not s["next"]["ready"]
+    db.execute("DELETE FROM reports")
+    feed(db, 28, policy="quarantine")
+    s = situation(db, f"v=DMARC1; p=quarantine; adkim=s; {RUA}")
+    assert s["next"]["ready"] and s["next"]["value"] == f"v=DMARC1; p=reject; adkim=s; {RUA}"
+    s = situation(db, f"v=DMARC1; p=reject; {RUA}")
+    assert s["stage"] == "reject" and s["next"] is None and s["back"] is None
+
+
+def test_guide_waits_for_every_source(db):
+    feed(db, 30, [row(count=50), row(ip="198.51.100.5", count=5, dkim="fail", spf="fail")])
+    s = situation(db)
+    assert set(failing(s)) == {"known", "rate"} and s["unknown"][0]["key"] == "198.51.100.0/24" and s["impact"]["unknown"] == 150
+    dmarc.classify(db, "198.51.100.0/24", "legit", NOW)
+    s = situation(db)
+    assert set(failing(s)) == {"fixed", "rate"} and "signature est jugée invalide" in s["fix"][0]["advice"]
+    dmarc.classify(db, "198.51.100.0/24", "spoof", NOW)
+    s = situation(db)
+    assert s["next"]["ready"] and s["impact"] == {"legit": 0, "unknown": 0, "spoofed": 150}
+
+
+def test_guide_ignores_scattered_noise(db):
+    feed(db, 30, [row(count=500), *(row(ip=f"198.51.{i}.5", count=1 if i else 0, dkim="fail", spf="fail") for i in range(1, 6))])
+    s = situation(db)
+    assert s["next"]["ready"] and s["noise"] == 150
+
+
+def test_forged_reports_never_make_the_guide_advance(db):
+    feed(db, 30, org="google.com", sender="google.com", verified=0)                    # non conformes à DMARC
+    feed(db, 30, org="google.com", sender="pirate.test")                               # conformes, mais pour un autre domaine que celui qu'ils annoncent
+    feed(db, 30, org="google.com", sender="outlook.com")                               # une boîte que chacun peut ouvrir
+    s = situation(db)
+    assert not s["next"]["ready"] and {"reports", "time"} <= set(failing(s)) and s["refused"] == 30 and s["others"] == 60
+    # Des rapports inventés, tous conformes, ne noient pas les échecs vus par un vrai destinataire.
+    feed(db, 30, [row(count=5), row(ip="198.51.100.5", count=5, dkim="fail", spf="fail")], org="Microsoft", sender="microsoft.com")
+    feed(db, 30, [row(count=900000)], org="yahoo", sender="pirate2.test")
+    assert situation(db)["rate"] == 50.0
+
+
+def test_guide_advises_to_step_back(db):
+    feed(db, 28, [row(count=50), row(ip="198.51.100.5", count=10, dkim="fail", spf="fail", disposition="reject")], policy="reject")
+    dmarc.classify(db, "198.51.100.0/24", "legit", NOW)
+    s = situation(db, f"v=DMARC1; p=reject; {RUA}")
+    assert s["back"]["value"] == f"v=DMARC1; p=quarantine; {RUA}" and s["back"]["lost"] == 280 and s["back"]["stage"] == "quarantine"
+
+
+@pytest.mark.parametrize("record, stage, words", [
+    (f"v=DMARC1; p=quarantine; t=y; {RUA}", "observe", "à l'essai"), (f"v=DMARC1; p=reject; pct=0; {RUA}", "quarantine", "à l'essai"),
+    (f"v=DMARC1; p=quarantine; pct=25; {RUA}", "quarantine", "RFC 9989"), (f"v=DMARC1; p=bloque; {RUA}", "observe", "mal écrite"),
+    ("v=DMARC1; p=reject; rua=mailto:ailleurs@tiers.test", "reject", "autre adresse"),
+])
+def test_guide_reads_unusual_records(db, record, stage, words):
+    s = situation(db, record)
+    assert s["stage"] == stage and any(words in n for n in s["notes"])
+    if s["next"]:
+        assert "pct" not in s["next"]["value"] and "t=y" not in s["next"]["value"]
+
+
+def test_test_mode_days_do_not_count_as_enforcement(db):
+    feed(db, 28, policy="quarantine", testing="<testing>y</testing>")
+    s = situation(db, f"v=DMARC1; p=quarantine; {RUA}")
+    assert s["held"] == 0 and not s["next"]["ready"]
+    assert situation(db, f"v=DMARC1; p=quarantine; t=y; {RUA}")["held"] == 28
+
+
+def test_guide_without_dns_publishes_nothing(db):
+    feed(db, 30, policy="quarantine")
+    s = situation(db, None)
+    assert s["stage"] == "quarantine" and s["next"] is None and s["back"] is None and "DNS" in s["notes"][0]
+
+
+@pytest.mark.parametrize("dkim, spf, words", [
+    ("<domain>prestataire.test</domain><selector>s</selector><result>pass</result>", "<domain>prestataire.test</domain><result>pass</result>", "son propre domaine (prestataire.test)"),
+    ("<domain></domain><result>none</result>", "<domain>rebond.test</domain><result>pass</result>", "SPF réussit pour rebond.test"),
+    ("<domain></domain><result>none</result>", "<domain>exemple.fr</domain><result>fail</result>", "Rien ne prouve"),
+])
+def test_advice_depends_on_what_failed(db, dkim, spf, words):
+    bad = (f"<record><row><source_ip>198.51.100.5</source_ip><count>50</count><policy_evaluated><disposition>none</disposition><dkim>fail</dkim><spf>fail</spf></policy_evaluated></row>"
+           f"<identifiers><header_from>exemple.fr</header_from></identifiers><auth_results><dkim>{dkim}</dkim><spf>{spf}</spf></auth_results></record>")
+    feed(db, 5, [row(), bad])
+    dmarc.classify(db, "198.51.100.0/24", "legit", NOW)
+    assert words in situation(db)["fix"][0]["advice"]
+
+
+def test_the_sender_of_a_report_is_kept(db):
+    msg = EmailMessage()
+    msg["Authentication-Results"], msg["From"], msg["Subject"] = "passerelle; dmarc=pass", "Google <noreply-dmarc-support@google.com>", "Report"
+    msg.set_content("x")
+    msg.add_attachment(gzip.compress(xml()), maintype="application", subtype="gzip", filename="r.xml.gz")
+    dmarc.ingest(msg.as_bytes(), db, CONF, NOW)
+    assert db.execute("SELECT sender, verified FROM reports").fetchone()[:] == ("google.com", 1)
+
+
+def test_a_base_of_the_previous_version_gains_the_sender(tmp_path):
+    import sqlite3
+    old = sqlite3.connect(tmp_path / "old.db")
+    old.executescript(dmarc.SCHEMA)
+    old.close()
+    with dmarc.database(tmp_path / "old.db") as connection:
+        add(connection, xml())
+        assert connection.execute("SELECT sender FROM reports").fetchone()[0] is None

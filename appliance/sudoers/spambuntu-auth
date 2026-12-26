@@ -10,6 +10,7 @@ Cmnd_Alias SPAMBUNTU_AUTH = \
     /usr/local/sbin/spambuntu-dkim delete --domain * --selector *, \
     /usr/local/sbin/spambuntu-dmarc overview --days *, \
     /usr/local/sbin/spambuntu-dmarc rates, \
+    /usr/local/sbin/spambuntu-dmarc guide, \
     /usr/local/sbin/spambuntu-dmarc report --id *, \
     /usr/local/sbin/spambuntu-dmarc import --upload *, \
     /usr/local/sbin/spambuntu-dmarc classify --source * --as *, \

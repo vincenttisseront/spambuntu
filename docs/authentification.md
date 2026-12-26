@@ -10,6 +10,7 @@ l'expéditeur n'est pas prouvé, comment prouver que vos propres messages vienne
 | Signature DKIM | clés, publication, activation, rotation |
 | Contrôle DNS | ce que vos domaines publient, ce qu'il faut corriger, l'enregistrement exact à copier |
 | Rapports DMARC | rapports reçus (sources d'envoi, conformité) et envoyés |
+| Assistant DMARC | où en est chaque domaine entre `p=none` et `p=reject`, ce qui bloque, l'enregistrement suivant |
 
 ## Politiques
 
@@ -97,8 +98,7 @@ annoncé, nom inverse (PTR), listes noires Spamhaus et SpamCop.
   désigne la passerelle ni si SPF l'autorise. Si elles sont toutes en IPv4,
   Postfix envoie de préférence en IPv4.
 * **Serveur DNS** : si votre DNS interne ne répond pas comme internet, indiquez un résolveur public.
-* **Progression DMARC** : `none` avec rapports, puis `quarantine` à 25 %, puis 100 %, puis `reject`. L'étape suivante est proposée quand les
-  rapports couvrent au moins 14 jours et 100 messages, avec 98 % de conformité hors usurpations déclarées.
+* **Progression DMARC** : `none` avec rapports, puis `quarantine`, puis `reject`. Voir « Assistant DMARC ».
 * Limites : les macros SPF (`%{i}`…) sont comptées mais pas évaluées. La politique MTA-STS n'est lue que sur une adresse publique.
 
 ## Rapports DMARC
@@ -115,6 +115,30 @@ source non conforme : « C'est nous » (à ajouter au SPF ou à faire signer) ou
 L'adresse est publique, donc n'importe qui peut y écrire un faux rapport. « Émetteur non vérifié » signale un rapport dont le message
 n'était pas conforme à DMARC. Protections : compte dédié sans privilège, 20 Mo décompressés et 50 000 lignes par rapport, DTD et entités XML
 refusées, 3 000 rapports par jour, domaines protégés seulement. Conservation : 400 jours (réglable).
+
+### Assistant DMARC
+
+Il lit les rapports et le DNS, et ne publie rien : vous recopiez l'enregistrement proposé chez votre hébergeur.
+
+| Étape | Pour passer à la suivante |
+| --- | --- |
+| 1. Publier `p=none` avec `rua` | l'enregistrement est visible dans le DNS |
+| 2. Observer | 28 jours de rapports d'un grand destinataire, aucune source notable à identifier, aucun service légitime en échec, 98 % de conformité |
+| 3. `p=quarantine` | les mêmes conditions, comptées depuis la publication de cette politique |
+| 4. `p=reject` | terminé ; gardez la réception des rapports |
+
+* **Sources** : « C'est nous » donne la correction adaptée à ce que les destinataires ont vu (signature au nom du prestataire, SPF non aligné, clé invalide, aucune preuve). Une source
+  inconnue de moins de 20 messages et de moins de 1 % du total ne bloque pas l'étape : elle est comptée à part.
+* **Retour en arrière** : si un service légitime échoue sous `quarantine` ou `reject`, l'assistant propose l'enregistrement de l'étape précédente.
+* **Faux rapports** : l'adresse est publique. Seuls valident une étape les fichiers que vous déposez et les rapports envoyés, preuve DMARC à l'appui, par Google, Microsoft, Yahoo, Amazon SES, Mail.ru, Comcast,
+  GMX, Web.de et Fastmail (liste `KNOWN` de `spambuntu_dmarcguide.py`). Les autres rapports prouvés comptent pour les sources et la conformité : ils peuvent retarder une étape, pas l'accélérer. Supprimez un rapport douteux
+  dans « Rapports reçus ».
+* **`pct` n'est plus proposé** : la norme DMARC de 2026 (RFC 9989) l'a retiré. Un destinataire à jour l'ignore et applique la politique à tous les messages : une « quarantaine à 25 % » n'est donc plus progressive. Un `pct` ou
+  un `t=y` déjà publié est reconnu et expliqué. La durée de 28 jours suit la recommandation de la même norme (un mois à chaque étape).
+* **Listes de diffusion** : si vos utilisateurs y écrivent, restez en `quarantine` ; la norme déconseille `reject` dans ce cas.
+* Un domaine qui n'envoie aucun message n'a pas de rapports et reste à l'étape 2 : publiez directement `p=reject` et `v=spf1 -all`.
+
+En ligne de commande : `spambuntu-dmarc guide`.
 
 ### Envoyer
 
