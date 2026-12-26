@@ -67,7 +67,7 @@ rm export-grommunio.tar</pre>
     <tbody>
     {% for a in accounts %}
       <tr>
-        <td class="addr">{{ a.address }}</td>
+        <td class="addr nowrap">{{ a.address }}</td>
         <td class="num">{{ a.mail.added if a.mail else '–' }}</td><td class="num">{{ a.mail.updated if a.mail else '–' }}</td>
         <td class="num">{{ a.sogo.added if a.sogo else '–' }}</td><td class="num">{{ a.sogo.updated if a.sogo else '–' }}</td>
         <td>{% if a.error %}<span class="pill">Erreur</span> {{ a.error }}{% else %}Repris{% endif %}</td>
