@@ -1,19 +1,22 @@
 """Modifications nommées (boxes/spambuntu_boxes_edit.py) : communes à la console du nœud et aux ordres de la passerelle."""
 import copy
+import sys
+from pathlib import Path
 
 import pytest
 
-import spambuntu_boxes as boxes
-import spambuntu_boxes_edit as edit
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "appliance/boxes"))
+import spambuntu_boxes as boxes  # noqa: E402
+import spambuntu_boxes_edit as edit  # noqa: E402
 
 HASH = "{ARGON2ID}$argon2id$v=19$m=65536,t=3,p=1$" + "A" * 22 + "$" + "B" * 43
 BASE = {"hostname": "mail.exemple.fr", "gateway": "10.0.0.2", "domains": ["exemple.fr"], "aliases": [{"address": "info@exemple.fr", "targets": ["a@exemple.fr"]}],
         "accounts": [{"address": "a@exemple.fr", "name": "A", "password_hash": HASH, "quota_mb": 1024, "enabled": True}]}
 
 
-def done(name, **args):
+def done(operation, /, **args):
     cfg = copy.deepcopy(boxes.validate(BASE))
-    edit.apply_edit(cfg, name, args)
+    edit.apply_edit(cfg, operation, args)
     return boxes.validate(cfg)
 
 
