@@ -53,6 +53,8 @@ nœud vérifie la signature sur le texte reçu, puis :
 Root dépose l'ordre dans `/run/spambuntu-nodes` (0750, lu par le service, jamais écrit par lui ; en mémoire, car un ordre peut porter une empreinte de mot de passe) et le retire dès la réponse.
 La réponse passe par le répertoire du service : root la relit champ par champ (`mail/spambuntu_nodes_orders.py`, `CLEAN`) et refuse le tout si un champ attendu est mal formé.
 
+La console n'attend jamais plus de deux nœuds à la fois par processus : les autres pages restent servies.
+
 ### Commandes (nœud, `boxes/spambuntu_boxes_orders.py`)
 | Commande | Droit | Arguments | Réponse (`data`) |
 | --- | --- | --- | --- |
@@ -68,7 +70,7 @@ Un argument inconnu, absent ou d'un autre type fait refuser l'ordre. `protocol` 
 
 `view` : `{"config": {…}, "version": "0.5.0", "protocol": 1, "services": [{"unit": "dovecot.service", "state": "active"}, …], "disk": {"total", "free" (Mo), "percent"} ou null, "backup": {"state": "ok|late|failed|never", "at",
 "message", "last": {"at", "size"} ou null, "same_volume"}, "certificates": ["la messagerie"], "console": "open|closed", "link": {"state", "ok_at", "recipients", "approved", "waiting"}}`. `config` est `public_view` (sans empreinte),
-revalidée sur la passerelle par `spambuntu_boxes.validate` ; `null` seulement si `protocol` diffère. Libellés des services : `spambuntu_nodes.UNITS`. `certificates` : ceux qu'un téléphone refuserait.
+revalidée sur la passerelle par `spambuntu_boxes.validate` ; `null` seulement si `protocol` diffère. Libellés des services : `spambuntu_nodes.UNITS`. `certificates` : ceux qu'un téléphone refuserait. La console contrôle tout une seconde fois et ne garde que ce qu'elle affiche (`webui/boites_noeud.py`, `ORDERS`).
 
 ### Console locale du nœud
 Fermée dès le premier ordre reçu de la passerelle (preuve que le canal marche) : le port 8443 n'est plus ouvert qu'en local. Rouverte par la passerelle, par `sudo spambuntu-boxes-link console open` sur le
@@ -80,6 +82,11 @@ nœud (secours : passerelle en panne), ou dès que l'appairage est rompu. État 
 ### Mises à jour
 Le nœud Boîtes prend la version de la passerelle comme un worker : `GET /v1/update` et `/v1/update/bundle` sur 8446, `updater/spambuntu_update_node.py`, même signature, même contrôle de santé, même
 retour automatique. À la demande (bouton) d'origine, parce qu'une mise à jour ferme les sessions du webmail ; automatique si on le choisit. L'état est transmis dans l'annonce (`update`).
+`spambuntu-nodes list` donne pour chaque nœud `update` : `{"state": "current|pending|updating|failed", "version", "message", "at", "follow"}`, et au premier niveau `version`, celle de la passerelle.
+
+### Menu de la console
+`/etc/spambuntu/console-nodes.json` (root:spambuntu 0640, écrit par `spambuntu_nodes.publish_names` à chaque changement et au démarrage du service) : `{"nodes": [{"id", "name", "address"}]}`. La console le lit à chaque
+page pour afficher la rubrique « Boîtes aux lettres » sans lancer de programme root. Root ne le relit jamais.
 
 | Sur le nœud | Rôle |
 | --- | --- |
@@ -103,8 +110,11 @@ retour automatique. À la demande (bouton) d'origine, parce qu'une mise à jour 
 | Adresse | Page |
 | --- | --- |
 | `/noeuds` | vue d'ensemble : passerelle, nœuds Boîtes, workers ; version, état, « Ajouter un nœud » |
-| `/noeuds/<id>` | un nœud Boîtes : état, domaines accordés, mise à jour, console locale, rupture |
+| `/noeuds/ajouter` | rôle de la nouvelle machine, code, commande à taper ; `/api/noeuds/arrivee/<rôle>?depuis=<création du code>` dit quand elle est arrivée |
+| `/noeuds/<id>` | un nœud Boîtes : état, domaines accordés, mise à jour, sauvegarde, console locale, rupture ; ce que seul le nœud sait est chargé à part (`/noeuds/<id>/direct`) : s'il tarde, la page est déjà là |
 | `/boites/<id>/comptes`, `/alias`, `/domaines`, `/reglages`, `/migration` | les pages du nœud, servies par la passerelle |
 
 Le blueprint `boites` passe par un « nœud » (`webui/boites_noeud.py`) : `Local` sur le nœud lui-même, `Remote` sur la passerelle. **Une nouvelle page du nœud Boîtes doit passer par lui** (`node.view()`,
-`node.edit(nom, valeurs)`, `node.order(…)`) pour être utilisable des deux côtés ; elle ne lit ni n'écrit de fichier elle-même.
+`node.edit(nom, valeurs)`, `node.order(…)`) pour être utilisable des deux côtés ; elle ne lit ni n'écrit de fichier elle-même. Comment faire : [développement](developpement.md#une-page-du-nœud-boîtes-des-deux-côtés).
+Sur la passerelle, un nœud qui ne répond pas donne une page qui le dit (code 200), jamais une erreur 500 : `offline`, `timeout`, `version`, `refused` et `node` ont chacun leur texte et ce qu'il faut faire. Une modification
+qui n'a pas pu être faite réaffiche le formulaire (422) avec la saisie, sauf les mots de passe.

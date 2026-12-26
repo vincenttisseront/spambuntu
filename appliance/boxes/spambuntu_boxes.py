@@ -245,6 +245,21 @@ def _run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False, **kw)
 
 
+def check_password(password) -> None:
+    """Contrôles d'un nouveau mot de passe, communs aux deux calculs d'empreinte. Les messages ne le citent jamais."""
+    if not isinstance(password, str) or len(password) < MIN_PASSWORD_CHARS:
+        raise BoxesError(f"Le mot de passe doit contenir au moins {MIN_PASSWORD_CHARS} caractères")
+    try:
+        size = len(password.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise BoxesError("Le mot de passe contient un caractère invalide") from None
+    if size > MAX_PASSWORD_BYTES:
+        raise BoxesError(f"Le mot de passe est trop long (maximum {MAX_PASSWORD_BYTES} octets)")
+    # Un saut de ligne tronquerait silencieusement la saisie lue par doveadm.
+    if any(ord(c) < 32 or 127 <= ord(c) < 160 for c in password):
+        raise BoxesError("Le mot de passe contient un caractère de contrôle")
+
+
 def hash_password(password: str, run=_run) -> str:
     """Empreinte ARGON2ID (format Dovecot) d'un nouveau mot de passe, à placer dans « password_hash » de la demande.
 
@@ -259,17 +274,7 @@ def hash_password(password: str, run=_run) -> str:
     L'unité root ne reçoit que l'empreinte et en revérifie le format ; elle ne peut pas juger la robustesse du mot de
     passe, dont le contrôle de longueur se fait donc ici. Les messages d'erreur ne citent jamais le mot de passe.
     """
-    if not isinstance(password, str) or len(password) < MIN_PASSWORD_CHARS:
-        raise BoxesError(f"Le mot de passe doit contenir au moins {MIN_PASSWORD_CHARS} caractères")
-    try:
-        size = len(password.encode("utf-8"))
-    except UnicodeEncodeError:
-        raise BoxesError("Le mot de passe contient un caractère invalide") from None
-    if size > MAX_PASSWORD_BYTES:
-        raise BoxesError(f"Le mot de passe est trop long (maximum {MAX_PASSWORD_BYTES} octets)")
-    # Un saut de ligne tronquerait silencieusement la saisie lue par doveadm.
-    if any(ord(c) < 32 or 127 <= ord(c) < 160 for c in password):
-        raise BoxesError("Le mot de passe contient un caractère de contrôle")
+    check_password(password)
     try:
         res = run(["doveadm", "pw", "-s", "ARGON2ID"], input=f"{password}\n{password}\n", encoding="utf-8")
     except (OSError, subprocess.SubprocessError):
@@ -277,6 +282,25 @@ def hash_password(password: str, run=_run) -> str:
     digest = res.stdout.strip()
     if res.returncode != 0 or not (digest.startswith("{ARGON2ID}") and valid_hash(digest)):
         raise BoxesError(f"Calcul de l'empreinte impossible (doveadm, code {res.returncode})")
+    return digest
+
+
+def hash_password_here(password: str) -> str:
+    """Même empreinte, sans doveadm : la passerelle n'a pas Dovecot, et le mot de passe ne doit pas voyager jusqu'au nœud qui l'a.
+
+    Calculée dans le processus de la console par la bibliothèque de référence d'Argon2 (paquet python3-argon2), avec les coûts de
+    « doveadm pw -s ARGON2ID » : le nœud ne voit aucune différence.
+    """
+    check_password(password)
+    try:
+        from argon2.low_level import Type, hash_secret
+        digest = "{ARGON2ID}" + hash_secret(password.encode("utf-8"), os.urandom(16), time_cost=3, memory_cost=65536, parallelism=1, hash_len=32, type=Type.ID).decode("ascii")
+    except ImportError:
+        raise BoxesError("Calcul de l'empreinte impossible : le paquet python3-argon2 manque sur cette machine (sudo apt install python3-argon2)") from None
+    except Exception as exc:                                    # argon2 ou mémoire : ni détail ni valeur, le message pourrait citer l'entrée
+        raise BoxesError(f"Calcul de l'empreinte impossible ({type(exc).__name__})") from None
+    if not valid_hash(digest):
+        raise BoxesError("Calcul de l'empreinte impossible (format inattendu)")
     return digest
 
 

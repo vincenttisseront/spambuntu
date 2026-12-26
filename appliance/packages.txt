@@ -31,6 +31,8 @@ librsvg2-bin
 # Administration : QR code de la double authentification, copie SFTP des sauvegardes
 python3-qrcode
 openssh-client
+# Console unique : empreinte des mots de passe des boîtes aux lettres, calculée ici (le mot de passe ne va jamais sur le nœud)
+python3-argon2
 # Pièces jointes et antivirus
 7zip
 python3-yara

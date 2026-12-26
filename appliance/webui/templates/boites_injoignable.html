@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% set titles = {'offline': 'Le nœud ' ~ noeud.name ~ ' ne répond pas', 'timeout': 'Ce nœud met trop de temps à répondre', 'version': 'Ce nœud doit être mis à jour', 'refused': 'Demande refusée', 'gone': 'Ce nœud n\'est plus appairé'} %}
+{% set title = titles.get(reason, 'Page indisponible') %}
+{% block title %}{{ title }} · Spambuntu{% endblock %}
+{% block content %}
+<h1>{{ title }}</h1>
+<section class="card">
+  <h2>{{ title }}</h2>
+  {% if reason != 'offline' %}<p>{{ error }}</p>{% endif %}
+  {% if reason == 'offline' %}
+  <p>Le reste de la passerelle fonctionne. Le courrier des boîtes de ce nœud attend ici et lui sera remis dès son retour.</p>
+  <h3>Que vérifier ?</h3>
+  <ul class="nd-tips">
+    <li>La machine {{ noeud.address }} est allumée et joint cette passerelle sur le port 8446.</li>
+    <li>Sur le nœud, <code>sudo spambuntu-boxes-link show</code> affiche l'état de la liaison.</li>
+    <li>Pour vous servir de la console du nœud en attendant : <code>sudo spambuntu-boxes-link console open</code>, puis <code>https://{{ noeud.address }}:8443</code>.</li>
+  </ul>
+  {% elif reason == 'timeout' %}
+  <p>Il applique peut-être une modification, ou il est très chargé. Attendez une minute, puis réessayez.</p>
+  {% elif reason == 'version' %}
+  <p>Ses comptes et son courrier continuent de fonctionner. Une fois à la version {{ version }}, celle de la passerelle, ses pages s'ouvriront ici.</p>
+  {% endif %}
+  <div class="actions">
+    {% if reason == 'version' and can('config.write') %}
+    <form method="post" action="{{ url_for('nodes_action', ident=noeud.id, action='mettre-a-jour') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="primary">{{ icon('update') }}Mettre à jour ce nœud</button></form>
+    {% elif reason not in ('version', 'gone') and request.method == 'GET' %}<a class="btn primary" href="{{ request.path }}">{{ icon('refresh') }}Réessayer</a>{% endif %}
+    {% if noeud.name %}<a class="btn" href="{{ url_for('nodes_detail', ident=noeud.id) }}">{{ icon('server') }}État du nœud {{ noeud.name }}</a>{% else %}<a class="btn" href="{{ url_for('nodes_page') }}">{{ icon('server') }}Voir les nœuds</a>{% endif %}
+  </div>
+</section>
+{% endblock %}

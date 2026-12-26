@@ -1,0 +1,29 @@
+{# Ce que le nœud dit de lui à l'instant : sauvegarde et console locale. Chargé à part (static/nodes.js), donc sans page autour. #}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% if trouble %}
+<section class="card">
+  <h2>Sauvegarde et console du nœud</h2>
+  <p>{{ trouble }}</p>
+  <p class="muted small">{% if trouble.reason == 'version' %}Le bouton de mise à jour est ci-dessus : c'est la seule action possible en attendant.{% else %}Son courrier et ses autres réglages ne sont pas touchés. Rechargez la page pour réessayer.{% endif %}</p>
+</section>
+{% else %}
+<section class="card">
+  <h2>Sauvegarde <span class="pill {{ {'ok': 'ok', 'failed': 'error'}.get(live.backup.state, 'warn') }}">{{ {'ok': 'Réussie', 'failed': 'En échec', 'late': 'En retard'}.get(live.backup.state, 'Aucune') }}</span></h2>
+  {% if live.backup.state == 'failed' %}<div class="banner error" role="status">Échec du {{ live.backup.at|timestamp }}{% if live.backup.message %} : {{ live.backup.message }}{% endif %}</div>{% endif %}
+  <p>{% if live.backup.last %}Dernière sauvegarde réussie le {{ live.backup.last.at|timestamp }}{% if live.backup.last.size %}, {{ live.backup.last.size|size }}{% endif %}.{% else %}Aucune sauvegarde réussie pour l'instant.{% endif %} Le nœud en fait une chaque nuit.</p>
+  {% if live.backup.same_volume %}<p class="muted small">Elle est rangée sur le même disque que le courrier&nbsp;: une panne de ce disque emporterait les deux. Choisissez une autre destination sur le nœud (documentation « Boîtes »).</p>{% endif %}
+  {% if can('config.write') %}<form method="post" action="{{ url_for('nodes_action', ident=n.id, action='sauvegarder') }}">{{ f.csrf() }}<div class="actions"><button type="submit">{{ icon('archive') }}Sauvegarder maintenant</button></div></form>{% endif %}
+</section>
+<section class="card">
+  <h2>Console du nœud <span class="pill {{ 'warn' if live.console == 'open' else 'ok' }}">{{ 'Ouverte' if live.console == 'open' else 'Fermée' }}</span></h2>
+  {% if live.console == 'open' %}
+  <p>Le nœud répond aussi sur <span class="mono">https://{{ n.address }}:8443</span>. Vous n'en avez plus besoin : tout se règle d'ici. Fermez-la pour ne garder qu'une porte d'entrée.</p>
+  {% else %}
+  <p>Le nœud ne s'administre que d'ici. Si cette passerelle tombe en panne, rouvrez sa console en tapant sur le nœud :</p>
+  <pre class="preview">sudo spambuntu-boxes-link console open</pre>
+  {% endif %}
+  {% if can('config.write') %}<form method="post" action="{{ url_for('nodes_action', ident=n.id, action='console') }}">{{ f.csrf() }}{% if live.console != 'open' %}<input type="hidden" name="open" value="on">{% endif %}
+    <div class="actions"><button type="submit">{{ icon('lock' if live.console == 'open' else 'unlock') }}{{ 'Fermer la console du nœud' if live.console == 'open' else 'Ouvrir la console du nœud' }}</button></div></form>{% endif %}
+</section>
+{% endif %}

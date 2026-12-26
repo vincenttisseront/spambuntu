@@ -83,10 +83,11 @@ def test_role_file(tmp_path, monkeypatch):
     assert webapp.read_role() == "boxes"
 
 
-def test_gateway_console_is_unchanged(web):  # noqa: F811
+def test_gateway_console_without_node_shows_no_mailbox_page(web):  # noqa: F811
     login(web.client)
-    items = {i.key for i in web.app.extensions["spambuntu"]._nav}
-    assert {"index", "quarantine", "auth", "smtp", "sandbox"} <= items and not {"accounts", "aliases", "domains", "settings"} & items
+    html = web.client.get("/regles").get_data(as_text=True)
+    assert "Boîtes aux lettres" not in html and "/boites/" not in html
+    assert web.client.get("/boites/aaaaaaaaaaaa/comptes").status_code == 404
     for path in ("/comptes", "/alias", "/domaines", "/reglages"):
         assert web.client.get(path).status_code == 404
 
@@ -212,6 +213,11 @@ def test_refused_account_keeps_the_form_but_not_the_password(admin, over, messag
     assert not admin.request.exists() and not admin.started
 
 
+def test_the_menu_shows_who_is_connected_not_the_mailbox(admin):
+    foot = admin.get("/comptes/jean@exemple.fr/modifier").split('class="sidebar-foot"')[1].split("</form>")[0]
+    assert "Administrateur" in foot and "Jean" not in foot
+
+
 def test_edit_account_keeps_password_when_empty(admin):
     admin.post("/comptes/jean@exemple.fr/modifier", name="Jean D.", quota_mb="4096", password="", password2="")
     assert by_address(admin.sent()["accounts"], "jean@exemple.fr") == {
@@ -270,8 +276,8 @@ def test_domains(admin):
     admin.post("/domaines/exemple.fr/supprimer")
     assert "exemple.fr" in admin.sent()["domains"]
     before = admin.sent()
-    admin.post("/domaines", name="pas un domaine")
-    assert "Modification refusée" in admin.get("/domaines") and admin.sent() == before
+    r = admin.post("/domaines", name="pas un domaine")
+    assert r.status_code == 422 and "Modification refusée" in r.get_data(as_text=True) and 'value="pas un domaine"' in r.get_data(as_text=True) and admin.sent() == before
 
 
 def test_settings_and_gateway_instructions(admin):
@@ -286,8 +292,8 @@ def test_settings_and_gateway_instructions(admin):
     admin.post("/reglages", hostname="Mail.exemple.fr", gateway="10.0.0.9")
     sent = admin.sent()
     assert (sent["hostname"], sent["gateway"], sent["accounts"]) == ("mail.exemple.fr", "10.0.0.9", BASE["accounts"])
-    admin.post("/reglages", hostname="x", gateway="127.0.0.1")
-    assert "boucle" in admin.get("/reglages")
+    r = admin.post("/reglages", hostname="x", gateway="127.0.0.1")
+    assert r.status_code == 422 and "boucle" in r.get_data(as_text=True) and 'value="127.0.0.1"' in r.get_data(as_text=True)
 
 
 # ------------------------------------------------------------------ demandes
@@ -308,14 +314,13 @@ def test_unreadable_configuration_blocks_every_change(admin):
     admin.conf.write_text("{")
     assert admin.client.get("/comptes").status_code == 500
     r = admin.post("/domaines", name="un.fr")
-    assert r.status_code == 302 and "illisible" in admin.get("/")
+    assert r.status_code == 500 and "illisible" in r.get_data(as_text=True) and "illisible" in admin.get("/")
     assert not admin.request.exists() and not admin.started
 
 
 def test_unit_failure_withdraws_the_request(admin):
     admin.app.config["UNIT_STARTER"] = lambda unit: (False, "sudo refusé")
-    admin.post("/domaines", name="un.fr")
-    assert "sudo refusé" in admin.get("/domaines") and not admin.request.exists()
+    assert "sudo refusé" in admin.post("/domaines", name="un.fr").get_data(as_text=True) and not admin.request.exists()
 
 
 def test_stuck_then_expired_request(admin):

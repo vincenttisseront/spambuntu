@@ -124,13 +124,15 @@ Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md).
 - Console : le tableau de bord lit `/var/lib/spambuntu/boxes/backup-status.json` (écrit par root) ; alerte après 48 heures. Aucune action.
 
 ## Console (lot 4)
-- `webui/boites.py` (blueprint `boites`, gabarits `boites_*.html`) n'est chargé que si le rôle vaut `boxes`, avec les pages communes de
-  `BOXES_PAGES` (app.py) : Administrateurs (rôles, double authentification, règles d'accès), Journal d'audit, Mon compte, Mises à jour.
-  Les autres pages de la passerelle n'y sont pas chargées. Une nouvelle page du nœud va dans ce blueprint, avec `kit.require`.
+- Une fois le nœud appairé, ces pages s'ouvrent dans la console de la passerelle, sous `/boites/<nœud>` ([console unique](noeuds.md)). Celle du nœud sert de
+  secours : son tableau de bord renvoie vers la passerelle.
+- `webui/boites.py` (blueprint `boites`, gabarits `boites_*.html`) sert les deux consoles. Tout accès passe par le nœud de la requête (`webui/boites_noeud.py`) : `Local`
+  ici, `Remote` sur la passerelle. Sur le nœud, elles s'ajoutent aux pages communes de `BOXES_PAGES` (app.py) : Administrateurs (rôles, double authentification, règles d'accès), Journal d'audit, Mon compte, Mises à jour.
+  Les autres pages de la passerelle n'y sont pas chargées. Une nouvelle page du nœud va dans ce blueprint : [comment faire](developpement.md#une-page-du-nœud-boîtes-des-deux-côtés).
 - Connexion par annuaire LDAP, jetons d'API, alertes et export SIEM n'existent pas sur ce nœud ; son état est transmis à la passerelle s'il est appairé.
 - Chaque modification est inscrite au journal d'audit : adresse du compte, de l'alias ou nom du domaine, jamais de mot de passe ni d'empreinte.
 - Un ordre de la passerelle prend les deux mêmes verrous (`user/console.lock`, puis `apply.lock`) et fait d'abord appliquer une demande de cette console restée en attente.
-- Toute modification passe par `change(edit)` : verrou, demande en attente ou configuration installée, validation, dépôt en
+- Toute modification est une modification nommée (`boxes/spambuntu_boxes_edit.py`), appliquée par `Local.edit` : verrou, demande en attente ou configuration installée, validation, dépôt en
   0600, démarrage de l'unité. Une configuration illisible bloque les modifications (elle n'est jamais prise pour vide).
 - systemd ignore un démarrage demandé pendant que l'unité tourne : `apply --from-request` recommence donc tant qu'une
   nouvelle demande est arrivée (pendant 60 s au plus). Il reste un très court instant entre la dernière vérification et

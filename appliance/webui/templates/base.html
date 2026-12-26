@@ -14,7 +14,7 @@
 </head>
 <body{% if portal and not user %} class="portal"{% endif %}>
 <a class="skip" href="#contenu">Aller au contenu</a>
-{% if user %}
+{% if user %}{# « me », pas « account » : une page peut donner ce nom à ce qu'elle affiche (compte d'une boîte aux lettres) #}
 <div class="shell">
   <aside class="sidebar">
     <div class="brand">
@@ -31,7 +31,7 @@
       {% endfor %}
     </nav>
     <div class="sidebar-foot">
-      <a class="who" href="{{ url_for('account_page') }}" title="Mon compte : {{ user }}, {{ account.role_name }}"{% if active == 'account' %} aria-current="page"{% endif %}>{{ icon('user') }}<span><span class="who-name">{{ account.name or user }}</span><span class="who-role">{{ account.role_name }}</span></span></a>
+      <a class="who" href="{{ url_for('account_page') }}" title="Mon compte : {{ user }}, {{ me.role_name }}"{% if active == 'account' %} aria-current="page"{% endif %}>{{ icon('user') }}<span><span class="who-name">{{ me.name or user }}</span><span class="who-role">{{ me.role_name }}</span></span></a>
       <form method="post" action="{{ url_for('logout') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="iconbtn" aria-label="Déconnexion" title="Déconnexion">{{ icon('logout') }}</button>
@@ -55,6 +55,7 @@
 {% endif %}
     <main id="contenu" class="{{ 'page' if (user or portal) else 'plain-main' }}">
       {% if flash %}<div class="banner {{ flash.kind }}" role="{{ 'alert' if flash.kind == 'error' else 'status' }}">{{ flash.text }}</div>{% endif %}
+      {% if noeud is defined and noeud.remote and noeud.all|length > 1 %}{% include "_boites_noeuds.html" %}{% endif %}
       {% block content %}{% endblock %}
     </main>
 {% if user %}

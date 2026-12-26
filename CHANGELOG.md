@@ -5,6 +5,13 @@ console web de l'appliance au moment de proposer la mise à jour.
 
 ## [Non publié]
 
+### Console unique
+- **Toutes les machines s'administrent depuis la passerelle.** Page « Nœuds » : la passerelle, les nœuds Boîtes et les sandbox, avec leur version et leur état. « Ajouter un nœud » donne la commande à taper sur la
+  nouvelle machine et annonce son arrivée.
+- Rubrique « Boîtes aux lettres » dès qu'un nœud est appairé : comptes, alias, domaines, réglages, mobiles et migration, comme sur le nœud. Un mot de passe est haché sur la passerelle : il ne va jamais sur le nœud.
+- La page d'un nœud lance sa sauvegarde et sa mise à jour, et ouvre ou ferme sa propre console, qui sert de secours.
+- La mise à jour de la passerelle installe un paquet Ubuntu de plus : `python3-argon2`.
+
 ### Nœud Boîtes
 - **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
   repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les

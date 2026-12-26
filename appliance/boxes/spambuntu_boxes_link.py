@@ -345,7 +345,7 @@ def pair(payload: dict, port: int = PORT, applier=None, wait: float = WAIT, paus
                 status = send_report(link, pause)
                 break
             except Refused as exc:
-                raise LinkError(f"La passerelle n'a pas enregistré l'appairage ({exc}). Le motif est affiché dans sa page « Nœuds Boîtes ».") from None
+                raise LinkError(f"La passerelle n'a pas enregistré l'appairage ({exc}). Le motif est affiché dans sa page « Nœuds ».") from None
             except LinkError as exc:
                 if time.monotonic() > limit:                # le reste se fera tout seul, à la prochaine annonce
                     status = write_status("error", str(exc)[:300], gateway=link["gateway"], paired_at=link["paired_at"], approved=[], waiting=[], recipients=0)
@@ -363,7 +363,7 @@ def pair(payload: dict, port: int = PORT, applier=None, wait: float = WAIT, paus
     if status["state"] != "ok":
         message += ". La passerelle termine l'enregistrement : l'état se mettra à jour dans quelques minutes"
     elif status["waiting"]:
-        message += f". À accorder sur la passerelle, page « Nœuds Boîtes » : {', '.join(status['waiting'][:10])}"
+        message += f". À accorder sur la passerelle, page « Nœuds » : {', '.join(status['waiting'][:10])}"
     return {"ok": True, "message": message}
 
 
@@ -390,7 +390,7 @@ def unpair(payload: dict, applier=None) -> dict:
     except LinkError as exc:
         if not (LINK_DIR / "link.json").exists():
             raise
-        told = f" La passerelle n'a pas pu être prévenue ({exc}) : rompez aussi l'appairage dans sa console, page « Nœuds Boîtes »."
+        told = f" La passerelle n'a pas pu être prévenue ({exc}) : rompez aussi l'appairage dans sa console, page « Nœuds »."
     forget()
     if previous != gateway or not gateway:
         set_gateway(previous if gateway else "", applier)

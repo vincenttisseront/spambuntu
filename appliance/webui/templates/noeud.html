@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ n.name if n else 'Nœud' }} · Spambuntu{% endblock %}
+{% block head %}{% if n and update.state == 'updating' %}<meta http-equiv="refresh" content="20">{% endif %}{% endblock %}
+{% block content %}
+<p class="back"><a class="btn" href="{{ url_for('nodes_page') }}">{{ icon('arrow-left') }}Nœuds</a>{% if n %} <a class="btn" href="{{ url_for('boites.accounts_page', node=n.id) }}">{{ icon('users') }}Comptes de ce nœud</a>{% endif %}</p>
+<h1>{{ n.name if n else 'Nœud Boîtes' }}</h1>
+{% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+{% if n %}
+<div class="cols two">
+<section class="card nd-state">
+  <h2>{{ n.name }} <span class="pill {{ state[0] }}">{{ state[1] }}</span></h2>
+  {% if not n.online and n.last_seen %}<div class="banner error" role="status"><strong>Aucune nouvelle depuis {{ (now - n.last_seen)|duration }}.</strong> Vérifiez que la machine {{ n.address }} est allumée et joint cette passerelle sur le port 8446. Le courrier de ses boîtes attend ici.</div>
+  {% elif not n.last_seen %}<p>Il vient d'être relié : sa première annonce arrive dans les cinq minutes. Rechargez la page pour la voir.</p>{% endif %}
+  {% if n.problems %}<div class="problems">{% for p in n.problems %}{{ f.status_row('error' if p.severity == 'critical' else 'warn', p.title, p.detail) }}{% endfor %}</div>{% endif %}
+  {% if not n.trusted %}<div class="banner warning" role="status">Son adresse {{ n.address }} n'est plus dans les réseaux de confiance (page <a href="{{ url_for('mail_page') }}">Messagerie</a>) : ce nœud ne peut plus envoyer de courrier vers l'extérieur.</div>{% endif %}
+  {% if n.moved %}
+  <div class="banner warning" role="status"><strong>Ce nœud se présente depuis {{ n.address_seen }}</strong> au lieu de {{ n.address }}. Rien n'a changé tant que vous ne le confirmez pas : le courrier est toujours livré à {{ n.address }}.</div>
+  {% if can('config.write') %}<form method="post" action="{{ url_for('nodes_action', ident=n.id, action='adresse') }}" class="revoke">{{ f.csrf() }}<input type="hidden" name="address" value="{{ n.address_seen }}">
+    <label class="check"><input type="checkbox" name="confirm" required> J'ai bien donné l'adresse {{ n.address_seen }} à ce nœud</label><button type="submit">{{ icon('refresh') }}Adopter cette adresse</button></form>{% endif %}
+  {% endif %}
+  <dl class="facts">
+    <dt>Dernière annonce</dt><dd>{{ n.last_seen|timestamp if n.last_seen else 'jamais' }}</dd>
+    <dt>Adresse</dt><dd>{{ n.address }}</dd>
+    {% if n.services %}<dt>Services</dt><dd>{% set running = n.services|selectattr('state', 'equalto', 'active')|list %}{{ running|length }} actifs sur {{ n.services|length }}{% for s in n.services if s.state != 'active' %}<br>{{ units[s.unit] }} : {{ {'failed': 'en échec', 'inactive': 'arrêté'}.get(s.state, 'transitoire') }}{% endfor %}</dd>
+    <dt>File d'attente</dt><dd>{{ n.queue.waiting }} message{{ 's' if n.queue.waiting > 1 }}{% if n.queue.deferred %}, dont {{ n.queue.deferred }} différé{{ 's' if n.queue.deferred > 1 }} ; le plus ancien du {{ n.queue.oldest|timestamp }}{% endif %}</dd>
+    <dt>Disques</dt><dd>{% for d in n.disks %}{{ d.path }} : {{ d.percent }} %, {{ d.free|size }} libres{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>
+    <dt>Certificats</dt><dd>{% for c in n.certificates %}{{ certificates[c.name] }} : jusqu'au {{ (c.expires|timestamp)[:10] }}{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}
+    <dt>Relié le</dt><dd>{{ n.created|timestamp }}</dd>
+  </dl>
+</section>
+<section class="card">
+  <h2>Mise à jour {% if update.state in updates %}<span class="pill {{ updates[update.state][0] }}">{{ updates[update.state][1] }}</span>{% endif %}</h2>
+  {% if update.state == 'failed' %}<div class="banner error" role="status"><strong>Ce nœud n'a pas pu passer à la version {{ gateway_version }}.</strong> {{ update.message }}{% if update.at %} <span class="muted small">{{ update.at|timestamp }}</span>{% endif %} Il garde la version {{ label(n.version) }} et continue de fonctionner.</div>{% endif %}
+  <dl class="facts"><dt>Version du nœud</dt><dd>{{ label(n.version) or 'inconnue' }}</dd><dt>Version de la passerelle</dt><dd>{{ gateway_version }}</dd></dl>
+  {% if update.state == 'updating' %}<p>Le nœud installe la version {{ gateway_version }}. La page se recharge seule.</p>
+  {% elif update.state != 'current' %}
+  <p>La passerelle lui fournit sa version, sans accès à internet. L'opération dure quelques minutes&nbsp;: le courrier attend, et les utilisateurs du webmail devront se reconnecter.</p>
+  {% if can('config.write') %}<form method="post" action="{{ url_for('nodes_action', ident=n.id, action='mettre-a-jour') }}">{{ f.csrf() }}
+    <div class="actions"><button type="submit" class="primary"{% if not n.online %} disabled{% endif %}>{{ icon('update') }}{{ 'Réessayer la mise à jour' if update.state == 'failed' else 'Mettre à jour ce nœud' }}</button></div></form>{% endif %}
+  {% endif %}
+  <form method="post" action="{{ url_for('nodes_action', ident=n.id, action='suivre') }}" class="form">{{ f.csrf() }}
+    {{ f.toggle('follow', 'Suivre automatiquement la passerelle', update.follow, 'Le nœud se met à jour de lui-même quand la passerelle change de version. Sinon, il attend votre demande.') }}
+    {% if can('config.write') %}<div class="actions"><button type="submit"{% if not n.online %} disabled{% endif %}>Enregistrer ce choix</button></div>{% endif %}
+  </form>
+</section>
+</div>
+
+{% if n.waiting %}
+<form method="post" action="{{ url_for('nodes_action', ident=n.id, action='accorder') }}" class="card form">{{ f.csrf() }}
+  <h2>Domaines à accorder</h2>
+  <p>Ce nœud héberge aussi ces domaines. Tant que vous ne les accordez pas, leur courrier ne lui est pas confié et il ne peut pas envoyer en leur nom.</p>
+  {% for d in n.waiting %}{{ f.check('domains', d.name ~ (' (aujourd\'hui livré à ' ~ d.relay ~ ' : sera remplacé)' if d.relay and d.relay != n.address ~ ':25'), False, d.name) }}{% endfor %}
+  {% if can('config.write') %}<div class="actions"><button type="submit" class="primary">Accorder la sélection</button></div>{% endif %}
+</form>
+{% endif %}
+
+<section class="card tablecard">
+  <h2>Domaines confiés à ce nœud</h2>
+  {% if n.domains %}<div class="scroll"><table class="list activity"><thead><tr><th>Domaine</th><th>Adresses valides</th><th>Destinataire inconnu</th><th>Signature DKIM</th></tr></thead><tbody>
+    {% for d in n.domains %}<tr><td data-label="Domaine"><strong>{{ d.name }}</strong></td><td data-label="Adresses valides" class="num">{{ d.recipients }}</td>
+      <td data-label="Inconnu">{{ 'refusé d\'après la liste du nœud' if n.fresh and d.recipients else 'selon la page Connexion SMTP' }}</td>
+      <td data-label="DKIM">{% if d.signed %}Active{% else %}<a href="{{ url_for('auth_dkim') }}">Créer une clé</a>{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="muted pad">Aucun domaine ne lui est confié.</p>{% endif %}
+  {% if n.absent %}<p class="muted small pad">Accordés, mais pas encore présents sur le nœud : {{ n.absent|join(', ') }}. Leur courrier lui sera confié dès qu'ils y seront créés.</p>{% endif %}
+</section>
+
+{% if n.online %}<div class="cols two" data-live="{{ url_for('nodes_live', ident=n.id) }}" aria-live="polite">
+  <section class="card"><h2>Sauvegarde et console du nœud</h2><p class="muted">Le nœud est interrogé…</p>
+    <noscript><p><a href="{{ url_for('nodes_live', ident=n.id) }}">Afficher la réponse du nœud</a></p></noscript></section></div>
+{% else %}<section class="card">
+  <h2>Sauvegarde et console du nœud</h2>
+  <p>Dernière sauvegarde réussie connue : {{ n.backup.at|timestamp if n.backup.at else 'aucune' }}.</p>
+  <p class="muted small">Le reste s'affichera quand le nœud répondra. Pour vous servir de sa console en attendant, tapez sur le nœud <code>sudo spambuntu-boxes-link console open</code>, puis ouvrez <code>https://{{ n.address }}:8443</code>.</p>
+</section>{% endif %}
+
+{% if can('config.write') %}
+<form method="post" action="{{ url_for('nodes_action', ident=n.id, action='rompre') }}" class="card">{{ f.csrf() }}
+  <h2>Rompre l'appairage</h2>
+  <p>Ce nœud ne pourra plus envoyer de courrier par la passerelle et ne s'administrera plus d'ici : sa propre console sera rouverte. Ses domaines garderont leur destination.</p>
+  <div class="revoke"><label class="check"><input type="checkbox" name="confirm" required> Je confirme la rupture avec {{ n.name }}</label>
+    <button type="submit" class="danger">{{ icon('ban') }}Rompre l'appairage</button></div>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='nodes.js') }}"></script>{% endblock %}

@@ -79,7 +79,7 @@ GROUPS = {                                                  # ordre d'affichage 
 # (groupe, répertoire, motif des chemins relatifs). Le premier motif qui convient décide du groupe ; ce qui ne correspond à rien n'est ni
 # sauvegardé ni restauré. Un nouveau répertoire /etc/spambuntu-xxx est pris d'office dans « Fichiers de l'appliance ».
 PLACES = (
-    (None, "/etc/spambuntu", r"secrets/(audit\.key|accounts-\d+\.json|\..*)|update-pubkey\.pem|role|console-accounts\.json|siem/.*|(.*/)?\.[^/]*"),
+    (None, "/etc/spambuntu", r"secrets/(audit\.key|accounts-\d+\.json|\..*)|update-pubkey\.pem|role|console-(accounts|nodes)\.json|siem/.*|(.*/)?\.[^/]*"),
     ("mail", "/etc/spambuntu", r"mail\.json"),
     ("accounts", "/etc/spambuntu", r"webui\.json|secrets/accounts\.json"),
     ("sections", "/etc/spambuntu", r"conf\.d/[a-z][a-z0-9_]{1,30}\.(json|secrets)|secrets/[a-z][a-z0-9_]{1,30}\.json"),

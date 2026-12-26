@@ -66,6 +66,7 @@ UNITS = {"dovecot.service": "Lecture du courrier (Dovecot)", "postfix.service": 
 DISKS = ("/", "/var", "/var/vmail", "/var/spool/postfix")            # ceux que le nœud annonce (boxes/spambuntu_boxes_link.py)
 UNIT_STATES = ("active", "activating", "reloading", "deactivating", "inactive", "failed")
 CERTIFICATES = {"mail": "messagerie et webmail", "console": "console"}
+CONSOLE_VIEW = "console-nodes.json"                         # à côté de mail.json, lisible par la console
 
 
 class NodesError(Exception):
@@ -146,6 +147,18 @@ def write_state(state: dict) -> None:
     with contextlib.suppress(OSError, KeyError, ImportError):
         import grp
         os.chown(path, 0, grp.getgrnam(ACCOUNT).gr_gid)
+    publish_names(state)
+
+
+def publish_names(state: dict) -> None:
+    """Nœuds appairés, pour le menu de la console (id, nom, adresse : rien d'autre) : elle l'affiche sur chaque page et ne lance pas un programme
+    root à chaque fois. Même principe que console-accounts.json. Jamais relu par root."""
+    with contextlib.suppress(OSError):
+        path = mailcfg.CONF_PATH.with_name(CONSOLE_VIEW)
+        mailcfg.write_atomic(path, json.dumps({"nodes": [{k: n[k] for k in ("id", "name", "address")} for n in state["nodes"]]}, ensure_ascii=False) + "\n", 0o640)
+        with contextlib.suppress(KeyError, ImportError):
+            import grp
+            os.chown(path, 0, grp.getgrnam("spambuntu").gr_gid)
 
 
 def digest(secret: str) -> str:
@@ -633,7 +646,7 @@ def problems(node: dict, limits: dict, now: float) -> list:
     for s in node["services"]:
         if s["state"] in ("failed", "inactive"):
             out.append(("service", s["unit"], "critical" if s["unit"] in ("dovecot.service", "postfix.service") else "warning",
-                        f"{name} : service « {UNITS[s['unit']]} » arrêté", "Voir la console du nœud."))
+                        f"{name} : service « {UNITS[s['unit']]} » arrêté", "Voir la page « Nœuds » de la console."))
     if node["queue"]["waiting"] > limits["queue_max"]:
         out.append(("queue", "length", "warning", f"{name} : {node['queue']['waiting']} messages en attente d'envoi", f"Seuil : {limits['queue_max']}."))
     for d in node["disks"]:
@@ -646,7 +659,7 @@ def problems(node: dict, limits: dict, now: float) -> list:
             out.append(("certificate", c["name"], "critical" if days <= 3 else "warning", f"{name} : certificat ({CERTIFICATES[c['name']]}) {when}", ""))
     backup = node["backup"]
     if backup["state"] == "failed":
-        out.append(("backup", "last", "warning", f"{name} : la dernière sauvegarde a échoué", "Le motif est affiché sur le tableau de bord du nœud."))
+        out.append(("backup", "last", "warning", f"{name} : la dernière sauvegarde a échoué", "Le motif est affiché dans la page de ce nœud, rubrique « Nœuds »."))
     elif now - max(backup["at"], node["created"]) > BACKUP_LATE and backup["state"]:
         out.append(("backup", "last", "warning", f"{name} : aucune sauvegarde réussie depuis plus de 48 heures", ""))
     return out
@@ -669,7 +682,7 @@ def update_of(node: dict, now: float) -> dict:
 
 
 def view(now: float | None = None) -> dict:
-    """Tout ce qu'affiche la page « Nœuds Boîtes ». Ni empreinte de code, ni adresse de destinataire."""
+    """Tout ce qu'affiche la page « Nœuds ». Ni empreinte de code, ni adresse de destinataire."""
     import spambuntu_config as config
     import spambuntu_dkim as dkimkeys
     import spambuntu_nodes_orders as orders
@@ -709,6 +722,8 @@ def init() -> None:
             mailcfg.write_atomic(ETC / "pki" / "relay.pub", public.decode("ascii"))
     except (pki.PkiError, OSError) as exc:
         raise NodesError(f"Autorité interne impossible à créer : {exc}") from None
+    with contextlib.suppress(NodesError):                       # après une restauration ou une mise à jour
+        publish_names(load_state())
 
 
 def main(argv=None) -> int:
