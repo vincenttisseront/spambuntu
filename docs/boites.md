@@ -63,6 +63,15 @@ Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md).
   `dovecot_storage_version` décrit le format sur disque : ne le changer que dans une migration.
 - ISO : `tools/build-iso.sh --edition boites` (sur Ubuntu 26.04) ou `tools\make-iso.ps1 -Edition Boites` (Windows, Docker).
 
+## Mises à jour
+- Nœud appairé : il prend la version de la passerelle, par la liaison, sans passer par GitHub. À la demande (page Nœuds de la passerelle), ou de lui-même si vous le choisissez. Les
+  sessions du webmail sont fermées et la messagerie s'arrête quelques secondes ; le courrier reçu entre-temps attend sur la passerelle.
+- En secours, sur le nœud : `sudo systemctl start spambuntu-boxes-update.service`, et `/var/log/spambuntu/update.log` pour le détail.
+- Si un service de messagerie, la console ou la liaison ne marche plus dans la nouvelle version, l'ancienne revient d'elle-même en deux à trois minutes, avec le motif dans la page Mises à jour de la passerelle.
+  Comptes, messages et réglages ne changent pas. Une machine arrêtée en pleine installation revient à l'ancienne version au démarrage.
+- Paquets Ubuntu : le nœud les installe lui-même. S'il ne joint pas les dépôts, rien ne change et le motif cite les paquets.
+- Contrat et fichiers : [console unique](noeuds.md), partie « Mises à jour ». Programme : `updater/spambuntu_update_node.py`, classe `Boxes`.
+
 ## Webmail, agendas, contacts (lot 3)
 - Adresse : `https://<nœud>/` (redirigé vers `/SOGo/`), 80 redirige vers 443. nginx utilise `mail.crt` et `mail.key` ; après un
   changement de certificat : `systemctl reload nginx dovecot postfix`.

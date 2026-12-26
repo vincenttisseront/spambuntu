@@ -138,6 +138,7 @@ Ce qu'elle a reçu puis perdu avant de l'écrire est hors de portée de syslog. 
 * **Coupure** : une installation arrêtée proprement (extinction, délai dépassé) revient en arrière. Après une coupure de courant pendant les dernières étapes, la
   version précédente est rétablie au démarrage suivant (`spambuntu-update-recover.service`).
 * **Workers du sandbox** : ils prennent la version de la passerelle quand ils n'ont pas d'analyse en cours ; leur état est affiché sur la même page (voir `docs/sandbox.md`).
+* **Nœuds Boîtes** : à votre demande, ou d'eux-mêmes si vous le choisissez ; leur état est affiché au même endroit (voir `docs/noeuds.md`).
 * **En root** : `spambuntu-update source branch --branch NOM`, `source releases`, `check`, `apply`, `rollback`, `status`.
 
 ## Sauvegarde

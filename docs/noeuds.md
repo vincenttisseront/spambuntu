@@ -49,6 +49,24 @@ nœud (secours : passerelle en panne), ou dès que l'appairage est rompu. État 
 Le nœud Boîtes prend la version de la passerelle comme un worker : `GET /v1/update` et `/v1/update/bundle` sur 8446, `updater/spambuntu_update_node.py`, même signature, même contrôle de santé, même
 retour automatique. À la demande (bouton) d'origine, parce qu'une mise à jour ferme les sessions du webmail ; automatique si on le choisit. L'état est transmis dans l'annonce (`update`).
 
+| Sur le nœud | Rôle |
+| --- | --- |
+| `/etc/spambuntu/link/relay.pub` | clé des versions, reçue à l'appairage. Sans elle, l'état est « échec : appairez-le de nouveau » |
+| `/etc/spambuntu/link/update.json` | `{"follow": true}` : suivi automatique. Absent, illisible ou toute autre valeur : à la demande |
+| `spambuntu-boxes-update.service` | une demande : `systemctl start --no-block` suffit, elle passe outre le délai d'un échec précédent |
+| `spambuntu-boxes-update.timer` et `spambuntu-boxes-update-poll.service` | passage toutes les deux minutes. Unité à part : une demande faite pendant un passage n'est pas confondue avec lui |
+
+* **Demande retenue une demi-heure** si elle ne peut pas être suivie tout de suite : passerelle muette ou qui change elle-même de version. Une sauvegarde, une restauration ou une reprise de
+  messages en cours n'est jamais interrompue : la mise à jour attend sa fin.
+* **La passerelle revient à une version plus ancienne** : le nœud ne la suit que sur demande ou en mode automatique.
+* **Gardée si** les services qui marchaient avant marchent encore, si la console locale répond dans la nouvelle version, et si la passerelle reçoit les annonces du nœud dans cette version. Un service ou
+  des annonces déjà en panne avant ne comptent pas : la mise à jour les répare peut-être. Passerelle muette : voir `docs/sandbox.md`, même règle que pour un worker.
+* **Copie signée** : `spambuntu-update relay`, avant le démarrage de `spambuntu-nodes.service` et de `spambuntu-sandbox-gw.service`, donc aussi après une mise à jour ou un retour arrière. Elle existe sans
+  sandbox. La clé publique est déposée dans `/etc/spambuntu-nodes/pki/relay.pub` (`pki.relay_key`).
+* **Annonce** : `update` = `{"state", "version" (visée), "message" (600 caractères), "at", "follow"}`, relue par `clean_report`. `spambuntu-nodes list` donne `version` (celle de la passerelle) et, par nœud,
+  `version` et `update` = `{"state": "current|pending|updating|failed", "version", "message", "at", "follow"}`, l'état étant calculé par rapport à la version de la passerelle. `message` est un texte
+  venu du nœud : à échapper.
+
 ### Pages (passerelle)
 | Adresse | Page |
 | --- | --- |

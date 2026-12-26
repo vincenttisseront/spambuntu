@@ -41,9 +41,9 @@ Confiance : autorité interne propre à cette liaison ; le code contient 60 bits
 le nœud (`/etc/spambuntu/link`, root seul) ; TLS 1.3 avec certificats des deux côtés, celui du nœud étant reconnu par son empreinte.
 
 ## Supervision
-Toutes les cinq minutes, le nœud transmet : version, état des services, longueur de la file, disques, date et résultat de la dernière sauvegarde, échéance des
+Toutes les cinq minutes, le nœud transmet : version, état de sa mise à jour, état des services, longueur de la file, disques, date et résultat de la dernière sauvegarde, échéance des
 certificats. `sudo spambuntu-boxes-link show` affiche exactement ce qui part. Jamais de message, d'objet, d'expéditeur, de mot de passe, d'empreinte, de nom de personne ni de texte
-d'erreur. L'état est dans la page Nœuds Boîtes ; les alertes suivent les surveillances et les seuils de la page Alertes et export :
+d'erreur, sauf le motif d'une mise à jour qui échoue. L'état est dans la page Nœuds Boîtes ; les alertes suivent les surveillances et les seuils de la page Alertes et export :
 
 | Problème du nœud | Surveillance |
 | --- | --- |
@@ -64,3 +64,4 @@ resterait dans ses réseaux de confiance, sans la restriction qui la limite à s
 `mail/spambuntu_nodes.py` (décisions, root), `mail/spambuntu_nodes_gw.py` (service), `config/sections/nodes.py` (tables Postfix), `boxes/spambuntu_boxes_link.py` (nœud).
 Unités : `spambuntu-nodes.service`, `spambuntu-nodes-sync.{service,path,timer}` ; nœud : `spambuntu-boxes-link.{service,path,timer}`. Huit nœuds au plus. Sans appairage, le port 8446 reste
 fermé et la configuration de Postfix ne change pas. Sauvegardes : `/etc/spambuntu/link` (nœud), `/etc/spambuntu-nodes` (passerelle, « Fichiers de l'appliance »).
+La clé qui signe les versions est avec les « Workers du sandbox » : restaurez les deux, sinon les nœuds devront être appairés de nouveau.
