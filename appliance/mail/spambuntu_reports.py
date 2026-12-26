@@ -35,7 +35,8 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parent / "common"), str(HERE.parent / "threats")]     # exécuté avec python3 -I
+sys.path[:0] = [str(HERE), str(HERE.parent / "common"), str(HERE.parent / "threats"), str(HERE.parent / "awareness")]     # exécuté avec python3 -I
+import spambuntu_awareness as awareness  # noqa: E402
 import spambuntu_events as events  # noqa: E402
 import spambuntu_message as msgs  # noqa: E402
 import spambuntu_quarantine as quarantine  # noqa: E402
@@ -252,6 +253,8 @@ class Reports:
         original, partial = attached(msg)
         if original is None:
             original, partial = strip_wrapper(raw), True
+        if origin != "external" and awareness.reported(original):
+            return {"exercise": True}                                 # message d'exercice : bien vu, rien à analyser
         head = describe(original)
         row = threat_row("", head["mid"]) if head["mid"] else None
         return self.add(author, origin, "courriel", original, qid=row["qid"] if row else "", mid=head["mid"], sender=head["sender"], received=row["ts"] if row else 0, partial=partial)

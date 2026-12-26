@@ -1,0 +1,10 @@
+[Unit]
+Description=Spambuntu - archive : trous, ancrage, effacement à échéance
+ConditionPathExists=/opt/spambuntu/current/archive/spambuntu_archive.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-archive tick
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=2h

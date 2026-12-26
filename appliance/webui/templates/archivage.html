@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Archivage · Spambuntu{% endblock %}
+{% block content %}
+<h1>Archivage</h1>
+<p>La passerelle garde une copie chiffrée des messages reçus et envoyés, dans une chaîne d'empreintes qui révèle une copie modifiée ou retirée. Si l'archive est en panne ou pleine, le courrier passe quand même et la page dit quels messages manquent.</p>
+{{ f.form_error(error) }}{{ f.config_state(state) }}
+{% if not live.ok %}<div class="banner error" role="alert">{{ live.error or "Le programme d'archivage ne répond pas." }}</div>{% endif %}
+
+{% if live.ok and (live.enabled or live.used_before) %}
+<section class="card">
+  <h2>État</h2>
+  {% for p in live.problems %}{{ f.status_row('error' if p.severity == 'critical' else 'warn', p.title, p.detail) }}{% endfor %}
+  {% if not live.problems %}{{ f.status_row('ok' if live.enabled else 'off', 'Archivage en ordre' if live.enabled else 'Archivage arrêté', '' if live.enabled else "Les messages déjà archivés restent consultables et s'effacent à leur échéance.") }}{% endif %}
+  <dl class="facts">
+    <dt>Messages sans copie</dt><dd>{{ live.gaps_day }} depuis 24 heures, {{ live.gaps_month }} depuis 31 jours{% if live.last_gap %} ; dernier le {{ live.last_gap.t|timestamp }} ({{ live.last_gap.reason }}){% endif %}</dd>
+    <dt>Place occupée</dt><dd>{{ live.used|size }}{% if cfg.max_gb|int %} sur {{ cfg.max_gb }} Go{% endif %}{% if live.free is not none %} ; {{ live.free|size }} libres sur le disque{% endif %}</dd>
+    <dt>Dernier maillon</dt><dd>{% if live.n %}n° {{ live.n }}, le {{ live.head_at|timestamp }}<br><code class="ar-hash">{{ live.h }}</code>{% else %}aucun{% endif %}</dd>
+    <dt>Dernier contrôle</dt><dd>{% if live.verify.at %}le {{ live.verify.at|timestamp }} : {{ 'chaîne intacte' if live.verify.ok else live.verify.error_count ~ ' anomalie(s)' }} ({{ live.verify.messages }} messages{% if live.verify.purged %}, dont {{ live.verify.purged }} effacés à échéance{% endif %}). {% if live.verify.full_at %}Contenu relu en entier le {{ live.verify.full_at|timestamp }}.{% else %}Contenu jamais relu en entier.{% endif %}{% else %}pas encore fait{% endif %}</dd>
+    <dt>Conservation appliquée</dt><dd>{{ live.retention.days }} jours{% if live.retention.next %} ; {{ live.retention.next }} jours à partir du {{ (live.retention.since + live.grace * 86400)|timestamp }}{% endif %}{% if live.holds %} ; {{ live.holds }} gel(s) ouvert(s){% endif %}</dd>
+    {% if live.tsa or live.tsa_error %}<dt>Horodatage par un tiers</dt><dd>{% if live.tsa %}n° {{ live.tsa.n }}, {{ live.tsa.tsa.time }} ({{ 'signature contrôlée' if live.tsa.tsa.verified else "signature non contrôlée : ajoutez le certificat de l'autorité" }}){% endif %}{% if live.tsa_error %}{% if live.tsa %}<br>{% endif %}Dernier essai : {{ live.tsa_error }}{% endif %}</dd>{% endif %}
+  </dl>
+  {% if live.verify.errors %}<ul class="small">{% for e in live.verify.errors[:10] %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+  <form method="post" action="{{ url_for('archiving_verify') }}">{{ f.csrf() }}<div class="actions"><button type="submit">{{ icon('shield-check') }}Relire toute l'archive</button></div></form>
+</section>
+{% endif %}
+
+<form method="post" action="{{ url_for('archiving_save') }}" class="form">{{ f.csrf() }}
+<section class="card">
+  <h2>Avant d'activer</h2>
+  <p><strong>Ce que l'archive montre :</strong> qu'un message archivé n'a pas changé depuis, et que rien n'a été retiré ni ajouté en amont d'un maillon dont une copie existe hors de l'appliance (export SIEM, horodatage par un tiers).</p>
+  <p><strong>Ce qu'elle ne montre pas :</strong> sans copie extérieure, une personne qui a tous les pouvoirs sur l'appliance peut tout reconstruire. Les dates sont celles de son horloge. Elle ne prouve ni l'identité de l'expéditeur, ni la lecture par le destinataire. Aucune conformité à une norme d'archivage (NF Z42-013, eIDAS…) n'est revendiquée. Le courrier échangé entre deux boîtes du même nœud Boîtes ne passe pas par la passerelle : il n'est pas archivé.</p>
+  <p><strong>Ce que votre organisation doit traiter</strong> (RGPD, droit du travail) :</p>
+  <ul>
+    <li>une finalité et une base légale, une durée justifiée, l'inscription au registre des traitements et, si besoin, une analyse d'impact ;</li>
+    <li>l'information des utilisateurs et la consultation du comité social et économique avant la mise en service ;</li>
+    <li>les messages personnels et les fonctions protégées : excluez-les plus bas ;</li>
+    <li>les personnes autorisées à consulter : le droit « Rechercher, lire, exporter et geler le courrier archivé » n'est donné à personne d'office, pas même au rôle Administrateur.</li>
+  </ul>
+  {{ f.check('acknowledged', 'Notre organisation a traité ces points', cfg.acknowledged) }}
+  {{ f.toggle('enabled', 'Archiver le courrier', cfg.enabled, "Seuls les messages acceptés après l'activation sont archivés. L'arrêt n'efface rien.") }}
+</section>
+<section class="card">
+  <h2>Messages concernés</h2>
+  {{ f.toggle('inbound', 'Messages reçus', cfg.inbound) }}
+  {{ f.toggle('outbound', 'Messages envoyés', cfg.outbound, 'Ceux qui passent par la passerelle.') }}
+  {{ f.toggle('quarantined', 'Messages mis en quarantaine', cfg.quarantined, "Un message refusé pendant la connexion n'a jamais été reçu : il n'est pas archivé.") }}
+  {% if domains|length > 1 %}<fieldset class="field"><legend>Domaines</legend>{% for d in domains %}{{ f.check('only', d, not cfg.only or d in cfg.only, d) }}{% endfor %}</fieldset>{% endif %}
+  {{ f.lines('exclude', 'Jamais archivés', cfg.exclude, "Une adresse ou un domaine par ligne : médecine du travail, représentants du personnel… Un message qui a aussi un destinataire non exclu est archivé.", 4, 'medecin.travail@exemple.fr') }}
+</section>
+<section class="card">
+  <h2>Conservation et place</h2>
+  {{ f.number('days', 'Durée de conservation', cfg.days, 1, 3660, unit='jours', hint="Passé ce délai, un message est effacé, sauf gel juridique. Une durée raccourcie ne s'applique qu'après " ~ (live.grace or 7) ~ " jours.") }}
+  {{ f.number('max_gb', "Taille maximale de l'archive", cfg.max_gb, 0, 100000, unit='Go', hint="0 : pas de limite propre. Une archive pleine n'efface rien : les messages suivants sont livrés sans copie, et vous êtes alerté.") }}
+  {{ f.number('min_free_gb', 'Espace laissé au courrier', cfg.min_free_gb, 1, 10000, unit='Go', hint="En dessous, l'archivage s'arrête. La messagerie continue.") }}
+</section>
+<section class="card">
+  <h2>Horodatage par un tiers</h2>
+  <p>Une fois par jour, un service d'horodatage (RFC 3161) signe la dernière empreinte. Il ne reçoit que cette empreinte, aucun message. L'appliance doit pouvoir le joindre.</p>
+  {{ f.text('tsa_url', 'Adresse du service', cfg.tsa_url, 'Vide : pas de tiers.', placeholder='https://horodatage.exemple.fr/tsa', mono=True) }}
+  {{ f.lines('tsa_ca', "Certificat de l'autorité (PEM)", cfg.tsa_ca, "Pour contrôler la signature des jetons. Sans lui, ils sont gardés sans être contrôlés.", 4) }}
+  {{ f.save() }}
+</section>
+</form>
+{% if live.ok and live.key_ids %}<p class="muted small">Clé de lecture : {{ live.key_ids|join(', ') }}. Elle est sur l'appliance, réservée à root : le chiffrement protège une copie de l'archive ou un accès au seul service, pas un vol du disque entier. Sauvegardez-la (Sauvegarde, « Clés de l'archive ») : sans elle, l'archive est illisible.</p>{% endif %}
+{% endblock %}

@@ -1,0 +1,9 @@
+[Unit]
+Description=Spambuntu - exercices de sensibilisation (toutes les cinq minutes)
+
+[Timer]
+OnBootSec=4min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target

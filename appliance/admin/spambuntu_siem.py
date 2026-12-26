@@ -43,7 +43,8 @@ LIMITS = {"udp": 2048, "tcp": 8192, "tls": 8192}            # taille maximale d'
 CATEGORY_SEVERITY = {"delivered": 1, "tagged": 3, "deferred": 2, "quarantined": 5, "rejected": 6}
 VERDICT_SEVERITY = {"clean": 1, "error": 3, "suspicious": 6, "malicious": 9}
 AUDIT_SEVERITY = {"login.fail": 5, "login.blocked": 7, "login.totp_fail": 6, "access.denied": 6, "access.network": 6, "account.delete": 5, "account.totp_off": 6,
-                  "account.rescue": 7, "policy.update": 5, "system.poweroff": 6, "backup.restore": 5}
+                  "account.rescue": 7, "policy.update": 5, "system.poweroff": 6, "backup.restore": 5,
+                  "archive.export": 6, "archive.release": 6, "archive.view": 5, "archive.search": 5}
 
 
 class SiemError(Exception):

@@ -20,8 +20,9 @@ RESTORE_UNIT = "spambuntu-restore.service"
 MAX_UPLOAD = 64 * 1024 * 1024
 GROUPS = (("mail", "Messagerie, règles et listes"), ("sections", "Réglages des pages, avec leurs secrets"), ("ai", "Analyse IA, avec son jeton"), ("dkim", "Clés DKIM"),
           ("portal", "Portail et listes personnelles des utilisateurs"), ("sandbox", "Workers du sandbox et autorité interne"), ("tls", "Certificats"),
+          ("archive", "Clés de l'archive du courrier (pas les messages)"),
           ("accounts", "Comptes de la console"), ("system", "Fichiers de l'appliance (écoute de la console, mises à jour)"))
-SENSITIVE = {"accounts", "system"}
+SENSITIVE = {"accounts", "system", "archive"}
 STATES = {"same": ("off", "Identique"), "changed": ("warn", "Différent"), "new": ("ok", "Absent ici")}
 
 

@@ -1,0 +1,12 @@
+# Archive : ce que la console peut demander. Aucun argument libre : spambuntu-archive valide la demande reçue sur l'entrée standard, exige le ticket signé d'un
+# compte qui a le droit « archive.read » et un motif, et l'inscrit au journal d'audit avant de répondre. « status » ne contient aucune donnée personnelle.
+Cmnd_Alias SPAMBUNTU_ARCHIVE = \
+    /usr/local/sbin/spambuntu-archive status, \
+    /usr/local/sbin/spambuntu-archive search, \
+    /usr/local/sbin/spambuntu-archive read, \
+    /usr/local/sbin/spambuntu-archive export, \
+    /usr/local/sbin/spambuntu-archive holds, \
+    /usr/local/sbin/spambuntu-archive hold, \
+    /usr/local/sbin/spambuntu-archive release, \
+    /usr/bin/systemctl start --no-block spambuntu-archive-verify.service
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_ARCHIVE

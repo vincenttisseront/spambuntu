@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Archive · Spambuntu{% endblock %}
+{% macro carry() %}<input type="hidden" name="reason" value="{{ reason }}">{% for k in ('address', 'subject', 'from', 'to', 'direction') %}<input type="hidden" name="{{ k }}" value="{{ c[k] or '' }}">{% endfor %}{% if c.gaps %}<input type="hidden" name="gaps" value="on">{% endif %}{% endmacro %}
+{% block content %}
+<h1>Archive</h1>
+{{ f.tabs(tabs, tab) }}
+{{ f.form_error(error) }}
+<form method="post" action="{{ url_for('archive_search') }}" class="card form">{{ f.csrf() }}
+  <h2>Rechercher</h2>
+  {{ f.text('reason', 'Motif de la consultation', reason, "Obligatoire. Le motif, les critères et chaque message ouvert sont inscrits au journal d'audit avec votre nom.", required=True) }}
+  {{ f.text('address', 'Adresse ou domaine', c.address or '', 'Expéditeur ou destinataire.', placeholder='jean@exemple.fr') }}
+  {{ f.text('subject', "Mots de l'objet", c.subject or '') }}
+  <div class="ar-dates">{{ f.text('from', 'Du', c.from or '', type='date') }}{{ f.text('to', 'Au', c.to or '', type='date') }}
+  {{ f.select('direction', 'Sens', [('', 'Reçus et envoyés'), ('in', 'Reçus'), ('out', 'Envoyés')], c.direction or '') }}</div>
+  {{ f.check('gaps', 'Trous seulement (messages livrés sans copie)', c.gaps) }}
+  <div class="actions"><button type="submit" class="primary">{{ icon('search') }}Rechercher</button></div>
+</form>
+{% if result %}
+{% for u in result.unreadable %}<div class="banner error" role="alert">{{ u }}</div>{% endfor %}
+{% if result.truncated %}<div class="banner warning" role="status">Tous les résultats ne sont pas affichés : réduisez la période ou précisez les critères.</div>{% endif %}
+{% if result.results %}
+<form method="post" action="{{ url_for('archive_export') }}" id="ar-export">{{ f.csrf() }}{{ carry() }}</form>
+<section class="card tablecard"><div class="scroll"><table class="list">
+  <thead><tr><th><span class="sr-only">Choisir</span></th><th>Date</th><th>Expéditeur</th><th>Destinataires</th><th>Objet</th><th>Taille</th><th></th></tr></thead>
+  <tbody>{% for m in result.results %}<tr>
+    <td><input type="checkbox" name="ref" value="{{ m.seg }}/{{ m.id }}" form="ar-export" aria-label="Choisir ce message"></td>
+    <td class="nowrap num">{{ m.t|timestamp }}</td><td class="addr">{{ m.from or '(aucun)' }}</td>
+    <td class="addr">{{ m.rcpts|join(', ') }}{% if m.rcpt_count > m.rcpts|length %} et {{ m.rcpt_count - m.rcpts|length }} autre(s){% endif %}</td>
+    <td>{% if m.kind == 'gap' %}<span class="pill risk-high">Sans copie</span> {{ m.reason }}{% else %}{{ m.subject or '(sans objet)' }}{% if m.action == 'quarantine' %} <span class="pill warn">Quarantaine</span>{% endif %}{% endif %}</td>
+    <td class="num nowrap">{% if m.size %}{{ m.size|size }}{% endif %}</td>
+    <td><form method="post" action="{{ url_for('archive_message') }}">{{ f.csrf() }}{{ carry() }}<input type="hidden" name="ref" value="{{ m.seg }}/{{ m.id }}"><button type="submit" class="small-btn">{{ icon('eye') }}Ouvrir</button></form></td>
+  </tr>{% endfor %}</tbody></table></div></section>
+<div class="actions"><button type="submit" form="ar-export">{{ icon('download') }}Exporter la sélection</button>
+  <button type="submit" form="ar-export" name="all" value="on">{{ icon('download') }}Exporter tous les résultats</button></div>
+<p class="muted small">L'export contient les messages d'origine en clair, leurs empreintes et de quoi les vérifier sans l'appliance. Il est effacé de l'appliance au bout d'une heure.</p>
+{% else %}<section class="card empty">{{ icon('archive') }}<p>Aucun message archivé ne correspond à ces critères.</p></section>{% endif %}
+{% endif %}
+{% endblock %}
