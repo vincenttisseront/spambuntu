@@ -6,8 +6,8 @@
 {% for e in errors %}<div class="banner error" role="alert">{{ e }}</div>{% endfor %}
 {% if notice %}<div class="banner warning" role="status">{{ notice }}</div>{% endif %}
 <div class="ad-page-bar">
-  <p class="muted">Toutes les machines s'administrent d'ici. Le courrier, lui, reste sur chacune.</p>
-  {% if can('config.write') %}<a class="btn primary" href="{{ url_for('nodes_add') }}">{{ icon('plus') }}Ajouter un nœud</a>{% endif %}
+  <p class="muted">Toutes les machines de cette installation, administrées depuis cette console.</p>
+  {% if can('config.write') and (rows|length > 1 or errors) %}<a class="btn primary" href="{{ url_for('nodes_add') }}">{{ icon('plus') }}Ajouter un nœud</a>{% endif %}
 </div>
 <div class="card tablecard scroll">
   <table class="list activity nd-list">
@@ -17,7 +17,7 @@
       <tr>
         <td data-label="Nom"><strong>{{ r.name }}</strong></td>
         <td data-label="Rôle">{{ r.role }}</td>
-        <td data-label="Adresse" class="mono">{{ r.address }}</td>
+        <td data-label="Adresse"><span class="mono">{{ r.address }}</span></td>
         <td data-label="Version">{{ r.version or 'inconnue' }}</td>
         <td data-label="État"><span><span class="pill {{ r.level }}">{{ r.state }}</span></span></td>
         <td data-label="Dernière nouvelle">{% if loop.first %}cette machine{% elif r.seen %}<span title="{{ r.seen|timestamp }}">il y a {{ (now - r.seen)|duration }}</span>{% else %}jamais{% endif %}</td>
@@ -32,7 +32,7 @@
 <section class="card empty">
   {{ icon('server') }}
   <p>Cette passerelle est seule pour l'instant. Ajoutez un nœud Boîtes pour héberger les comptes de messagerie, ou un sandbox pour ouvrir les pièces jointes à l'abri.</p>
-  {% if can('config.write') %}<a class="btn" href="{{ url_for('nodes_add') }}">{{ icon('plus') }}Ajouter un nœud</a>{% endif %}
+  {% if can('config.write') %}<a class="btn primary" href="{{ url_for('nodes_add') }}">{{ icon('plus') }}Ajouter un nœud</a>{% endif %}
 </section>
 {% endif %}
 {% endblock %}

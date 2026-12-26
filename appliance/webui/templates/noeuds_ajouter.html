@@ -30,7 +30,8 @@
   {% if role == 'boites' %}<p class="muted small">Domaines accordés d'avance : {{ code.domains|join(', ') or 'aucun, vous les accorderez dans la page du nœud' }}.</p>{% endif %}
 </section>
 {% else %}
-<nav class="sm-choices" aria-label="Rôle de la nouvelle machine">
+<p id="nd-role">Que fera la nouvelle machine ?</p>
+<nav class="sm-choices" aria-labelledby="nd-role">
   <a class="sm-choice{{ ' active' if role == 'boites' }}" href="{{ url_for('nodes_add', role='boites') }}"{% if role == 'boites' %} aria-current="true"{% endif %}><strong>Boîtes aux lettres</strong><span>Comptes, webmail, agendas et contacts de vos utilisateurs.</span></a>
   <a class="sm-choice{{ ' active' if role == 'sandbox' }}" href="{{ url_for('nodes_add', role='sandbox') }}"{% if role == 'sandbox' %} aria-current="true"{% endif %}><strong>Sandbox</strong><span>Ouvre les pièces jointes suspectes dans des machines jetables, à l'écart du courrier.</span></a>
 </nav>
@@ -42,8 +43,8 @@
     <li><strong>Démarrez-la sur l'ISO « Boîtes »</strong> et choisissez « Installer Spambuntu Boites ». Donnez-lui une adresse IPv4 fixe.</li>
   </ol>
 </section>
-<form method="post" action="{{ url_for('nodes_pair') }}" class="card form">{{ f.csrf() }}<input type="hidden" name="role" value="boites">
-  <h2>Générez son code</h2>
+<form method="post" action="{{ url_for('nodes_pair') }}" class="card form">{{ f.csrf() }}
+  <h2>Générez son code</h2><input type="hidden" name="role" value="boites">
   <p>Le code relie la machine à cette passerelle : le courrier des domaines que vous accordez lui est confié, et elle n'envoie qu'au nom de ces domaines.</p>
   {{ f.lines('domains', 'Domaines accordés', typed.domains or [], 'Un par ligne. Un domaine déjà protégé sera dirigé vers ce nœud. Laissez vide pour choisir ensuite, dans sa page.', 3, 'exemple.fr') }}
   {{ f.text('address', 'Adresse IPv4 du nœud (facultatif)', typed.address or '', 'Si vous l\'indiquez, le code ne marche que depuis cette adresse.', placeholder='10.0.0.5', mono=True) }}
@@ -59,8 +60,8 @@
     <li><strong>Vérifiez-la</strong> avec <code>sudo spambuntu-sandbox check</code>.</li>
   </ol>
 </section>
-<form method="post" action="{{ url_for('nodes_pair') }}" class="card form">{{ f.csrf() }}<input type="hidden" name="role" value="sandbox">
-  <h2>Générez son code</h2>
+<form method="post" action="{{ url_for('nodes_pair') }}" class="card form">{{ f.csrf() }}
+  <h2>Générez son code</h2><input type="hidden" name="role" value="sandbox">
   {% if closed %}<div class="banner warning" role="status"><strong>La détonation est désactivée :</strong> la passerelle n'écoute pas les sandbox. <a href="{{ url_for('sandbox_settings') }}">Activez-la</a>, puis revenez ici.</div>
   {% else %}<p>Le code relie la machine à cette passerelle, qui lui confiera les pièces jointes à ouvrir.</p>{% endif %}
   {% if grant %}<p class="muted small">Un code est déjà en attente jusqu'à {{ (grant.expires | timestamp)[-5:] }}. En générer un autre l'annule.</p>{% endif %}

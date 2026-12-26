@@ -157,6 +157,9 @@ def register(app, kit):
         data, node = find(ident)
         if node is None:
             return kit.no_store(render_template("noeud.html", active="nodes", n=None, error=data.get("error") or "Le programme des nœuds ne répond pas."))
+        for p in node["problems"]:                  # la page parle déjà de ce nœud : son nom n'est utile que dans une alerte
+            title = p["title"].removeprefix(f"Nœud Boîtes {node['name']} : ")
+            p["title"] = title[:1].upper() + title[1:]
         return kit.no_store(render_template("noeud.html", active="nodes", n=node, error=data.get("error"), units=nodes.UNITS, certificates=nodes.CERTIFICATES,
                                             update=update_of(node), updates=UPDATES, state=box_state(node), label=upd.version_label, now=time.time(),
                                             gateway_version=upd.version_label(str(data.get("version") or kit.version))))

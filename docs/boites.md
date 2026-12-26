@@ -115,12 +115,14 @@ Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md).
 - Console : le tableau de bord lit `/var/lib/spambuntu/boxes/backup-status.json` (écrit par root) ; alerte après 48 heures. Aucune action.
 
 ## Console (lot 4)
-- `webui/boites.py` (blueprint `boites`, gabarits `boites_*.html`) n'est chargé que si le rôle vaut `boxes`, avec les pages communes de
-  `BOXES_PAGES` (app.py) : Administrateurs (rôles, double authentification, règles d'accès), Journal d'audit, Mon compte, Mises à jour.
-  Les autres pages de la passerelle n'y sont pas chargées. Une nouvelle page du nœud va dans ce blueprint, avec `kit.require`.
+- Une fois le nœud appairé, ces pages s'ouvrent dans la console de la passerelle, sous `/boites/<nœud>` ([console unique](noeuds.md)). Celle du nœud sert de
+  secours : son tableau de bord renvoie vers la passerelle.
+- `webui/boites.py` (blueprint `boites`, gabarits `boites_*.html`) sert les deux consoles. Tout accès passe par le nœud de la requête (`webui/boites_noeud.py`) : `Local`
+  ici, `Remote` sur la passerelle. Sur le nœud, elles s'ajoutent aux pages communes de `BOXES_PAGES` (app.py) : Administrateurs (rôles, double authentification, règles d'accès), Journal d'audit, Mon compte, Mises à jour.
+  Les autres pages de la passerelle n'y sont pas chargées. Une nouvelle page du nœud va dans ce blueprint : [comment faire](developpement.md#une-page-du-nœud-boîtes-des-deux-côtés).
 - Connexion par annuaire LDAP, jetons d'API, alertes et export SIEM n'existent pas sur ce nœud ; son état est transmis à la passerelle s'il est appairé.
 - Chaque modification est inscrite au journal d'audit : adresse du compte, de l'alias ou nom du domaine, jamais de mot de passe ni d'empreinte.
-- Toute modification passe par `change(edit)` : verrou, demande en attente ou configuration installée, validation, dépôt en
+- Toute modification est une modification nommée (`boxes/spambuntu_boxes_edit.py`), appliquée par `Local.edit` : verrou, demande en attente ou configuration installée, validation, dépôt en
   0600, démarrage de l'unité. Une configuration illisible bloque les modifications (elle n'est jamais prise pour vide).
 - systemd ignore un démarrage demandé pendant que l'unité tourne : `apply --from-request` recommence donc tant qu'une
   nouvelle demande est arrivée (pendant 60 s au plus). Il reste un très court instant entre la dernière vérification et
@@ -137,5 +139,6 @@ Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md).
 - Certificat : l'auto-signé de l'installation (10 ans, sans usage « serverAuth ») ne remplit pas les exigences d'iOS
   (825 jours au plus), même approuvé à la main. La page avertit tant que `mail.crt` ou `console.crt` n'est pas reconnu par
   les autorités de la machine pour ce nom d'hôte. Une autorité privée ajoutée à la machine doit aussi l'être au téléphone.
-- Le téléphone doit joindre la console (port 8443) pour télécharger le profil, puis 993, 465 et 443.
+- Le téléphone télécharge le profil sur la console du nœud (port 8443) quand la page est ouverte là, sur le port 443 du nœud quand elle l'est sur la passerelle ;
+  il lui faut ensuite 993, 465 et 443.
 - QR code : `webui/qrsvg.py`, comme la double authentification (paquet `python3-qrcode`), SVG sans style ni script.

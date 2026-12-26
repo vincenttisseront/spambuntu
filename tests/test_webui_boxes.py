@@ -213,6 +213,11 @@ def test_refused_account_keeps_the_form_but_not_the_password(admin, over, messag
     assert not admin.request.exists() and not admin.started
 
 
+def test_the_menu_shows_who_is_connected_not_the_mailbox(admin):
+    foot = admin.get("/comptes/jean@exemple.fr/modifier").split('class="sidebar-foot"')[1].split("</form>")[0]
+    assert "Administrateur" in foot and "Jean" not in foot
+
+
 def test_edit_account_keeps_password_when_empty(admin):
     admin.post("/comptes/jean@exemple.fr/modifier", name="Jean D.", quota_mb="4096", password="", password2="")
     assert by_address(admin.sent()["accounts"], "jean@exemple.fr") == {

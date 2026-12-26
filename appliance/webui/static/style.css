@@ -1391,7 +1391,14 @@ table.list td.addr a:hover { text-decoration: underline; }
 .nd-switch a:hover { border-color: var(--accent); color: var(--text); }
 .nd-switch a.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); font-weight: 500; }
 .nd-list td { font-variant-numeric: tabular-nums; }
+.nd-list .btn { white-space: nowrap; overflow-wrap: normal; }
 .nd-list strong { font-weight: 600; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .list.activity.nd-list td.act { display: block; padding: .5rem 1.25rem .3rem; }
+  .list.activity.nd-list td.act::before { content: none; }
+  .nd-list .btn { min-height: 2.75rem; padding: .5rem 1.1rem; font-size: .9rem; }
+}
+.nd-state .problems, .nd-state .revoke { margin-bottom: 1rem; }
 .nd-command { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: space-between; margin: .75rem 0; padding: .8rem .95rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
 .nd-command code { flex: 1 1 18rem; min-width: 0; font-size: .95rem; line-height: 1.6; overflow-wrap: anywhere; user-select: all; }
 .nd-wait { display: flex; gap: .7rem; align-items: flex-start; margin: 1rem 0; }
@@ -1402,6 +1409,7 @@ table.list td.addr a:hover { text-decoration: underline; }
 @keyframes nd-pulse { 50% { opacity: .25; } }
 .nd-tips { margin: 0; padding-left: 1.2rem; max-width: 80ch; }
 .nd-tips li { margin: .4rem 0; }
+.card.empty .btn .icon { width: 1rem; height: 1rem; }
 .nd-moved { display: flex; flex-wrap: wrap; gap: .75rem 1rem; align-items: center; }
 .nd-moved > div { flex: 1 1 20rem; }
 .nd-moved p { margin: .15rem 0 0; overflow-wrap: anywhere; }

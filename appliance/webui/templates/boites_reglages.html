@@ -8,7 +8,7 @@
 {% if error %}<div class="banner error" role="alert" tabindex="-1" data-autofocus>{{ error }}</div>{% endif %}
 <form method="post" action="{{ url_for('boites.settings_save') }}" class="card form">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <h2>Nœud Boîtes</h2>
+  <h2>{{ "Nom d'hôte" if noeud.remote else 'Nœud Boîtes' }}</h2>
   <div class="grid">
     <label>Nom d'hôte de messagerie<input name="hostname" value="{{ cfg.hostname }}" placeholder="boites.exemple.fr" maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
     {% if not link and not noeud.remote %}<label>Passerelle antispam (nom ou IPv4)<input name="gateway" value="{{ cfg.gateway }}" placeholder="10.0.0.2" maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false"></label>{% endif %}
@@ -16,7 +16,7 @@
   <p class="muted small">Le nom d'hôte est celui que les ordinateurs et les mobiles utilisent pour se connecter.{% if not noeud.remote %}
     Tout le courrier entre et sort par la passerelle : tant qu'elle n'est pas renseignée, le port 25 reste fermé et le
     courrier sortant attend.{% if not link %} L'appairage ci-dessous la renseigne pour vous.{% endif %}{% endif %}</p>
-  <div class="actions"><button type="submit" class="primary">Appliquer</button></div>
+  <div class="actions"><button type="submit" class="primary">{{ "Enregistrer le nom d'hôte" if noeud.remote else 'Appliquer' }}</button></div>
 </form>
 
 {% if noeud.remote %}

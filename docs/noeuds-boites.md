@@ -3,9 +3,11 @@
 L'appairage remplace les réglages faits à la main des deux côtés (page Messagerie de la passerelle, page Réglages du nœud).
 
 ## En une étape
-1. Console de la passerelle, **Nœuds Boîtes** : indiquez les domaines accordés (et, si vous voulez, l'adresse IPv4 du nœud), puis **Générer un code**.
-2. Console du nœud, **Réglages**, **Appairer avec la passerelle** : adresse de la passerelle et code.
-   En ligne de commande : `sudo spambuntu-boxes-link pair --gateway 10.0.0.2 --code XXXX-…`
+1. Console de la passerelle, **Nœuds**, **Ajouter un nœud**, **Boîtes aux lettres** : indiquez les domaines accordés (et, si vous voulez, l'adresse IPv4 du nœud), puis **Générer le code**.
+2. Sur le nœud, tapez la commande affichée : `sudo spambuntu-boxes-link pair --gateway 10.0.0.2 --code XXXX-…` La page de la passerelle annonce l'arrivée du nœud toute seule.
+   Ou, dans la console du nœud : **Réglages**, **Appairer avec la passerelle**.
+
+Ensuite, tout se règle dans la console de la passerelle, rubrique **Boîtes aux lettres** : [console unique](noeuds.md).
 
 Le code est valable 15 minutes, une seule fois. Dix codes erronés écartent l'adresse d'où ils viennent, pas les autres. Réseau : ports 8446 et 25 du nœud vers la passerelle, port 25 de la passerelle vers le nœud ; en IPv4 et sans
 traduction d'adresses entre les deux (la passerelle livre à l'adresse d'où vient la demande). Reste à faire : une clé DKIM par domaine, page Authentification.
@@ -19,7 +21,7 @@ traduction d'adresses entre les deux (la passerelle livre à l'adresse d'où vie
 | Nœud | passerelle déclarée : port 25 ouvert pour elle seule, courrier sortant remis à elle |
 
 Un compte ajouté ou supprimé est transmis en quelques secondes, au plus tard à l'annonce suivante (cinq minutes). Un domaine ajouté sur le nœud attend votre accord dans la page
-« Nœuds Boîtes », sauf si vous l'aviez accordé d'avance.
+« Nœuds », puis le nœud, sauf si vous l'aviez accordé d'avance.
 
 La liste ne sert à refuser que si elle a moins d'une heure et contient au moins une adresse du domaine. Sinon la vérification choisie dans
 Connexion SMTP s'applique, et les destinataires déjà connus restent acceptés : leur courrier attend le retour du nœud.
@@ -43,7 +45,7 @@ le nœud (`/etc/spambuntu/link`, root seul) ; TLS 1.3 avec certificats des deux 
 ## Supervision
 Toutes les cinq minutes, le nœud transmet : version, état des services, longueur de la file, disques, date et résultat de la dernière sauvegarde, échéance des
 certificats. `sudo spambuntu-boxes-link show` affiche exactement ce qui part. Jamais de message, d'objet, d'expéditeur, de mot de passe, d'empreinte, de nom de personne ni de texte
-d'erreur. L'état est dans la page Nœuds Boîtes ; les alertes suivent les surveillances et les seuils de la page Alertes et export :
+d'erreur. L'état est dans la page Nœuds ; les alertes suivent les surveillances et les seuils de la page Alertes et export :
 
 | Problème du nœud | Surveillance |
 | --- | --- |

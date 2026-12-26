@@ -634,7 +634,7 @@ def problems(node: dict, limits: dict, now: float) -> list:
     for s in node["services"]:
         if s["state"] in ("failed", "inactive"):
             out.append(("service", s["unit"], "critical" if s["unit"] in ("dovecot.service", "postfix.service") else "warning",
-                        f"{name} : service « {UNITS[s['unit']]} » arrêté", "Voir la console du nœud."))
+                        f"{name} : service « {UNITS[s['unit']]} » arrêté", "Voir la page « Nœuds » de la console."))
     if node["queue"]["waiting"] > limits["queue_max"]:
         out.append(("queue", "length", "warning", f"{name} : {node['queue']['waiting']} messages en attente d'envoi", f"Seuil : {limits['queue_max']}."))
     for d in node["disks"]:
@@ -647,14 +647,14 @@ def problems(node: dict, limits: dict, now: float) -> list:
             out.append(("certificate", c["name"], "critical" if days <= 3 else "warning", f"{name} : certificat ({CERTIFICATES[c['name']]}) {when}", ""))
     backup = node["backup"]
     if backup["state"] == "failed":
-        out.append(("backup", "last", "warning", f"{name} : la dernière sauvegarde a échoué", "Le motif est affiché sur le tableau de bord du nœud."))
+        out.append(("backup", "last", "warning", f"{name} : la dernière sauvegarde a échoué", "Le motif est affiché dans la page de ce nœud, rubrique « Nœuds »."))
     elif now - max(backup["at"], node["created"]) > BACKUP_LATE and backup["state"]:
         out.append(("backup", "last", "warning", f"{name} : aucune sauvegarde réussie depuis plus de 48 heures", ""))
     return out
 
 
 def view(now: float | None = None) -> dict:
-    """Tout ce qu'affiche la page « Nœuds Boîtes ». Ni empreinte de code, ni adresse de destinataire."""
+    """Tout ce qu'affiche la page « Nœuds ». Ni empreinte de code, ni adresse de destinataire."""
     import spambuntu_config as config
     import spambuntu_dkim as dkimkeys
     now, state, mail = now or time.time(), load_state(), mailcfg.load_config()

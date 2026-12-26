@@ -251,6 +251,19 @@ def test_revocation_is_immediate(gateway, server, box, pair):
     assert post["smtpd_restriction_classes"] == ""
 
 
+def test_the_console_menu_only_learns_names(gateway, pair):
+    """Vue lue par la console à chaque page : ni empreinte de certificat, ni domaine, ni code en attente."""
+    view = gateway.root / "console-nodes.json"
+    pair("exemple.fr")
+    (node,) = gateway.state()["nodes"]
+    assert json.loads(view.read_text()) == {"nodes": [{"id": node["id"], "name": node["name"], "address": NODE_IP}]} and stat.S_IMODE(view.stat().st_mode) == 0o640
+    view.unlink()
+    nodes.publish_names(gateway.state())                                         # au démarrage du service, après une restauration
+    assert view.exists()
+    nodes.revoke({"id": node["id"]}, apply=gateway.apply)
+    assert json.loads(view.read_text()) == {"nodes": []}
+
+
 def test_pairing_again_replaces_the_old_entry(gateway, server, box, pair):
     pair("exemple.fr")
     link.forget()
@@ -509,7 +522,8 @@ def test_gateway_page(auth):  # noqa: F811
         calls.append((program, args, json.loads(stdin) if stdin else None))
         return {"list": view, "pair": {"ok": True, "code": "ABCD-EFGH", "expires": 1000, "domains": ["exemple.fr"], "address": ""}}.get(args[0], {"ok": True, "message": "Fait"})
     auth.app.config["TOOL_RUNNER"] = tool
-    page = auth.client.get("/noeuds").get_data(as_text=True)
+    assert f'href="/noeuds/{ident}"' in auth.client.get("/noeuds").get_data(as_text=True)
+    page = auth.client.get(f"/noeuds/{ident}").get_data(as_text=True)
     assert "10.0.0.50" in page and "futur.fr" in page and "Panne" in page and "<b>.fr" not in page and "style=" not in page
     token = csrf(auth.client, "/noeuds")
     post = lambda path, **data: auth.client.post(path, data={**data, "csrf_token": token})  # noqa: E731

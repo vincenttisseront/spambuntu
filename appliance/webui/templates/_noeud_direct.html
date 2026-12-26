@@ -12,7 +12,7 @@
   <h2>Sauvegarde <span class="pill {{ {'ok': 'ok', 'failed': 'error'}.get(live.backup.state, 'warn') }}">{{ {'ok': 'Réussie', 'failed': 'En échec', 'late': 'En retard'}.get(live.backup.state, 'Aucune') }}</span></h2>
   {% if live.backup.state == 'failed' %}<div class="banner error" role="status">Échec du {{ live.backup.at|timestamp }}{% if live.backup.message %} : {{ live.backup.message }}{% endif %}</div>{% endif %}
   <p>{% if live.backup.last %}Dernière sauvegarde réussie le {{ live.backup.last.at|timestamp }}{% if live.backup.last.size %}, {{ live.backup.last.size|size }}{% endif %}.{% else %}Aucune sauvegarde réussie pour l'instant.{% endif %} Le nœud en fait une chaque nuit.</p>
-  {% if live.backup.same_volume %}<p class="muted small">Elle est rangée sur le même disque que le courrier : une panne de ce disque emporterait les deux. Choisissez une autre destination sur le nœud (documentation « Boîtes »).</p>{% endif %}
+  {% if live.backup.same_volume %}<p class="muted small">Elle est rangée sur le même disque que le courrier&nbsp;: une panne de ce disque emporterait les deux. Choisissez une autre destination sur le nœud (documentation « Boîtes »).</p>{% endif %}
   {% if can('config.write') %}<form method="post" action="{{ url_for('nodes_action', ident=n.id, action='sauvegarder') }}">{{ f.csrf() }}<div class="actions"><button type="submit">{{ icon('archive') }}Sauvegarder maintenant</button></div></form>{% endif %}
 </section>
 <section class="card">

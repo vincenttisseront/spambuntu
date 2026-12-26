@@ -470,8 +470,9 @@ def test_add_a_sandbox(desk):
 # ------------------------------------------------------------------ page d'un nœud
 
 def test_node_page_never_waits_for_the_node(one):
-    one.node["row"].update(waiting=[{"name": "neuf.fr", "relay": "10.0.0.9:25"}], problems=[{"severity": "critical", "title": EVIL, "detail": ""}])
+    one.node["row"].update(waiting=[{"name": "neuf.fr", "relay": "10.0.0.9:25"}], problems=[{"severity": "critical", "title": EVIL, "detail": ""}, {"severity": "warning", "title": "Nœud Boîtes boites : panne", "detail": ""}])
     page = one.get(f"/noeuds/{ONE}")
+    assert "Panne" in page and "Nœud Boîtes boites :" not in page
     assert "neuf.fr" in page and "sera remplacé" in page and "<script>alert" not in page and f'data-live="/noeuds/{ONE}/direct"' in page and not one.machines.orders()
     live = one.get(f"/noeuds/{ONE}/direct")
     assert "Sauvegarder maintenant" in live and "console open" in live and "Fermée" in live and "<html" not in live
