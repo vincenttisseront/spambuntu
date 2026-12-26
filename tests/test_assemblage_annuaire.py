@@ -36,4 +36,4 @@ def test_unreadable_directory_sends_no_truncated_list(tree):
 
 def test_a_directory_sync_triggers_a_new_announcement():
     unit = (ROOT / "appliance/systemd/spambuntu-boxes-link.path").read_text()
-    assert f"PathChanged={identity.SOURCE_PATH.as_posix()}\n" in unit
+    assert f"PathChanged={identity.SOURCE_PATH.as_posix()}\n" in unit and "PathChanged=/etc/spambuntu/sharing.json\n" in unit

@@ -61,6 +61,7 @@ RECIPIENTS, DOMAINS, STRIP, CLIENTS = (f"{POSTFIX}/{n}" for n in ("node_recipien
 HEAD = "# Géré par Spambuntu : ne pas modifier\n"
 UNITS = {"dovecot.service": "Lecture du courrier (Dovecot)", "postfix.service": "Transport du courrier (Postfix)", "sogo.service": "Webmail et agendas (SOGo)",
          "nginx.service": "Accès web (nginx)", "postgresql.service": "Base de données (PostgreSQL)", "spambuntu-boxes-cache.service": "Cache du webmail",
+         "spambuntu-boxes-policy.service": "Contrôle des envois (partage)",
          "spambuntu-webui.service": "Console du nœud"}
 DISKS = ("/", "/var", "/var/vmail", "/var/spool/postfix")            # ceux que le nœud annonce (boxes/spambuntu_boxes_link.py)
 UNIT_STATES = ("active", "activating", "reloading", "deactivating", "inactive", "failed")

@@ -37,6 +37,7 @@ from kit import changed_fields
 UNIT = "spambuntu-boxes-apply.service"
 SERVICES = (("dovecot", "Lecture du courrier (Dovecot)"), ("postfix", "Transport du courrier (Postfix)"),
             ("sogo", "Webmail, agendas et contacts (SOGo)"), ("nginx", "Accès web sécurisé (nginx)"))
+SHARING = ("spambuntu-boxes-policy", "Contrôle des envois partagés")     # affiché quand le partage sert : sans lui, plus aucun compte n'envoie
 MAIL_DIR = "/var/vmail"
 BACKUP_LATE = 48 * 3600     # sauvegarde quotidienne : au-delà, la dernière réussie est trop ancienne
 STUCK_AFTER = 20        # secondes : une application dure bien moins ; au-delà, proposer de la relancer
@@ -47,7 +48,7 @@ STUCK_AFTER = 20        # secondes : une application dure bien moins ; au-delà,
 def service_states() -> dict:
     """État des services (lecture seule, sans privilège). Un état inconnu n'est jamais présenté comme une panne."""
     states = {}
-    for unit, _ in SERVICES:
+    for unit, _ in (*SERVICES, SHARING):
         try:
             res = subprocess.run(["/usr/bin/systemctl", "is-active", unit], capture_output=True, text=True, timeout=5, check=False)
             states[unit] = res.stdout.strip() or "unknown"
@@ -229,7 +230,7 @@ def dashboard(check: dict):
     return render_template("boites_index.html", active="index", check=check, cfg=cfg, active_count=active, steps=steps,
                            ready=all(done for _, done, _ in steps), quota_total=sum(a["quota_mb"] for a in cfg["accounts"]),
                            services=[(label, states.get(unit, "unknown")) for states in (current_app.config["SERVICE_STATES"](),)
-                                     for unit, label in SERVICES],
+                                     for unit, label in (*SERVICES, *([SHARING] if boites_partage.in_use() else []))],
                            disk=disk_usage(), backup=backup_state(), apply=apply_state(), link=boites_liaison.link_state())
 
 

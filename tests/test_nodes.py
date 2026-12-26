@@ -472,7 +472,7 @@ def test_real_report_contains_no_mail_data(tmp_path, monkeypatch):
     text = json.dumps(data)
     assert not re.search(r"@|jean|Jean|ARGON|secret", text) and set(data) == {"version", "domains", "services", "queue", "disks", "backup", "certificates"}
     clean = nodes.clean_report(data)
-    assert clean["disks"] == data["disks"] and len(clean["services"]) == len(link.UNITS) and set(link.UNITS) == set(nodes.UNITS)
+    assert clean["disks"] == data["disks"] and len(clean["services"]) == len(link.UNITS) and {*link.UNITS, "spambuntu-boxes-policy.service"} == set(nodes.UNITS)
     assert link.SERVER_NAME == nodes.SERVER_NAME and link.PORT == nodes.PORT
     assert link.recipients(boxes.validate(BOXES), ["autre.fr"]) == ["zoe@autre.fr"]
 

@@ -53,6 +53,13 @@ def marked(cfg: dict) -> dict:
         return cfg
 
 
+def in_use() -> bool:
+    try:
+        return sharing.active(sharing.load(path_of))
+    except boxcfg.BoxesError:
+        return True
+
+
 def access_of(member: dict) -> str:
     return ("write" if member["write"] else "read") + ("-send" if member["send"] else "")
 

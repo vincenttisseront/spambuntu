@@ -204,6 +204,7 @@ def test_life_of_a_shared_box(tree):
     policy = json.loads(tree.p(sharing.POLICY_PATH).read_text())
     assert policy["shared"] == {"ventes@ex.fr": ["bob@ex.fr"]} and "ventes@ex.fr" not in policy["accounts"]
     assert any("socketmap:unix:private/spambuntu-partage:expediteurs" in " ".join(c) for c in tree.calls)
+    assert ["doveadm", "mailbox", "status", "-u", "ventes@ex.fr", "messages", "INBOX"] in tree.calls        # visible avant son premier message
     for bad in ({"address": "ventes@ex.fr", "create": "new"}, {"address": "bob@ex.fr", "create": "new"}, {"address": "rien@ex.fr"}, {"address": "rien@ex.fr", "create": "convert"},
                 {"address": "info@ex.fr", "create": "new"}, {"address": "x@ailleurs.fr", "create": "new"}, {"address": "ventes@ex.fr", "members": [member("faute@ex.fr")]},
                 {"address": "bob@ex.fr", "create": "convert"}):

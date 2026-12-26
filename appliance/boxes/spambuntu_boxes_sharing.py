@@ -584,6 +584,8 @@ def settle(before: str, after: str, run) -> None:
     for address in sorted(set(shared) - set(previous)):
         # Compte devenu boîte partagée : les partages accordés par son ancien titulaire ne valent plus.
         _clear_folders(address, run)
+        # Une boîte qui n'a encore rien reçu n'existe pas sur le disque : ses membres ne la verraient pas.
+        run(["doveadm", "mailbox", "status", "-u", address, "messages", "INBOX"])
         run(["doveadm", "acl", "recalc", "-u", address])
     follow(before, after, shared, previous, run)
     if settings["enabled"] and not (SHARE_DIR / "partages.db").exists():       # index absent d'une sauvegarde : refait d'après les droits
@@ -728,13 +730,13 @@ def op_shared_save(state: dict, args: dict) -> str:
 
 
 def op_shared_remove(state: dict, args: dict) -> str:
-    """La boîte et ses messages restent : elle redevient un compte, désactivé."""
+    """La boîte et ses messages restent : elle redevient un compte, désactivé. Un compte de l'annuaire retrouve l'état qu'il y a."""
     address = _address(_fields(args, {"address": ""}, "Boîte partagée")["address"], "Adresse")
     state["settings"]["shared"].remove(_find(state["settings"]["shared"], address, "boîte partagée"))
-    for account in state["cfg"]["accounts"]:
-        if account["address"] == address:
-            account["enabled"] = False
-    return f"{address} n'est plus partagée : ses messages sont gardés dans un compte désactivé"
+    local = [a for a in state["cfg"]["accounts"] if a["address"] == address]
+    for account in local:
+        account["enabled"] = False
+    return f"{address} n'est plus partagée : ses messages sont gardés dans un compte {'désactivé' if local else 'ordinaire, régi par l’annuaire'}"
 
 
 def op_list_save(state: dict, args: dict) -> str:
