@@ -40,8 +40,12 @@ liens, bannières et résumé sont désactivés ; l'analyse des liens et le cont
 | --- | --- | --- |
 | Passerelle | ISO, « Installer Spambuntu » | 4 processeurs, 6 à 8 Go de mémoire, 60 Go de disque |
 | Sandbox (facultatif) | même ISO, « Installer Spambuntu Sandbox » | 4 processeurs, 6 Go, virtualisation matérielle exposée |
-| Boîtes (facultatif, en préparation) | ISO « Boîtes » (Ubuntu 26.04), « Installer Spambuntu Boites » | comptes, webmail, agendas et contacts derrière la passerelle : [boîtes](docs/boites.md) |
+| Boîtes (facultatif) | ISO « Boîtes » (Ubuntu 26.04), « Installer Spambuntu Boites » | 4 processeurs, 8 Go, 100 Go ou plus selon le courrier : comptes, webmail, agendas, contacts ([boîtes](docs/boites.md)) |
 | IA (facultatif) | un serveur Ollama à vous, joint en HTTPS | selon le modèle, un GPU en pratique |
+
+**La passerelle est le nœud principal.** Installez-la d'abord : sa console, `https://<passerelle>:8443`, administre ensuite toutes les
+autres machines. Pour en ajouter une, installez-la, puis ouvrez **Nœuds > Ajouter un nœud** : la page donne un code et la commande à
+taper sur la nouvelle machine. Ordre conseillé : passerelle, Boîtes, DNS, puis sandbox. Voir [nœuds](docs/noeuds.md).
 
 Le découpage actuel et la suite prévue sont décrits dans [docs/architecture.md](docs/architecture.md).
 
@@ -135,7 +139,7 @@ Dans les deux cas, l'installation se déroule ainsi :
 Seul un administrateur change la source, et le programme root vérifie sa session. L'adresse du dépôt se change uniquement en root, dans
 `/etc/spambuntu/update.conf`.
 
-### Appliance déjà installée (0.4.0-rc.1 ou plus ancienne, ISO de la 0.4.0 sans cette fonction)
+### Appliance déjà installée (0.4.0 ou plus ancienne)
 
 Ces versions ne connaissent que les releases signées. Pour suivre une branche sans refaire d'ISO, lancez une fois sur la machine (passerelle ou nœud Boîtes) :
 
@@ -168,21 +172,22 @@ En ligne de commande, avec les mêmes garanties : `spambuntu-update check | appl
 
 ## Publier une version
 
-Décrivez les changements dans `CHANGELOG.md`, section `## [0.4.0] - AAAA-MM-JJ` : la console affiche ce texte avant l'installation.
+Décrivez les changements dans `CHANGELOG.md`, section `## [Non publié]` : la console affiche ce texte avant l'installation, et
+`publier.ps1` donne à la section le numéro de la version.
 
 **Depuis Windows, sans GitHub Actions** (Docker Desktop et git suffisent) :
 
 ```powershell
 .\tools\publier.ps1 -Essai             # construit et signe, n'envoie rien
-.\tools\publier.ps1 -Version 0.4.0     # change VERSION, committe, pousse la branche, signe et publie la release
+.\tools\publier.ps1 -Version 0.5.0     # change VERSION, committe, pousse la branche, signe et publie la release
 ```
 
 La clé de signature reste sur votre poste (`~/.spambuntu-signing`). La release n'est visible qu'une fois ses fichiers envoyés et
 vérifiés. Derrière un proxy qui inspecte le HTTPS, ajoutez `-CaCert C:\chemin\proxy.pem`.
 
-**Avec GitHub Actions** (secret `UPDATE_SIGNING_KEY`) : `tools/release.sh 0.4.0`, puis `git push origin main --follow-tags`.
+**Avec GitHub Actions** (secret `UPDATE_SIGNING_KEY`) : `tools/release.sh 0.5.0`, puis `git push origin main --follow-tags`.
 
-Une préversion (`0.4.0-rc.2`) n'est proposée qu'aux appliances où « Proposer aussi les préversions » est coché (`channel = beta`).
+Une préversion (`0.5.0-rc.1`) n'est proposée qu'aux appliances où « Proposer aussi les préversions » est coché (`channel = beta`).
 Pour obliger les appliances à passer par une version intermédiaire (migration lourde), mettez-la dans `MIN_FROM_VERSION` avant de publier.
 
 ## Sécurité

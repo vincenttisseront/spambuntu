@@ -88,7 +88,7 @@ dans=()
 if [ "$NET" != user ]; then           # la machine virtuelle est branchée sur le réseau du banc de la passerelle
     dans=(nsenter -t "$PID" -n)
     "${dans[@]}" sh -c 'ip link del vm0 2>/dev/null; ip tuntap add vm0 mode tap && ip addr add 10.77.0.1/24 dev vm0 && ip link set vm0 up'
-    "$REPO/tools/bench/bench.sh" exec "$3" sh -c 'pkill -f vm_passerelle.py; setsid python3 /bench/vm_passerelle.py > /bench/vm_passerelle.out 2>&1 < /dev/null &'
+    "$REPO/tools/bench/bench.sh" exec "$3" sh -c 'nc -z 10.77.0.1 8098 || setsid python3 /bench/vm_passerelle.py > /bench/vm_passerelle.out 2>&1 < /dev/null &'
 fi
 accel=tcg,thread=multi; cpu=max; [ ! -w /dev/kvm ] || { accel=kvm; cpu=host; }
 code=0

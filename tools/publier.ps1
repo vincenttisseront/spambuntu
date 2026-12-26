@@ -6,7 +6,7 @@
   dans leur console, page Mises a jour. Il faut Docker Desktop, git, et un compte git autorise a pousser sur le depot.
 .EXAMPLE
   .\tools\publier.ps1                       # publie la version du fichier VERSION
-  .\tools\publier.ps1 -Version 0.4.0        # change VERSION, committe, pousse la branche, puis publie
+  .\tools\publier.ps1 -Version 0.5.0        # change VERSION, committe, pousse la branche, puis publie
   .\tools\publier.ps1 -Essai                # construit et signe sans rien envoyer
 #>
 param(
@@ -31,11 +31,16 @@ if (Invoke-Repo status --porcelain --untracked-files=no) { Fail "Des modificatio
 $file = Join-Path $repo 'VERSION'
 if ($Version) {
     if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Fail "Version invalide : $Version (attendu 0.4.0 ou 0.4.0-rc.2)." }
-    if ($Version -ne (Get-Content $file -Raw).Trim()) {
-        [IO.File]::WriteAllText($file, "$Version`n")
-        Invoke-Repo add VERSION
-        Invoke-Repo commit -q -m "Version $Version"
+    # La section << Non publie >> du CHANGELOG prend le numero de la version. ReadAllText et WriteAllText : UTF-8 sans BOM, meme sous PowerShell 5.1.
+    $log = Join-Path $repo 'CHANGELOG.md'
+    $text = [IO.File]::ReadAllText($log)
+    if (-not $text.Contains("## [$Version]")) {
+        $text = [regex]::new('(?m)^## \[Non publi.\]').Replace($text, "## [$Version] - $(Get-Date -Format 'yyyy-MM-dd')", 1)
+        [IO.File]::WriteAllText($log, $text)
     }
+    [IO.File]::WriteAllText($file, "$Version`n")
+    Invoke-Repo add VERSION CHANGELOG.md
+    if (Invoke-Repo status --porcelain --untracked-files=no) { Invoke-Repo commit -q -m "Version $Version" }
 }
 $current = (Get-Content $file -Raw).Trim()
 $branch = (Invoke-Repo rev-parse --abbrev-ref HEAD).Trim()

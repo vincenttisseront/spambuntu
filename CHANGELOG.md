@@ -12,6 +12,16 @@ console web de l'appliance au moment de proposer la mise à jour.
 - La page d'un nœud lance sa sauvegarde et sa mise à jour, et ouvre ou ferme sa propre console, qui sert de secours.
 - La mise à jour de la passerelle installe un paquet Ubuntu de plus : `python3-argon2`.
 
+### Mises à jour sans ISO
+- La console peut suivre **les dernières modifications d'une branche du dépôt** : liste des modifications, installation en un clic,
+  retour automatique si la nouvelle version ne démarre pas. Ce code n'est pas signé : le choix est désactivé d'origine et réservé
+  aux administrateurs. Les versions publiées et signées restent le réglage par défaut.
+- Les **workers du sandbox** suivent la version de la passerelle : ils la reçoivent par leur canal chiffré, sans accès à internet.
+- Le **nœud Boîtes** la suit aussi, quand vous le demandez ou de lui-même.
+- Après une coupure de courant en pleine installation, la version précédente est rétablie au démarrage.
+- `tools/publier.ps1` publie une version signée depuis Windows, sans GitHub Actions.
+- Une appliance plus ancienne passe à cette version sans ISO : voir « Appliance déjà installée » dans le README.
+
 ### Nœud Boîtes
 - **Migration depuis grommunio** : un script à lancer sur l'ancien serveur, puis une page « Migration » dans la console. Sont
   repris les comptes avec leur mot de passe, les alias, le courrier (dossiers, drapeaux, dates), les agendas, les tâches et les
@@ -73,16 +83,6 @@ utilisateurs et une console où tout se règle.
 - **Portail** : messages retenus, expéditeurs sûrs et bloqués, préférences ; accès par lien personnel signé.
 - **Signalements** : tri des messages signalés par les utilisateurs, avec apprentissage.
 - **Menaces** : personnes les plus visées, campagnes, alertes après livraison, efficacité des moteurs, export STIX.
-
-### Mises à jour sans ISO
-- La console peut suivre **les dernières modifications d'une branche du dépôt** : liste des modifications, installation en un clic,
-  retour automatique si la nouvelle version ne démarre pas. Ce code n'est pas signé : le choix est désactivé d'origine et réservé
-  aux administrateurs. Les versions publiées et signées restent le réglage par défaut.
-- Les **workers du sandbox** suivent la version de la passerelle : ils la reçoivent par leur canal chiffré, sans accès à internet.
-- Le **nœud Boîtes** se met à jour depuis sa propre console, de la même façon.
-- Après une coupure de courant en pleine installation, la version précédente est rétablie au démarrage.
-- `tools/publier.ps1` publie une version signée depuis Windows, sans GitHub Actions.
-- Une appliance plus ancienne passe à cette version sans ISO : voir « Appliance déjà installée » dans le README.
 
 ### Messagerie et administration
 - **Connexion SMTP** : profils, filtre d'entrée, limites, liste grise, contrebande SMTP neutralisée, routage avec secours, relais

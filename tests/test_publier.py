@@ -3,6 +3,7 @@ import http.server
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -191,7 +192,14 @@ echo "$*" > {tmp_path}/docker; for a in "$@"; do case "$a" in *:/src.tar:ro) mkd
     assert "session=[]" in run()
     assert sorted(p.relative_to(got).as_posix() for p in got.rglob("*") if p.is_file()) == [".gitignore", "VERSION", "appliance/a.txt", "tools/publier.ps1"]
     assert "ghp_secret" not in (tmp_path / "docker").read_text() and "refs/heads/main" in (tmp_path / "push").read_text() and not list((repo / "dist").iterdir())
+    (repo / "CHANGELOG.md").write_text("# Notes\n\n## [Non publié]\n- é\n\n## [0.4.0] - 2026-12-25\n", encoding="utf-8")
+    for cmd in (["add", "CHANGELOG.md"], ["commit", "-qm", "notes"], ["config", "user.name", "t"], ["config", "user.email", "t@example.invalid"]):
+        subprocess.run([*git, *cmd], check=True)
+    assert "session=[]" in run("-Version 0.5.0")
+    notes = (repo / "CHANGELOG.md").read_bytes().decode("utf-8")                       # la section prend le numéro de la version, sans BOM ni accent abîmé
+    assert re.fullmatch(r"# Notes\n\n## \[0\.5\.0\] - \d{4}-\d\d-\d\d\n- é\n\n## \[0\.4\.0\] - 2026-12-25\n", notes) and (got / "VERSION").read_text() == "0.5.0\n"
+    assert subprocess.run([*git, "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True, check=True).stdout == ""
     out = run("-CaCert /absent.pem")
     assert "refus" in out and "session=[]" in out
     subprocess.run([*git, "checkout", "-q", "--detach"], check=True)
-    assert "Aucune branche active" in run() and (tmp_path / "push").read_text().count("\n") == 1
+    assert "Aucune branche active" in run() and (tmp_path / "push").read_text().count("\n") == 2

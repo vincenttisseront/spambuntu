@@ -8,9 +8,19 @@ La passerelle est le nœud principal. On l'installe d'abord, puis on ajoute les 
 | Boîtes | code, saisi une fois sur le nœud | comptes, alias, domaines, réglages, reprise grommunio, sauvegarde, état, mises à jour |
 | Sandbox | code, saisi une fois sur le worker | état, mises à jour (il n'a pas de console) |
 
+## Ajouter une machine
+1. Installez-la depuis son ISO, avec une adresse IP fixe.
+2. Console de la passerelle, **Nœuds > Ajouter un nœud** : choisissez son rôle. Pour un nœud Boîtes, indiquez les domaines qu'il hébergera.
+3. Tapez sur la nouvelle machine la commande affichée. La page annonce son arrivée.
+
+Ports à ouvrir vers la passerelle : 8446 et 25 (Boîtes), 8444 (Sandbox). De la passerelle vers le nœud Boîtes : 25.
+
+## Avec une seule adresse IP publique
+Dirigez le port 25 vers la passerelle ; 443, 465, 587 et 993 vers le nœud Boîtes. Gardez les consoles (8443) sur le réseau interne.
+
 Les postes et les téléphones, eux, joignent toujours le nœud Boîtes (443, 465, 587, 993) : seule l'administration est regroupée.
 
-## Contrat entre les chantiers
+## Pour les développeurs : le contrat
 
 ### Principes
 1. **Les pages viennent de la passerelle.** Le nœud ne renvoie que des données (JSON) : un nœud compromis peut mentir sur son contenu, pas injecter une page ou un script dans la console de la passerelle.

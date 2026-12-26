@@ -8,7 +8,7 @@ Quatre rôles peuvent être sur des machines différentes.
 | --- | --- | --- |
 | Passerelle et gestion | Postfix, Rspamd, Redis, ClamAV, moteurs Spambuntu, console, portail, quarantaine, journaux | |
 | Sandbox | worker de détonation, une microVM jetable par fichier | le worker appelle la passerelle, port 8444, TLS avec certificats des deux côtés, appairage par code depuis la console |
-| Boîtes | Dovecot, SOGo, Postfix : comptes, webmail, agendas, contacts, avec sa propre console (Ubuntu 26.04, ISO distincte) | la passerelle lui livre le courrier (port 25) ; il envoie par elle, et elle signe ; appairage par code, port 8446 (voir `docs/noeuds-boites.md`) |
+| Boîtes | Dovecot, SOGo, Postfix : comptes, webmail, agendas, contacts (Ubuntu 26.04, ISO distincte) | la passerelle lui livre le courrier (port 25) ; il envoie par elle, et elle signe ; il l'appelle sur le port 8446 pour recevoir ses ordres, sa version et transmettre son état (voir `docs/noeuds.md`) |
 | IA | un serveur Ollama installé par vous | la passerelle appelle le serveur en HTTPS, avec jeton et autorité de certification privée au besoin |
 
 Un worker peut être ajouté ou retiré sans interruption : plusieurs se partagent la file d'analyse.
@@ -22,8 +22,8 @@ Un worker peut être ajouté ou retiré sans interruption : plusieurs se partage
 
 ## Cible : un nœud par rôle
 
-L'objectif est de séparer aussi la **gestion** (console, quarantaine, journaux, mises à jour) de la **passerelle** (réception et
-analyse), avec une seule ISO et le choix du rôle à l'installation. Rien de cela n'est fait dans la 0.4.0. Le travail à prévoir :
+Toutes les machines s'administrent déjà depuis la passerelle. L'objectif est de séparer aussi la **gestion** (console, quarantaine, journaux, mises à jour) de la **passerelle** (réception et
+analyse), avec une seule ISO et le choix du rôle à l'installation. Le travail à prévoir :
 
 | Sujet | Point de départ dans le code | À construire |
 | --- | --- | --- |
