@@ -364,6 +364,7 @@ def test_firewall_syntax_is_accepted_by_nft(tmp_path):
 def test_firewall_units_can_be_retriggered_and_do_not_loop_at_boot():
     unit = (ROOT / "appliance/systemd/spambuntu-boxes-firewall.service").read_text()
     assert not re.search(r"^RemainAfterExit", unit, re.M)
+    assert "StartLimitIntervalSec=0" in unit                                # la passerelle ouvre et ferme la console : cinq fois en dix secondes, c'est vite fait
     assert "DefaultDependencies=no" in unit and "Before=network-pre.target" in unit
     path = (ROOT / "appliance/systemd/spambuntu-boxes-firewall.path").read_text()
-    assert "PathChanged=/etc/spambuntu/boxes.json" in path
+    assert "PathChanged=/etc/spambuntu/boxes.json" in path and "PathChanged=/etc/spambuntu/link/link.json" in path

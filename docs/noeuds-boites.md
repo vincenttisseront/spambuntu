@@ -86,4 +86,4 @@ resterait dans ses réseaux de confiance, sans la restriction qui la limite à s
 nœud : `boxes/spambuntu_boxes_link.py` (liaison), `boxes/spambuntu_boxes_orders.py` (exécution des ordres). Contrat : [console unique](noeuds.md).
 Unités : `spambuntu-nodes.service`, `spambuntu-nodes-sync.{service,path,timer}` ; nœud : `spambuntu-boxes-link.{service,path,timer}`, `spambuntu-boxes-agent.service`. Huit nœuds au plus. Sans appairage, le port 8446 reste
 fermé et la configuration de Postfix ne change pas. Sauvegardes : `/etc/spambuntu/link` (nœud), `/etc/spambuntu-nodes` (passerelle, « Fichiers de l'appliance ») et
-`secrets/relay.pem` (passerelle, « Sandbox ») : sans cette clé, une passerelle restaurée doit appairer ses nœuds de nouveau.
+`secrets/relay.pem` (passerelle, « Workers du sandbox ») : sans cette clé, une passerelle restaurée doit appairer ses nœuds de nouveau.

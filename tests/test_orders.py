@@ -207,6 +207,19 @@ def test_offline_is_said_at_once(scene):
     assert not [e for e in scene.gateway.events() if e[0].startswith("node.order")]
 
 
+def test_leftovers_are_swept(scene):
+    """Programme root tué net : son ordre et la réponse ne restent pas."""
+    old, name = time.time() - 700, "result-" + "a" * 32 + ".json"
+    orders.deposit(orders.ORDERS / f"{scene.ident}.json", signed(scene))
+    (scene.gateway.spool / name).write_text("{}")
+    scene.gateway.sync()
+    assert orders.pending(scene.ident) and (scene.gateway.spool / name).exists()
+    for path in (orders.ORDERS / f"{scene.ident}.json", scene.gateway.spool / name):
+        os.utime(path, (old, old))
+    scene.gateway.sync()
+    assert orders.pending(scene.ident) is None and not (scene.gateway.spool / name).exists()
+
+
 def test_other_protocol(scene):
     (scene.gateway.spool / f"waiting-{scene.ident}.json").write_text(json.dumps({"at": int(time.time()), "wait": "x", "protocol": 2}))
     assert scene.order("edit", ZOE)["reason"] == "version"

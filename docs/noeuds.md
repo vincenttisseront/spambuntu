@@ -43,7 +43,7 @@ nœud vérifie la signature sur le texte reçu, puis :
 - `serial` : strictement supérieur au dernier reçu, écrit sur le disque (fsync) **avant** l'exécution. Une réponse perdue ne fait donc jamais rejouer un ordre ;
 - `issued`, `expires` (120 s), avec 5 minutes de tolérance entre les horloges ;
 - `wait` : l'identifiant que le nœud a tiré au sort pour l'attente en cours ou la précédente. Sans lui, un service compromis pourrait garder un ordre et le livrer sept minutes
-  plus tard ; avec lui, l'ordre meurt au bout de deux attentes, quand root l'attend encore.
+  plus tard ; avec lui, l'ordre meurt au bout de deux attentes, soit deux minutes au plus.
 
 | Port 8446, certificat du nœud | Contenu |
 | --- | --- |

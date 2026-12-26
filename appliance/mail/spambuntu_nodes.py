@@ -580,13 +580,14 @@ def sync_all() -> dict:
 
 
 def purge(state: dict) -> None:
-    """Fichiers de nœuds qui ne sont plus appairés, et réponses que plus aucun ordre n'attend."""
+    """Fichiers de nœuds qui ne sont plus appairés ; ordres et réponses que plus personne n'attend (programme root arrêté net)."""
+    import spambuntu_nodes_orders as orders
     known = {n["id"] for n in state["nodes"]}
     spool_drop(*(name for kind in ("report", "recipients", "confirm", "waiting") for name in spool_names(kind) if name.split("-", 1)[1][:-5] not in known))
-    for name in spool_names("result"):
+    for path in (*(SPOOL / n for n in spool_names("result")), *orders.ORDERS.glob("*.json")):
         with contextlib.suppress(OSError):
-            if time.time() - os.lstat(SPOOL / name).st_mtime > 600:
-                spool_drop(name)
+            if time.time() - os.lstat(path).st_mtime > 600:
+                path.unlink()
 
 
 # --------------------------------------------------------------------------- supervision
