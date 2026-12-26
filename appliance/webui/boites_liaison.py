@@ -2,15 +2,18 @@
 lui-même au journal d'audit ; la console ne voit que l'état qu'il publie, sans clé ni certificat."""
 from __future__ import annotations
 
+import contextlib
 import json
 import time
 from pathlib import Path
 
 from flask import current_app, g, redirect, request, url_for
 
+import spambuntu_boxes as boxcfg
 import spambuntu_update as upd
 
 TOOL = "spambuntu-boxes-link"
+GATEWAY_PORT = 8443
 LATE = 20 * 60                                  # une annonce toutes les cinq minutes
 
 
@@ -21,6 +24,16 @@ def link_state() -> dict | None:
         return None
     late = data.get("state") == "ok" and time.time() - data.get("at", 0) > LATE
     return {"approved": [], "waiting": [], "recipients": 0, "ok_at": 0, "message": "", **data, "state": "late" if late else data.get("state")}
+
+
+def gateway_url() -> str:
+    """Console de la passerelle, d'où ce nœud s'administre une fois appairé ; "" si l'appairage est rompu."""
+    link = link_state()
+    if not link or link["state"] == "refused":
+        return ""
+    with contextlib.suppress(boxcfg.BoxesError):
+        return f"https://{boxcfg._gateway(link['gateway'])}:{GATEWAY_PORT}"
+    return ""
 
 
 def routes(bp, kit) -> None:

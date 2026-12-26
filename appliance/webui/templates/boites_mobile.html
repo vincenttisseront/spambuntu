@@ -18,7 +18,7 @@
   L'iPhone affichera des avertissements et peut refuser la connexion, surtout pour les agendas et les contacts.
   Le certificat auto-signé créé à l'installation ne peut pas être approuvé dans les réglages de l'iPhone : iOS refuse
   un certificat valable plus de 825 jours. Installez un certificat d'une autorité reconnue au nom de {{ hostname }}
-  ({% for f in ('mail', 'console') %}<code>/etc/spambuntu/tls/{{ f }}.crt</code> et <code>{{ f }}.key</code>{{ ', ' if not loop.last }}{% endfor %}) avant de distribuer des profils.
+  ({% for f in (('mail',) if noeud.remote else ('mail', 'console')) %}<code>/etc/spambuntu/tls/{{ f }}.crt</code> et <code>{{ f }}.key</code>{{ ', ' if not loop.last }}{% endfor %}) avant de distribuer des profils.
 </div>
 {% endif %}
 

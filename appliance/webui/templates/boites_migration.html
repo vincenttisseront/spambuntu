@@ -10,10 +10,10 @@
   <p>Copiez le script sur le serveur grommunio et lancez-le en root. Il ne modifie rien sur ce serveur et ne demande aucun mot de passe d'utilisateur.</p>
   <p><a class="btn" href="{{ url_for('boites.migration_script') }}">{{ icon('download') }} Télécharger grommunio_export.py</a></p>
   <pre class="preview">python3 grommunio_export.py --out /var/tmp/export-grommunio</pre>
-  <h2>2. Transférer le paquet sur ce nœud</h2>
-  <p>Depuis le serveur grommunio, envoyez-le par SSH avec le compte créé à l'installation de ce nœud :</p>
-  <pre class="preview">tar -C /var/tmp/export-grommunio -cf - . | ssh COMPTE@CE-NOEUD 'cat > export-grommunio.tar'</pre>
-  <p>Puis, sur ce nœud, placez-le dans le dossier réservé à root :</p>
+  <h2>2. Transférer le paquet sur le nœud Boîtes</h2>
+  <p>Depuis le serveur grommunio, envoyez-le par SSH avec le compte créé à l'installation du nœud Boîtes :</p>
+  <pre class="preview">tar -C /var/tmp/export-grommunio -cf - . | ssh COMPTE@{{ noeud.address or 'CE-NOEUD' }} 'cat > export-grommunio.tar'</pre>
+  <p>Puis, sur le nœud Boîtes, placez-le dans le dossier réservé à root :</p>
   <pre class="preview">sudo tar -C {{ package }} --no-same-owner -xf export-grommunio.tar
 rm export-grommunio.tar</pre>
   <p class="muted small">Le paquet contient le courrier et les empreintes des mots de passe : supprimez-le des deux machines une fois la migration terminée.</p>
@@ -22,7 +22,7 @@ rm export-grommunio.tar</pre>
 <section class="card">
   <h2>3. Analyser puis importer</h2>
   <p>L'analyse ne modifie rien. L'import crée les domaines, comptes et alias manquants, puis copie courrier, agendas, tâches et contacts.
-    Relancez l'export puis l'import pour reprendre ce qui a changé : ce qui a été modifié sur ce nœud n'est jamais écrasé.</p>
+    Relancez l'export puis l'import pour reprendre ce qui a changé : ce qui a été modifié sur le nœud n'est jamais écrasé.</p>
   <div class="actions">
     <form method="post" action="{{ url_for('boites.migration_start', action='plan') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

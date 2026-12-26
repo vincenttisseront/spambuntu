@@ -5,6 +5,7 @@
 {% block content %}
 <h1>Domaines</h1>
 {{ apply_banner(apply, csrf_token) }}
+{% if error %}<div class="banner error" role="alert" tabindex="-1" data-autofocus>{{ error }}</div>{% endif %}
 {% if usage %}
 <div class="card tablecard scroll">
   <table class="list">
@@ -29,8 +30,9 @@
 <form method="post" action="{{ url_for('boites.domain_add') }}" class="card form">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <h2>Ajouter un domaine</h2>
-  <label>Nom de domaine<input name="name" placeholder="exemple.fr" maxlength="253" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-  <p class="muted small">Le domaine doit aussi être accepté par la passerelle : voir <a href="{{ url_for('boites.settings_page') }}">Réglages</a>.</p>
+  <label>Nom de domaine<input name="name" value="{{ typed }}" placeholder="exemple.fr" maxlength="253" required autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+  {% if noeud.remote %}<p class="muted small">Accordez-le ensuite à ce nœud dans <a href="{{ url_for('nodes_detail', ident=noeud.id) }}">sa page</a> : son courrier n'y arrive pas avant.</p>
+  {% else %}<p class="muted small">Le domaine doit aussi être accepté par la passerelle : voir <a href="{{ url_for('boites.settings_page') }}">Réglages</a>.</p>{% endif %}
   <div class="actions"><button type="submit" class="primary">Ajouter</button></div>
 </form>
 {% endblock %}

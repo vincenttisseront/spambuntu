@@ -538,6 +538,8 @@ def test_every_view_follows_the_role(auth, role):  # noqa: F811
     assert count > 20
     html = client.get("/compte").get_data(as_text=True)
     for item in auth.app.extensions["spambuntu"]._nav:
+        if item.when is not None:                                                  # rubrique d'un nœud Boîtes, aucun n'est appairé ici (test_webui_noeuds.py)
+            continue
         assert (f">{item.label.replace(chr(39), '&#39;')}</a>" in html) == (item.permission in rights), (role, item.label)
 
 

@@ -1,0 +1,5 @@
+{# Passerelle avec plusieurs nœuds Boîtes : lequel on administre, et passage à un autre. Noms et identifiants tenus par la passerelle. #}
+<nav class="nd-switch" aria-label="Nœud Boîtes affiché">
+  <span class="muted small">Nœud</span>
+  {% for n in noeud.all %}<a href="{{ url_for('boites.' ~ {'aliases': 'aliases_page', 'domains': 'domains_page', 'settings': 'settings_page', 'migration': 'migration_page'}.get(active, 'accounts_page'), node=n.id) }}"{% if n.id == noeud.id %} class="active" aria-current="true"{% endif %} title="{{ n.name }}, {{ n.address }}">{{ n.name }}</a>{% endfor %}
+</nav>

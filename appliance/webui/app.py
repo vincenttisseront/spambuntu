@@ -27,7 +27,7 @@ from pathlib import Path
 from flask import Flask, Request, abort, current_app, g, jsonify, redirect, render_template, request, session, url_for
 
 RELEASE_DIR = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(RELEASE_DIR / d) for d in ("webui", "admin", "config", "sandbox", "ai", "mail", "updater", "common")]
+sys.path[:0] = [str(RELEASE_DIR / d) for d in ("webui", "admin", "config", "sandbox", "ai", "mail", "updater", "common", "boxes")]
 import spambuntu_accounts as accounts  # noqa: E402
 import spambuntu_ai as aicfg  # noqa: E402
 import spambuntu_audit as auditlog  # noqa: E402
@@ -145,6 +145,7 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None, rol
         ACCOUNTS_RUNNER=accounts_runner,
         AUDIT_RUNNER=audit_runner,
         ACCOUNTS_VIEW=str(etc / "console-accounts.json"),
+        NODES_VIEW=str(etc / "console-nodes.json"),
         CONSOLE_DB=str((CONSOLE_STATE if installed else etc / "console") / "console.db"),
         UPDATE_CONF=update_conf,
         UNIT_STARTER=start_unit_via_sudo,
@@ -373,8 +374,7 @@ def create_app(conf_path: str | None = None, update_conf: str | None = None, rol
     boxes = kit.role == "boxes"
     for name in sorted(BOXES_PAGES if boxes else (info.name for info in pkgutil.iter_modules(pages.__path__))):
         importlib.import_module(f"pages.{name}").register(app, kit)
-    if boxes:                                                # chargé seulement ici : la console d'une passerelle ne dépend pas de ce code
-        if str(RELEASE_DIR / "boxes") not in sys.path:
-            sys.path.insert(0, str(RELEASE_DIR / "boxes"))
-        importlib.import_module("boites").register(app, kit)
+    # Les pages des boîtes aux lettres : à la racine sur le nœud lui-même, sous /boites/<nœud> sur la passerelle, qui l'administre à distance.
+    mailboxes = importlib.import_module("boites")
+    (mailboxes.register if boxes else mailboxes.register_gateway)(app, kit)
     return app
