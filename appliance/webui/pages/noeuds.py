@@ -47,7 +47,7 @@ def worker_state(w: dict) -> tuple:
 
 
 def register(app, kit):
-    kit.nav("Configuration", "nodes", "Nœuds", "server", "nodes_page", order=15)
+    kit.nav("", "nodes", "Nœuds", "server", "nodes_page", order=10)
 
     def run(command: str, payload: dict) -> dict:
         g.audited = True                        # inscrit par le programme root ; un refus est signalé ici

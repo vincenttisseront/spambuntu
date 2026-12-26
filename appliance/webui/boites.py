@@ -455,8 +455,11 @@ def create_blueprint(kit, remote: bool = False) -> Blueprint:
             noeud.current().edit("domain.add", {"name": name})
         except boxcfg.BoxesError as exc:
             return domains_view(noeud.refusal(exc), name)
+        if remote:
+            left = noeud.current().grant(name.lower())
+            flash("info" if left else "success", f"Domaine {name.lower()} ajouté. " + (left or "Son courrier arrive maintenant à ce nœud."))
+            return redirect(url_for("boites.domains_page"))
         flash("success", f"Domaine {name.lower()} ajouté : " + (
-            "accordez-le à ce nœud, dans « Nœuds », pour qu'il reçoive son courrier." if remote else
             "accordez-le aussi sur la passerelle, page « Nœuds »." if boites_liaison.link_state() else "déclarez-le aussi sur la passerelle (voir Réglages)."))
         return redirect(url_for("boites.domains_page"))
 

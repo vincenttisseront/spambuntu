@@ -226,6 +226,18 @@ def test_every_change_uses_a_named_edit(one):
     assert [a["address"] for a in cfg["accounts"]] == ["zoe@exemple.fr"] and cfg["aliases"] == [{"address": "contact@exemple.fr", "targets": ["zoe@exemple.fr"]}]
 
 
+def test_a_domain_created_here_is_granted_at_once_unless_it_is_delivered_elsewhere(one, monkeypatch):
+    kit = one.app.extensions["spambuntu"]
+    monkeypatch.setattr(kit, "mail_config", lambda: {"domains": [{"name": "ancien.fr", "relay": "10.9.9.9:25"}]})
+    one.post(at("/domaines"), name="Neuf.fr")
+    asked = [payload for verb, payload in one.machines.calls if verb == "approve"]
+    assert len(asked) == 1 and (asked[0]["id"], asked[0]["domains"]) == (ONE, ["neuf.fr"]) and "arrive maintenant à ce nœud" in one.get(at("/domaines"))
+    one.machines.calls.clear()
+    one.post(at("/domaines"), name="ancien.fr")
+    page = html.unescape(one.get(at("/domaines")))
+    assert not [v for v, _ in one.machines.calls if v == "approve"] and "aujourd'hui livré à 10.9.9.9:25" in page and "ancien.fr" in one.node["cfg"]["domains"]
+
+
 # ------------------------------------------------------------------ refus et pannes
 
 def test_a_refused_change_keeps_what_was_typed_except_passwords(one):
