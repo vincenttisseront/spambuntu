@@ -124,12 +124,12 @@ def signing_key(path: Path) -> bytes:
 
 
 def sign_text(key: Path, text: bytes) -> str:
-    """Signature Ed25519 en base64 : même texte, même signature."""
-    with tempfile.TemporaryDirectory(prefix="spambuntu-signe-") as tmp:         # openssl ne signe en Ed25519 que ce qui est dans un fichier
-        source, signature = Path(tmp) / "s", Path(tmp) / "s.sig"
-        source.write_bytes(text)
-        _openssl("pkeyutl", "-sign", "-rawin", "-inkey", str(key), "-in", str(source), "-out", str(signature))
-        return base64.b64encode(signature.read_bytes()).decode("ascii")
+    """Signature Ed25519 en base64 : même texte, même signature. openssl ne signe en Ed25519 que ce qui est dans un fichier : celui-ci n'existe
+    qu'en mémoire, car un ordre peut porter l'empreinte d'un mot de passe."""
+    with open(os.memfd_create("spambuntu-signe"), "wb") as source:
+        source.write(text)
+        source.flush()
+        return base64.b64encode(_openssl("pkeyutl", "-sign", "-rawin", "-inkey", str(key), "-in", f"/proc/{os.getpid()}/fd/{source.fileno()}")).decode("ascii")
 
 
 def verify_text(public: Path, text: bytes, signature: str) -> bool:

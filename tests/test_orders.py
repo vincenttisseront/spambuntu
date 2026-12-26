@@ -190,6 +190,20 @@ def test_a_forged_or_expired_ticket_signs_nothing(scene, monkeypatch):
         assert scene.order(**{"command": "view", "who": "lecteur", **over})["reason"] == "refused"
 
 
+def test_the_signed_text_never_touches_a_disk(scene, monkeypatch):
+    real, seen = subprocess.run, []
+
+    def run(cmd, *args, **kw):
+        if "-sign" in cmd and "-rawin" in cmd:
+            path = cmd[cmd.index("-in") + 1]
+            seen.append((b"ARGON2ID" in open(path, "rb").read(), os.path.realpath(path)))
+        return real(cmd, *args, **kw)
+    monkeypatch.setattr(pki.subprocess, "run", run)
+    scene.start()
+    assert scene.order("edit", {"name": "account.update", "args": {"address": "jean@exemple.fr", "password_hash": NEW_HASH}})["ok"]
+    assert len(seen) == 1 and seen[0][0] and seen[0][1].startswith("/memfd:")
+
+
 def test_the_audit_never_receives_a_password(scene):
     scene.start()
     scene.order("edit", {"name": "account.update", "args": {"address": "jean@exemple.fr", "password": "en clair", "mot": "en clair", "password_hash": NEW_HASH}})
