@@ -29,6 +29,33 @@
 
 {% if errors %}<div class="banner error" role="alert" tabindex="-1" data-autofocus>{% if errors|length == 1 %}{{ errors[0] }}{% else %}<ul class="bullets">{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}</div>{% endif %}
 
+{% if replayed %}{% set p = replayed %}
+<section class="card" tabindex="-1" data-autofocus>
+  <h2>Ce que cette règle aurait changé</h2>
+  {% if not p.ok %}<p class="banner error" role="alert">{{ p.error or "Le rejeu n'a pas abouti" }}</p>
+  {% elif not p.limits.possible %}<p>Cette règle ne peut pas être rejouée : elle ne porte que sur ce que la passerelle ne conserve pas ({{ p.limits.unknown|map(attribute='why')|unique|join(', ') }}). Enregistrez-la avec « Observation seulement » pour compter les messages concernés à partir de maintenant.</p>
+  {% else %}
+  {% set changed = p.changes|sum(attribute='n') %}
+  <p>{% if not p.examined %}Aucun message entrant à rejouer sur cette période.{% else %}Sur <strong>{{ p.examined|num }}</strong> message(s) reçu(s) depuis le {{ p.oldest|timestamp }},
+    {% if p.continues %}la règle se serait appliquée à <strong>{{ p.matched|num }}</strong>, sans décider de leur sort.
+    {% else %}{% if changed %}<strong>{{ changed|num }}</strong> {{ 'aurait' if changed < 2 else 'auraient' }} eu un autre sort{% else %}aucun n'aurait eu un autre sort{{ ' de façon certaine' if p.unknown }}{% endif %}{% if p.same %}, et {{ p.same|num }} le même sort par cette règle{% endif %}.{% endif %}{% endif %}
+    {% if p.partial %}Le rejeu s'est arrêté avant la fin de la période : le volume est trop grand.{% endif %}</p>
+  {% if p.changes %}<div class="scroll"><table class="list rg-replay"><thead><tr><th>Sort réel</th><th>Avec cette règle</th><th class="r">Messages</th></tr></thead><tbody>
+    {% for c in p.changes %}<tr><td>{{ moved[c.was]|capitalize }}</td><td>{{ moved[c.then]|capitalize }}</td><td class="r num">{{ c.n|num }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+  {% if p.earlier %}<p class="muted small">{{ p.earlier|num }} autre(s) message(s) auraient pu correspondre, mais une règle placée avant avait déjà décidé.</p>{% endif %}
+  {% if p.limits.unknown or p.unknown %}<div class="banner warning" role="note"><div><strong>{% if p.unknown %}{{ p.unknown|num }} message(s) de plus, au maximum.{% else %}Résultat incomplet.{% endif %}</strong>
+    {% if p.limits.unknown %}La passerelle ne conserve pas {{ p.limits.unknown|map(attribute='why')|unique|join(', ') }} : {{ "cette condition n'est pas rejouée" if p.limits.unknown|length == 1 else 'ces conditions ne sont pas rejouées' }}.
+    <ul class="bullets">{% for u in p.limits.unknown %}<li>{{ u.text }}</li>{% endfor %}</ul>{% if p.unknown %}Ces messages remplissent les autres conditions.{% endif %}
+    {% else %}Leur sort dépend de données que la passerelle ne conserve pas.{% endif %}</div></div>{% endif %}
+  {% if p.limits.envelope %}<p class="muted small">Jugé sur l'adresse d'enveloppe seulement, car l'adresse affichée n'est pas conservée : {{ p.limits.envelope|join(' ; ') }}. Les deux diffèrent souvent pour les envois en masse.</p>{% endif %}
+  {% if p.samples %}<details{% if p.samples|length <= 10 %} open{% endif %}><summary>Exemples{% if p.samples|length < changed + p.unknown %} ({{ p.samples|length }} sur {{ (changed + p.unknown)|num }}){% endif %}</summary><div class="scroll"><table class="list"><thead><tr><th>Date</th><th>Expéditeur</th><th>Destinataire</th><th>Sort réel</th><th>Avec la règle</th></tr></thead><tbody>
+    {% for s in p.samples %}<tr><td class="nowrap">{% if s.qid %}<a href="{{ url_for('threat_message', ident=s.qid) }}">{{ s.ts|timestamp }}</a>{% else %}{{ s.ts|timestamp }}{% endif %}</td><td class="mn-wrap">{{ s.sender or '(vide)' }}</td><td class="mn-wrap">{{ s.rcpts|join(', ') }}</td><td>{{ moved[s.was]|capitalize }}</td><td>{{ moved[s.then]|capitalize }}</td></tr>{% endfor %}
+    </tbody></table></div></details>{% endif %}
+  <p class="muted small">Rien n'est enregistré. Le sort réel vient des règles et des moteurs du moment : s'ils ont changé depuis, l'écart en tient compte aussi. Les refus antérieurs à l'analyse et le courrier sortant ne sont pas rejoués.</p>
+  {% endif %}
+</section>
+{% endif %}
+
 <form method="post" action="{{ (url_for('rule_create', sens='sortant') if out else url_for('rule_create')) if creating else url_for('rule_update', rule_id=original_id) }}" class="form rule-form"
       data-rule-form data-catalog="{{ catalog|tojson|forceescape }}" data-check="{{ url_for('rule_check', sens='sortant') if out else url_for('rule_check') }}">
   {{ f.csrf() }}<input type="hidden" name="original_id" value="{{ original_id or '' }}">
@@ -145,7 +172,8 @@
   </section>
 
   <div class="actions sticky-actions">
-    {% if can('config.write') %}<button type="submit" class="primary">{{ 'Ajouter la règle' if creating else 'Enregistrer' }}</button>{% endif %}
+    {% if can('config.write') %}<button type="submit" class="primary">{{ 'Ajouter la règle' if creating else 'Enregistrer' }}</button>
+    {% if not out %}<button type="submit" formaction="{{ url_for('rule_replay') }}">Rejouer sur 30 jours</button>{% endif %}{% endif %}
     <a class="btn" href="{{ url_for('rules_out_page') if out else url_for('rules_page') }}">Annuler</a>
   </div>
 </form>

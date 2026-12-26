@@ -14,6 +14,7 @@ Cmnd_Alias SPAMBUNTU_THREATS = \
     /usr/local/sbin/spambuntu-threats note *, \
     /usr/local/sbin/spambuntu-threats correct *, \
     /usr/local/sbin/spambuntu-threats ai-quality *, \
+    /usr/local/sbin/spambuntu-threats replay, \
     /usr/local/sbin/spambuntu-mailstats export *
 Cmnd_Alias SPAMBUNTU_REPORTS = \
     /usr/local/sbin/spambuntu-reports list *, \

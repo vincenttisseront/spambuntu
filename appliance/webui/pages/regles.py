@@ -1,6 +1,8 @@
 """Règles de filtrage ordonnées, entrantes et sortantes : liste, éditeur, modèles, réinitialisation."""
 from __future__ import annotations
 
+import json
+
 from flask import abort, jsonify, redirect, render_template, request, url_for
 
 import ruleforms
@@ -12,6 +14,9 @@ import spambuntu_update as upd
 from kit import config
 
 ACTION_NAMES = ("activer", "monter", "descendre", "cloner", "supprimer", "appliquer", "reinitialiser")
+
+
+MOVES = {"delivered": "livré", "tagged": "marqué", "quarantined": "mis en quarantaine", "rejected": "rejeté", "discarded": "supprimé", "deferred": "différé", "redirected": "redirigé", "?": "indéterminé"}
 
 
 def register(app, kit):
@@ -92,7 +97,7 @@ def register(app, kit):
             return None
         return [(b["id"], str(b.get("name") or b.get("title_fr") or b["id"])) for b in items if isinstance(b, dict) and isinstance(b.get("id"), str)]
 
-    def rule_form_page(rule: dict, original_id: str | None, out: bool, errors: list | None = None, status: int = 200, position: int | None = None):
+    def rule_form_page(rule: dict, original_id: str | None, out: bool, errors: list | None = None, status: int = 200, position: int | None = None, replayed: dict | None = None):
         base, known = working_config(), ruleforms.mail_directory(kit)
         names, rules = ruleforms.names_of(base, known), base["rules_out" if out else "rules"]
         locked = original_id in rulescfg.LOCKED_CONDITIONS
@@ -104,7 +109,7 @@ def register(app, kit):
         movable = len(rules) if out else len(rules) - 1
         rank = position or (order.index(original_id) + 1 if original_id in order else movable + 1)
         page = render_template(
-            "regle_edit.html", active="rules", rule=rule, original_id=original_id, out=out, errors=errors or [], locked=locked,
+            "regle_edit.html", replayed=replayed, moved=MOVES, active="rules", rule=rule, original_id=original_id, out=out, errors=errors or [], locked=locked,
             protected=original_id in rulescfg.PROTECTED, provided=original_id in rulescfg.PROVIDED, always_on=original_id == rulescfg.LAST_RULE,
             modified=original_id is not None and "id" in rule and rulescfg.is_modified(rule), rows=rows, row_blank=blank, field_groups=ruleforms.field_groups(out),
             op_form=ruleforms.OP_FORM, kind_labels=ruleforms.KIND_LABELS, catalog=ruleforms.catalog(base, known, out, symdoc.known_names()),
@@ -144,6 +149,26 @@ def register(app, kit):
             if warnings:
                 flash("warning", f"Règle « {rule['id']} » {done}. Attention : {' '.join(warnings)}")
         return redirect(page_of(key))
+
+    @app.post("/regles/rejouer")
+    @kit.require("config.write")
+    def rule_replay():
+        """Ce que la règle du formulaire aurait changé sur le trafic récent. N'enregistre rien ; la saisie reste affichée."""
+        base = working_config()
+        original_id = request.form.get("original_id") or None
+        if original_id is not None and direction_of(base, original_id) != "rules":
+            abort(404)
+        raw, line_errors = ruleforms.parse_rule(request.form, original_id)
+        rank = ruleforms.position(request.form, rulescfg.MAX_RULES)
+        try:
+            rule, new = check(raw, line_errors, original_id, "rules", request.form)
+            ruleforms.refuse_costly(base, new)
+        except (rulescfg.RulesError, mailcfg.MailError) as exc:
+            messages = [f"Condition {n + 1} : {text}" for n, text in line_errors] or [str(exc)]
+            return rule_form_page(raw, original_id, False, messages, 422, rank)
+        place = [r["id"] for r in new["rules"]].index(rule["id"]) + 1
+        result = kit.tool("spambuntu-threats", ["replay"], timeout=60, stdin=json.dumps({"rule": rule, "original": original_id or "", "position": place}))
+        return rule_form_page(rule, original_id, False, position=place, replayed=result)
 
     def key_arg() -> str:
         return "rules_out" if request.args.get("sens") == "sortant" else "rules"

@@ -12,6 +12,8 @@ console web de l'appliance au moment de proposer la mise à jour.
 - **Échanges détournés** : une réponse dans un échange connu, depuis un domaine ressemblant ou sous le nom d'un participant, est signalée de la même façon.
 - **Messages retenus expliqués en clair** : la fiche d'un message, le portail et le résumé disent pourquoi en phrases. Le destinataire lit une raison
   générale, sans détail utile à un attaquant ; le texte rédigé par l'IA ne lui est plus montré.
+- **Rejeu d'une règle sur 30 jours** : avant d'enregistrer une règle entrante, voyez quels messages récents auraient eu un autre sort. La page dit quelles
+  conditions ne peuvent pas être rejouées, faute de données conservées (objet, texte, pièces jointes, liens…).
 - La règle fournie `policy_fraud` s'ajoute à vos règles ; elle n'a d'effet que si vous choisissez la quarantaine.
 - Un nouvel IBAN est désormais signalé pendant 30 jours au lieu de 7, et n'est retenu que d'un message authentifié et livré sans marquage.
 - Correction : l'effacement de la base des expéditeurs figure dans le journal d'audit, et le service en tient compte sans redémarrage.
