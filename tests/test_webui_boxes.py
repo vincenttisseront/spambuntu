@@ -50,7 +50,7 @@ def node(env, tmp_path):
         return fake_hash("n")
 
     application.config.update(
-        TESTING=True, BOXES_CONF=str(conf), BOXES_STATE=str(state), PASSWORD_HASHER=hasher,
+        TESTING=True, BOXES_CONF=str(conf), BOXES_STATE=str(state), COURRIER_CONF=str(tmp_path / "courrier.json"), PASSWORD_HASHER=hasher,
         UNIT_STARTER=lambda unit: (started.append(unit), (True, ""))[1],
         SERVICE_STATES=lambda: {"dovecot": "active", "postfix": "failed"}, NODE_ADDRESS=lambda gateway: "10.0.0.5")
     client = application.test_client()
@@ -94,7 +94,7 @@ def test_gateway_console_is_unchanged(web):  # noqa: F811
 def test_boxes_console_only_has_its_pages(admin):
     html = admin.get("/")
     assert re.findall(r'</svg>([^<]+)</a>', html.split("<nav")[1].split("</nav>")[0]) == [
-        "Tableau de bord", "Comptes", "Alias", "Domaines", "Réglages", "Outlook", "Migration", "Administrateurs", "Journal d&#39;audit", "Mises à jour"]
+        "Tableau de bord", "Comptes", "Alias", "Domaines", "Protection", "Réglages", "Outlook", "Migration", "Administrateurs", "Journal d&#39;audit", "Mises à jour"]
     for path in ("/quarantaine", "/journal", "/regles", "/ia", "/messagerie", "/authentification", "/connexion-smtp", "/supervision", "/sauvegarde", "/administrateurs/annuaire", "/administrateurs/jetons",
                  "/digest/x", "/mes-messages/x"):
         assert admin.client.get(path).status_code == 404, path
@@ -157,7 +157,7 @@ def test_console_starts_without_the_packages_of_the_gateway(node):
 def test_pages_render_without_hash_nor_inline_style(admin):
     for path in ("/", "/comptes", "/comptes?q=rien", "/comptes/nouveau", "/comptes/jean@exemple.fr/modifier",
                  "/comptes/jean@exemple.fr/mobile", "/comptes/zoe@exemple.fr/mobile", "/alias", "/alias/nouveau",
-                 "/alias/contact@exemple.fr/modifier", "/domaines", "/reglages"):
+                 "/alias/contact@exemple.fr/modifier", "/domaines", "/reglages", "/protection"):
         r = admin.client.get(path)
         html = r.get_data(as_text=True)
         assert r.status_code == 200, path

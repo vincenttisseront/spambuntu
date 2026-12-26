@@ -261,6 +261,21 @@ def served(node: dict, mail: dict) -> list:
     return [d for d in node["approved"] if relays.get(d) == f"{node['address']}:25"]
 
 
+def returned(mail: dict, state: dict, shared=()) -> dict:
+    """{identifiant du nœud: domaines dont tout le courrier lui revient}. Le nœud s'en sert pour faire passer son courrier interne par ici : un
+    domaine partagé entre plusieurs serveurs (`shared`, page Connexion SMTP) partirait parfois ailleurs, il n'en fait pas partie."""
+    return {n["id"]: [d for d in served(n, mail) if d not in shared] for n in state["nodes"]}
+
+
+def returned_to(node: dict) -> list:
+    """Ce que la dernière application a retenu pour ce nœud (fichier de root, lu par le service)."""
+    try:
+        data = json.loads((ETC / "served.json").read_text(encoding="utf-8"))
+        return [d for d in clean_domains(data.get(node["id"], [])) if d in node["approved"]]
+    except (OSError, ValueError, AttributeError, NodesError):
+        return []
+
+
 def tables(mail: dict, state: dict, now: float | None = None) -> dict:
     """Tables de Postfix {chemin: contenu}."""
     now = now or time.time()

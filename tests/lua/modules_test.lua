@@ -16,7 +16,8 @@ local function json(v)
   return type(v) == "string" and string.format("%q", v) or tostring(v)
 end
 ANSWERS, ANSWER = {}, nil                                              -- réponses simulées des services : texte -> objet
-local CONF = { mode = "enforce", timeout = 20.0, rewrite = true }
+local CONF = { mode = "enforce", timeout = 20.0, rewrite = true,
+               nodes = { { address = "10.0.0.5", domains = { "exemple.fr" } }, { address = "10.0.0.6", domains = { "autre.fr" } } } }
 local modules = {
   ucl = { parser = function() return { parse_file = function() return true end, parse_string = function(_, s) return ANSWERS[s] and true or false end, get_object = function() return ANSWER or CONF end } end, to_format = json },
   rspamd_logger = setmetatable({}, { __index = function() return function() end end }),
@@ -34,6 +35,8 @@ rspamd_config = setmetatable({}, { __index = {
 } })
 for _, file in ipairs({ "files/rspamd/spambuntu_files.lua", "links/rspamd/spambuntu_links.lua", "links/rspamd/spambuntu_rewrite.lua", "sandbox/rspamd/spambuntu_sandbox.lua",
                         "ai/rspamd/spambuntu_sender.lua", "ai/rspamd/spambuntu_ai.lua" }) do real_dofile(ROOT .. "/" .. file) end
+local internal = real_dofile(ROOT .. "/mail/rspamd/internal_lib.lua")
+local nodes = internal.load()
 
 local function task(m)
   local pool, part = {}, { is_multipart = function() return false end, get_type = function() return "application", "zip" end, get_filename = function() return "a.zip" end,
@@ -135,6 +138,41 @@ do
   requests[1].callback(nil, 200, "un")
   check(#requests == 11 and found.SPAMBUNTU_FILE_INCOMPLETE and found.SPAMBUNTU_POLICY_QUARANTINE_ATT, "seconde lecture : pièces oubliées sans le dire")
   ANSWERS, ANSWER = {}, nil
+end
+
+-- ------------------------------------------------------------------ courrier entre boîtes d'un nœud appairé : analysé ; le reste du sortant, non
+for _, case in ipairs({
+  { "entre boîtes", "10.0.0.5", "a@exemple.fr", { "b@exemple.fr" }, "all" },
+  { "vers un autre nœud", "10.0.0.5", "a@exemple.fr", { "z@Autre.fr" }, "all" },
+  { "vers une boîte et l'extérieur", "10.0.0.5", "a@exemple.fr", { "x@dehors.test", "b@exemple.fr" }, "some" },
+  { "vers l'extérieur", "10.0.0.5", "a@exemple.fr", { "x@dehors.test" }, nil },
+  { "au nom du domaine d'un autre nœud", "10.0.0.5", "z@autre.fr", { "b@exemple.fr" }, nil },
+  { "sous-domaine", "10.0.0.5", "a@x.exemple.fr", { "b@exemple.fr" }, nil },
+  { "avis sans expéditeur", "10.0.0.5", "", { "b@exemple.fr" }, nil },
+  { "autre serveur du réseau de confiance", "10.0.0.7", "a@exemple.fr", { "b@exemple.fr" }, nil },
+  { "Internet, au nom du domaine", "203.0.113.10", "a@exemple.fr", { "b@exemple.fr" }, nil, true },
+}) do
+  local name, address, from, to, want, internet = case[1], case[2], case[3], case[4], case[5], case[6]
+  local t, rcpts, vars = task({}), {}, {}
+  for _, r in ipairs(to) do rcpts[#rcpts + 1] = { addr = r } end
+  local ip = setmetatable({ is_valid = function() return true end, is_local = function() return not internet end }, { __tostring = function() return address end })
+  t.get_from_ip, t.get_recipients, t.get_from = function() return ip end, function() return rcpts end, function() return { { addr = from } } end
+  t.get_mempool = function() return { get_variable = function(_, k) return vars[k] end, set_variable = function(_, k, v) vars[k] = v end } end
+  check(internal.kind(t, nodes) == want, "courrier interne : " .. name .. " -> " .. tostring(internal.kind(t, nodes)))
+  check(internal.to_node(t, nodes) == (name ~= "vers l'extérieur"), "courrier vers un nœud : " .. name)
+  for _, module in ipairs({ "SPAMBUNTU_FILES", "SPAMBUNTU_URL", "SPAMBUNTU_SANDBOX" }) do
+    requests = {}
+    symbols[module].callback(t)
+    local way = requests[1] and requests[1].headers["X-Direction"]
+    if module == "SPAMBUNTU_SANDBOX" then check(way == ((want or internet) and "in" or "out"), "sandbox, " .. name .. " : " .. tostring(way))
+    else check((#requests > 0) == ((want or internet) and true or false), module .. ", " .. name) end
+    if module == "SPAMBUNTU_FILES" and requests[1] then
+      ANSWERS.un, ANSWER = true, { ok = true, symbols = {}, strip = { string.rep("a", 64) } }
+      requests[1].callback(nil, 200, "un")
+      ANSWERS, ANSWER = {}, nil
+      check((vars.spambuntu_strip ~= nil) == (not want), "pièce retirée d'après son type, " .. name)
+    end
+  end
 end
 
 -- ------------------------------------------------------------------ service des pièces jointes débordé ou arrêté

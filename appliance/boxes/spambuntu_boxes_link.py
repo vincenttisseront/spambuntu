@@ -34,6 +34,7 @@ from pathlib import Path
 HERE = Path(os.path.abspath(__file__)).parent
 sys.path[:0] = [str(HERE), *(str(HERE.parent / d) for d in ("admin", "sandbox", "mail", "config", "common"))]     # exécuté avec python3 -I
 import spambuntu_boxes as boxes  # noqa: E402
+import spambuntu_boxes_flow as flow  # noqa: E402
 import spambuntu_sandbox_pki as pki  # noqa: E402
 
 LINK_DIR = Path("/etc/spambuntu/link")
@@ -191,8 +192,21 @@ def send_report(link: dict, pause=time.sleep) -> dict:
             pause(11)
         if code != 200:
             raise LinkError(said(answer, code))
-    return write_status("ok", gateway=link["gateway"], paired_at=link["paired_at"], approved=[d for d in approved if d in cfg["domains"]], waiting=waiting,
-                        recipients=len(addresses), ok_at=int(time.time()))
+    # Domaines dont la passerelle rend vraiment le courrier à ce nœud ; None : version de la passerelle qui ne le dit pas.
+    served = names(answer["filter"]) if isinstance(answer.get("filter"), list) else None
+    status = write_status("ok", gateway=link["gateway"], paired_at=link["paired_at"], approved=[d for d in approved if d in cfg["domains"]], waiting=waiting,
+                          served=served, recipients=len(addresses), ok_at=int(time.time()))
+    follow()
+    return status
+
+
+def follow() -> None:
+    """Le courrier interne passe ou non par la passerelle selon ce qu'elle vient de répondre. Un échec n'empêche ni l'annonce ni l'appairage : il est
+    retenté chaque minute."""
+    try:
+        flow.refresh()
+    except (flow.FlowError, boxes.BoxesError, OSError, subprocess.SubprocessError) as exc:
+        print(f"Filtrage du courrier interne : {exc}", file=sys.stderr)
 
 
 def report() -> dict:
@@ -209,6 +223,7 @@ def report() -> dict:
             send_report(link)
         except (LinkError, boxes.BoxesError, OSError) as exc:
             write_status("refused" if isinstance(exc, Refused) else "error", str(exc)[:300], gateway=link["gateway"], paired_at=link["paired_at"])
+            follow()
             raise LinkError(str(exc)) from None
     return {"ok": True, "message": "État transmis à la passerelle"}
 
@@ -309,6 +324,8 @@ def pair(payload: dict, port: int = PORT, applier=None, wait: float = WAIT, paus
         with contextlib.suppress(boxes.BoxesError, OSError, subprocess.SubprocessError):
             set_gateway(link["previous"], applier)
         raise LinkError(f"Appairage annulé : {exc}") from None
+    flow.paired((applier or boxes.Applier()).group("spambuntu"))
+    follow()
     audit("link.paired", payload, gateway=link["gateway"], authority=pki.fingerprint(ca)[:16], domains=status["approved"])
     message = f"Nœud appairé avec {link['gateway']}"
     if status["state"] != "ok":
@@ -342,6 +359,7 @@ def unpair(payload: dict, applier=None) -> dict:
     forget()
     if previous != gateway or not gateway:
         set_gateway(previous if gateway else "", applier)
+    follow()
     audit("link.unpaired", payload, gateway=gateway, told=not told)
     state = (f"La passerelle déclarée est de nouveau {previous} : elle refusera le courrier sortant de ce nœud si son adresse n'est pas dans ses "
              "réseaux de confiance.") if previous else "Le courrier sortant attend et le port 25 est fermé, jusqu'à ce qu'une passerelle soit déclarée."

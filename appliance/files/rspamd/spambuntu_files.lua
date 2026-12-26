@@ -38,6 +38,8 @@ end
 
 local conf_parser = ucl.parser()
 local conf = conf_parser:parse_file(CONF) and conf_parser:get_object() or {}
+local internal_lib = dofile("/etc/rspamd/spambuntu/internal_lib.lua")
+local nodes = internal_lib.load()
 
 local function defer(task)
   if not task:has_pre_result() then task:set_pre_result("soft reject", DEFER_MESSAGE, "spambuntu_files") end
@@ -54,8 +56,10 @@ local function address(list)
   return list and list[1] and list[1].addr and list[1].addr:lower() or ""
 end
 
--- Les règles ne s'appliquent pas au courrier envoyé par vos serveurs ou par un utilisateur authentifié : l'analyse non plus.
+-- Les règles ne s'appliquent pas au courrier envoyé par vos serveurs ou par un utilisateur authentifié : l'analyse non plus. Exception, le
+-- courrier entre boîtes d'un nœud appairé : il a ses propres règles.
 local function is_internal(task)
+  if internal_lib.kind(task, nodes) then return false end
   if task:get_user() then return true end
   local ip = task:get_from_ip()
   return ip and ip:is_valid() and ip:is_local()
@@ -171,7 +175,8 @@ id = rspamd_config:register_symbol({
             for _, digest in ipairs(type(res[key]) == "table" and res[key] or {}) do
               if type(digest) == "string" and digest:match("^%x+$") and #digest == 64 then list[#list + 1] = digest end
             end
-            if #list > 0 then task:get_mempool():set_variable(variable, ucl.to_format(list, "json-compact")) end
+            -- Retirer une pièce à cause de son type vise le courrier d'inconnus : entre collègues, seul un vrai danger compte (règles « internal_ »).
+            if #list > 0 and not (key == "strip" and internal_lib.kind(task, nodes)) then task:get_mempool():set_variable(variable, ucl.to_format(list, "json-compact")) end
           end
           if not last and type(res.seen) == "table" then
             local good_parts, parts, left = pcall(missed_parts, task, res.seen)

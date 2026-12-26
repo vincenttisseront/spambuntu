@@ -14,6 +14,9 @@ mydestination =
 local_recipient_maps =
 virtual_transport = lmtp:unix:private/dovecot-lmtp
 recipient_delimiter = +
+# Courrier soumis par les utilisateurs quand la passerelle filtre aussi l'interne (spambuntu_internal_filter, voir
+# boxes/spambuntu_boxes_flow.py) : il part vers elle, y compris après un changement de passerelle.
+default_filter_nexthop = $relayhost
 mailbox_size_limit = 0
 # Les comptes n'ont que des adresses ASCII, et Dovecot n'annonce pas les adresses internationalisées en LMTP : les refuser
 # d'emblée plutôt qu'après coup.

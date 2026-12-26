@@ -7,7 +7,8 @@
 -- score de Rspamd restent alors seuls juges (repli sûr).
 --
 -- Courrier entrant : tout ce qui vient d'ailleurs. Courrier sortant : réseau de confiance ou utilisateur authentifié ; sans
--- règle sortante qui s'applique, ce module n'intervient pas. Messages de la passerelle elle-même (résumé de quarantaine,
+-- règle sortante qui s'applique, ce module n'intervient pas. Courrier entre boîtes d'un nœud appairé (internal_lib.lua) : règles internes,
+-- fixes, puis règles sortantes s'il a aussi des destinataires à l'extérieur. Messages de la passerelle elle-même (résumé de quarantaine,
 -- alertes, avis de non-remise, déposés localement) : jamais évalués.
 local ucl = require "ucl"
 local rspamd_logger = require "rspamd_logger"
@@ -37,6 +38,9 @@ local function read_json(path)
   local obj = parser:get_object()
   return type(obj) == "table" and obj or nil
 end
+
+local internal_lib = dofile("/etc/rspamd/spambuntu/internal_lib.lua")
+local nodes = internal_lib.load()
 
 local conf = read_json(CONF_PATH)
 if not conf then
@@ -230,6 +234,15 @@ local READERS = {
   end,
 }
 
+-- Règles d'un message interne : les siennes ; pour un message qui part aussi à l'extérieur, celles qui arrêtent un danger, puis les sortantes.
+local function internal_rules(kind)
+  if kind == "all" then return conf.internal or {} end
+  local rules = {}
+  for _, rule in ipairs(conf.internal or {}) do if rule.disposition == "quarantine" then rules[#rules + 1] = rule end end
+  for _, rule in ipairs(conf.outbound or {}) do rules[#rules + 1] = rule end
+  return rules
+end
+
 local function facts_of(task, way)
   local base = setmetatable({ outbound = way == "out" }, { __index = function(_, key)
     local read = READERS[key]
@@ -284,7 +297,8 @@ local function evaluate(task)
   local way = direction(task)
   local test = task:get_request_header(TEST_HEADER)
   if not way then return end
-  local rules = way == "out" and (conf.outbound or {}) or conf.rules
+  local inside = way == "out" and internal_lib.kind(task, nodes)
+  local rules = inside and internal_rules(inside) or way == "out" and (conf.outbound or {}) or conf.rules
   local facts = facts_of(task, way)
   local result = lib.evaluate(rules, facts)
   local plan = lib.plan(result, facts, conf)

@@ -1,0 +1,16 @@
+[Unit]
+Description=Spambuntu - protection du courrier du nœud Boîtes (courrier interne, comptes surveillés, retraits)
+After=network-online.target postfix.service dovecot.service spambuntu-boxes-apply.service
+# Après un retour à une version antérieure, l'unité reste installée sans son programme.
+ConditionPathExists=/opt/spambuntu/current/boxes/spambuntu_boxes_flow.py
+# Sans réglage enregistré (page « Protection ») ni appairage, il n'y a rien à faire.
+ConditionPathExists=/etc/spambuntu/courrier.json
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# « - » : l'échec de l'une n'empêche pas les autres.
+ExecStart=-/usr/local/sbin/spambuntu-boxes-flow watch
+TimeoutStartSec=10min
+Nice=5
+UMask=0077

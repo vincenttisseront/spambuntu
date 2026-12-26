@@ -12,6 +12,8 @@
   </p>
 {% endif %}
 
+{% for level, text in warnings %}<div class="banner {{ level }}" role="{{ 'alert' if level == 'error' else 'status' }}">{{ text }} <a href="{{ url_for('boites.protection_page') }}">Voir la protection</a></div>{% endfor %}
+
 <div class="tiles">
   <div class="tile"><span class="tile-icon">{{ icon('users') }}</span><div><strong>{{ active_count }}</strong><span class="label">comptes actifs sur {{ cfg.accounts|length }}</span></div></div>
   <div class="tile"><span class="tile-icon">{{ icon('link') }}</span><div><strong>{{ cfg.aliases|length }}</strong><span class="label">alias</span></div></div>

@@ -1,0 +1,3 @@
+# Géré par Spambuntu : ne pas modifier. Courrier interne remis à la passerelle : un compte créé à l'instant peut ne pas encore être dans sa liste
+# (« inconnu »). Le nœud, lui, a déjà vérifié le destinataire : le message attend et repart, au lieu de revenir à son auteur.
+/^5\.1\.1 (.*User unknown.*)$/ 4.1.1 $1

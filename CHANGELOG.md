@@ -5,6 +5,11 @@ console web de l'appliance au moment de proposer la mise à jour.
 
 ## [Non publié]
 
+### Protection du courrier d'un nœud Boîtes
+- **Courrier interne filtré** : les messages entre deux boîtes du nœud passent par la passerelle appairée, qui arrête programmes malveillants et hameçonnage
+  envoyés par un compte piraté. Des règles propres au courrier interne évitent de le traiter comme un message d'Internet. Passerelle arrêtée : il attend, rien n'est
+  perdu, et l'administrateur est prévenu. Activé par un nouvel appairage ; sur un nœud déjà appairé, activez-le dans la page Protection.
+
 ### Protection
 - **IBAN des correspondants** : la passerelle retient, sous forme d'empreintes, les IBAN que chaque correspondant a envoyés (texte, PDF, Word, Excel).
   Un IBAN différent, ou envoyé par une adresse qui imite un correspondant, est signalé : journal, bannière ou quarantaine, à choisir dans

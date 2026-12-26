@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% block title %}Protection · Spambuntu{% endblock %}
+{% block content %}
+<h1>Protection</h1>
+{{ f.form_error(error) }}
+<section class="card">
+  <h2>Courrier interne <span class="pill {{ {'active': 'ok', 'off': 'warn'}.get(inside.state, 'error') }}">{{ 'Filtré' if inside.state == 'active' else 'Non filtré' }}</span></h2>
+  {% if inside.state == 'domains' %}<div class="banner warning" role="status"><strong>La passerelle ne confie pas à ce nœud tout le courrier de :</strong> {{ inside.missing|join(', ') or 'ce nœud, qui n\'héberge aucun domaine' }}.
+    Accordez ces domaines dans sa console, page « Nœuds Boîtes ». D'ici là, le courrier entre boîtes est remis directement, sans filtrage.</div>
+  {% elif inside.state not in ('active', 'off') %}<div class="banner warning" role="status">{{ inside.label }}. Le courrier entre boîtes est remis directement, sans filtrage.</div>{% endif %}
+  {% if inside.late %}<div class="banner error" role="alert"><strong>La passerelle ne prend plus le courrier.</strong> {{ inside.waiting }} message(s) entre boîtes attendent, le plus ancien depuis le {{ inside.oldest|timestamp }}.
+    Rien n'est perdu : ils partiront dès son retour. Après cinq jours sans elle, leurs auteurs seraient avertis de la non-remise.</div>
+  {% elif inside.waiting %}<p class="muted">{{ inside.waiting }} message(s) entre boîtes en attente de la passerelle.</p>{% endif %}
+  <p>Un compte piraté écrit d'abord aux collègues, et aucun filtre ne voit ces messages : ils passent d'une boîte à l'autre sans quitter ce nœud. Avec ce réglage, ils font
+    l'aller-retour par la passerelle, qui arrête les programmes malveillants, l'hameçonnage et les pièces que vous refusez.</p>
+  <form method="post" action="{{ url_for('boites.protection_save') }}">{{ f.csrf() }}
+    {{ f.toggle('internal', 'Faire passer le courrier entre boîtes par la passerelle', cfg.internal, 'Si la passerelle est arrêtée, ce courrier attend son retour au lieu d\'être remis tout de suite.') }}
+    {{ f.select('notify', 'Compte à prévenir', [('', 'Personne : je consulte cette page')] + choices, cfg.notify, 'Il reçoit un courriel quand le courrier attend. Le message est remis sur ce nœud, même si la passerelle est arrêtée.') }}
+    {% if can('config.write') %}{{ f.save() }}{% endif %}
+  </form>
+</section>
+{% endblock %}

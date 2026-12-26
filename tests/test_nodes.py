@@ -17,6 +17,7 @@ sys.path[:0] = [str(ROOT / "appliance" / d) for d in ("boxes", "admin")]
 import spambuntu_alerts as alerts  # noqa: E402
 import spambuntu_audit as auditlog  # noqa: E402
 import spambuntu_boxes as boxes  # noqa: E402
+import spambuntu_boxes_flow as flow  # noqa: E402
 import spambuntu_boxes_link as link  # noqa: E402
 import spambuntu_config as config  # noqa: E402
 import spambuntu_health as health  # noqa: E402
@@ -93,6 +94,21 @@ def server(gateway):
     s.server_close()
 
 
+class Postfix:
+    """postconf, postsuper et postqueue du nœud : retient ce qui est demandé."""
+
+    def __init__(self):
+        self.filter, self.calls, self.queue, self.fail = "", [], [], ""
+
+    def __call__(self, cmd, **kw):
+        self.calls.append(cmd)
+        bad = bool(self.fail) and self.fail in " ".join(cmd)
+        if cmd[:2] == ["postconf", "-e"] and not bad:
+            self.filter = cmd[2].partition("=")[2]
+        out = self.filter + "\n" if cmd[:2] == ["postconf", "-h"] else "\n".join(map(json.dumps, self.queue)) if cmd[0] == "postqueue" else ""
+        return subprocess.CompletedProcess(cmd, int(bad), out, "refus" if bad else "")
+
+
 @pytest.fixture
 def box(tmp_path, monkeypatch):
     """Nœud Boîtes : configuration et liaison dans un répertoire temporaire."""
@@ -104,10 +120,13 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setattr(boxes, "STATE_DIR", root / "etat")
     monkeypatch.setattr(boxes.load_config, "__defaults__", (conf,))
     monkeypatch.setattr(link, "LINK_DIR", root / "link")
+    monkeypatch.setattr(flow, "CONF_PATH", root / "courrier.json")
+    postfix = Postfix()
+    monkeypatch.setattr(boxes, "_run", postfix)
     monkeypatch.setattr(link, "collect_report", lambda cfg: {**SENT, "domains": cfg["domains"]})
     applied = []
     applier = SimpleNamespace(group=lambda name: None, apply=lambda cfg: applied.append(cfg["gateway"]))
-    return SimpleNamespace(root=root, conf=conf, applied=applied, applier=applier, link=root / "link",
+    return SimpleNamespace(root=root, conf=conf, applied=applied, applier=applier, link=root / "link", postfix=postfix,
                            status=lambda: json.loads((root / "etat" / link.STATUS_NAME).read_text()), config=lambda: json.loads(conf.read_text()))
 
 

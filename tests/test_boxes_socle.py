@@ -57,10 +57,12 @@ def test_boxes_role_installs_only_its_parts(boxes):
                      "spambuntu-boxes-backup.service", "spambuntu-boxes-backup.timer",
                      "spambuntu-boxes-migrate-plan.service", "spambuntu-boxes-migrate.service",
                      "spambuntu-boxes-link.service", "spambuntu-boxes-link.path", "spambuntu-boxes-link.timer",
-                     "spambuntu-boxes-autoconf.service", "spambuntu-boxes-clients.service", "spambuntu-boxes-clients.path"}
+                     "spambuntu-boxes-autoconf.service", "spambuntu-boxes-clients.service", "spambuntu-boxes-clients.path",
+                     "spambuntu-boxes-watch.service", "spambuntu-boxes-watch.timer"}
     wrappers = {p.name for p in (dest / "usr/local/sbin").iterdir()}
     assert wrappers == {"spambuntu-update", "spambuntu-passwd", "spambuntu-boxes", "spambuntu-boxes-firewall",
                         "spambuntu-boxes-backup", "spambuntu-boxes-migrate", "spambuntu-boxes-link", "spambuntu-boxes-clients",
+                        "spambuntu-boxes-flow",
                         "spambuntu-accounts", "spambuntu-audit", "spambuntu-local"}
     assert (dest / "etc/spambuntu/webui.json").is_file()
     assert _mode(dest / "var/vmail") == "0o750"
@@ -81,8 +83,8 @@ def test_boxes_sudoers_only_start_known_units(boxes):
     commands = re.findall(r"^\s+(/\S+ \S+?),?(?: \\)?$", text.replace("start --no-block ", ""), re.M)
     assert [c for c in commands if "systemctl" not in c] == [f"/usr/local/sbin/spambuntu-{c}" for c in (
         "accounts login", "accounts code", "accounts self", "accounts manage", "audit append", "audit list", "audit verify",
-        "boxes-link pair", "boxes-link unpair")]
-    assert len(re.findall(r"^\s+/", text, re.M)) == 15 and "*" not in text
+        "boxes-link pair", "boxes-link unpair", "boxes-flow set")]
+    assert len(re.findall(r"^\s+/", text, re.M)) == 16 and "*" not in text
     if shutil.which("visudo"):
         run(["visudo", "-cf", str(ROOT / "appliance/sudoers/spambuntu-boxes")])
 

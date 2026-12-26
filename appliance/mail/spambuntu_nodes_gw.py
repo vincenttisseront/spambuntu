@@ -6,7 +6,8 @@ l'apprendre. Les nœuds appellent la passerelle ; elle ne les joint que pour liv
 
   sans certificat   GET  /v1/ca          certificat de l'autorité (vérifié par le nœud grâce au code d'appairage)
                     POST /v1/pair        {code, csr, name, domains} -> {cert} : un code, un nœud, 15 minutes
-  avec certificat   POST /v1/status      {report} -> {approved, waiting} : supervision et domaines hébergés
+  avec certificat   POST /v1/status      {report} -> {approved, waiting, filter} : supervision, domaines hébergés, domaines dont le
+                                         courrier interne peut passer par ici
                     POST /v1/recipients  {hash} -> {need}, puis {addresses} : destinataires valides des domaines accordés
                     POST /v1/leave       le nœud rompt l'appairage
 
@@ -156,7 +157,8 @@ class Handler(base.Handler):
         save(f"report-{node['id']}.json", {"at": int(time.time()), "address": self.client_address[0], "report": report})
         if set(report["domains"]) - set(before["domains"]) and self.server.may_wake(("status", node["id"])):
             wake()                                              # sinon, le passage suivant (cinq minutes) s'en charge
-        return self.reply(200, {"approved": node["approved"], "waiting": [d for d in report["domains"] if d not in node["approved"]]})
+        return self.reply(200, {"approved": node["approved"], "waiting": [d for d in report["domains"] if d not in node["approved"]],
+                                "filter": nodes.returned_to(node)})
 
     def on_recipients(self, node: dict, data: dict):
         now, name = int(time.time()), f"recipients-{node['id']}.json"

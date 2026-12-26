@@ -1,0 +1,10 @@
+[Unit]
+Description=Protection du courrier du nœud Boîtes, chaque minute
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*:*:00
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

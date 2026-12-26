@@ -10,6 +10,8 @@ if not ok then
 end
 local budget = dofile("/etc/rspamd/spambuntu/budget_lib.lua")
 local conf = lib.load() or {}
+local internal_lib = dofile("/etc/rspamd/spambuntu/internal_lib.lua")
+local nodes = internal_lib.load()
 local ALLOWED = { SPAMBUNTU_POLICY_REJECT_URL = true, SPAMBUNTU_POLICY_QUARANTINE_URL = true, SPAMBUNTU_POLICY_TAG_URL = true }
 local NAMES = { "BLOCKED", "FEED", "HOMOGLYPH", "LOOKALIKE", "OBFUSCATED", "MISMATCH", "SHORTENER", "REDIRECTOR", "FREEHOST", "DOWNLOAD", "TARGETED", "ACTIVE",
                 "QRCODE", "NEW_DOMAIN", "PAGE", "SUSPICIOUS", "MALICIOUS", "MALWARE", "MONITOR", "ERROR" }
@@ -20,7 +22,7 @@ local id = rspamd_config:register_symbol({
   priority = 7,
   flags = "nostat",
   callback = function(task)
-    if not conf.mode or conf.mode == "off" or lib.is_internal(task) or task:get_metric_action() == "reject" then return end
+    if not conf.mode or conf.mode == "off" or (lib.is_internal(task) and not internal_lib.kind(task, nodes)) or task:get_metric_action() == "reject" then return end
     if task:get_size() > (conf.max_mb or 40) * 1024 * 1024 then return end
     local wait = budget.allow(task, conf.timeout or 20.0)
     if not wait then return task:insert_result("SPAMBUNTU_URL_ERROR", 0.0, "délai épuisé") end

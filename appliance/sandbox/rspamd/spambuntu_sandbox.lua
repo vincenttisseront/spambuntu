@@ -10,6 +10,8 @@ local rspamd_logger = require "rspamd_logger"
 local ucl = require "ucl"
 
 local budget = dofile("/etc/rspamd/spambuntu/budget_lib.lua")
+local internal_lib = dofile("/etc/rspamd/spambuntu/internal_lib.lua")
+local nodes = internal_lib.load()
 local BASE = "http://127.0.0.1:11341"
 local PENDING, HELD = "spambuntu_sandbox_pending", "spambuntu_sandbox_hold"
 
@@ -44,14 +46,14 @@ local function digests(task, ...)
 end
 
 -- Même définition que les règles et les pièces jointes : « out » pour vos serveurs (réseaux de confiance, adresses privées) et les
--- utilisateurs authentifiés ; nil pour les messages de la passerelle elle-même (résumés, alertes), jamais analysés ; « in » sinon.
+-- utilisateurs authentifiés, sauf le courrier entre boîtes d'un nœud appairé, analysé comme l'entrant ; nil pour les messages de la passerelle elle-même (résumés, alertes), jamais analysés ; « in » sinon.
 local function direction(task)
   if task:get_user() then return "out" end
   local ip = task:get_from_ip()
   if not ip or not ip:is_valid() then return "in" end
   local text = tostring(ip)
   if text:match("^127%.") or text == "::1" then return nil end
-  return ip:is_local() and "out" or "in"
+  return ip:is_local() and not internal_lib.kind(task, nodes) and "out" or "in"
 end
 
 -- Une pièce autre que du texte affiché ? (le tri fin est fait par le service)

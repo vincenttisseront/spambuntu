@@ -166,7 +166,7 @@ def replay(store, cfg: dict, rule: dict, original: str = "", position: int | Non
     active = [Compiled(r) for r in rules if r["enabled"] and not r.get("observe") and r["disposition"] != "continue"]
     after = [c for c in active if rank[c.rule["id"]] > place]
     before = [c for c in active if rank[c.rule["id"]] < place]
-    outgoing = {r["id"] for r in cfg["rules_out"]}
+    outgoing = {r["id"] for r in (*cfg["rules_out"], *rulescfg.INTERNAL_RULES)}
     asked = Compiled(rule)
     groups = {ident: {str(m).lower() for m in g["members"]} for ident, g in directory.load()["groups"].items()} if any(c["field"].endswith("_group") for r in rules for c in rulescfg.flat_conditions(r)) else {}
     shared = {"named": listcfg.render(cfg["lists"])["named"], "groups": groups, "lists": cfg["lists"], "thresholds": cfg["thresholds"]}
@@ -190,7 +190,7 @@ def replay(store, cfg: dict, rule: dict, original: str = "", position: int | Non
             out["partial"] = True
             break
         applied = row["rule"] or ""
-        if not applied or applied in outgoing:                   # sortant, ou refusé avant les règles : une règle entrante ne l'aurait pas vu
+        if not applied or applied in outgoing:                   # sortant ou interne, ou refusé avant les règles : une règle entrante ne l'aurait pas vu
             out["skipped"] += 1
             continue
         out["examined"] += 1
