@@ -123,7 +123,7 @@ def evaluate(snap: dict, cfg: dict, state: dict, now: float) -> list:
         if total >= limit and (usual is None or total >= 3 * usual):
             add(column, "peak", "warning", f"{total} {title}", f"Moyenne habituelle : {usual:.0f} par heure." if usual is not None else f"Seuil : {limit}.")
     for e in snap.get("external", []):
-        if e["state"] == "error":
+        if e["state"] == "error" and not e["key"].startswith("secours:"):
             kind = {"ai": "ai", "siem": "siem", "worker": "worker"}.get(e["key"].split(":")[0], "external")
             add(kind, e["key"], "warning", f"{e['name']} : {e['detail'][:1].lower() + e['detail'][1:]}", str(e["target"]))
     for node in snap.get("nodes", []):                  # nœuds Boîtes appairés : mêmes surveillances, mêmes seuils que la passerelle
@@ -131,6 +131,8 @@ def evaluate(snap: dict, cfg: dict, state: dict, now: float) -> list:
             add(check, f"node-{node['id']}-{key}", severity, title, detail)
     for p in snap.get("archive", []):                   # surveillance « service » : elle existe aussi dans les réglages déjà enregistrés
         add("service", f"archive-{p['key']}", p["severity"], p["title"], p["detail"])
+    for p in snap.get("secours", []):                   # passerelle de secours : relais pris, silence, réglages non recopiés
+        add(p["check"], f"secours-{p['key']}", p["severity"], p["title"], p["detail"])
     failures = login_failures(now)
     if failures >= cfg["login_failures"]:
         add("login", "console", "warning", f"{failures} échecs de connexion à la console en une heure", "Détail dans le Journal d'audit. Limitez l'accès à vos réseaux d'administration.")

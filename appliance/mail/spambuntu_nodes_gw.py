@@ -57,33 +57,34 @@ class Pairing:
     """Contrôle des codes. Un code ne se devine pas (60 bits). Dix erreurs écartent l'adresse d'où elles viennent, elle seule : un inconnu ne doit
     pas pouvoir empêcher l'appairage du vrai nœud."""
 
-    def __init__(self):
+    def __init__(self, book=nodes):
         self.lock, self.grant, self.failures = threading.Lock(), "", {}
+        self.book = book                                        # spambuntu_nodes, ou spambuntu_secours (mêmes fonctions)
 
     def use(self, secret: str, address: str, now: float) -> dict:
         with self.lock:
-            grant = nodes.load_state()["grant"]
+            grant = self.book.load_state()["grant"]
             if not grant:
                 raise StoreError("Aucun code d'appairage n'est en attente : générez-en un dans la console de la passerelle")
             if grant["hash"] != self.grant:
                 self.grant, self.failures = grant["hash"], {}
             if self.failures.get(address, 0) >= MAX_FAILURES or sum(self.failures.values()) >= MAX_GUESSES:
                 raise StoreError("Trop de codes erronés : générez un nouveau code dans la console de la passerelle")
-            if nodes.digest(secret) != grant["hash"]:
+            if self.book.digest(secret) != grant["hash"]:
                 if grant["address"] in ("", address):           # d'ailleurs, même le bon code serait refusé
                     self.failures[address] = self.failures.get(address, 0) + 1
                 raise StoreError("Code d'appairage inconnu")
             if now >= grant["expires"]:
                 raise StoreError("Ce code d'appairage a expiré (15 minutes)")
             if grant["address"] and address != grant["address"]:
-                raise StoreError(f"Ce code est réservé au nœud {grant['address']}, la demande vient de {address}")
+                raise StoreError(f"Ce code est réservé à la machine {grant['address']}, la demande vient de {address}")
             try:                                                    # création exclusive : le même code ne sert jamais deux fois, même après un redémarrage
-                os.close(os.open(nodes.SPOOL / f"used-{grant['hash']}.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+                os.close(os.open(self.book.SPOOL / f"used-{grant['hash']}.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
             except FileExistsError:
                 raise StoreError("Ce code d'appairage a déjà servi") from None
-            for name in nodes.spool_names("used"):
+            for name in self.book.spool_names("used"):
                 if name != f"used-{grant['hash']}.json":
-                    nodes.spool_drop(name)
+                    self.book.spool_drop(name)
             return grant
 
 
@@ -160,7 +161,7 @@ class Handler(base.Handler):
         if set(report["domains"]) - set(before["domains"]) and self.server.may_wake(("status", node["id"])):
             wake()                                              # sinon, le passage suivant (cinq minutes) s'en charge
         return self.reply(200, {"approved": node["approved"], "waiting": [d for d in report["domains"] if d not in node["approved"]],
-                                "filter": nodes.returned_to(node)})
+                                "filter": nodes.returned_to(node), "backup": nodes.backup_address()})
 
     def on_recipients(self, node: dict, data: dict):
         now, name = int(time.time()), f"recipients-{node['id']}.json"
@@ -216,13 +217,17 @@ class Server(base.Server):
             self.last_wake[key] = now
             return True
 
+    def known(self, address: str) -> bool:
+        """Cette adresse est-elle celle d'une machine appairée ?"""
+        try:
+            return any(n["address"] == address for n in nodes.load_state()["nodes"])
+        except nodes.NodesError:
+            return False
+
     def process_request(self, request, client_address):
         """Des inconnus qui occupent le port ne doivent pas en priver les nœuds appairés."""
         address = client_address[0]
-        try:
-            known = any(n["address"] == address for n in nodes.load_state()["nodes"])
-        except nodes.NodesError:
-            known = False
+        known = self.known(address)
         with self.counting:
             mine = self.open.get(address, (0, known))[0]
             strangers = sum(count for count, friend in self.open.values() if not friend)

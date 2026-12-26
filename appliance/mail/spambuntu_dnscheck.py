@@ -569,10 +569,12 @@ def check_mx(domain: str, resolver: Resolver, ctx: dict) -> dict:
     recommended = [_record(domain, f"10 {hostname}.", "MX")] if hostname else []
     if not records:
         return _check("mx", "MX", [_point("error", "Aucun serveur de messagerie déclaré : le domaine ne peut pas recevoir de courrier de façon fiable.")], recommended=recommended)
-    ours, others, broken = [], [], []
+    ours, others, broken, backup = [], [], [], []
     for priority, host in records[:20]:
         addresses = resolver.addresses(host)
-        if host == hostname or any(a in ips for a in addresses):
+        if addresses and host == ctx.get("backup") and host != hostname:
+            backup.append((priority, host))
+        elif host == hostname or any(a in ips for a in addresses):
             ours.append((priority, host))
         elif not addresses:
             broken.append((priority, host))
@@ -584,6 +586,10 @@ def check_mx(domain: str, resolver: Resolver, ctx: dict) -> dict:
     else:
         points.append(_point("error", "Aucun MX ne désigne la passerelle : le courrier ne passe pas par l'antispam. Si elle est derrière une traduction d'adresse, "
                                       "indiquez son adresse publique plus bas."))
+    if backup and ours and backup[0][0] <= min(p for p, _ in ours):
+        points.append(_point("warn", f"{backup[0][1]}, votre passerelle de secours, doit porter un nombre plus grand que la passerelle principale."))
+    elif backup:
+        points.append(_point("ok", f"{backup[0][1]} est votre passerelle de secours : elle applique les mêmes filtres."))
     if others:
         names = ", ".join(f"{h} (priorité {p})" for p, h in others)
         text = f"Contournement possible : {names} reçoit aussi le courrier. Les spammeurs visent volontiers le MX le moins prioritaire." if ours else f"MX actuels : {names}."

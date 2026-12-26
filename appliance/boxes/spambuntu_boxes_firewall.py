@@ -4,7 +4,8 @@
   spambuntu-boxes-firewall render   affiche les règles
   spambuntu-boxes-firewall apply    écrit et charge les règles (root)
 
-Le port 25 n'est ouvert qu'à la passerelle (champ « gateway » de /etc/spambuntu/boxes.json) ; tant qu'elle n'est
+Le port 25 n'est ouvert qu'à la passerelle (champ « gateway » de /etc/spambuntu/boxes.json), et à sa passerelle de secours
+si elle en annonce une ; tant qu'elle n'est
 pas déclarée, il est fermé. Lancé au démarrage, puis à chaque changement de boxes.json
 (spambuntu-boxes-firewall.path). Bibliothèque standard uniquement.
 """
@@ -22,6 +23,7 @@ from pathlib import Path
 
 BOXES_CONF = Path("/etc/spambuntu/boxes.json")
 WEBUI_ENV = Path("/etc/spambuntu/webui.env")
+BACKUP = Path("/etc/spambuntu/link/secours.json")                    # écrit par spambuntu-boxes-link
 NFT_CONF = Path("/etc/spambuntu/boxes-nftables.conf")
 DEFAULT_CONSOLE_PORT = 8443
 SSH_PORT = 22
@@ -45,6 +47,14 @@ def read_gateway(conf: Path = BOXES_CONF) -> str:
     if value is None or (value and not _is_ip(value) and not HOST_RE.fullmatch(value)):
         raise FirewallError("passerelle invalide dans boxes.json")
     return value
+
+
+def read_backup(path: Path = BACKUP) -> str:
+    """Adresse IPv4 de la passerelle de secours, "" s'il n'y en a pas ou si elle est illisible."""
+    try:
+        return str(ipaddress.IPv4Address(json.loads(path.read_text(encoding="utf-8"))["address"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
 
 
 def read_console_port(env: Path = WEBUI_ENV) -> int:
@@ -93,7 +103,7 @@ def gateway_addresses(gateway: str, saved: Path = NFT_CONF, resolver=socket.geta
     return sorted(found) or _saved_addresses(gateway, saved)
 
 
-def render(gateway: str = "", addresses: list[str] | None = None, console_port: int = DEFAULT_CONSOLE_PORT) -> str:
+def render(gateway: str = "", addresses: list[str] | None = None, console_port: int = DEFAULT_CONSOLE_PORT, backup: str = "") -> str:
     ports = ", ".join(str(p) for p in sorted({SSH_PORT, *CLIENT_PORTS, console_port}))
     lines = [
         "# Géré par Spambuntu : ne pas modifier (spambuntu-boxes-firewall apply)",
@@ -114,11 +124,13 @@ def render(gateway: str = "", addresses: list[str] | None = None, console_port: 
     for address in addresses or []:
         ip = ipaddress.ip_address(address)
         lines.append(f"    {'ip6' if ip.version == 6 else 'ip'} saddr {ip} tcp dport 25 accept")
+    if backup and addresses and backup not in addresses:        # jamais seule : sans passerelle, le port 25 reste fermé
+        lines.append(f'    ip saddr {ipaddress.IPv4Address(backup)} tcp dport 25 accept comment "secours"')
     lines += ["  }", "}", ""]
     return "\n".join(lines)
 
 
-def build(conf: Path = BOXES_CONF, env: Path = WEBUI_ENV, saved: Path = NFT_CONF, resolver=socket.getaddrinfo) -> str:
+def build(conf: Path = BOXES_CONF, env: Path = WEBUI_ENV, saved: Path = NFT_CONF, resolver=socket.getaddrinfo, secours: Path = BACKUP) -> str:
     try:
         gateway = read_gateway(conf)
     except FirewallError as exc:
@@ -128,7 +140,7 @@ def build(conf: Path = BOXES_CONF, env: Path = WEBUI_ENV, saved: Path = NFT_CONF
     addresses = gateway_addresses(gateway, saved, resolver)
     if gateway and not addresses:
         print(f"AVERTISSEMENT : passerelle « {gateway} » introuvable ; port 25 fermé", file=sys.stderr)
-    return render(gateway, addresses, read_console_port(env))
+    return render(gateway, addresses, read_console_port(env), read_backup(secours))
 
 
 def apply(text: str, target: Path = NFT_CONF, run=subprocess.run) -> None:

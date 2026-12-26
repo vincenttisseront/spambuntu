@@ -5,6 +5,14 @@ console web de l'appliance au moment de proposer la mise à jour.
 
 ## [Non publié]
 
+### Passerelle de secours
+- **Second MX** : une seconde passerelle, appairée avec un code (page « Passerelle de secours »), recopie domaines, règles, listes et réglages de la principale, filtre de la
+  même façon et livre directement à vos serveurs. Si la principale s'arrête, elle prend le relais ; si vos serveurs s'arrêtent aussi, elle garde le courrier 14 jours (réglable).
+- Elle refuse les mêmes destinataires inconnus, ne relaie pour personne et n'a aucun réseau de confiance. Un réglage changé sur elle est remis à la minute suivante.
+- Alerte quand elle prend le relais, quand elle ne répond plus ou quand elle ne joint pas un serveur ; ses derniers messages et sa quarantaine se consultent depuis la principale.
+- La page donne les enregistrements MX à publier et les contrôle. La rupture remet les réglages d'avant, ou garde ceux de la principale pour la remplacer (voir `docs/passerelle-de-secours.md`).
+- Un serveur de messagerie qui refuse la seconde passerelle fait différer le courrier au lieu de le rejeter, avec une alerte des deux côtés ; des réglages qui ne sont plus confirmés par la principale sont signalés.
+
 ### Console
 - **Texte plus compact** : toute la console est 17 % plus petite, et suit toujours la taille de police réglée dans votre navigateur.
 - **Réglages en assistant** : les formulaires se remplissent étape par étape, avec une case par information, une vérification à chaque étape

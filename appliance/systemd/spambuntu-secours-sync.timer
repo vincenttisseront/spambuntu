@@ -1,0 +1,9 @@
+[Unit]
+Description=Passerelle de secours de Spambuntu : recopie des réglages, surveillance de la principale
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

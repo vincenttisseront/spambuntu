@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Messages de la passerelle de secours · Spambuntu{% endblock %}
+{% block content %}
+<h1>Messages de la passerelle de secours</h1>
+<p><a href="{{ url_for('secours_page') if can('config.read') else url_for('account_page') }}">{{ icon('chev-left') }}Retour</a></p>
+{% if not data.ok %}<div class="banner error" role="alert">{{ data.error or 'Liste indisponible' }}</div>{% else %}
+<p class="muted">{% if data['at'] %}Reçus le {{ data['at']|timestamp }}, mis à jour toutes les cinq minutes.{% else %}La première liste arrive dans les cinq minutes qui suivent l'appairage.{% endif %}
+  {% if state.role == 'principal' %}Pour libérer ou supprimer un message, ouvrez <a href="https://{{ state.peer.address }}:{{ state.report.console or 8443 }}/quarantaine" rel="noopener noreferrer" target="_blank">sa quarantaine</a> : c'est elle qui le détient.{% endif %}</p>
+
+<section class="card"><h2>En quarantaine</h2>
+{% if data.held %}<div class="scroll"><table class="list"><thead><tr><th>Reçu</th><th>Expéditeur</th><th>Destinataires</th><th>Objet</th><th>Dossier</th><th>Score</th></tr></thead><tbody>
+  {% for m in data.held %}<tr><td>{{ m['at']|shortdate }}</td><td class="addr">{{ m.sender or '(avis automatique)' }}</td><td class="addr">{{ m.rcpts|join(', ') }}</td><td>{{ m.subject or '(sans objet)' }}</td><td>{{ m.folder }}</td><td class="num">{{ m.score if m.score is not none else '?' }}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="muted">Aucun message retenu.</p>{% endif %}
+</section>
+
+{% if can('journal.read') %}<section class="card"><h2>Derniers messages analysés</h2>
+{% if data.journal %}<div class="scroll"><table class="list"><thead><tr><th>Reçu</th><th>Expéditeur</th><th>Destinataires</th><th>Résultat</th><th>Score</th></tr></thead><tbody>
+  {% for m in data.journal %}<tr><td>{{ m['at']|shortdate }}</td><td class="addr">{{ m.sender or '(avis automatique)' }}</td><td class="addr">{{ m.rcpts|join(', ') }}</td><td>{{ categories.get(m.action, m.action) }}</td><td class="num">{{ m.score if m.score is not none else '?' }}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="muted">Aucun message ces dernières 24 heures.</p>{% endif %}
+</section>{% endif %}
+{% endif %}
+{% endblock %}

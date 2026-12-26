@@ -1,0 +1,8 @@
+[Unit]
+Description=Spambuntu - réagit aux annonces de la passerelle de secours
+
+[Path]
+PathChanged=/var/lib/spambuntu/secours/changed
+
+[Install]
+WantedBy=paths.target

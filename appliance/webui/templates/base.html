@@ -56,6 +56,7 @@
 {% endif %}
     <main id="contenu" class="{{ 'page' if (user or portal) else 'plain-main' }}">
       {% if flash %}<div class="banner {{ flash.kind }}" role="{{ 'alert' if flash.kind == 'error' else 'status' }}">{{ flash.text }}</div>{% endif %}
+      {% if user and backup_of is defined and backup_of() %}<div class="banner info" role="status">Passerelle de secours de <strong>{{ backup_of() }}</strong> : les réglages de filtrage viennent de la principale et ne se modifient que là-bas. <a href="{{ url_for('secours_page') }}">Voir l'état</a></div>{% endif %}
       {% block content %}{% endblock %}
     </main>
 {% if user %}

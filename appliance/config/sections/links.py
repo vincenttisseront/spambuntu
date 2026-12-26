@@ -23,6 +23,7 @@ RSPAMD_CONF = "/etc/rspamd/local.d/spambuntu-links.json"
 GROUPS_CONF = "/etc/spambuntu-links/groups.json"
 MANAGED = (LINKD_CONF, LINKD_KEY, GROUPS_CONF, PORTAL_CONF, PORTAL_KEY, RSPAMD_CONF)
 MASTER_KEY = Path("/etc/spambuntu-portal/portal.key")
+SHARED_KEY = Path("/etc/spambuntu-secours/links.key")     # passerelle de secours : ses liens s'ouvrent sur le portail de la principale
 
 ACTIONS = ("none", "tag", "quarantine", "reject")
 DEFAULTS = {
@@ -157,6 +158,13 @@ def effective_portal(cfg: dict, sections: dict) -> str:
 
 def link_key(master: Path | None = None) -> str:
     """Clé des liens, dérivée de celle du portail : le service qui lit des messages hostiles ne connaît pas la clé des autres jetons."""
+    if master is None:
+        try:
+            shared = SHARED_KEY.read_text(encoding="ascii").strip()
+            if re.fullmatch(r"[0-9a-f]{64}", shared):
+                return shared
+        except (OSError, ValueError):
+            pass
     try:
         secret = bytes.fromhex(Path(master or MASTER_KEY).read_text(encoding="ascii").strip())
     except (OSError, ValueError):

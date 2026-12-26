@@ -50,6 +50,9 @@ def render(cfg, ctx):                                    # ctx.mail, ctx.domains
     return Plan(files={"/etc/rspamd/local.d/exemple.conf": File(f"limit = {cfg['limit']};\n")})
 ```
 
+**Passerelle de secours** : une nouvelle section s'ajoute à `SHARED` (recopiée, avec ses champs propres à chaque machine) ou à `LOCAL` (avec la raison) dans
+`mail/spambuntu_secours.py` ; un test échoue sinon. Un réglage de filtrage gardé hors des sections doit être ajouté à `shared_config` et à `install`.
+
 Toute valeur écrite dans un fichier passe d'abord par un validateur : pas de saut de ligne, pas de `$` interprété
 (`ucl_string` pour Rspamd). La transaction écrit tout, lance `postfix check` et `rspamadm configtest`, puis recharge ;
 au moindre refus, tout est restauré.
@@ -82,7 +85,7 @@ au moindre refus, tout est restauré.
   refusé par nftables (`admin/spambuntu_local.py`). Un nouveau client d'un port s'y ajoute, sinon il reçoit « connexion refusée ».
   Ports pris : 11332 à 11334 (Rspamd), 11340 (IA), 11341 (sandbox), 11342 (fichiers : YARA, politique), 11343 (liens et
   réécriture), 11344 à 11346 (réputation et contrôles SMTP), 8443 (console), 8444 (worker sandbox → passerelle), 8445 (portail),
-  8446 (nœuds Boîtes → passerelle), 11347 (archivage). Nœud Boîtes : 11350 (service de connexion), 11351 (surveillance des connexions), 20000 et 20001 (SOGo) ; le contrôle des envois
+  8446 (nœuds Boîtes → passerelle), 8447 (passerelle de secours → principale), 11347 (archivage). Nœud Boîtes : 11350 (service de connexion), 11351 (surveillance des connexions), 20000 et 20001 (SOGo) ; le contrôle des envois
   n'a pas de port (sockets `spambuntu-partage*` de Postfix).
 * **Événements** : `common/spambuntu_events.py`, `emit("moteur", "genre", qid=…, verdict=…, threat=…)`, dans
   `/var/log/spambuntu/<moteur>/events.jsonl` (répertoire déclaré dans le manifeste : `install.sh` en tire aussi la rotation, faite avec le compte
@@ -196,7 +199,7 @@ tools/bench/bench.sh down monbanc
 
 Le `systemctl` d'un banc est simulé. Avant une version, `tools/bench/vm.sh gateway --boots 2` puis `tools/bench/vm.sh sandbox` démarrent l'appliance
 dans une vraie machine virtuelle (noyau et systemd d'Ubuntu, cloud-init, AppArmor, installation comme l'ISO) et y rejouent les recettes. Comptez une
-heure sans KVM. Autres scénarios d'un banc : `parcours.py` (résumé et portail), `fraude.py` (IBAN et échanges détournés), `rejeu.py` (le rejeu décide-t-il comme Rspamd ?), `archive.py` (archivage), `sensibilisation.py` (exercices d'hameçonnage), `dmarc.py` (assistant DMARC), `verif_pj.py`, `verif_liens.py`, `regles.py`, `scenario_admin.py`,
+heure sans KVM. Deux passerelles reliées : `tools/bench/secours.sh net`, `serve`, puis `recette`. Autres scénarios d'un banc : `parcours.py` (résumé et portail), `fraude.py` (IBAN et échanges détournés), `rejeu.py` (le rejeu décide-t-il comme Rspamd ?), `archive.py` (archivage), `sensibilisation.py` (exercices d'hameçonnage), `dmarc.py` (assistant DMARC), `verif_pj.py`, `verif_liens.py`, `regles.py`, `scenario_admin.py`,
 `cloisonnement.py`.
 
 Un moteur a : des tests unitaires (cas nominal, limites, entrées hostiles, service absent) et une vérification sur le banc.

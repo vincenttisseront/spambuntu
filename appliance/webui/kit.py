@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "admin"))
 import access
 import spambuntu_config as config
 import spambuntu_mail as mailcfg
+import spambuntu_secours as secours
 import spambuntu_update as upd
 from spambuntu_accounts import ALWAYS, PERMISSIONS
 
@@ -208,6 +209,13 @@ class Kit:
         """Déclare des vues sans session. Elles DOIVENT vérifier elles-mêmes un jeton signé."""
         self.public_endpoints.update(endpoints)
 
+    LOCKED = "Cette passerelle est une passerelle de secours : ce réglage vient de la passerelle principale. Modifiez-le là-bas, il sera recopié ici dans les deux minutes."
+
+    @staticmethod
+    def locked(section: str, fields) -> bool:
+        """Passerelle de secours : ces réglages (noms de changed_fields) sont-ils recopiés de la principale, donc non modifiables ici ?"""
+        return secours.locked(section, fields)
+
     def update_conf(self) -> upd.Config:
         return upd.Config.load(self.app.config["UPDATE_CONF"])
 
@@ -264,6 +272,8 @@ class Kit:
         public = lambda cfg: {k: v for k, v in cfg.items() if k not in secrets}  # noqa: E731
         fields = changed_fields(public(self.load(section)), public(module.validate(raw)))
         given = [k for k in secrets if raw.get(k)]
+        if self.locked(section, [*fields, *given, *clear]):
+            raise config.ConfigError(self.LOCKED)
         path = self._console_dir() / f"{section}-request.json"
         upd.write_json_atomic(path, {**raw, **({"__clear__": clear} if clear else {})}, mode=0o600)
         ok, message = self.app.config["UNIT_STARTER"](CONFIG_UNIT)
@@ -305,6 +315,9 @@ class Kit:
     def submit_mail_config(self, new: dict, success: str) -> bool:
         request_file = self.mail_state_dir() / "mail-request.json"
         fields = changed_fields(self.working_config(), new)
+        if self.locked("mail", fields):
+            self.flash("error", self.LOCKED)
+            return False
         upd.write_json_atomic(request_file, new)
         ok, message = self.app.config["UNIT_STARTER"](MAIL_UNIT)
         if not ok:

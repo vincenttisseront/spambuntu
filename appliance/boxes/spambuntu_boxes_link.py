@@ -21,6 +21,7 @@ import argparse
 import contextlib
 import hashlib
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -39,6 +40,7 @@ import spambuntu_boxes_flow as flow  # noqa: E402
 import spambuntu_sandbox_pki as pki  # noqa: E402
 
 LINK_DIR = Path("/etc/spambuntu/link")
+BACKUP_NAME = "secours.json"                                # passerelle de secours : le pare-feu lui ouvre le port 25 (spambuntu_boxes_firewall.py)
 STATUS_NAME = "link-status.json"                            # dans boxes.STATE_DIR (root) : la console ne fait que le lire
 TLS_DIR = Path("/etc/spambuntu/tls")
 SERVER_NAME = "passerelle.boites.spambuntu.internal"
@@ -65,6 +67,8 @@ class NotListening(LinkError):
 class Client:
     """Client HTTPS de la passerelle. `ca` None : première lecture, avant la vérification de l'empreinte (rien n'est envoyé)."""
 
+    server_name = SERVER_NAME                               # la liaison avec une passerelle de secours a le sien
+
     def __init__(self, host: str, port: int = PORT, ca: Path | None = None, cert: Path | None = None, key: Path | None = None):
         self.host, self.port = host, port
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -76,18 +80,18 @@ class Client:
         if cert:
             self.context.load_cert_chain(str(cert), str(key))
 
-    def call(self, method: str, path: str, body: dict | None = None, timeout: float = 30) -> tuple:
+    def call(self, method: str, path: str, body: dict | None = None, timeout: float = 30, limit: int = 1 << 20) -> tuple:
         """(code, réponse). LinkError si la passerelle est injoignable ou répond n'importe quoi."""
         data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
         try:
             raw = socket.create_connection((self.host, self.port), timeout=min(timeout, 10))
-            with self.context.wrap_socket(raw, server_hostname=SERVER_NAME) as sock:
+            with self.context.wrap_socket(raw, server_hostname=self.server_name) as sock:
                 sock.settimeout(timeout)
                 conn = http.client.HTTPConnection(self.host, self.port)
                 conn.sock = sock
                 conn.request(method, path, data, {"Content-Type": "application/json"} if data else {})
                 response = conn.getresponse()
-                content = response.read((1 << 20) + 1)
+                content = response.read(limit + 1)
         except ssl.SSLCertVerificationError as exc:
             raise LinkError(f"Certificat de la passerelle refusé ({exc.verify_message}). L'heure des deux machines est-elle juste ?") from None
         except ConnectionRefusedError:
@@ -96,7 +100,7 @@ class Client:
             raise LinkError(f"Passerelle injoignable sur le port {self.port} ({type(exc).__name__})") from None
         try:
             answer = json.loads(content) if content else {}
-            if len(content) > 1 << 20 or not isinstance(answer, dict):
+            if len(content) > limit or not isinstance(answer, dict):
                 raise ValueError
         except (ValueError, RecursionError):
             raise LinkError("Cette adresse ne répond pas comme une passerelle Spambuntu") from None
@@ -107,8 +111,8 @@ def said(answer: dict, code: int) -> str:
     return re.sub(r"[\x00-\x1f\x7f]", " ", str(answer.get("error") or f"réponse {code}"))[:250]
 
 
-def ask(client: Client, path: str, body: dict, timeout: float = 30) -> dict:
-    code, answer = client.call("POST", path, body, timeout)
+def ask(client: Client, path: str, body: dict, timeout: float = 30, limit: int = 1 << 20) -> dict:
+    code, answer = client.call("POST", path, body, timeout, limit)
     if code in (401, 403):
         raise Refused(said(answer, code))
     if code not in (200, 204):
@@ -221,6 +225,7 @@ def send_report(link: dict, pause=time.sleep) -> dict:
     approved, waiting = names(answer.get("approved")), names(answer.get("waiting"))
     # Domaines dont la passerelle rend vraiment le courrier à ce nœud ; None : version de la passerelle qui ne le dit pas.
     returned = names(answer["filter"]) if isinstance(answer.get("filter"), list) else None
+    set_backup(answer.get("backup"))
     addresses = recipients(served, approved)
     mark = hashlib.sha256("\n".join(addresses).encode("utf-8")).hexdigest()
     if ask(client, "/v1/recipients", {"hash": mark}).get("need"):
@@ -232,7 +237,7 @@ def send_report(link: dict, pause=time.sleep) -> dict:
         if code != 200:
             raise LinkError(said(answer, code))
     status = write_status("ok", gateway=link["gateway"], paired_at=link["paired_at"], approved=[d for d in approved if d in cfg["domains"]], waiting=waiting,
-                          served=returned, recipients=len(addresses), ok_at=int(time.time()))
+                          served=returned, recipients=len(addresses), backup=backup_gateway(), ok_at=int(time.time()))
     follow()
     return status
 
@@ -244,6 +249,24 @@ def follow() -> None:
         flow.refresh()
     except (flow.FlowError, boxes.BoxesError, OSError, subprocess.SubprocessError) as exc:
         print(f"Filtrage du courrier interne : {exc}", file=sys.stderr)
+
+
+def backup_gateway() -> str:
+    try:
+        return str(json.loads((LINK_DIR / BACKUP_NAME).read_text(encoding="utf-8"))["address"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+
+
+def set_backup(value) -> None:
+    """Passerelle de secours annoncée par la passerelle : une seule adresse IPv4, à qui le port 25 s'ouvre aussi. Elle ne fait que livrer :
+    ni relais, ni courrier sortant. Une passerelle plus ancienne n'annonce rien."""
+    path, address = LINK_DIR / BACKUP_NAME, ""
+    with contextlib.suppress(ValueError):
+        ip = ipaddress.IPv4Address(value if isinstance(value, str) else "")
+        address = "" if ip.is_loopback or ip.is_unspecified or ip.is_multicast or ip.is_link_local or int(ip) == 0xFFFFFFFF else str(ip)
+    if address != backup_gateway():
+        boxes.write_atomic(path, json.dumps({"address": address}), 0o600)
 
 
 def report() -> dict:
@@ -373,7 +396,7 @@ def pair(payload: dict, port: int = PORT, applier=None, wait: float = WAIT, paus
 
 
 def forget() -> None:
-    for path in (*(LINK_DIR / n for n in ("link.json", "node.key", "node.crt", "gateway-ca.crt")), boxes.STATE_DIR / STATUS_NAME):
+    for path in (*(LINK_DIR / n for n in ("link.json", "node.key", "node.crt", "gateway-ca.crt", BACKUP_NAME)), boxes.STATE_DIR / STATUS_NAME):
         with contextlib.suppress(FileNotFoundError):
             path.unlink()
 

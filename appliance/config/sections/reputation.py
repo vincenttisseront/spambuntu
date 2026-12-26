@@ -6,6 +6,7 @@ import ipaddress
 import json
 import re
 
+import spambuntu_secours as secours
 from spambuntu_config import (ConfigError, File, Plan, as_bool, as_choice, as_host, as_int, as_list, as_number, as_text, mailcfg,
                               merge_defaults, ucl_string)
 
@@ -291,10 +292,13 @@ def _dns(cfg: dict) -> dict:
                                 "  hide-identity: yes\n  hide-version: yes\n  qname-minimisation: yes\n  prefetch: yes\n  serve-expired: yes\n  serve-expired-ttl: 3600\n"
                                 "  num-threads: 1\n  msg-cache-size: 16m\n  rrset-cache-size: 32m\n  cache-max-negative-ttl: 900\n"
                                 '  local-zone: "10.in-addr.arpa." nodefault\n  local-zone: "168.192.in-addr.arpa." nodefault\n  local-zone: "test." nodefault\n' + zones)}
+    options = secours.rspamd_options()
     servers = {"system": [], "servers": dns["servers"], "local": [LOCAL_DNS]}[dns["mode"]]
     if servers:
         names = ", ".join(ucl_string(s if ":" in s else f"{s}:53") for s in servers)
-        files[f"{OVERRIDE_D}/options.inc"] = File(f"{HEAD}dns {{\n  nameserver = [{names}];\n  timeout = 1s;\n  sockets = 16;\n  retransmits = 5;\n}}\n")
+        options += f"dns {{\n  nameserver = [{names}];\n  timeout = 1s;\n  sockets = 16;\n  retransmits = 5;\n}}\n"
+    if options:
+        files[f"{OVERRIDE_D}/options.inc"] = File(HEAD + options)
     if dns["postfix"]:                                   # trust-ad : Postfix a besoin du drapeau « réponse validée » pour DANE
         files[POSTFIX_RESOLV] = File(f"{HEAD}nameserver {LOCAL_DNS}\noptions edns0 trust-ad\n")
     return files

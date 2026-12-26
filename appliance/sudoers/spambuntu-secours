@@ -1,0 +1,12 @@
+# Passerelle de secours : ce que la console peut demander. Aucun argument libre : spambuntu-secours valide la demande reçue sur l'entrée standard.
+Cmnd_Alias SPAMBUNTU_SECOURS = \
+    /usr/local/sbin/spambuntu-secours list, \
+    /usr/local/sbin/spambuntu-secours messages, \
+    /usr/local/sbin/spambuntu-secours dns, \
+    /usr/local/sbin/spambuntu-secours code, \
+    /usr/local/sbin/spambuntu-secours options, \
+    /usr/local/sbin/spambuntu-secours readdress, \
+    /usr/local/sbin/spambuntu-secours revoke, \
+    /usr/local/sbin/spambuntu-secours join, \
+    /usr/local/sbin/spambuntu-secours leave
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_SECOURS
