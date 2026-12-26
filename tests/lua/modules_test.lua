@@ -148,7 +148,9 @@ for _, case in ipairs({
   { "vers l'extérieur", "10.0.0.5", "a@exemple.fr", { "x@dehors.test" }, nil },
   { "au nom du domaine d'un autre nœud", "10.0.0.5", "z@autre.fr", { "b@exemple.fr" }, nil },
   { "sous-domaine", "10.0.0.5", "a@x.exemple.fr", { "b@exemple.fr" }, nil },
-  { "avis sans expéditeur", "10.0.0.5", "", { "b@exemple.fr" }, nil },
+  { "expéditeur effacé par un utilisateur du nœud", "10.0.0.5", "", { "b@exemple.fr" }, "all" },
+  { "avis ou réponse d'absence", "10.0.0.5", "", { "x@dehors.test" }, nil },
+  { "expéditeur vide d'un autre serveur", "10.0.0.7", "", { "b@exemple.fr" }, nil },
   { "autre serveur du réseau de confiance", "10.0.0.7", "a@exemple.fr", { "b@exemple.fr" }, nil },
   { "Internet, au nom du domaine", "203.0.113.10", "a@exemple.fr", { "b@exemple.fr" }, nil, true },
 }) do
@@ -159,7 +161,7 @@ for _, case in ipairs({
   t.get_from_ip, t.get_recipients, t.get_from = function() return ip end, function() return rcpts end, function() return { { addr = from } } end
   t.get_mempool = function() return { get_variable = function(_, k) return vars[k] end, set_variable = function(_, k, v) vars[k] = v end } end
   check(internal.kind(t, nodes) == want, "courrier interne : " .. name .. " -> " .. tostring(internal.kind(t, nodes)))
-  check(internal.to_node(t, nodes) == (name ~= "vers l'extérieur"), "courrier vers un nœud : " .. name)
+  check(internal.to_node(t, nodes) == (name ~= "vers l'extérieur" and name ~= "avis ou réponse d'absence"), "courrier vers un nœud : " .. name)
   for _, module in ipairs({ "SPAMBUNTU_FILES", "SPAMBUNTU_URL", "SPAMBUNTU_SANDBOX" }) do
     requests = {}
     symbols[module].callback(t)

@@ -30,7 +30,9 @@ function M.kind(task, nodes)
   local ip = task:get_from_ip()
   local own = ip and ip:is_valid() and nodes.by_address[tostring(ip)]
   local from = task:get_from("smtp")
-  if not own or not own[domain_of(from and from[1] and from[1].addr)] then return nil end
+  local sender = from and from[1] and from[1].addr or ""
+  -- Expéditeur vide : Postfix l'accepte d'un utilisateur authentifié. Sans cela, il suffirait de l'effacer pour n'être analysé par personne.
+  if not own or (sender ~= "" and not own[domain_of(sender)]) then return nil end
   local inside, outside = false, false
   for _, rcpt in ipairs(task:get_recipients("smtp") or {}) do
     if nodes.all[domain_of(rcpt.addr)] then inside = true else outside = true end
