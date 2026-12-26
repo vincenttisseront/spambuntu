@@ -137,7 +137,7 @@ def test_nginx_never_forwards_an_identity_nor_activesync():
     conf = (BOXES / "nginx/spambuntu-boxes.conf").read_text(encoding="utf-8")
     assert 'proxy_set_header x-webobjects-remote-user "";' in conf
     assert "Microsoft-Server-ActiveSync { return 404; }" in conf
-    assert conf.count("proxy_pass http://127.0.0.1:20000;") == 1 and "return 301 https://$host$request_uri;" in conf
+    assert conf.count("sogo-proxy.inc") == 1 and "proxy_pass http://127.0.0.1" not in conf and "return 301 https://$host$request_uri;" in conf
 
 
 @pytest.mark.skipif(shutil.which("nginx") is None or os.geteuid() != 0, reason="nginx absent ou non root")
@@ -151,3 +151,9 @@ def test_nginx_accepts_the_configuration(boxes, tmp_path):  # noqa: F811
     conf.write_text(f"pid {tmp_path}/pid;\nerror_log stderr;\nevents {{}}\nhttp {{\n{site}\n}}\n")
     r = subprocess.run(["nginx", "-t", "-c", str(conf)], capture_output=True, text=True)
     assert "syntax is ok" in r.stderr, r.stderr
+
+
+def test_punycode_of_the_ubuntu_package_is_repaired():
+    """La version « node » livrée par Ubuntu finit par « module.exports = punycode; » : erreur dans la page Courrier du webmail."""
+    conf = (BOXES / "nginx/spambuntu-boxes.conf").read_text(encoding="utf-8")
+    assert 'sub_filter "module.exports = punycode;" "";' in conf

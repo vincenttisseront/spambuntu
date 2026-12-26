@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))        # « python3 -I » n'ajoute pas le dossier du script
 import spambuntu_boxes as boxes  # noqa: E402
+import spambuntu_boxes_identity as identity  # noqa: E402
 
 DB = "sogo"
 USERS_TABLE = "spambuntu_users"
@@ -35,6 +36,7 @@ INIT_PORT = "127.0.0.1:20001"                                   # jamais publié
 # Tables que SOGo crée lui-même à son premier démarrage (mode « tables communes » de sogo.conf).
 SOGO_TABLES = ("sogo_user_profile", "sogo_folder_info", "sogo_store", "sogo_acl", "sogo_cache_folder",
                "sogo_sessions_folder", "sogo_admin", "sogo_quick_contact", "sogo_quick_appointment")
+OPENID_TABLE = "sogo_openid"                                    # créée seulement avec le service de connexion
 
 
 class SogoError(Exception):
@@ -67,11 +69,13 @@ def _copy(value: str) -> str:
     return value.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
 
 
-def users_sql(cfg: dict) -> str:
-    """Remplace d'un bloc le contenu de la table. Un compte désactivé n'y figure pas : aucune connexion possible."""
+def users_sql(cfg: dict, passwords: dict | None = None) -> str:
+    """Remplace d'un bloc le contenu de la table. Un compte désactivé n'y figure pas : aucune connexion possible. `passwords` : empreintes
+    propres à SOGo pour les comptes de l'annuaire (identity.sogo_passwords)."""
+    passwords = passwords or {}
     aliases = personal_aliases(cfg)
     rows = "".join(
-        "\t".join(_copy(v) for v in (a["address"], a["address"], a["password_hash"], a["name"] or a["address"],
+        "\t".join(_copy(v) for v in (a["address"], a["address"], passwords.get(a["address"], a["password_hash"]), a["name"] or a["address"],
                                      a["address"], " ".join(aliases.get(a["address"], [])))) + "\n"
         for a in cfg["accounts"] if a["enabled"])
     return ("BEGIN;\n"
@@ -95,8 +99,8 @@ def flush_cache(path: str = CACHE_SOCKET) -> bool:
         return False
 
 
-def sync(cfg: dict, run=subprocess.run, flush=flush_cache) -> None:
-    psql(users_sql(cfg), run=run)
+def sync(cfg: dict, run=subprocess.run, flush=flush_cache, passwords: dict | None = None) -> None:
+    psql(users_sql(cfg, passwords), run=run)
     if not flush():
         raise SogoError("le cache du webmail n'a pas pu être vidé")
 
@@ -122,8 +126,19 @@ def system_timezone(localtime: Path = Path("/etc/localtime")) -> str:
     return name if re.fullmatch(r"[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*", name) else "Europe/Paris"
 
 
-def render_conf(template: str, password: str, timezone: str) -> str:
-    return (template.replace("@DB@", f"postgresql://{DB}:{password}@127.0.0.1:5432/{DB}")
+def read_identity(path: Path | None = None) -> str:
+    """Réglages du service de connexion, écrits par « spambuntu-boxes apply » ; vide : SOGo vérifie lui-même les mots de passe."""
+    try:
+        return Path(path or identity.SOGO_EXTRA).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+
+
+def render_conf(template: str, password: str, timezone: str, extra: str = "") -> str:
+    if extra:
+        extra += f'  OCSOpenIdURL = "@DB@/{OPENID_TABLE}";\n'
+    return (template.replace("  /*@IDENTITE@*/\n", extra or "  SOGoSMTPAuthenticationType = PLAIN;\n")
+            .replace("@DB@", f"postgresql://{DB}:{password}@127.0.0.1:5432/{DB}")
             .replace("@TIMEZONE@", timezone))
 
 
@@ -147,7 +162,7 @@ SCHEMA_SQL = (f"GRANT USAGE, CREATE ON SCHEMA public TO {DB};\n"
 
 def missing_tables(run=subprocess.run) -> list:
     present = set(psql("SELECT tablename FROM pg_tables WHERE schemaname = 'public';\n", run=run).split())
-    return [t for t in SOGO_TABLES if t not in present]
+    return [t for t in (*SOGO_TABLES, *([OPENID_TABLE] if read_identity() else [])) if t not in present]
 
 
 def create_tables(timeout: int = 90) -> None:
@@ -189,13 +204,13 @@ def wait_ready(timeout: int = 60) -> None:
 
 def init() -> None:
     password = read_password()
-    boxes.write_atomic(SOGO_CONF, render_conf(CONF_TEMPLATE.read_text(encoding="utf-8"), password, system_timezone()),
+    boxes.write_atomic(SOGO_CONF, render_conf(CONF_TEMPLATE.read_text(encoding="utf-8"), password, system_timezone(), read_identity()),
                        0o640, "sogo")
     wait_ready()
     psql(setup_sql(password), "postgres")
     psql(SCHEMA_SQL)
     create_tables()
-    sync(boxes.load_config())
+    sync(identity.load_effective(), passwords=identity.sogo_passwords())
 
 
 def main(argv=None) -> int:
@@ -209,7 +224,7 @@ def main(argv=None) -> int:
         if args.action == "init":
             init()
         else:
-            sync(boxes.load_config())
+            sync(identity.load_effective(), passwords=identity.sogo_passwords())
     except (SogoError, boxes.BoxesError, OSError, subprocess.SubprocessError) as exc:
         print(f"Webmail : {exc}", file=sys.stderr)
         return 1

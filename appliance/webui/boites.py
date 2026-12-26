@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 from flask import Blueprint, abort, current_app, make_response, redirect, render_template, request, url_for
 
 import boites_liaison
+import boites_identite
 import boites_migration
 import boites_outlook
 import listing
@@ -163,6 +164,17 @@ def working_config() -> dict:
     return boxcfg.load_config(Path(current_app.config["BOXES_CONF"]))
 
 
+def service_config() -> dict:
+    """Comptes et alias en service, sans les empreintes : ceux de la console et ceux de l'annuaire (« directory » : vérifié par l'annuaire,
+    « editable » : créé dans la console). Pour l'affichage seulement : une modification part de working_config()."""
+    local = working_config()
+    cfg, managed, _ = boites_identite.effective(local)
+    own = {a["address"] for a in local["accounts"]}
+    cfg = boxcfg.public_view(cfg)
+    return {**cfg, "accounts": [{**a, "directory": a["address"] in managed, "editable": a["address"] in own} for a in cfg["accounts"]],
+            "aliases": [{**a, "editable": any(b["address"] == a["address"] for b in local["aliases"])} for a in cfg["aliases"]]}
+
+
 def change(edit) -> None:
     """Applique `edit(configuration)` (modification sur place), valide l'ensemble et dépose la demande."""
     with _lock():
@@ -205,7 +217,7 @@ def apply_state() -> dict:
 # --------------------------------------------------------------------------- pages
 
 def dashboard(check: dict):
-    cfg = boxcfg.public_view(working_config())
+    cfg = service_config()
     active = sum(1 for a in cfg["accounts"] if a["enabled"])
     steps = [
         ("Nom d'hôte de messagerie renseigné", bool(cfg["hostname"]), "boites.settings_page"),
@@ -229,7 +241,9 @@ def register(app, kit) -> None:
     kit.nav("Courrier", "aliases", "Alias", "link", "boites.aliases_page", order=20)
     kit.nav("Courrier", "domains", "Domaines", "globe", "boites.domains_page", order=30)
     kit.nav("Configuration", "settings", "Réglages", "settings", "boites.settings_page", order=10)
-    kit.nav("Configuration", "outlook", "Outlook", "plug", "boites.outlook_page", order=15)
+    kit.nav("Configuration", "directory", "Annuaire", "database", "boites.directory_page", order=15)
+    kit.nav("Configuration", "sso", "Connexion unique", "key", "boites.sso_page", order=16)
+    kit.nav("Configuration", "outlook", "Outlook", "plug", "boites.outlook_page", order=17)
     kit.nav("Configuration", "migration", "Migration", "download", "boites.migration_page", order=20)
     boites_outlook.register(app)
 
@@ -284,7 +298,7 @@ def create_blueprint(kit) -> Blueprint:
     @bp.get("/comptes")
     @kit.require("config.read")
     def accounts_page():
-        cfg = boxcfg.public_view(working_config())
+        cfg = service_config()
         q = listing.text_arg(request.args, "q")
         found = sorted((a for a in cfg["accounts"] if q.lower() in f"{a['address']} {a['name']}".lower()),
                        key=lambda a: a["address"].split("@")[::-1])
@@ -367,7 +381,7 @@ def create_blueprint(kit) -> Blueprint:
     @bp.get("/comptes/<address>/mobile")
     @kit.require("config.read")
     def mobile_page(address):
-        cfg = boxcfg.public_view(working_config())
+        cfg = service_config()
         account, hostname = find(cfg["accounts"], address), cfg["hostname"]
         shown = {}
         if mobiles.allowed_account(cfg, address):
@@ -396,7 +410,7 @@ def create_blueprint(kit) -> Blueprint:
         address = mobiles.read_token(current_app.config["SECRET_KEY"], token)
         if address is not None:
             with contextlib.suppress(boxcfg.BoxesError):
-                cfg = working_config()
+                cfg = service_config()
                 account = mobiles.allowed_account(cfg, address)
         if account is None:
             return render_template("boites_mobile_refus.html"), 403
@@ -410,7 +424,7 @@ def create_blueprint(kit) -> Blueprint:
     @bp.get("/alias")
     @kit.require("config.read")
     def aliases_page():
-        cfg = working_config()
+        cfg = service_config()
         q = listing.text_arg(request.args, "q")
         found = sorted((a for a in cfg["aliases"] if q.lower() in " ".join([a["address"], *a["targets"]]).lower()),
                        key=lambda a: a["address"].split("@")[::-1])
@@ -426,7 +440,7 @@ def create_blueprint(kit) -> Blueprint:
     @bp.get("/alias/nouveau")
     @kit.require("config.read")
     def alias_new():
-        cfg = working_config()
+        cfg = service_config()
         if not cfg["accounts"]:
             flash("error", "Créez d'abord un compte : un alias distribue vers des adresses existantes")
             return redirect(url_for("boites.accounts_page"))
@@ -488,7 +502,7 @@ def create_blueprint(kit) -> Blueprint:
     @bp.get("/domaines")
     @kit.require("config.read")
     def domains_page():
-        return render_template("boites_domaines.html", active="domains", usage=domain_usage(working_config()), apply=apply_state())
+        return render_template("boites_domaines.html", active="domains", usage=domain_usage(service_config()), apply=apply_state())
 
     @bp.post("/domaines")
     @kit.require("config.write")
@@ -502,7 +516,7 @@ def create_blueprint(kit) -> Blueprint:
     @bp.post("/domaines/<name>/supprimer")
     @kit.require("config.write")
     def domain_delete(name):
-        usage = domain_usage(working_config()).get(name) or abort(404)
+        usage = domain_usage(service_config()).get(name) or abort(404)
         if usage["accounts"] or usage["aliases"]:
             flash("error", f"Supprimez d'abord les comptes et les alias de {name}")
         else:
@@ -529,7 +543,8 @@ def create_blueprint(kit) -> Blueprint:
         attempt(lambda cfg: cfg.update(values), "Réglages envoyés : application en cours…")
         return redirect(url_for("boites.settings_page"))
 
+    boites_identite.routes(bp, kit, working_config)
     boites_migration.routes(bp, kit)
     boites_liaison.routes(bp, kit)
-    boites_outlook.routes(bp, kit, working_config, apply_state)
+    boites_outlook.routes(bp, kit, working_config, apply_state, service_config)
     return bp

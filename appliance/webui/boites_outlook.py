@@ -71,7 +71,7 @@ def bad_certificate(hostname: str) -> bool:
     return "la messagerie" in mobiles.untrusted_certificates(Path(current_app.config["TLS_DIR"]), hostname)
 
 
-def routes(bp, kit, working_config, apply_state) -> None:
+def routes(bp, kit, working_config, apply_state, service_config) -> None:
     def page(cfg: dict, error: str | None = None):
         box = boxcfg.public_view(working_config())
         hostname, domains = box["hostname"], box["domains"]
@@ -140,7 +140,7 @@ def routes(bp, kit, working_config, apply_state) -> None:
     @bp.get("/comptes/<address>/outlook")
     @kit.require("config.read")
     def outlook_account(address):
-        box = boxcfg.public_view(working_config())
+        box = service_config()                                  # comptes de l'annuaire compris
         account = next((a for a in box["accounts"] if a["address"] == address), None) or abort(404)
         hostname = box["hostname"]
         return render_template("boites_outlook_compte.html", active="accounts", box=account, hostname=hostname, cfg=settings(), apply=apply_state(),

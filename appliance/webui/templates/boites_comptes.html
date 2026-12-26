@@ -26,11 +26,11 @@
     <tbody>
     {% for a in accounts %}
       <tr>
-        <td class="addr"><a href="{{ url_for('boites.account_edit', address=a.address) }}">{{ a.address }}</a></td>
+        <td class="addr">{% if a.editable %}<a href="{{ url_for('boites.account_edit', address=a.address) }}">{{ a.address }}</a>{% else %}{{ a.address }}{% endif %}</td>
         <td class="col-to">{{ a.name or '—' }}</td>
         <td class="nowrap num">{{ a.quota_mb|quota }}</td>
-        <td><span class="pill {{ 'cat-delivered' if a.enabled else 'cat-tagged' }}">{{ 'Actif' if a.enabled else 'Désactivé' }}</span></td>
-        <td class="act nowrap"><a class="btn icon-btn" href="{{ url_for('boites.mobile_page', address=a.address) }}" title="Configurer un mobile" aria-label="Configurer un mobile pour {{ a.address }}">{{ icon('phone') }}</a> <a class="btn icon-btn" href="{{ url_for('boites.account_edit', address=a.address) }}" title="Modifier" aria-label="Modifier {{ a.address }}">{{ icon('pencil') }}</a></td>
+        <td><span class="pill {{ 'cat-delivered' if a.enabled else 'cat-tagged' }}">{{ 'Actif' if a.enabled else 'Désactivé' }}</span>{% if a.directory %} <span class="pill">Annuaire</span>{% endif %}</td>
+        <td class="act nowrap"><a class="btn icon-btn" href="{{ url_for('boites.mobile_page', address=a.address) }}" title="Configurer un mobile" aria-label="Configurer un mobile pour {{ a.address }}">{{ icon('phone') }}</a>{% if a.editable %} <a class="btn icon-btn" href="{{ url_for('boites.account_edit', address=a.address) }}" title="Modifier" aria-label="Modifier {{ a.address }}">{{ icon('pencil') }}</a>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>

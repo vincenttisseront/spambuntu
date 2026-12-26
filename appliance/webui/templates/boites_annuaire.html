@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Annuaire · Spambuntu{% endblock %}
+{% block content %}
+<h1>Annuaire</h1>
+{{ f.form_error(error) }}
+
+{% if enabled %}
+<section class="card">
+  <h2>Synchronisation</h2>
+  {% if not sync %}{{ f.status_row('off', 'Pas encore synchronisé', 'La première synchronisation part dès l\'enregistrement.') }}
+  {% elif sync.ok %}{{ f.status_row('ok', managed ~ ' compte(s) de l\'annuaire en service', 'Le ' ~ (sync.at|timestamp) ~ (', depuis ' ~ sync.server if sync.server else '') ~ ('. Désactivés dans l\'annuaire : ' ~ sync.disabled if sync.disabled else '') ~ '.') }}
+  {% elif sync.held %}{{ f.status_row('warn', 'Synchronisation retenue par le garde-fou', sync.message) }}
+  {% else %}{{ f.status_row('error', 'La synchronisation du ' ~ (sync.at|timestamp) ~ ' a échoué', sync.message) }}{% endif %}
+  {% if notes %}<h3>À vérifier</h3><ul class="small">{% for n in notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+  <div class="actions">
+    <form method="post" action="{{ url_for('boites.directory_sync') }}">{{ f.csrf() }}<button type="submit">{{ icon('refresh') }}Synchroniser maintenant</button></form>
+    {% if sync and sync.held %}<form method="post" action="{{ url_for('boites.directory_accept') }}">{{ f.csrf() }}<button type="submit" class="danger">Accepter cette liste</button></form>{% endif %}
+  </div>
+</section>
+{% endif %}
+
+{% if trial %}
+<section class="card" id="essai" role="status">
+  <h2>Résultat de l'essai</h2>
+  {% if not trial.ok %}{{ f.status_row('error', 'L\'essai a échoué', trial.error) }}
+  {% else %}
+  {{ f.status_row('ok' if trial.usable else 'warn', trial.usable ~ ' compte(s) utilisables sur ' ~ trial.users ~ ' lus depuis ' ~ trial.server, (trial.ignored ~ ' entrées sans adresse ignorées.') if trial.ignored else '') }}
+  {% if trial.sample %}<div class="scroll"><table class="list activity"><thead><tr><th>Adresse</th><th>Nom</th><th>Autres adresses</th><th>État</th></tr></thead><tbody>{% for u in trial.sample %}<tr><td data-label="Adresse">{{ u.address }}</td><td data-label="Nom">{{ u.name }}</td><td data-label="Autres adresses">{{ u.aliases|join(', ') }}</td><td data-label="État">{{ 'Désactivé' if u.disabled else 'Actif' }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+  {% if trial.notes %}<ul class="small">{% for n in trial.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+  {% endif %}
+  <p class="muted small">Rien n'a été enregistré.{% if typed_password %} Saisissez de nouveau le mot de passe avant d'appliquer.{% endif %}</p>
+</section>
+{% endif %}
+
+<form method="post" action="{{ url_for('boites.directory_save') }}" class="card form">
+  <h2>Connexion</h2>{{ f.csrf() }}
+  {{ f.toggle('enabled', 'Utiliser les comptes de l\'annuaire', cfg.enabled, 'Chaque personne de l\'annuaire dont l\'adresse appartient à un domaine déclaré reçoit une boîte et se connecte avec son mot de passe habituel. Les comptes créés dans la console continuent de fonctionner.') }}
+  <input type="hidden" name="kind" value="{{ cfg.kind }}">
+  <p class="toolbar-row"><span class="muted small">Filtres et attributs prédéfinis :</span>
+    {% for key, label in (('ad', 'Active Directory'), ('openldap', 'OpenLDAP')) %}<a class="btn small-btn{{ ' primary' if key == cfg.kind }}" href="{{ url_for('boites.directory_page', modele=key) }}">{{ label }}</a>{% endfor %}</p>
+  {% if preset %}<p class="banner info" role="status">Modèle chargé dans le formulaire, pas encore appliqué.</p>{% endif %}
+  <div class="grid">
+    {{ f.lines('servers', 'Serveurs', cfg.servers, 'Un par ligne, essayés dans l\'ordre. Indiquez le nom qui figure dans leur certificat.', 2, 'dc1.corp.exemple.fr') }}
+    {{ f.select('security', 'Chiffrement', (('ldaps', 'LDAPS (636)'), ('starttls', 'StartTLS (389)')), cfg.security, 'Obligatoire : les mots de passe des utilisateurs y passent.') }}
+    {{ f.number('port', 'Port', cfg.port, 0, 65535, hint='0 : port habituel.') }}
+  </div>
+  {{ f.lines('private_ca', 'Autorité privée', cfg.private_ca, 'Format PEM. Celle qui a signé le certificat de votre annuaire, si elle n\'est pas reconnue publiquement. Le certificat est toujours vérifié.', 3, '-----BEGIN CERTIFICATE-----') }}
+  <div class="grid">
+    {{ f.text('bind_dn', 'Compte de lecture', cfg.bind_dn, 'Un compte ordinaire suffit : CN=…, ou lecture@corp.exemple.fr pour Active Directory.') }}
+    <div class="field"><label for="f-bind_password">Mot de passe</label>
+      <input id="f-bind_password" name="bind_password" type="password" autocomplete="new-password"{% if 'bind_password' in stored %} placeholder="Valeur enregistrée : laisser vide pour la garder"{% endif %}>
+      <p class="hint-text">La console ne peut pas le relire. Il est redemandé si le serveur ou le compte change.</p></div>
+  </div>
+  {{ f.text('base_dn', 'Base de recherche', cfg.base_dn, placeholder='DC=corp,DC=exemple,DC=fr', mono=True) }}
+
+  <h2>Comptes</h2>
+  {{ f.number('quota_mb', 'Quota des comptes de l\'annuaire', cfg.quota_mb, 1, max_quota, unit='Mo') }}
+  {{ f.toggle('adopt_local', 'Rattacher les comptes de même adresse', cfg.adopt_local, 'Un compte créé dans la console dont l\'adresse existe dans l\'annuaire prend le mot de passe de l\'annuaire. Son quota et ses messages sont gardés.') }}
+  {{ f.toggle('group_aliases', 'Créer les listes de distribution', cfg.group_aliases, 'Un groupe qui a une adresse distribue à ses membres. Les groupes imbriqués sont dépliés.') }}
+
+  <h2>Contenu</h2>
+  {{ f.text('user_filter', 'Filtre des utilisateurs', cfg.user_filter, 'Seules les entrées retenues ont une boîte.', mono=True) }}
+  {{ f.text('group_filter', 'Filtre des groupes', cfg.group_filter, 'Utilisé pour les listes de distribution.', mono=True) }}
+  <div class="grid">
+    {{ f.text('mail_attribute', 'Adresse principale', cfg.mail_attribute, mono=True) }}
+    {{ f.text('alias_attributes', 'Autres adresses', cfg.alias_attributes if cfg.alias_attributes is string else cfg.alias_attributes|join(' '), mono=True) }}
+    {{ f.text('name_attribute', 'Nom', cfg.name_attribute, mono=True) }}
+    {{ f.text('member_attribute', 'Membres d\'un groupe', cfg.member_attribute, mono=True) }}
+  </div>
+
+  <h2>Planification</h2>
+  <div class="grid">
+    {{ f.number('interval', 'Synchroniser toutes les', cfg.interval, 5, 1440, 1, 'minutes', 'Un compte désactivé dans l\'annuaire ne peut plus se connecter aussitôt ; ses sessions déjà ouvertes sont fermées à la synchronisation suivante.') }}
+    {{ f.number('max_drop', 'Garde-fou : baisse maximale', cfg.max_drop, 1, 100, 1, '%', 'Une liste vide, ou qui perd plus de comptes d\'un coup, attend votre accord ; la précédente reste en service.') }}
+  </div>
+  {% if ask_confirm %}{{ f.check('confirm', 'Je confirme : le courrier de ces comptes sera refusé. Leurs messages restent sur le disque.', False) }}{% endif %}
+  <div class="actions form-actions"><button type="submit" class="primary">Appliquer</button><button type="submit" name="test" value="1">{{ icon('plug') }}Tester sans enregistrer</button></div>
+</form>
+{% endblock %}

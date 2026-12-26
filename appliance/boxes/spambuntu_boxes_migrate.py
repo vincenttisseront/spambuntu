@@ -35,6 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))        # « python3 -I » n'ajoute pas le dossier du script
 import spambuntu_boxes as boxes  # noqa: E402
+import spambuntu_boxes_identity as identity  # noqa: E402
 import spambuntu_boxes_sogo as sogo  # noqa: E402
 
 PACKAGE_DIR = boxes.STATE_DIR / "import"
@@ -190,15 +191,16 @@ def quota_for(quota_kb, size: int) -> int:
     return min(max(wanted, needed), boxes.MAX_QUOTA_MB)
 
 
-def plan_config(current: dict, manifest: dict, sizes: dict) -> tuple:
-    """Configuration après reprise, sans rien modifier de l'existant. Retourne (configuration, rapport)."""
+def plan_config(current: dict, manifest: dict, sizes: dict, directory: dict | None = None) -> tuple:
+    """Configuration après reprise, sans rien modifier de l'existant. Retourne (configuration, rapport). `directory` : comptes venus de
+    l'annuaire, {adresse: compte} ; leur courrier est repris, aucun compte local n'est créé pour eux."""
     cfg = json.loads(json.dumps(current))
     report = {"domains": [], "created": [], "existing": [], "locked": [], "aliases": [], "notes": []}
     for domain in manifest["domains"]:
         if domain not in cfg["domains"]:
             cfg["domains"].append(domain)
             report["domains"].append(domain)
-    accounts = {a["address"]: a for a in cfg["accounts"]}
+    accounts = {**(directory or {}), **{a["address"]: a for a in cfg["accounts"]}}
     aliases = {a["address"]: a for a in cfg["aliases"]}
     for item in manifest["accounts"]:
         address = item["address"].lower()
@@ -655,7 +657,7 @@ class Migration:
                         "aliases": [a for a in manifest["aliases"]
                                     if wanted & {str(t).lower() for t in _list(a.get("targets"))}]}
         current = boxes.load_config(self.conf)
-        _, report = plan_config(current, manifest, sizes)
+        _, report = plan_config(current, manifest, sizes, self.in_service(current))
         notes += report.pop("notes")
         return manifest, indexes, sizes, report, notes
 
@@ -671,13 +673,17 @@ class Migration:
 
     # configuration
 
+    def in_service(self, cfg: dict) -> dict:
+        """Comptes en service, ceux de l'annuaire compris."""
+        return {a["address"]: a for a in identity.load_effective(cfg=cfg)["accounts"]}
+
     def apply_accounts(self, manifest: dict, sizes: dict) -> None:
         """Ajoute domaines, comptes et alias, sous le même verrou que la console et « spambuntu-boxes apply »."""
         with boxes._lock(self.state_dir):
             if boxes.request_stat(self.state_dir / "user" / boxes.REQUEST_NAME) is not None:
                 raise MigrationError("Une modification faite depuis la console attend d'être appliquée : réessayez après")
             current = boxes.load_config(self.conf)
-            new, _ = plan_config(current, manifest, sizes)
+            new, _ = plan_config(current, manifest, sizes, self.in_service(current))
             if new == current and self.conf.is_file():
                 return
             previous = self.conf.read_text(encoding="utf-8") if self.conf.is_file() else None
@@ -732,8 +738,8 @@ class Migration:
             if action == "import":
                 self.check_space(sum(sizes.values()))
                 self.apply_accounts(manifest, sizes)
-                enabled = {a["address"] for a in boxes.load_config(self.conf)["accounts"] if a["enabled"]}
-                accounts = {a["address"] for a in boxes.load_config(self.conf)["accounts"]}
+                accounts = self.in_service(boxes.load_config(self.conf))
+                enabled = {address for address, account in accounts.items() if account["enabled"]}
                 for number, (address, (folders, items, failed)) in enumerate(sorted(indexes.items()), 1):
                     if address not in accounts:
                         continue

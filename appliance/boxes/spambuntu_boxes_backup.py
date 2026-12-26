@@ -523,7 +523,8 @@ class Backup:
     def dump(self, path: Path) -> dict:
         """pg_dump écrit dans un fichier que root a créé en 0600 : « postgres » n'a aucun accès à la destination."""
         with secure_create(path) as fh:
-            self.check([*POSTGRES, "pg_dump", "-Fc", "sogo"], "Copie de la base du webmail impossible", stdout=fh)
+            # Jetons de session du service de connexion : une sauvegarde ne doit ouvrir aucune boîte.
+            self.check([*POSTGRES, "pg_dump", "-Fc", "--exclude-table-data=sogo_openid", "sogo"], "Copie de la base du webmail impossible", stdout=fh)
             os.fsync(fh.fileno())
         with secure_open(path) as fh:
             reader = HashReader(fh)

@@ -158,6 +158,16 @@ def recipients(cfg: dict, approved: list) -> list:
 
 # --------------------------------------------------------------------------- annonce
 
+def in_service(cfg: dict) -> dict:
+    """Comptes et alias servis : ceux de la console ET ceux de l'annuaire. Les omettre ferait refuser leur courrier à la passerelle.
+    Annuaire illisible : aucune liste n'est envoyée, la passerelle revient à sa vérification générale au bout d'une heure."""
+    import spambuntu_boxes_identity as identity
+    try:
+        return identity.load_effective(cfg=cfg)
+    except (boxes.BoxesError, OSError) as exc:
+        raise LinkError(f"Comptes de l'annuaire illisibles, liste des destinataires non envoyée : {exc}") from None
+
+
 def write_status(state: str, message: str = "", **values) -> dict:
     """État lu par la console. Les domaines connus sont gardés quand la passerelle ne répond pas."""
     path = boxes.STATE_DIR / STATUS_NAME
@@ -179,9 +189,10 @@ def client_of(link: dict) -> Client:
 def send_report(link: dict, pause=time.sleep) -> dict:
     """Une annonce complète. Lève LinkError."""
     client, cfg = client_of(link), boxes.load_config()
+    served = in_service(cfg)
     answer = ask(client, "/v1/status", {"report": collect_report(cfg)})
     approved, waiting = names(answer.get("approved")), names(answer.get("waiting"))
-    addresses = recipients(cfg, approved)
+    addresses = recipients(served, approved)
     mark = hashlib.sha256("\n".join(addresses).encode("utf-8")).hexdigest()
     if ask(client, "/v1/recipients", {"hash": mark}).get("need"):
         for attempt in range(3):                            # la passerelle espace les listes de dix secondes

@@ -1,0 +1,12 @@
+[Unit]
+Description=Spambuntu - port du service de connexion (nœud Boîtes)
+# Ouvert par systemd et gardé pendant les relances du service : sinon n'importe quel compte de la machine pourrait prendre ce port à ce moment-là, et
+# recevoir les mots de passe que Dovecot y envoie.
+ConditionPathExists=/etc/spambuntu-sso/config.json
+
+[Socket]
+ListenStream=127.0.0.1:11350
+Backlog=256
+
+[Install]
+WantedBy=sockets.target

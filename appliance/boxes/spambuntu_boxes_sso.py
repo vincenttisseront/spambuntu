@@ -1,0 +1,867 @@
+"""Service de connexion du nœud Boîtes (spambuntu-boxes-sso.service, 127.0.0.1:11350, compte « spambuntu-sso »).
+
+Il ne tourne que si l'annuaire ou la connexion unique sont activés. Il est alors le seul à décider qui entre :
+
+  /sso/…        publié par nginx : page de connexion du webmail et retour du fournisseur d'identité
+  /interne/…    jamais publié (nginx ne transmet que /sso/, et nftables réserve le port à nginx, SOGo et Dovecot) :
+      openid-configuration, jeton, profil    pour SOGo, qui le voit comme un fournisseur OpenID Connect
+      jeton (grant_type=password)            pour Dovecot : mot de passe d'un compte de l'annuaire (IMAP, envoi)
+      introspection                          pour Dovecot : jeton présenté en XOAUTH2 ou OAUTHBEARER
+      dav                                    pour nginx (auth_request)
+
+Pourquoi un relais plutôt que SOGo directement relié au fournisseur : SOGo 5.12 ne vérifie ni le certificat du fournisseur
+(CURLOPT_SSL_VERIFYPEER à 0), ni « state », ni l'émetteur et le destinataire des jetons, et range le jeton dans une colonne de 255 caractères.
+SOGo ne reçoit ici que des jetons opaques, créés et révoqués sur cette machine. Son retour OpenID (« /SOGo/?code=… ») n'est jamais utilisé : il ouvrirait
+la session sans jeton anti-CSRF et sans la double authentification du webmail. Une fois l'identité prouvée, ce service se connecte à SOGo comme le
+fait sa propre page (POST /SOGo/connect), le jeton servant de mot de passe, et remet au navigateur les cookies reçus.
+
+Les comptes viennent de comptes.json, relu dès qu'il change : un compte désactivé ou dont le mot de passe a changé perd aussitôt ses jetons.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import contextlib
+import hashlib
+import hmac
+import http.client
+import ipaddress
+import json
+import os
+import re
+import secrets
+import socket
+import sqlite3
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+from flask import Flask, Response, jsonify, redirect, render_template, request
+
+HERE = Path(os.path.abspath(__file__)).parent
+sys.path[:0] = [str(HERE)] + [p for p in (str(HERE.parent / d) for d in ("mail", "config", "common")) if p not in sys.path]
+
+import spambuntu_boxes_identity as identity  # noqa: E402
+import spambuntu_boxes_kerberos as krb  # noqa: E402
+import spambuntu_boxes_oidc as oidc  # noqa: E402
+
+CONFIG_DIR = Path("/etc/spambuntu-sso")
+STATE_DIR = Path("/run/spambuntu-boxes-sso")
+DOVECOT_SOCKET = Path("/run/dovecot/auth-sso")
+COOKIE = "__Host-spambuntu-sso"
+PENDING_TTL = 300                   # délai pour saisir le code de double authentification du webmail
+IDLE_TTL, SESSION_TTL = 12 * 3600, 7 * 86400
+RECENT_TTL = 120                    # un mot de passe vérifié n'est pas revérifié pendant ce délai (CalDAV l'envoie à chaque requête)
+REFUSED_TTL = 300                   # le même mauvais mot de passe n'est pas représenté à l'annuaire : un logiciel resté sur l'ancien le verrouillerait
+MAX_FAILURES, FAILURE_WINDOW = 5, 600           # par compte, avant de cesser d'interroger l'annuaire (qui, sinon, verrouillerait le compte)
+DIRECTORY_WINDOW = 1800                         # délai après lequel Active Directory oublie d'ordinaire les échecs : 5 par tranche de 10 minutes en feraient 15
+MAX_CLIENT_FAILURES = 30                        # par adresse IP, page de connexion et CalDAV
+DOWN_TTL = 15                       # annuaire injoignable : nouvel essai après ce délai, sans faire attendre chaque connexion
+MAX_PASSWORD = 256
+
+
+RECHECK_EVERY, RECHECK_LIMIT = 300, 3600        # le fournisseur d'identité est réinterrogé ; injoignable, il l'est encore pendant une heure au plus
+WITHOUT_REFRESH = 4 * 3600          # durée d'une session quand le fournisseur ne permet pas de le réinterroger
+BEARER_TTL = 60
+SLOW_SLOTS, SLOT_WAIT = 12, 5       # attentes simultanées par destination (annuaire, Dovecot, fournisseur, SOGo) : une rafale de mauvais mots de passe,
+                                    # que Dovecot fait patienter, ne doit pas occuper tout le service et fermer le webmail des autres
+
+
+class Unavailable(Exception):
+    """L'annuaire ou Dovecot ne répond pas : ni oui, ni non."""
+
+
+class Slots:
+    """Nombre borné d'attentes simultanées vers une destination lente."""
+
+    def __init__(self, what: str):
+        self.what, self.free = what, threading.BoundedSemaphore(SLOW_SLOTS)
+
+    def __enter__(self):
+        if not self.free.acquire(timeout=SLOT_WAIT):
+            raise Unavailable(f"{self.what} : trop de demandes en attente")
+
+    def __exit__(self, *exc):
+        self.free.release()
+
+
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+# --------------------------------------------------------------------------- comptes
+
+class Accounts:
+    """comptes.json, relu quand il change. Illisible : plus personne n'entre."""
+
+    def __init__(self, path: Path):
+        self.path, self.mark, self.data, self.lock = path, None, {}, threading.Lock()
+
+    def _all(self) -> dict:
+        try:
+            st = os.stat(self.path)
+            mark = (st.st_ino, st.st_mtime_ns, st.st_size)
+            with self.lock:
+                if mark != self.mark:
+                    accounts = json.loads(self.path.read_text(encoding="utf-8"))["accounts"]
+                    names: dict = {}
+                    for address, account in accounts.items():
+                        for name in {*account.get("logins", []), *account.get("aliases", [])} if account["directory"] else ():
+                            names.setdefault(name, set()).add(address)
+                    self.data, self.mark = {"accounts": accounts, "names": names}, mark
+                return self.data
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            print(f"Comptes illisibles : {type(exc).__name__}", file=sys.stderr)
+            return {"accounts": {}, "names": {}}
+
+    def get(self, address: str) -> dict | None:
+        """Compte actif, sinon None."""
+        account = self._all()["accounts"].get(address)
+        return account if account and account["enabled"] else None
+
+    def resolve(self, name: str) -> str | None:
+        """Adresse du compte désigné par une identité PROUVÉE : son adresse, ou l'identifiant d'annuaire qui n'appartient qu'à lui. Une
+        identité qui désigne deux comptes (l'identifiant de l'un est l'adresse de l'autre) n'en ouvre aucun."""
+        data, name = self._all(), identity.fold(name)
+        found = set(data["names"].get(name, ())) | ({name} if name in data["accounts"] else set())
+        if len(found) != 1:
+            return None
+        address = found.pop()
+        return address if self.get(address) else None
+
+    def login_name(self, name: str) -> str | None:
+        """Pour Kerberos : l'identifiant de l'annuaire seulement, jamais une adresse. Directory.present() vérifie que c'est bien son sAMAccountName."""
+        data, name = self._all(), identity.fold(name)
+        found = {a for a in data["names"].get(name, ()) if name in data["accounts"][a].get("logins", [])}
+        return found.pop() if len(found) == 1 and self.get(next(iter(found))) else None
+
+
+# --------------------------------------------------------------------------- mots de passe
+
+class Limiter:
+    """Échecs récents par clé. En mémoire : borné en nombre de clés."""
+
+    def __init__(self, limit: int, window: int, size: int = 20000):
+        self.limit, self.window, self.size = limit, window, size
+        self.seen: dict = {}
+        self.lock = threading.Lock()
+
+    def blocked(self, key: str) -> bool:
+        now = time.monotonic()
+        with self.lock:
+            recent = [t for t in self.seen.get(key, ()) if now - t < self.window]
+            return len(recent) >= self.limit
+
+    def fail(self, key: str) -> None:
+        now = time.monotonic()
+        with self.lock:
+            if len(self.seen) >= self.size:
+                self.seen = {k: v for k, v in self.seen.items() if now - v[-1] < self.window}
+                if len(self.seen) >= self.size:
+                    self.seen.pop(next(iter(self.seen)))
+            self.seen[key] = [*(t for t in self.seen.get(key, ()) if now - t < self.window), now][-self.limit:]
+
+    def clear(self, key: str) -> None:
+        with self.lock:
+            self.seen.pop(key, None)
+
+
+def visitor(client: str) -> str:
+    """Un visiteur : son adresse IPv4, ou son réseau /64 en IPv6, où il dispose d'autant d'adresses qu'il veut."""
+    try:
+        address = ipaddress.ip_address(client)
+    except ValueError:
+        return client
+    return str(address) if address.version == 4 else str(ipaddress.ip_network((address, 64), strict=False))
+
+
+class Directory:
+    """Vérifie un mot de passe par une vraie connexion à l'annuaire. Rien de ce que tape l'utilisateur n'entre dans une recherche : l'entrée
+    est retrouvée par son identifiant permanent, noté à la synchronisation."""
+
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.key = secrets.token_bytes(32)
+        self.recent: dict = {}
+        self.refused: dict = {}
+        self.known: dict = {}               # dernier bon mot de passe : il passe même quand un tiers a bloqué le compte
+        self.failures = Limiter(MAX_FAILURES, DIRECTORY_WINDOW)
+        self.turns: dict = {}
+        self.down_until = 0.0
+        self.lock = threading.Lock()
+        self.slots = Slots("annuaire")
+
+    def _mark(self, address: str, account: dict, password: str) -> bytes:
+        return hashlib.blake2b(json.dumps([address, account["stamp"], password]).encode(), key=self.key).digest()
+
+    @contextlib.contextmanager
+    def turn(self, address: str):
+        """Une seule vérification à la fois par compte : sinon une rafale de mots de passe passe tout entière avant que le premier échec soit compté."""
+        with self.lock:
+            entry = self.turns.setdefault(address, [threading.Lock(), 0])
+            entry[1] += 1
+        taken = entry[0].acquire(timeout=SLOT_WAIT)
+        try:
+            if not taken:
+                raise Unavailable("annuaire : trop de demandes en attente pour ce compte")
+            yield
+        finally:
+            if taken:
+                entry[0].release()
+            with self.lock:
+                entry[1] -= 1
+                if not entry[1]:
+                    self.turns.pop(address, None)
+
+    def verify(self, address: str, account: dict, password: str) -> bool:
+        if not password or len(password) > MAX_PASSWORD or "\x00" in password:       # vide : l'annuaire dirait oui (connexion anonyme)
+            return False
+        with self.turn(address):
+            return self._verify(address, account, password)
+
+    def _verify(self, address: str, account: dict, password: str) -> bool:
+        mark, now = self._mark(address, account, password), time.monotonic()
+        with self.lock:
+            kept = self.recent.get(address)
+            if kept and hmac.compare_digest(kept[0], mark) and now - kept[1] < RECENT_TTL:
+                return True
+            refused = [(m, t) for m, t in self.refused.get(address, ()) if now - t < REFUSED_TTL]
+            if any(hmac.compare_digest(m, mark) for m, _ in refused):
+                return False
+            trusted = hmac.compare_digest(self.known.get(address, b""), mark)
+        if self.failures.blocked(address) and not trusted:
+            return False
+        with self.slots:
+            accepted = self._bind(account, password)
+        if accepted:
+            with self.lock:
+                self.recent[address], self.known[address] = (mark, now), mark
+            self.failures.clear(address)
+            return True
+        with self.lock:
+            self.refused[address] = [*refused, (mark, now)][-MAX_FAILURES:]
+            if trusted:                     # l'annuaire vient de refuser l'ancien mot de passe
+                self.known.pop(address, None)
+        self.failures.fail(address)
+        return False
+
+    @staticmethod
+    def _filter(ident: str) -> str:
+        kind, _, value = ident.partition(":")
+        if kind == "guid" and re.fullmatch(r"[0-9a-f]{32}", value):
+            return "(objectGUID=" + "".join(f"\\{value[i:i + 2]}" for i in range(0, 32, 2)) + ")"
+        if kind == "uuid" and re.fullmatch(r"[0-9a-f-]{36}", value):
+            return f"(entryUUID={value})"
+        return ""
+
+    def _bind(self, account: dict, password: str) -> bool:
+        import spambuntu_ldap as ldapdir
+        if time.monotonic() < self.down_until:
+            raise Unavailable("annuaire injoignable")
+        for host in self.cfg["servers"]:
+            try:
+                dn = self._current_dn(ldapdir, host, account)
+                if not dn:
+                    return False
+                try:
+                    conn = ldapdir._connect({**self.cfg, "bind_dn": dn, "bind_password": password}, host)
+                except Exception as exc:                        # noqa: BLE001 - ldap3 : une classe par code de retour
+                    # Refus de l'annuaire (mot de passe faux, expiré, compte verrouillé, horaires) : non. Tout le reste : essai suivant.
+                    if type(exc).__name__ in ("LDAPInvalidCredentialsResult", "LDAPInappropriateAuthenticationResult", "LDAPUnwillingToPerformResult",
+                                              "LDAPConstraintViolationResult", "LDAPNoSuchObjectResult", "LDAPInsufficientAccessRightsResult",
+                                              "LDAPPasswordIsMandatoryError", "LDAPSASLPrepError"):
+                        return False
+                    raise
+                with contextlib.suppress(Exception):
+                    conn.unbind()
+                return True
+            except Exception as exc:                            # noqa: BLE001
+                print(f"Annuaire {host} : {ldapdir._explain(exc)}", file=sys.stderr)
+        self.down_until = time.monotonic() + DOWN_TTL
+        raise Unavailable("annuaire injoignable")
+
+    def present(self, account: dict, login: str = "", realm: str = "") -> bool:
+        """L'entrée existe-t-elle encore, active ? `login`, `realm` : et porte-t-elle, en ce moment, ce sAMAccountName dans ce domaine ? Un identifiant a pu
+        être redonné à quelqu'un d'autre depuis la synchronisation, et un catalogue global contient les homonymes des autres domaines."""
+        import spambuntu_ldap as ldapdir
+        if time.monotonic() < self.down_until:
+            raise Unavailable("annuaire injoignable")
+        for host in self.cfg["servers"]:
+            try:
+                return bool(self._current_dn(ldapdir, host, account, login, realm))
+            except Exception as exc:                            # noqa: BLE001
+                print(f"Annuaire {host} : {ldapdir._explain(exc)}", file=sys.stderr)
+        self.down_until = time.monotonic() + DOWN_TTL
+        raise Unavailable("annuaire injoignable")
+
+    def _current_dn(self, ldapdir, host: str, account: dict, login: str = "", realm: str = "") -> str:
+        """DN actuel de l'entrée, ou "" si elle a disparu ou est désactivée depuis la dernière synchronisation."""
+        wanted = self._filter(account["id"])
+        if not wanted:
+            return "" if login else account["dn"]
+        conn = ldapdir._connect(self.cfg, host)
+        try:
+            found = list(ldapdir._search(conn, self.cfg, wanted, [*identity.EXTRA, "sAMAccountName"], 2))
+        finally:
+            with contextlib.suppress(Exception):
+                conn.unbind()
+        if len(found) != 1:
+            return ""
+        raw = {k.lower(): v for k, v in (found[0].get("raw_attributes") or {}).items()}
+        if login:
+            domain = ".".join(part[3:] for part in re.split(r"(?<!\\),", found[0]["dn"]) if part[:3].upper() == "DC=")
+            if [identity.fold(v.decode("utf-8", "replace")) for v in raw.get("samaccountname", [])] != [login] or domain.lower() != realm.lower():
+                return ""
+        return "" if identity.disabled({a: raw.get(a.lower(), []) for a in identity.EXTRA}) else found[0]["dn"]
+
+
+def dovecot_check(address: str, password: str, client: str, path: Path | None = None) -> bool:
+    """Mot de passe d'un compte local, vérifié par Dovecot : ce service ne lit aucune empreinte. Protocole client de l'authentification de
+    Dovecot (celui de Postfix), sur un socket réservé à ce compte."""
+    if not password or len(password) > MAX_PASSWORD or "\x00" in password:
+        return False
+    response = base64.b64encode(f"\0{address}\0{password}".encode("utf-8", "surrogatepass")).decode()
+    rip = f"\trip={client}" if re.fullmatch(r"[0-9a-fA-F.:]{2,45}", client) else ""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(30)                    # Dovecot retarde ses réponses après des échecs répétés
+            s.connect(str(path or DOVECOT_SOCKET))
+            fh = s.makefile("rwb")
+            fh.write(f"VERSION\t1\t2\nCPID\t{os.getpid()}\n".encode())
+            fh.write(f"AUTH\t1\tPLAIN\tservice=webmail\tsecured=tls{rip}\tresp={response}\n".encode())
+            fh.flush()
+            for _ in range(200):
+                verdict = fh.readline(65536).decode("utf-8", "replace").rstrip("\n").split("\t")
+                if verdict[0] in ("OK", "FAIL") and verdict[1:2] == ["1"]:
+                    if verdict[0] == "FAIL" and "temp" in verdict:
+                        raise Unavailable("authentification locale indisponible")
+                    return verdict[0] == "OK" and f"user={address}" in verdict
+                if verdict == [""]:
+                    break
+    except OSError as exc:
+        raise Unavailable(f"Dovecot ne répond pas ({type(exc).__name__})") from None
+    raise Unavailable("réponse inattendue de Dovecot")
+
+
+def sogo_connect(address: str, token: str, host: str, client: str, code: str = "") -> tuple:
+    """Ouvre la session dans SOGo. (code HTTP, réponse JSON, cookies). `host` : nom demandé par le navigateur, transmis comme le fait nginx."""
+    body = json.dumps({"userName": address, "password": token, "verificationCode": code, "rememberLogin": 0})
+    conn = http.client.HTTPConnection("127.0.0.1", 20000, timeout=40)
+    try:
+        conn.request("POST", "/SOGo/connect", body, {
+            "Host": host, "Content-Type": "application/json", "x-webobjects-server-protocol": "HTTP/1.0", "x-webobjects-remote-host": client,
+            "x-webobjects-server-name": host, "x-webobjects-server-port": "443", "x-webobjects-server-url": f"https://{host}"})
+        answer = conn.getresponse()
+        text = answer.read(65536)
+        with contextlib.suppress(ValueError):
+            data = json.loads(text)
+            return answer.status, data if isinstance(data, dict) else {}, answer.headers.get_all("Set-Cookie") or []
+        return answer.status, {}, answer.headers.get_all("Set-Cookie") or []
+    except (OSError, http.client.HTTPException) as exc:
+        raise Unavailable(f"SOGo ne répond pas ({type(exc).__name__})") from None
+    finally:
+        conn.close()
+
+
+# --------------------------------------------------------------------------- sessions
+
+class Store:
+    """Jetons et connexions en cours. Seules des empreintes de jetons y sont écrites : lire la base ne donne aucun accès."""
+
+    SCHEMA = """
+    CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, address TEXT NOT NULL, stamp TEXT NOT NULL, browser TEXT NOT NULL,
+        method TEXT NOT NULL, upstream TEXT NOT NULL, created REAL NOT NULL, seen REAL NOT NULL, checked REAL NOT NULL);
+    CREATE TABLE IF NOT EXISTS flows (state TEXT PRIMARY KEY, browser TEXT NOT NULL, nonce TEXT NOT NULL, verifier TEXT NOT NULL, created REAL NOT NULL);
+    """
+
+    def __init__(self, path: Path):
+        self.lock = threading.RLock()
+        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(self.SCHEMA)
+        self.cleaned = 0.0
+
+    def run(self, sql: str, *args) -> sqlite3.Cursor:
+        with self.lock:
+            return self.db.execute(sql, args)
+
+    def clean(self) -> None:
+        now = time.time()
+        if now - self.cleaned < 60:
+            return
+        self.cleaned = now
+        self.run("DELETE FROM flows WHERE created < ?", now - 600)
+        self.run("DELETE FROM sessions WHERE seen < ? OR created < ?", now - IDLE_TTL, now - SESSION_TTL)
+
+    def open(self, address: str, stamp: str, browser: str, method: str, upstream: dict) -> str:
+        self.clean()
+        token, now = secrets.token_urlsafe(32), time.time()
+        self.run("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?)", digest(token), address, stamp, digest(browser), method, json.dumps(upstream), now, now, now)
+        return token
+
+    def session(self, token: str) -> sqlite3.Row | None:
+        now = time.time()
+        row = self.run("SELECT * FROM sessions WHERE token = ?", digest(token)).fetchone()
+        if row is None:
+            return None
+        if row["seen"] < now - IDLE_TTL or row["created"] < now - SESSION_TTL:
+            self.drop(row["token"])
+            return None
+        if now - row["seen"] > 30:
+            self.run("UPDATE sessions SET seen = ? WHERE token = ?", now, row["token"])
+        return row
+
+    def checked(self, hashed: str, upstream: dict) -> None:
+        self.run("UPDATE sessions SET checked = ?, upstream = ? WHERE token = ?", time.time(), json.dumps(upstream), hashed)
+
+    def new_flow(self, browser: str) -> tuple:
+        """Départ vers le fournisseur : (state, nonce, verifier), à usage unique et liés à ce navigateur."""
+        self.clean()
+        state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
+        self.run("INSERT INTO flows VALUES (?,?,?,?,?)", digest(state), digest(browser), nonce, verifier, time.time())
+        return state, nonce, verifier
+
+    def take_flow(self, state: str, browser: str) -> sqlite3.Row | None:
+        with self.lock:
+            row = self.run("SELECT * FROM flows WHERE state = ?", digest(state)).fetchone()
+            self.run("DELETE FROM flows WHERE state = ?", digest(state))
+        return row if row and browser and row["browser"] == digest(browser) and row["created"] > time.time() - 600 else None
+
+    def drop(self, hashed: str) -> None:
+        self.run("DELETE FROM sessions WHERE token = ?", hashed)
+
+    def drop_browser(self, browser: str) -> list:
+        with self.lock:
+            rows = self.run("SELECT * FROM sessions WHERE browser = ?", digest(browser)).fetchall()
+            self.run("DELETE FROM sessions WHERE browser = ?", digest(browser))
+        return rows
+
+
+# --------------------------------------------------------------------------- service
+
+class Service:
+    def __init__(self, config_dir: Path, state_dir: Path):
+        self.config = json.loads((config_dir / "config.json").read_text(encoding="utf-8"))
+        self.accounts = Accounts(config_dir / "comptes.json")
+        self.store = Store(state_dir / "sessions.db")
+        self.directory = Directory(self.config["directory"]) if self.config.get("directory") else None
+        self.provider = oidc.Provider(self.config["oidc"]) if self.config.get("oidc") else None
+        windows = self.config.get("kerberos")
+        self.kerberos = krb.Acceptor(windows["keytab"], windows["realm"], state_dir) if windows else None
+        self.networks = [ipaddress.ip_network(n) for n in windows["networks"]] if windows else []
+        self.bearers: dict = {}
+        self.rechecks: dict = {}
+        self.clients = Limiter(MAX_CLIENT_FAILURES, FAILURE_WINDOW)
+        self.codes = Limiter(MAX_FAILURES, FAILURE_WINDOW)
+        self.local_check = dovecot_check
+        self.dovecot_slots, self.sogo_slots, self.provider_slots = Slots("Dovecot"), Slots("SOGo"), Slots("fournisseur")
+        self.sogo = sogo_connect
+        self.pending: dict = {}             # navigateur -> identité prouvée qui attend le code de double authentification
+        self.lock = threading.Lock()
+
+    # ------------------------------------------------------------------ mots de passe
+
+    def directory_password(self, address: str, password: str) -> bool:
+        account = self.accounts.get(address)
+        if account is None or not account["directory"] or self.directory is None:
+            return False
+        # Invitation envoyée par SOGo au nom d'un client CalDAV : il présente à Postfix le mot de passe interne reçu de dav().
+        if password.startswith("dav.") and hmac.compare_digest(password.encode("utf-8", "surrogatepass"), self.internal(address, account).encode()):
+            return True
+        return self.directory.verify(address, account, password)
+
+    def internal(self, address: str, account: dict) -> str:
+        return identity.dav_secret(self.config["relay_secret"], address, account["stamp"])
+
+    def inside(self, client: str) -> bool:
+        """Poste d'un réseau interne : lui seul est interrogé d'office. Ailleurs, un navigateur afficherait une fenêtre de mot de passe."""
+        try:
+            address = ipaddress.ip_address(client)
+        except ValueError:
+            return False
+        return any(address in network for network in self.networks)
+
+    def windows_login(self, token: str) -> tuple:
+        """(adresse du compte ou None, réponse Kerberos)."""
+        name, answer = self.kerberos.login(token)
+        address = self.accounts.login_name(name)
+        account = self.accounts.get(address) if address else None
+        if account is None or self.directory is None:
+            print(f"Connexion Windows : aucun compte actif pour {name[:200]!r}", file=sys.stderr)
+            return None, answer
+        # Un ticket reste valable des heures après la désactivation du compte : l'annuaire est interrogé, et sans lui personne n'entre.
+        with self.directory.slots:
+            return (address if self.directory.present(account, name, self.kerberos.realm) else None), answer
+
+    def gone(self, address: str) -> bool:
+        """Compte de l'annuaire désactivé ou supprimé depuis la dernière synchronisation, alors que le fournisseur d'identité l'accepte encore. L'annuaire
+        injoignable ne bloque pas la connexion unique : la dernière synchronisation fait foi."""
+        account = self.accounts.get(address)
+        if account is None or not account["directory"] or self.directory is None:
+            return account is None
+        with contextlib.suppress(Unavailable), self.directory.slots:
+            return not self.directory.present(account)
+        return False
+
+    def form_login(self, name: str, password: str, client: str) -> str | None:
+        """Adresse du compte, ou None. Réponse identique quel que soit le motif du refus."""
+        if self.clients.blocked(visitor(client)):
+            return None
+        # L'adresse d'abord : c'est le mot de passe qui prouve l'identité, une ambiguïté ne doit pas empêcher son titulaire d'entrer.
+        address = identity.fold(name) if self.accounts.get(identity.fold(name)) else self.accounts.resolve(name)
+        account = self.accounts.get(address) if address else None
+        if account and account["directory"]:
+            ok = self.directory_password(address, password)
+        else:
+            # Compte inconnu : Dovecot est interrogé quand même, pour que la durée de la réponse n'apprenne rien.
+            with self.dovecot_slots:
+                ok = self.local_check(address or "inconnu@invalid", password, client)
+        if ok and account:
+            return address
+        self.clients.fail(visitor(client))
+        return None
+
+    # ------------------------------------------------------------------ jetons
+
+    def owner(self, token: str) -> str | None:
+        """Adresse du compte ACTIF à qui appartient ce jeton, sinon None."""
+        if not token or len(token) > 20000:
+            return None
+        row = self.store.session(token)
+        if row is None:
+            return self.bearer(token) if token.count(".") == 2 else None
+        account = self.accounts.get(row["address"])
+        if account is None or not hmac.compare_digest(account["stamp"], row["stamp"]):
+            self.store.drop(row["token"])
+            return None
+        if row["method"] == "oidc" and not self.recheck(row):
+            self.store.drop(row["token"])
+            return None
+        return row["address"]
+
+    def recheck(self, row) -> bool:
+        """La personne est-elle toujours autorisée par le fournisseur ? Une question toutes les cinq minutes, posée par une seule requête à la fois : un
+        jeton de renouvellement ne sert souvent qu'une fois."""
+        now, upstream = time.time(), json.loads(row["upstream"])
+        if self.provider is None:
+            return False
+        if not upstream.get("refresh"):
+            return now - row["created"] < WITHOUT_REFRESH
+        if now - row["checked"] < RECHECK_EVERY:
+            return True
+        with self.lock:
+            lock = self.rechecks.setdefault(row["token"], threading.Lock())
+        if not lock.acquire(blocking=False):
+            return now - row["checked"] < RECHECK_LIMIT
+        try:
+            current = self.store.run("SELECT * FROM sessions WHERE token = ?", row["token"]).fetchone()
+            if current is None:
+                return False
+            if now - current["checked"] < RECHECK_EVERY:
+                return True
+            self.store.checked(row["token"], self.provider.refresh(json.loads(current["upstream"])))
+            return True
+        except oidc.ProviderDown as exc:
+            print(f"Fournisseur d'identité : {exc}", file=sys.stderr)
+            return now - row["checked"] < RECHECK_LIMIT
+        except oidc.OidcError as exc:
+            print(f"Session fermée par le fournisseur d'identité : {exc}", file=sys.stderr)
+            return False
+        finally:
+            lock.release()
+            with self.lock:
+                self.rechecks.pop(row["token"], None)
+
+    def bearer(self, token: str) -> str | None:
+        """Jeton d'accès du fournisseur présenté par un logiciel de messagerie, si l'administrateur l'a permis."""
+        if self.provider is None or not self.config["oidc"]["client_tokens"]:
+            return None
+        key, now = digest(token), time.monotonic()
+        with self.lock:
+            self.bearers = {k: v for k, v in self.bearers.items() if v[1] > now}
+            name = self.bearers.get(key, ("",))[0]
+        if not name:
+            try:
+                name = self.provider.bearer(token)
+            except oidc.OidcError as exc:
+                print(f"Jeton de messagerie refusé : {exc}", file=sys.stderr)
+                return None
+            address = self.accounts.resolve(name)
+            if address is None or self.gone(address):
+                return None
+            with self.lock:
+                self.bearers[key] = (name, now + BEARER_TTL)
+        return self.accounts.resolve(name)
+
+
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"}
+
+
+def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Flask:
+    app = Flask(__name__, template_folder=str(HERE / "sso_pages"), static_folder=None)
+    app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
+    service = app.extensions["sso"] = Service(Path(config_dir), Path(state_dir))
+
+    @app.after_request
+    def headers(response):
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        return response
+
+    def client() -> str:
+        return request.headers.get("X-Real-IP", "")
+
+    def same(given: str, expected: str) -> bool:
+        return hmac.compare_digest(given.encode("utf-8", "surrogatepass"), expected.encode())
+
+    # ------------------------------------------------------------------ pages publiques
+
+    def browser() -> str:
+        value = request.cookies.get(COOKIE, "")
+        return value if re.fullmatch(r"[A-Za-z0-9_-]{43}", value) else ""
+
+    def with_browser(response, value: str):
+        response.set_cookie(COOKIE, value, secure=True, httponly=True, samesite="Lax", path="/")
+        return response
+
+    def csrf(value: str) -> str:
+        return hmac.new(service.config["relay_secret"].encode(), f"formulaire:{value}".encode(), "sha256").hexdigest()
+
+    def form(error: str = "", name: str = "", status: int = 200, signed_out: bool = False, ask_code: bool = False, provider_logout: str = ""):
+        value = browser() or secrets.token_urlsafe(32)
+        page = render_template("connexion.html", error=error, name=name, csrf=csrf(value), signed_out=signed_out, ask_code=ask_code, windows=service.kerberos is not None, passwords=passwords_allowed(),
+                               provider=service.config["oidc"]["label"] if service.provider else "", provider_logout=provider_logout)
+        return with_browser(app.make_response((page, status)), value)
+
+    def passwords_allowed() -> bool:
+        return service.provider is None or service.config["oidc"]["password_form"]
+
+    def enter(address: str, method: str, upstream: dict | None = None, code: str = ""):
+        """Identité prouvée : ouvre la session dans SOGo et remet ses cookies à ce navigateur."""
+        account = service.accounts.get(address)
+        if account is None:
+            return form("Ce compte n'a pas de boîte aux lettres active sur ce serveur.", status=403)
+        # Un nouveau témoin de navigateur à chaque connexion : celui d'avant a pu être fixé par un tiers.
+        value = secrets.token_urlsafe(32)
+        token = service.store.open(address, account["stamp"], value, method, upstream or {})
+        try:
+            with service.sogo_slots:
+                status, data, cookies = service.sogo(address, token, request.host, client(), code)
+        except Unavailable:
+            service.store.drop(digest(token))
+            return form("Le webmail démarre ou ne répond pas. Réessayez dans une minute.", address, 503)
+        if status == 200 and cookies:
+            response = with_browser(redirect(f"/SOGo/so/{quote(address)}/", 303), value)
+            for cookie in cookies:
+                response.headers.add("Set-Cookie", cookie)
+            return response
+        service.store.drop(digest(token))
+        if "totpMissingKey" in data or "totpInvalidKey" in data:
+            current = browser() or value
+            now = time.monotonic()
+            with service.lock:
+                service.pending = {k: v for k, v in service.pending.items() if v[0] > now}
+                service.pending.setdefault(digest(current), (now + PENDING_TTL, address, method, upstream or {}))
+            return with_browser(form("Code refusé." if "totpInvalidKey" in data else "", status=403 if "totpInvalidKey" in data else 200, ask_code=True), current)
+        print(f"SOGo a refusé la session (HTTP {status})", file=sys.stderr)
+        return form("Le webmail a refusé d'ouvrir la session. Réessayez, puis prévenez votre administrateur.", address, 502)
+
+    @app.get("/sso/ouvrir")
+    def start():
+        """SOGo envoie ici toute personne sans session."""
+        if service.kerberos and service.inside(client()):
+            return with_windows()
+        if service.provider and service.config["oidc"]["auto"]:
+            return to_provider()
+        return form()
+
+    @app.get("/sso/windows")
+    def with_windows():
+        """Session Windows (Kerberos). Sans ticket, le navigateur affiche la page qui accompagne le refus : la page de connexion ordinaire."""
+        if service.kerberos is None:
+            return form(status=404)
+        if request.host != service.config["hostname"]:          # le ticket est demandé pour le nom affiché dans la barre d'adresse
+            return redirect(f"https://{service.config['hostname']}/sso/windows", 302)
+        scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+        if scheme.lower() != "negotiate" or not token.strip():
+            page = form(status=401)
+            page.headers["WWW-Authenticate"] = "Negotiate"
+            return page
+        try:
+            address, answer = service.windows_login(token.strip())
+        except Unavailable as exc:
+            print(f"Connexion Windows : {exc}", file=sys.stderr)
+            return form("La vérification de votre compte est momentanément indisponible. Réessayez dans une minute.", status=503)
+        except krb.KerberosError as exc:
+            print(f"Connexion Windows refusée : {exc}", file=sys.stderr)
+            return form("Votre session Windows n'a pas été acceptée. Connectez-vous avec votre adresse et votre mot de passe.", status=403)
+        if address is None:
+            return form("Votre session Windows est reconnue, mais aucune boîte aux lettres active ne lui correspond sur ce serveur.", status=403)
+        response = app.make_response(enter(address, "windows"))
+        if answer:
+            response.headers["WWW-Authenticate"] = f"Negotiate {answer}"
+        return response
+
+    @app.get("/sso/fournisseur")
+    def to_provider():
+        """Départ vers le fournisseur d'identité, depuis le nom d'hôte officiel : c'est le seul qu'il connaisse."""
+        if service.provider is None:
+            return form(status=404)
+        hostname = service.config["hostname"]
+        if request.host != hostname:
+            return redirect(f"https://{hostname}/sso/fournisseur", 302)
+        value = browser() or secrets.token_urlsafe(32)
+        state, nonce, verifier = service.store.new_flow(value)
+        try:
+            url = service.provider.authorization_url(identity.redirect_uri(hostname), state, nonce, verifier)
+        except oidc.OidcError as exc:
+            print(f"Fournisseur d'identité : {exc}", file=sys.stderr)
+            return form("Le service de connexion de l'entreprise ne répond pas. Réessayez dans une minute.", status=503)
+        return with_browser(redirect(url, 302), value)
+
+    @app.get("/sso/retour")
+    def from_provider():
+        flow = service.store.take_flow(request.args.get("state", ""), browser())
+        if service.provider is None or flow is None:
+            return form("Cette connexion a expiré ou n'a pas commencé dans ce navigateur : recommencez.", status=400)
+        if "code" not in request.args:
+            return form("La connexion a été annulée ou refusée par le service de votre entreprise.", status=403)
+        try:
+            with service.provider_slots:
+                claims, upstream = service.provider.redeem(request.args["code"], flow["verifier"], identity.redirect_uri(service.config["hostname"]), flow["nonce"])
+            name = service.provider.name(claims)
+        except (oidc.ProviderDown, Unavailable) as exc:
+            print(f"Fournisseur d'identité : {exc}", file=sys.stderr)
+            return form("Le service de connexion de l'entreprise ne répond pas. Réessayez dans une minute.", status=503)
+        except oidc.OidcError as exc:
+            print(f"Connexion unique refusée : {exc}", file=sys.stderr)
+            return form("La réponse du service de connexion de l'entreprise n'a pas été acceptée. Prévenez votre administrateur.", status=403)
+        address = service.accounts.resolve(name)
+        if address is None or service.gone(address):
+            print(f"Connexion unique : aucun compte actif pour {name[:200]!r}", file=sys.stderr)
+            return form("Votre identité est reconnue, mais aucune boîte aux lettres active ne lui correspond sur ce serveur.", status=403)
+        return enter(address, "oidc", upstream)
+
+    @app.get("/sso/connexion")
+    def login_page():
+        return form()
+
+    @app.post("/sso/connexion")
+    def login():
+        value = browser()
+        if not value or not same(request.form.get("csrf", ""), csrf(value)):
+            return form("La page avait expiré : recommencez.", status=400)
+        if not passwords_allowed():
+            return form("La connexion par mot de passe est désactivée.", status=403)
+        name = request.form.get("adresse", "").strip()[:254]
+        try:
+            address = service.form_login(name, request.form.get("motdepasse", ""), client())
+        except Unavailable:
+            return form("La vérification des mots de passe est momentanément indisponible. Réessayez dans une minute.", name, 503)
+        if address is None:
+            return form("Adresse ou mot de passe refusé. Après plusieurs échecs, attendez une demi-heure.", name, 403)
+        return enter(address, "motdepasse")
+
+    @app.post("/sso/code")
+    def second_factor():
+        """Code de double authentification du webmail (réglé par l'utilisateur dans ses préférences) : c'est SOGo qui le vérifie."""
+        value = browser()
+        if not value or not same(request.form.get("csrf", ""), csrf(value)):
+            return form("La page avait expiré : recommencez.", status=400)
+        with service.lock:
+            waiting = service.pending.pop(digest(value), None)
+        code = request.form.get("code", "").replace(" ", "")
+        if waiting is None or waiting[0] < time.monotonic() or service.codes.blocked(waiting[1]):
+            return form("La page avait expiré : recommencez.", status=400)
+        service.codes.fail(waiting[1])          # compté avant la vérification : des essais simultanés ne passent pas au travers
+        response = enter(*waiting[1:], code=code if re.fullmatch(r"[0-9]{6}", code) else "000000")
+        if app.make_response(response).status_code == 303:
+            service.codes.clear(waiting[1])
+        return response
+
+    @app.get("/sso/fin")
+    def logout():
+        value, url = browser(), ""
+        for row in service.store.drop_browser(value) if value else []:
+            if row["method"] == "oidc" and service.provider:
+                with contextlib.suppress(oidc.OidcError):
+                    url = service.provider.logout_url(json.loads(row["upstream"]), f"https://{service.config['hostname']}/sso/connexion")
+        return form(signed_out=True, provider_logout=url)
+
+    @app.get("/sso/style.css")
+    def style():
+        return Response((HERE / "sso_pages" / "style.css").read_text(encoding="utf-8"), mimetype="text/css", headers={"Cache-Control": "max-age=3600"})
+
+    # ------------------------------------------------------------------ pour nginx
+
+    @app.route("/interne/dav", methods=["GET", "POST", "PUT", "HEAD", "DELETE", "OPTIONS"])
+    def dav():
+        """Compte de l'annuaire : vérifié ici, puis présenté à SOGo avec son mot de passe interne (identity.dav_secret). Pour tout autre,
+        l'en-tête est transmis tel quel : SOGo vérifie."""
+        header = request.headers.get("Authorization", "")
+        untouched = Response(status=204, headers={"X-Sso-Authorization": header} if header else {})
+        scheme, _, value = header.partition(" ")
+        if scheme.lower() != "basic":
+            return untouched
+        try:
+            name, sep, password = base64.b64decode(value.strip(), validate=True).decode("utf-8").partition(":")
+        except (binascii.Error, UnicodeDecodeError):
+            return untouched
+        address = identity.fold(name.replace("%40", "@").strip())
+        account = service.accounts.get(address)
+        if not sep or account is None or not account["directory"]:
+            return untouched
+        refused = Response(status=401, headers={"WWW-Authenticate": 'Basic realm="SOGo"'})
+        if service.clients.blocked(visitor(client())):
+            return refused
+        try:
+            if not service.directory_password(address, password):
+                service.clients.fail(visitor(client()))
+                return refused
+        except Unavailable:
+            return "", 503
+        value = base64.b64encode(f"{address}:{service.internal(address, account)}".encode()).decode()
+        return Response(status=204, headers={"X-Sso-Authorization": f"Basic {value}"})
+
+    # ------------------------------------------------------------------ pour SOGo
+
+    base = "http://127.0.0.1:11350/interne"
+
+    @app.get("/interne/openid-configuration")
+    def configuration():
+        # Adresses relatives pour le navigateur : elles valent quel que soit le nom par lequel il a joint le webmail.
+        return jsonify(issuer=base, authorization_endpoint="/sso/ouvrir", token_endpoint=f"{base}/jeton", userinfo_endpoint=f"{base}/profil",
+                       end_session_endpoint="/sso/fin")
+
+    @app.post("/interne/jeton")
+    def token():
+        kind = request.form.get("grant_type", "")
+        if kind == "password":                                  # Dovecot
+            address = identity.fold(request.form.get("username", ""))
+            try:
+                ok = service.directory_password(address, request.form.get("password", ""))
+            except Unavailable:
+                return jsonify(error="temporarily_unavailable"), 503
+            # Un refus se dit par « active » : Dovecot 2.4 prend « invalid_grant » pour une panne. Le jeton ne sert à rien d'autre.
+            return jsonify(access_token="mot-de-passe", active=ok, **({"email": address} if ok else {}))
+        # « authorization_code » compris : un lien « /SOGo/?code=… » fabriqué par un tiers n'ouvre donc aucune session.
+        return jsonify(error="unsupported_grant_type"), 400
+
+    @app.get("/interne/profil")
+    def profile():
+        scheme, _, value = request.headers.get("Authorization", "").partition(" ")
+        address = service.owner(value.strip()) if scheme.lower() == "bearer" else None
+        return jsonify(sub=address, email=address) if address else (jsonify(error="invalid_token"), 401)
+
+    # ------------------------------------------------------------------ pour Dovecot
+
+    @app.post("/interne/introspection")
+    def introspect():
+        address = service.owner(request.form.get("token", ""))
+        return jsonify(active=True, email=address) if address else jsonify(active=False)
+
+    return app
