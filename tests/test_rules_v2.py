@@ -1,4 +1,5 @@
 """Moteur de règles v2 : conditions et actions étendues, règles fournies, courrier sortant, listes nommées, groupes, historique, alertes, essai."""
+import ipaddress
 import copy
 import io
 import json
@@ -26,7 +27,8 @@ from test_mail import mailweb  # noqa: F401  (fixture)
 from test_webui import auth, web  # noqa: F401  (fixtures)
 
 ROOT = Path(__file__).resolve().parent.parent
-GOLDEN = json.loads((ROOT / "tests" / "data" / "rules_golden.json").read_text(encoding="utf-8"))
+GOLDEN = json.loads((ROOT / "tests" / "data" / "rules_golden.json").read_text(encoding="utf-8")
+                    .replace("::ffff:0:0/96", str(ipaddress.ip_network("::ffff:0:0/96"))))         # écrit autrement par Python 3.13 (test_rules.py)
 BASE = {"domains": [{"name": "exemple.fr", "relay": "mail.exemple.fr"}]}
 
 

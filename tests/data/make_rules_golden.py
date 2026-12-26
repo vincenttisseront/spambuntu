@@ -227,6 +227,7 @@ def main():
         sys.exit(f"{wrong} condition(s) ne donnent pas le résultat attendu : fichier inchangé")
     untested = {f for f in r.FIELDS} - {c[0]["field"] for c in CONDITIONS} - {"malware", "phish", "bulk", "blocklist", "safelist", "auth_user"}
     assert not untested, untested
+    # À lancer avec Python 3.12 : 3.13 écrit autrement les réseaux « ::ffff:… » (voir test_rules.py).
     path = ROOT / "tests" / "data" / "rules_golden.json"
     path.write_text(dump(out) + "\n", encoding="utf-8")
     for c in out["cases"]:

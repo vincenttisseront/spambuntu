@@ -1,4 +1,5 @@
 """Règles de filtrage : modèle, moteur Python (et son équivalent Lua), configuration Rspamd, pages de la console."""
+import ipaddress
 import copy
 import json
 import os
@@ -279,7 +280,8 @@ def test_lists_bounds_and_shape():
 
 # ------------------------------------------------------------------ moteur Python
 
-GOLDEN_DATA = json.loads(GOLDEN.read_text(encoding="utf-8"))
+# Python 3.13 écrit « ::ffff:0.0.0.0/96 » ce que 3.12, celui de la passerelle, écrit « ::ffff:0:0/96 » : même réseau.
+GOLDEN_DATA = json.loads(GOLDEN.read_text(encoding="utf-8").replace("::ffff:0:0/96", str(ipaddress.ip_network("::ffff:0:0/96"))))
 
 
 def context(facts, lists):

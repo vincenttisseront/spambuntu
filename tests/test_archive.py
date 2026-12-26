@@ -53,7 +53,8 @@ def only(box, name=None):
 
 # ------------------------------------------------------------------ format
 
-def test_message_is_stored_encrypted_chained_and_read_back(box):
+def test_message_is_stored_encrypted_chained_and_read_back(box, request):
+    request.addfinalizer(lambda former=os.umask(0o077): os.umask(former))           # comme le service (spambuntu_archived.main)
     w = box.writer()
     first = w.message(RAW, {**META, "subject": "Devis"})
     second = w.message(b"x" * 10, META)
@@ -67,7 +68,7 @@ def test_message_is_stored_encrypted_chained_and_read_back(box):
     result = box.verify(full=True)
     assert result["ok"] and result["messages"] == 2 and result["h"] == second["h"]
     for path in box.base.rglob("*.bin"):
-        assert path.stat().st_mode & 0o077 == 0 or os.umask(0o022) == 0o022
+        assert path.stat().st_mode & 0o077 == 0
 
 
 def test_the_writer_cannot_read_closed_segments(box):
