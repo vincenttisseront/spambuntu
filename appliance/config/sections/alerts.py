@@ -18,6 +18,7 @@ CHECKS = {
     "login": "Échecs de connexion à la console", "audit": "Journal d'audit altéré", "update": "Mise à jour disponible",
     "compromise": "Compte d'un nœud Boîtes peut-être compromis",
 }
+RECENT_ITEMS = {"checks": ("compromise",)}      # ajouté après la 0.5.0, qui refuserait tout le fichier (spambuntu_config.store)
 FORMATS = {"teams": "Microsoft Teams (Workflows)", "slack": "Slack", "mattermost": "Mattermost", "generic": "JSON générique", "custom": "Modèle personnalisé"}
 PLACEHOLDERS = ("event", "severity", "host", "title", "text", "date")
 DEFAULTS = {

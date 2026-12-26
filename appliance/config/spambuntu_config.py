@@ -42,6 +42,7 @@ import spambuntu_mail as mailcfg  # noqa: E402
 sys.modules.setdefault("spambuntu_config", sys.modules[__name__])
 
 CONF_DIR = Path("/etc/spambuntu/conf.d")                # <section>.json, 0640 root:spambuntu (lisible par la console)
+OFF = "_retires"                                         # suffixe, dans le fichier : choix récents que l'administrateur a retirés (RECENT_ITEMS)
 SECRETS_DIR = Path("/etc/spambuntu/secrets")            # <section>.json, 0600 root
 CONSOLE_DIR = Path("/var/lib/spambuntu/conf/user")      # demandes et états, inscriptible par la console
 SECTIONS_DIR = HERE / "sections"
@@ -232,6 +233,17 @@ def get(name: str):
     return module
 
 
+def read_back(module, raw: dict) -> dict:
+    """Réglages d'un fichier enregistré -> tels que `validate` les attend : remet les choix RECENT_ITEMS laissés de côté par store(). Un fichier d'une version
+    précédente, qui ne les connaissait pas, les reçoit aussi."""
+    raw = dict(raw)
+    for key, items in getattr(module, "RECENT_ITEMS", {}).items():
+        off = raw.pop(f"{key}{OFF}", [])
+        if isinstance(raw.get(key), list):
+            raw[key] = [*raw[key], *(i for i in items if i not in raw[key] and not (isinstance(off, list) and i in off))]
+    return raw
+
+
 def load(name: str, conf_dir: Path | None = None, secrets_dir: Path | None = None) -> dict:
     """Configuration validée d'une section. Sans `secrets_dir`, les champs secrets restent vides (vue de la console).
     Fichier absent : valeurs par défaut. Fichier abîmé : ConfigError."""
@@ -246,7 +258,9 @@ def load(name: str, conf_dir: Path | None = None, secrets_dir: Path | None = Non
     if secrets_dir is not None and getattr(module, "SECRETS", ()):
         stored = mailcfg.read_json(Path(secrets_dir) / f"{name}.json", {}) or {}
         raw = {**raw, **{k: stored[k] for k in module.SECRETS if k in stored}}
-    return module.validate(raw)
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{module.TITLE} : objet JSON attendu")
+    return module.validate(read_back(module, raw))
 
 
 def secrets_set(name: str, conf_dir: Path | None = None) -> list:
@@ -304,6 +318,11 @@ def store(name: str, cfg: dict, conf_dir: Path, secrets_dir: Path) -> None:
     keys = tuple(getattr(module, "SECRETS", ()))
     recent = getattr(module, "RECENT", ())                      # laissés de côté à leur valeur d'origine : la version précédente refuserait tout le fichier
     public = {k: v for k, v in cfg.items() if k not in keys and not (k in recent and v == module.DEFAULTS[k])}
+    for key, items in getattr(module, "RECENT_ITEMS", {}).items():          # de même pour un choix ajouté à une liste ; seul son retrait est écrit
+        off = [i for i in items if i not in public[key]]
+        public[key] = [i for i in public[key] if i not in items]
+        if off:
+            public[f"{key}{OFF}"] = off
     path = conf_dir / f"{name}.json"
     mailcfg.write_atomic(path, json.dumps(public, indent=2, ensure_ascii=False) + "\n", 0o640)
     _chgrp(path)

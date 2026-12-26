@@ -637,6 +637,12 @@ def lock(path: str = "/run/spambuntu-config.lock"):
         yield
 
 
+def dump_config(cfg: dict) -> str:
+    """Contenu de mail.json pour une configuration validée."""
+    rules, seen = rulescfg.storable(cfg["rules"], cfg["rules_seen"])
+    return json.dumps({**cfg, "rules": rules, "rules_seen": seen}, indent=2, ensure_ascii=False) + "\n"
+
+
 def write_config(conf: Path, text: str) -> None:
     write_atomic(conf, text, 0o640)
     with contextlib.suppress(OSError, KeyError):
@@ -659,7 +665,7 @@ def cmd_apply(args, applier: Applier | None = None, conf: Path = CONF_PATH, stat
                 previous = load_config(conf)
             with contextlib.suppress(OSError):
                 replaced = conf.read_text(encoding="utf-8")
-            write_config(conf, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+            write_config(conf, dump_config(cfg))
             with contextlib.suppress(OSError):
                 (state_dir / "user" / "mail-request.json").unlink()
         else:
@@ -701,7 +707,7 @@ def main(argv=None) -> int:
 def _main_root(args) -> int:
     if args.cmd == "init":
         if not CONF_PATH.exists():
-            write_atomic(CONF_PATH, json.dumps(validate({}), indent=2) + "\n", 0o640)
+            write_atomic(CONF_PATH, dump_config(validate({})), 0o640)
             with contextlib.suppress(OSError, KeyError):
                 import grp
                 os.chown(CONF_PATH, -1, grp.getgrnam("spambuntu").gr_gid)

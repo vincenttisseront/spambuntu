@@ -740,7 +740,7 @@ def install(payload: dict, apply=None) -> None:
         lists = {str(a).lower(): {k: [str(e) for e in v.get(k, [])] for k in users.KINDS} for a, v in payload["lists"].items() if users.ADDRESS_RE.fullmatch(str(a).lower())}
         links_key = _match(HEX64, payload["links_key"]) if payload["links_key"] else ""
 
-        mailcfg.write_config(mailcfg.CONF_PATH, json.dumps(mail, indent=2, ensure_ascii=False) + "\n")
+        mailcfg.write_config(mailcfg.CONF_PATH, mailcfg.dump_config(mail))
         for name, cfg in cfgs.items():
             config.store(name, cfg, config.CONF_DIR, config.SECRETS_DIR)
         config.store("directory", config.get("directory").validate({}), config.CONF_DIR, config.SECRETS_DIR)        # la synchronisation reste à la principale

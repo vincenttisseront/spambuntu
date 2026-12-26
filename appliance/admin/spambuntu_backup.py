@@ -343,7 +343,7 @@ def check(files: dict, chosen: set, root: Path = Path("/")) -> dict:
             elif item.startswith("section:"):
                 name = item[8:]
                 raw = {**_json(files, f"/etc/spambuntu/conf.d/{name}.json"), **(_json(files, f"/etc/spambuntu/secrets/{name}.json") or {})}
-                config.get(name).validate(raw)
+                config.get(name).validate(config.read_back(config.get(name), raw))
             elif item == "ai":
                 import spambuntu_ai
                 raw = _json(files, "/etc/spambuntu-ai/ai.json")

@@ -227,6 +227,7 @@ ADDED_RULES = (
     ("user_safe", (*_AFTER_SAFE, "policy_auth", "policy_rep"), ("inbound_spam_definite", "inbound_spam", "inbound_junk")),
     ("policy_tag", ("inbound_spam_definite", "inbound_spam"), ("inbound_junk",)),
 )
+RECENT_RULES = ("policy_fraud",)              # ajoutées après la 0.5.0, qui ne connaît pas leur condition et refuserait tout mail.json
 
 OUTBOUND_TEMPLATES = (   # modèles proposés dans l'onglet « Sortant » ; ajoutés en observation, l'administrateur les active ensuite
     ("outbound_virus", "Programme malveillant envoyé depuis votre réseau",
@@ -527,6 +528,16 @@ def merge_provided(rules: list, seen) -> tuple:
         if rule_id not in seen and not any(r["id"] == rule_id for r in rules) and len(rules) < MAX_RULES:
             rules = _insert_provided(rules, rule_id)
     return rules, sorted({*seen, *(x[0] for x in ADDED_RULES)})
+
+
+def storable(rules: list, seen: list) -> tuple:
+    """(règles, identifiants déjà proposés) à écrire dans mail.json. Une règle récente restée telle que fournie, à sa place, n'est pas écrite : merge_provided
+    la remet à la lecture, et un retour à la version précédente garde la configuration. Modifiée, déplacée ou supprimée, elle est écrite comme telle."""
+    for ident in RECENT_RULES:
+        less = [r for r in rules if r["id"] != ident], [i for i in seen if i != ident]
+        if merge_provided(*less) == (rules, sorted(seen)):
+            rules, seen = less
+    return rules, seen
 
 
 def free_reserved_names(raw, seen):

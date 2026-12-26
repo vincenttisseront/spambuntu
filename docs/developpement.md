@@ -30,6 +30,7 @@ Portail :8445 (utilisateur spambuntu-portal) ── jetons signés ─► progra
 | `SECRET_TARGETS` | `{secret: (champs…)}` : où ce secret est envoyé. Si l'un de ces champs change, le secret enregistré n'est pas réutilisé : il faut le ressaisir |
 | `MANAGED` | fichiers que la section peut produire : supprimés quand elle ne les produit plus |
 | `RECENT` | réglages ajoutés par la version en préparation : écrits seulement s'ils diffèrent de leur valeur d'origine, pour qu'un retour à la version précédente garde ce fichier |
+| `RECENT_ITEMS` | de même pour un choix ajouté à une liste existante : `{"liste": ("choix",)}`. À une règle fournie correspond `RECENT_RULES` dans `mail/spambuntu_rules.py` |
 | `after_apply(cfg)` | facultatif : message complémentaire (test de connexion…) |
 
 ```python

@@ -390,7 +390,7 @@ def commit(state: dict, mail: dict | None = None, apply=None) -> None:
             mail = mailcfg.validate(mail)
         write_state(state)
         if mail is not None:
-            mailcfg.write_config(mailcfg.CONF_PATH, json.dumps(mail, indent=2, ensure_ascii=False) + "\n")
+            mailcfg.write_config(mailcfg.CONF_PATH, mailcfg.dump_config(mail))
         (apply or apply_all)()
     except (mailcfg.MailError, config.ConfigError, OSError) as exc:
         if before[0] is None:
