@@ -65,6 +65,7 @@ UNITS = {"dovecot.service": "Lecture du courrier (Dovecot)", "postfix.service": 
 DISKS = ("/", "/var", "/var/vmail", "/var/spool/postfix")            # ceux que le nœud annonce (boxes/spambuntu_boxes_link.py)
 UNIT_STATES = ("active", "activating", "reloading", "deactivating", "inactive", "failed")
 CERTIFICATES = {"mail": "messagerie et webmail", "console": "console"}
+CONSOLE_VIEW = "console-nodes.json"                         # à côté de mail.json, lisible par la console
 
 
 class NodesError(Exception):
@@ -145,6 +146,18 @@ def write_state(state: dict) -> None:
     with contextlib.suppress(OSError, KeyError, ImportError):
         import grp
         os.chown(path, 0, grp.getgrnam(ACCOUNT).gr_gid)
+    publish_names(state)
+
+
+def publish_names(state: dict) -> None:
+    """Nœuds appairés, pour le menu de la console (id, nom, adresse : rien d'autre) : elle l'affiche sur chaque page et ne lance pas un programme
+    root à chaque fois. Même principe que console-accounts.json. Jamais relu par root."""
+    with contextlib.suppress(OSError):
+        path = mailcfg.CONF_PATH.with_name(CONSOLE_VIEW)
+        mailcfg.write_atomic(path, json.dumps({"nodes": [{k: n[k] for k in ("id", "name", "address")} for n in state["nodes"]]}, ensure_ascii=False) + "\n", 0o640)
+        with contextlib.suppress(KeyError, ImportError):
+            import grp
+            os.chown(path, 0, grp.getgrnam("spambuntu").gr_gid)
 
 
 def digest(secret: str) -> str:
@@ -675,6 +688,8 @@ def init() -> None:
         pki.init(ETC / "pki", ACCOUNT, SERVER_NAME, "Boites Spambuntu")
     except (pki.PkiError, OSError) as exc:
         raise NodesError(f"Autorité interne impossible à créer : {exc}") from None
+    with contextlib.suppress(NodesError):                       # après une restauration ou une mise à jour
+        publish_names(load_state())
 
 
 def main(argv=None) -> int:
