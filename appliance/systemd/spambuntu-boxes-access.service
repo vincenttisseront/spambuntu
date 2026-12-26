@@ -2,9 +2,8 @@
 Description=Spambuntu - applique les seconds facteurs activés ou retirés par les personnes (nœud Boîtes)
 After=postgresql.service spambuntu-boxes-sso.service
 ConditionPathExists=/etc/spambuntu/access.json
-# Une rafale de changements : la minuterie reprend ceux que systemd aurait refusés.
-StartLimitIntervalSec=60
-StartLimitBurst=10
+# Pas de limite : systemd arrêterait pour de bon la surveillance (.path) après une rafale, et un mot de passe principal resterait valable cinq minutes en IMAP.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

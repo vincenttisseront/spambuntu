@@ -49,6 +49,7 @@ EXPORT_PATH = Path("/etc/spambuntu/secrets/access-factors.json")        # écrit
 CUTS_NAME = "access-cuts.json"                                          # dans boxes.STATE_DIR : coupures déjà faites
 WEBMAIL_USERS = Path("/etc/dovecot/spambuntu/webmail.principal")
 SSO_ACCOUNT = "spambuntu-sso"
+FACTORS_DB, FACTORS_SIGNAL = Path("/var/lib/spambuntu/sso/acces.db"), Path("/var/lib/spambuntu/sso/changement")
 EMAIL_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._+-]{0,63}@" + boxes.DOMAIN_RE.pattern)
 
 
@@ -270,7 +271,8 @@ def holders() -> dict:
 
 def after_apply() -> None:
     """Un compte supprimé emporte aussitôt son second facteur et ses mots de passe d'application. Sans effet sur le résultat de l'application."""
-    if not load()["two_factor"]["enabled"]:
+    # Fonction désactivée : la base est gardée, donc nettoyée aussi. Sinon, réactivée, elle rendrait la boîte recréée à son ancien titulaire.
+    if not load()["two_factor"]["enabled"] and not FACTORS_DB.exists():
         return
     try:
         ask_factors("purge", {"holders": holders()})
@@ -278,9 +280,27 @@ def after_apply() -> None:
         print(f"ATTENTION : {exc}. Nouvel essai dans cinq minutes.", file=sys.stderr)
 
 
+def _signal() -> int:
+    try:
+        return os.lstat(FACTORS_SIGNAL).st_mtime_ns
+    except OSError:
+        return 0
+
+
 def cmd_converge() -> dict:
+    """systemd ne voit pas un changement fait pendant que l'unité tourne : elle recommence d'elle-même."""
+    for _ in range(10):
+        before = _signal()
+        result = _converge()
+        if _signal() == before:
+            break
+    return result
+
+
+def _converge() -> dict:
     """Aligne Dovecot et SOGo sur les seconds facteurs activés ou retirés par les personnes. Recommence tant que l'état change."""
     if not load()["two_factor"]["enabled"]:
+        after_apply()
         return {"ok": True, "changed": False}
     changed, cuts_path = False, boxes.STATE_DIR / CUTS_NAME
     for _ in range(5):

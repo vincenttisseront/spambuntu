@@ -39,7 +39,7 @@ def tree(tmp_path, monkeypatch):
 
     def p(path):
         return tmp_path / str(path).lstrip("/")
-    for module, names in ((identity, ("SETTINGS_PATH", "SECRETS_PATH", "SOURCE_PATH", "STATE_DIR", "VMAIL")), (access, ("SETTINGS_PATH", "ENROLLED_PATH", "EXPORT_PATH")), (boxes, ("CONF_PATH", "DIRECTORY_PATH", "STATE_DIR"))):
+    for module, names in ((identity, ("SETTINGS_PATH", "SECRETS_PATH", "SOURCE_PATH", "STATE_DIR", "VMAIL")), (access, ("SETTINGS_PATH", "ENROLLED_PATH", "EXPORT_PATH", "FACTORS_DB", "FACTORS_SIGNAL")), (boxes, ("CONF_PATH", "DIRECTORY_PATH", "STATE_DIR"))):
         for name in names:
             monkeypatch.setattr(module, name, p(getattr(module, name)))
     run = lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")      # noqa: E731
@@ -436,6 +436,24 @@ def test_deleted_account_takes_its_factors_along(factors):
     boxes.Applier().apply(boxes.validate({**LOCAL, "accounts": [], "aliases": []}))
     purges = [c for c in factors.calls if c[:2] == ["factors", "purge"]]
     assert len(purges) == 1
+
+
+def test_deleted_account_takes_its_factors_along_even_when_the_feature_is_off(factors):
+    """Sinon, la fonction réactivée rendrait l'adresse, donnée depuis à quelqu'un d'autre, aux mots de passe d'application du précédent."""
+    boxes.Applier().apply(boxes.validate({**LOCAL, "accounts": [], "aliases": []}))
+    assert not factors.calls or not [c for c in factors.calls if c[0] == "factors"]      # jamais activée : rien à nettoyer
+    access.FACTORS_DB.parent.mkdir(parents=True, exist_ok=True)
+    access.FACTORS_DB.touch()
+    boxes.Applier().apply(boxes.validate({**LOCAL, "accounts": [], "aliases": []}))
+    assert [c[1] for c in factors.calls if c[0] == "factors"] == ["purge"]
+
+
+def test_change_made_meanwhile_is_not_missed(factors, monkeypatch):
+    marks = iter([1, 2, 2, 2])
+    runs = []
+    monkeypatch.setattr(access, "_signal", lambda: next(marks))
+    monkeypatch.setattr(access, "_converge", lambda: runs.append(1) or {"ok": True})
+    assert access.cmd_converge() == {"ok": True} and len(runs) == 2
 
 
 def test_administrator_actions(factors):
