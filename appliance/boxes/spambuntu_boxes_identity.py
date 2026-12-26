@@ -235,6 +235,8 @@ def merge_secrets(raw: dict, new: dict, settings: dict, before: dict, stored: di
         section, fields = SECRET_TARGETS[name]
         if not value and name not in raw.get("clear", []) and stored.get(name):
             if any(settings[section][f] != before[section][f] for f in fields):
+                if not settings[section]["enabled"]:
+                    continue                                # fonction arrêtée : le secret est oublié
                 raise IdentityError("Le serveur ou le compte a changé : saisissez de nouveau le secret qui lui est destiné")
             value = stored[name]
         if value:
@@ -507,11 +509,12 @@ def plan(cfg: dict, p=Path) -> tuple:
         (json.dumps(sso_accounts(cfg, managed), ensure_ascii=False, separators=(",", ":")) + "\n", 0o640, SSO_ACCOUNT))))
 
 
-def reload_services(changed: set, check) -> None:
+def reload_services(changed: set, check, p=Path) -> None:
     """Relance ce que les fichiers modifiés concernent. `check(commande, message)` lève une erreur si la commande échoue."""
     config = SSO_DIR / "config.json"
-    if config in changed:           # avant Dovecot, nginx et SOGo, qui l'interrogent. Sans config.json, l'unité reste arrêtée (Condition…).
-        check(["systemctl", "restart", SSO_UNIT], "Service de connexion impossible à relancer")
+    if config in changed:           # avant Dovecot, nginx et SOGo, qui l'interrogent
+        action = ["restart", SSO_UNIT] if active(load(p)) else ["stop", SSO_UNIT, SSO_UNIT.replace(".service", ".socket")]
+        check(["systemctl", *action], "Service de connexion impossible à relancer")
     if DOVECOT_CONF in changed:     # un rechargement refusé ne se verrait que dans le journal
         check(["doveconf", "-n"], "Configuration de Dovecot refusée")
     if NGINX_CONF in changed:

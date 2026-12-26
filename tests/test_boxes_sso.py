@@ -296,3 +296,25 @@ def test_responses_are_locked_down(node):
     response = node.client.get("/sso/connexion")
     assert "script" not in response.headers["Content-Security-Policy"] and response.headers["Cache-Control"] == "no-store"
     assert "<script" not in response.get_data(as_text=True) and " style=" not in response.get_data(as_text=True)
+
+
+def test_a_burst_of_slow_checks_does_not_block_the_others(node, monkeypatch):
+    monkeypatch.setattr(sso, "SLOT_WAIT", 0.2)
+    release, entered = threading.Event(), threading.Semaphore(0)
+    node.login("marie@exemple.fr", GOOD)
+
+    def slow(address, password, client):
+        entered.release()
+        release.wait(10)
+        return False
+    node.service.local_check = slow
+    threads = [threading.Thread(target=node.login, args=("jean@exemple.fr", "x"), kwargs={"ip": f"203.0.113.{i}"}) for i in range(sso.SLOW_SLOTS)]
+    for t in threads:
+        t.start()
+    for _ in threads:
+        assert entered.acquire(timeout=10)
+    assert node.login("jean@exemple.fr", "x").status_code == 503
+    assert node.check(node.connected[0][1])["active"] and node.login("marie@exemple.fr", GOOD).status_code == 303
+    release.set()
+    for t in threads:
+        t.join()

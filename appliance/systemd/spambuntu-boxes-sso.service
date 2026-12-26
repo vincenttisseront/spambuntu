@@ -1,6 +1,7 @@
 [Unit]
 Description=Spambuntu - service de connexion du nœud Boîtes (annuaire, connexion unique)
-After=network-online.target
+Requires=spambuntu-boxes-sso.socket
+After=network-online.target spambuntu-boxes-sso.socket
 Wants=network-online.target
 # Avant ceux qui l'interrogent. Écrit par « spambuntu-boxes apply » : absent tant que ni l'annuaire ni la connexion unique ne sont activés.
 Before=dovecot.service sogo.service nginx.service
@@ -11,8 +12,8 @@ User=spambuntu-sso
 Group=spambuntu-sso
 WorkingDirectory=/opt/spambuntu/current/boxes
 Environment=PYTHONDONTWRITEBYTECODE=1
-# Un seul processus : les sessions, les blocages et la mémoire des vérifications récentes sont communs à toutes les requêtes.
-ExecStart=/usr/bin/gunicorn --no-control-socket --workers 1 --threads 32 --timeout 60 --limit-request-field_size 65536 --bind 127.0.0.1:11350 --access-logfile /dev/null "spambuntu_boxes_sso:create_app()"
+# Le port vient de spambuntu-boxes-sso.socket. Un seul processus : les sessions, les blocages et la mémoire des vérifications récentes sont communs à toutes les requêtes.
+ExecStart=/usr/bin/gunicorn --no-control-socket --workers 1 --threads 64 --timeout 60 --limit-request-field_size 65536 --access-logfile /dev/null "spambuntu_boxes_sso:create_app()"
 Restart=always
 RestartSec=2
 # Sessions du webmail : en mémoire seulement (/run), gardées quand le service redémarre, perdues quand la machine redémarre.

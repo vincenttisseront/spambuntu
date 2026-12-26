@@ -151,3 +151,9 @@ def test_nginx_accepts_the_configuration(boxes, tmp_path):  # noqa: F811
     conf.write_text(f"pid {tmp_path}/pid;\nerror_log stderr;\nevents {{}}\nhttp {{\n{site}\n}}\n")
     r = subprocess.run(["nginx", "-t", "-c", str(conf)], capture_output=True, text=True)
     assert "syntax is ok" in r.stderr, r.stderr
+
+
+def test_punycode_of_the_ubuntu_package_is_repaired():
+    """La version « node » livrée par Ubuntu finit par « module.exports = punycode; » : erreur dans la page Courrier du webmail."""
+    conf = (BOXES / "nginx/spambuntu-boxes.conf").read_text(encoding="utf-8")
+    assert 'sub_filter "module.exports = punycode;" "";' in conf

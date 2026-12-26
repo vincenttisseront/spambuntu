@@ -80,6 +80,9 @@ Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md).
 - Envoi depuis le webmail : port 587 local avec le compte de l'utilisateur, donc même contrôle d'expéditeur que les clients.
 - Filtres et réponse d'absence (avec dates) : ManageSieve local, script `~/sieve/sogo.sieve`. Un script activé par un autre
   logiciel est remplacé quand l'utilisateur enregistre ses préférences dans le webmail.
+- Erreur « module is not defined » dans la page Courrier : le paquet `sogo-common` d'Ubuntu livre la version « node » de `punycode.js`. Elle n'empêchait rien (la
+  fonction était déjà définie) ; nginx en retire la dernière ligne. La page Préférences s'ouvre à `…/Preferences`, sans `/view` : cette autre adresse
+  répond 501 et reste blanche.
 - Sessions inactives fermées après 12 heures ; 10 échecs de connexion bloquent le compte 5 minutes dans le webmail.
 - Nombre de processus : `PREFORK=` dans `/etc/default/sogo` (10 par défaut ; une requête à la fois par processus).
 - Limites connues : une invitation adressée à un collègue qui n'a encore jamais ouvert son agenda n'y est pas inscrite ; pas de

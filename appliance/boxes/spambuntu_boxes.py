@@ -474,7 +474,7 @@ class Applier:
             self._check(["postfix", "check"], "Configuration Postfix refusée")
             if self.reload:
                 reloading = True
-                identity.reload_services(changed, self._check)
+                identity.reload_services(changed, self._check, self.p)
                 self._reload()
                 # En dernier : la copie est une transaction, elle n'a donc pas besoin de retour arrière.
                 self._check([sys.executable, "-I", str(WEBMAIL_SYNC), "sync"], "Mise à jour du webmail impossible")
@@ -482,7 +482,7 @@ class Applier:
             failed = self._restore(saved, before)
             if reloading:
                 with contextlib.suppress(BoxesError, OSError, subprocess.SubprocessError):
-                    identity.reload_services(changed, self._check)
+                    identity.reload_services(changed, self._check, self.p)
                 with contextlib.suppress(BoxesError, OSError, subprocess.SubprocessError):
                     self._reload()
             if failed:

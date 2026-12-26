@@ -129,7 +129,8 @@ Choix de sécurité :
   retour OpenID de SOGo (`/SOGo/?code=…`) n'aboutit jamais.
 - Jetons opaques, dont seule l'empreinte est gardée, en mémoire (`/run`) : un redémarrage de la machine demande une nouvelle connexion.
 - L'identifiant saisi n'entre jamais dans une recherche LDAP : l'entrée est retrouvée par son identifiant permanent.
-- Port réservé à nginx, SOGo et Dovecot (`spambuntu-local`) ; nginx ne publie que `/sso/`.
+- Port ouvert par systemd (`spambuntu-boxes-sso.socket`), pour qu'aucun autre compte ne le prenne pendant une relance, et réservé à nginx, SOGo et Dovecot
+  (`spambuntu-local`) ; nginx ne publie que `/sso/`.
 
 ## Fichiers et commandes
 

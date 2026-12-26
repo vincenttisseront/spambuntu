@@ -64,10 +64,26 @@ MAX_PASSWORD = 256
 RECHECK_EVERY, RECHECK_LIMIT = 300, 3600        # le fournisseur d'identité est réinterrogé ; injoignable, il l'est encore pendant une heure au plus
 WITHOUT_REFRESH = 4 * 3600          # durée d'une session quand le fournisseur ne permet pas de le réinterroger
 BEARER_TTL = 60
+SLOW_SLOTS, SLOT_WAIT = 12, 5       # attentes simultanées par destination (annuaire, Dovecot, fournisseur, SOGo) : une rafale de mauvais mots de passe,
+                                    # que Dovecot fait patienter, ne doit pas occuper tout le service et fermer le webmail des autres
 
 
 class Unavailable(Exception):
     """L'annuaire ou Dovecot ne répond pas : ni oui, ni non."""
+
+
+class Slots:
+    """Nombre borné d'attentes simultanées vers une destination lente."""
+
+    def __init__(self, what: str):
+        self.what, self.free = what, threading.BoundedSemaphore(SLOW_SLOTS)
+
+    def __enter__(self):
+        if not self.free.acquire(timeout=SLOT_WAIT):
+            raise Unavailable(f"{self.what} : trop de demandes en attente")
+
+    def __exit__(self, *exc):
+        self.free.release()
 
 
 def digest(value: str) -> str:
@@ -163,6 +179,7 @@ class Directory:
         self.failures = Limiter(MAX_FAILURES, FAILURE_WINDOW)
         self.down_until = 0.0
         self.lock = threading.Lock()
+        self.slots = Slots("annuaire")
 
     def _mark(self, address: str, account: dict, password: str) -> bytes:
         return hashlib.blake2b(json.dumps([address, account["stamp"], password]).encode(), key=self.key).digest()
@@ -181,7 +198,9 @@ class Directory:
             trusted = hmac.compare_digest(self.known.get(address, b""), mark)
         if self.failures.blocked(address) and not trusted:
             return False
-        if self._bind(account, password):
+        with self.slots:
+            accepted = self._bind(account, password)
+        if accepted:
             with self.lock:
                 self.recent[address], self.known[address] = (mark, now), mark
             self.failures.clear(address)
@@ -397,6 +416,7 @@ class Service:
         self.clients = Limiter(MAX_CLIENT_FAILURES, FAILURE_WINDOW)
         self.codes = Limiter(MAX_FAILURES, FAILURE_WINDOW)
         self.local_check = dovecot_check
+        self.dovecot_slots, self.sogo_slots, self.provider_slots = Slots("Dovecot"), Slots("SOGo"), Slots("fournisseur")
         self.sogo = sogo_connect
         self.pending: dict = {}             # navigateur -> identité prouvée qui attend le code de double authentification
         self.lock = threading.Lock()
@@ -448,7 +468,8 @@ class Service:
             ok = self.directory_password(address, password)
         else:
             # Compte inconnu : Dovecot est interrogé quand même, pour que la durée de la réponse n'apprenne rien.
-            ok = self.local_check(address or "inconnu@invalid", password, client)
+            with self.dovecot_slots:
+                ok = self.local_check(address or "inconnu@invalid", password, client)
         if ok and account:
             return address
         self.clients.fail(client)
@@ -574,7 +595,8 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
         value = secrets.token_urlsafe(32)
         token = service.store.open(address, account["stamp"], value, method, upstream or {})
         try:
-            status, data, cookies = service.sogo(address, token, request.host, client(), code)
+            with service.sogo_slots:
+                status, data, cookies = service.sogo(address, token, request.host, client(), code)
         except Unavailable:
             service.store.drop(digest(token))
             return form("Le webmail démarre ou ne répond pas. Réessayez dans une minute.", address, 503)
@@ -652,9 +674,10 @@ def create_app(config_dir: Path = CONFIG_DIR, state_dir: Path = STATE_DIR) -> Fl
         if "code" not in request.args:
             return form("La connexion a été annulée ou refusée par le service de votre entreprise.", status=403)
         try:
-            claims, upstream = service.provider.redeem(request.args["code"], flow["verifier"], identity.redirect_uri(service.config["hostname"]), flow["nonce"])
+            with service.provider_slots:
+                claims, upstream = service.provider.redeem(request.args["code"], flow["verifier"], identity.redirect_uri(service.config["hostname"]), flow["nonce"])
             name = service.provider.name(claims)
-        except oidc.ProviderDown as exc:
+        except (oidc.ProviderDown, Unavailable) as exc:
             print(f"Fournisseur d'identité : {exc}", file=sys.stderr)
             return form("Le service de connexion de l'entreprise ne répond pas. Réessayez dans une minute.", status=503)
         except oidc.OidcError as exc:
