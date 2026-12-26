@@ -94,7 +94,7 @@ def test_gateway_console_is_unchanged(web):  # noqa: F811
 def test_boxes_console_only_has_its_pages(admin):
     html = admin.get("/")
     assert re.findall(r'</svg>([^<]+)</a>', html.split("<nav")[1].split("</nav>")[0]) == [
-        "Tableau de bord", "Comptes", "Alias", "Domaines", "Réglages", "Migration", "Administrateurs", "Journal d&#39;audit", "Mises à jour"]
+        "Tableau de bord", "Comptes", "Alias", "Domaines", "Réglages", "Annuaire", "Migration", "Administrateurs", "Journal d&#39;audit", "Mises à jour"]
     for path in ("/quarantaine", "/journal", "/regles", "/ia", "/messagerie", "/authentification", "/connexion-smtp", "/supervision", "/sauvegarde", "/administrateurs/annuaire", "/administrateurs/jetons",
                  "/digest/x", "/mes-messages/x"):
         assert admin.client.get(path).status_code == 404, path
@@ -335,3 +335,63 @@ def test_last_failure_and_services_are_shown(admin):
     boxes.write_status(admin.state, False, "Configuration Postfix refusée")
     html = admin.get("/")
     assert "Configuration Postfix refusée" in html and "En échec" in html and "Actif" in html
+
+
+# ------------------------------------------------------------------ annuaire
+
+@pytest.fixture
+def directory(admin, tmp_path, monkeypatch):
+    root, calls = tmp_path / "racine", []
+    (root / "etc/spambuntu").mkdir(parents=True)
+    answers = {"apply": {"ok": True}, "test": {"ok": True, "server": "dc1", "users": 2, "usable": 1, "ignored": 0, "notes": ["<b>note</b>"], "sample": [
+        {"address": "marie@exemple.fr", "name": "<script>", "aliases": [], "disabled": False}]}, "accept": {"ok": True, "message": "1 compte"}}
+    admin.app.config.update(IDENTITY_ROOT=str(root), TOOL_RUNNER=lambda program, args, timeout, stdin=None: calls.append((program, args, json.loads(stdin or "{}"))) or answers[args[0]])
+    monkeypatch.setattr(boxes, "DIRECTORY_PATH", root / "etc/spambuntu/directory-accounts.json")
+    admin.root, admin.calls, admin.answers = root, calls, answers
+    admin.enable = lambda users, **more: ((root / "etc/spambuntu/identity.json").write_text(json.dumps({"directory": {
+        "enabled": True, "servers": ["dc1.exemple.fr"], "bind_dn": "lecture", "base_dn": "DC=x", **more}, "stored": ["bind_password"]})),
+        boxes.DIRECTORY_PATH.write_text(json.dumps({"users": users, "owners": {a: u["id"] for a, u in users.items()}})))
+    return admin
+
+
+PERSON = {"name": "Marie", "aliases": ["m@exemple.fr"], "id": "guid:" + "a" * 32, "dn": "CN=M", "logins": ["marie"], "disabled": False, "stamp": "1" * 32}
+FORM = {"enabled": "on", "kind": "ad", "servers": "dc1.exemple.fr", "port": "0", "security": "ldaps", "bind_dn": "lecture", "base_dn": "DC=x", "user_filter": "(mail=*)",
+        "group_filter": "(objectClass=group)", "name_attribute": "cn", "mail_attribute": "mail", "alias_attributes": "proxyAddresses", "member_attribute": "member",
+        "interval": "15", "max_drop": "30", "quota_mb": "1000"}
+
+
+def test_directory_page_sends_settings_to_root(directory):
+    assert directory.post("/annuaire", **FORM, bind_password="secret & <x>").status_code == 302
+    program, args, sent = directory.calls[0]
+    assert (program, args) == ("spambuntu-boxes-identity", ["apply"]) and sent["secrets"] == {"bind_password": "secret & <x>"} and sent["confirm"] is False
+    assert sent["settings"]["directory"]["quota_mb"] == 1000 and "secret" not in json.dumps(sent["settings"])
+
+
+def test_directory_page_never_shows_a_secret(directory):
+    directory.enable({"marie@exemple.fr": PERSON})
+    page = directory.get("/annuaire")
+    assert "Valeur enregistrée" in page and "1 compte(s)" not in page.split("<form")[0] or "bind_password" in page
+    html = directory.post("/annuaire", **FORM, bind_password="secret-tape", test="1").get_data(as_text=True)
+    assert "secret-tape" not in html and "&lt;script&gt;" in html and "&lt;b&gt;note" in html
+    directory.answers["apply"] = {"ok": False, "error": "1 compte(s) : cochez la confirmation si c'est voulu"}
+    refused = directory.post("/annuaire", **FORM, bind_password="secret-tape")
+    assert refused.status_code == 422 and "secret-tape" not in refused.get_data(as_text=True) and 'name="confirm"' in refused.get_data(as_text=True)
+    assert directory.post("/annuaire", **{**FORM, "security": "none"}).status_code == 422 and len(directory.calls) == 2
+
+
+def test_directory_accounts_are_shown_but_not_edited(directory):
+    directory.enable({"marie@exemple.fr": PERSON})
+    page = directory.get("/comptes")
+    assert "marie@exemple.fr" in page and ">Annuaire<" in page and "/comptes/marie@exemple.fr/modifier" not in page and "/comptes/jean@exemple.fr/modifier" in page
+    assert directory.client.get("/comptes/marie@exemple.fr/modifier").status_code == 404
+    assert directory.client.get("/comptes/marie@exemple.fr/mobile").status_code == 200
+    assert "m@exemple.fr" in directory.get("/alias")
+    assert directory.post("/alias/nouveau", local="ventes", domain="exemple.fr", targets="marie@exemple.fr").status_code == 302
+    assert [a["address"] for a in directory.sent()["accounts"]] == ["jean@exemple.fr", "zoe@exemple.fr"]     # jamais recopiés dans boxes.json
+
+
+def test_directory_actions(directory):
+    directory.post("/annuaire/synchroniser")
+    assert directory.started == ["spambuntu-boxes-directory.service"]
+    directory.post("/annuaire/accepter")
+    assert directory.calls[-1][:2] == ("spambuntu-boxes-identity", ["accept"])

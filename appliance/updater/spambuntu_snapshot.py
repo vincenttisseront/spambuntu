@@ -28,9 +28,11 @@ SYSTEM = (   # remis à l'identique : un fichier de ces motifs absent de l'archi
     "etc/clamav/clamd.conf", "etc/clamav/freshclam.conf", "etc/unbound/unbound.conf.d/spambuntu.conf",
     # Nœud Boîtes. Ni « etc/dovecot/spambuntu/local.d » (réglages de l'administrateur) ni sogo.conf (régénéré par SOGo à son démarrage).
     "etc/dovecot/dovecot.conf", "etc/dovecot/spambuntu/users", "etc/dovecot/spambuntu/sieve", "etc/nginx/sites-available/spambuntu*",
-    "etc/nginx/sites-enabled/spambuntu*", "etc/sysctl.d/60-spambuntu*",
+    "etc/nginx/sites-enabled/spambuntu*",
+    "etc/nginx/spambuntu", "etc/dovecot/spambuntu/identite.conf", "etc/sysctl.d/60-spambuntu*",
 )
-CONFIG = ("etc/spambuntu/mail.json", "etc/spambuntu/conf.d", "etc/spambuntu/boxes.json")   # remis seulement si l'ancienne version refuse l'actuelle
+CONFIG = ("etc/spambuntu/mail.json", "etc/spambuntu/conf.d", "etc/spambuntu/boxes.json", "etc/spambuntu/identity.json",
+          "etc/spambuntu/directory-accounts.json")   # remis seulement si l'ancienne version refuse l'actuelle
 BACKUPS = "var/lib/spambuntu/backups"
 KEEP = 3
 # Jamais arrêtées ni relancées ici : la mise à jour tourne dans l'une d'elles, et le moteur relance lui-même la console.

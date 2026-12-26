@@ -39,6 +39,8 @@ STATE_DIR = Path("/var/lib/spambuntu/boxes")
 POSTFIX_DIR = Path("/etc/postfix/spambuntu")
 POSTFIX_MAIN = Path("/etc/postfix/main.cf")
 USERS_PATH = Path("/etc/dovecot/spambuntu/users")
+# Comptes lus dans l'annuaire (spambuntu_boxes_identity.py). Ils ne sont jamais écrits dans boxes.json.
+DIRECTORY_PATH = Path("/etc/spambuntu/directory-accounts.json")
 REQUEST_NAME = "boxes-request.json"
 STATUS_NAME = "boxes-status.json"
 REQUEST_MAX_AGE = 600
@@ -46,7 +48,8 @@ REPEAT_SECONDS = 60     # au-delà, « apply --from-request » rend la main (Tim
 REQUEST_MAX_BYTES = 32 * 1024 * 1024    # garde-fou mémoire, pas une limite d'utilisateurs (plus de 100 000 comptes)
 
 # Copie des comptes dans la base du webmail (programme distinct : il s'exécute en root et relit boxes.json).
-WEBMAIL_SYNC = Path(__file__).resolve().with_name("spambuntu_boxes_sogo.py")
+HERE = Path(__file__).resolve().parent
+WEBMAIL_SYNC = HERE / "spambuntu_boxes_sogo.py"
 
 DEFAULT_QUOTA_MB = 2048
 MAX_QUOTA_MB = 100 * 1024 * 1024        # 100 To
@@ -177,6 +180,18 @@ def _accounts(value, domains: set) -> list:
     return clean
 
 
+def directory_known(path: Path | None = None) -> set:
+    """Adresses de boîtes qui viennent, ou sont venues, de l'annuaire : un alias peut les viser. Une adresse n'en sort que sur demande de
+    l'administrateur : un départ ne doit pas rendre la configuration invalide."""
+    try:
+        data = json.loads(Path(path or DIRECTORY_PATH).read_text(encoding="utf-8"))
+        return {a for a in data.get("owners", {}) if isinstance(a, str)}
+    except FileNotFoundError:
+        return set()
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError) as exc:
+        raise BoxesError(f"Comptes de l'annuaire illisibles ({type(exc).__name__})") from None
+
+
 def _aliases(value, domains: set, accounts: set) -> list:
     if not isinstance(value, list):
         raise BoxesError("Liste d'alias invalide")
@@ -198,7 +213,7 @@ def _aliases(value, domains: set, accounts: set) -> list:
         graph[address] = clean
     for address, targets in graph.items():
         for target in targets:
-            if target not in graph and target not in accounts:
+            if target not in graph and target not in accounts and target not in directory_known():
                 raise BoxesError(f"L'alias {address} pointe vers {target}, qui n'existe pas")
     # Un alias peut pointer vers un autre alias, jamais en boucle. Le tri topologique (non récursif) donne les
     # destinations avant les alias qui les utilisent : la taille du développement se calcule au passage.
@@ -403,6 +418,7 @@ class Applier:
         self.root = Path(root) if root else None
         self.run = run
         self.reload = reload
+        self.rights: dict = {}
 
     def p(self, path: Path) -> Path:
         return self.root / str(path).lstrip("/") if self.root else Path(path)
@@ -414,6 +430,9 @@ class Applier:
         # Le passwd-file contient les empreintes : lisible par root et par l'authentification de Dovecot seulement.
         if name == "users":
             write_atomic(path, text, 0o640, self.group("dovecot"))
+        elif name in self.rights or name.startswith("/"):       # retour arrière d'un fichier retiré : droits les plus stricts qui conviennent
+            mode, group = self.rights.get(name, (0o640, None))
+            write_atomic(path, text, mode, self.group(group) if group else None)
         else:
             write_atomic(path, text)
 
@@ -431,25 +450,39 @@ class Applier:
     def apply(self, cfg: dict) -> None:
         etc_hostname = self.p(Path("/etc/hostname"))
         system = etc_hostname.read_text(encoding="utf-8").strip() if etc_hostname.is_file() else ""
+        if str(HERE) not in sys.path:                   # « python3 -I » n'ajoute pas le dossier du script
+            sys.path.insert(0, str(HERE))
+        import spambuntu_boxes_identity as identity     # ici seulement : ce module importe celui-ci
+        cfg, extra = identity.plan(cfg, self.p)
         plan = render(cfg, system if HOSTNAME_RE.fullmatch(system) else "localhost.localdomain")
         targets = {name: self.p(USERS_PATH if name == "users" else POSTFIX_DIR / name) for name in plan["files"]}
         # main.cf est sauvegardé en entier : relire les valeurs avec postconf figerait les valeurs par défaut.
-        saved = {**targets, "main.cf": self.p(POSTFIX_MAIN)}
+        saved = {**targets, "main.cf": self.p(POSTFIX_MAIN), **{str(path): self.p(path) for path in extra}}
+        self.rights = {str(path): item[1:] for path, item in extra.items() if item}
         before = {name: (path.read_text(encoding="utf-8") if path.is_file() else None) for name, path in saved.items()}
+        changed = {path for path, item in extra.items() if before[str(path)] != (item[0] if item else None)}
         reloading = False
         try:
             for name, path in targets.items():
                 self._write(name, path, plan["files"][name])
+            for path in changed:
+                if extra[path]:
+                    self._write(str(path), self.p(path), extra[path][0])
+                else:
+                    self.p(path).unlink(missing_ok=True)
             self._check(["postconf", "-e", *[f"{k}={v}" for k, v in plan["postconf"].items()]], "postconf a échoué")
             self._check(["postfix", "check"], "Configuration Postfix refusée")
             if self.reload:
                 reloading = True
+                identity.reload_services(changed, self._check)
                 self._reload()
                 # En dernier : la copie est une transaction, elle n'a donc pas besoin de retour arrière.
                 self._check([sys.executable, "-I", str(WEBMAIL_SYNC), "sync"], "Mise à jour du webmail impossible")
         except BaseException as exc:
             failed = self._restore(saved, before)
             if reloading:
+                with contextlib.suppress(BoxesError, OSError, subprocess.SubprocessError):
+                    identity.reload_services(changed, self._check)
                 with contextlib.suppress(BoxesError, OSError, subprocess.SubprocessError):
                     self._reload()
             if failed:
@@ -599,4 +632,5 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    sys.modules["spambuntu_boxes"] = sys.modules["__main__"]        # un seul exemplaire de ce module, donc de ses erreurs
     sys.exit(main())

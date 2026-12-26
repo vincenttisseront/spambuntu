@@ -1,0 +1,286 @@
+"""Annuaire du nœud Boîtes : réglages, secrets, comptes en service, propriété des boîtes, garde-fou, rendu et retour arrière."""
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "appliance" / d) for d in ("boxes", "mail", "config", "common")]
+import spambuntu_boxes as boxes  # noqa: E402
+import spambuntu_boxes_identity as identity  # noqa: E402
+import spambuntu_boxes_sogo as sogo  # noqa: E402
+
+HASH = "{ARGON2ID}$argon2id$v=19$m=65536,t=3,p=1$" + "b" * 22 + "$" + "c" * 43
+LOCAL = {"hostname": "boites.exemple.fr", "gateway": "", "domains": ["exemple.fr"], "aliases": [{"address": "contact@exemple.fr", "targets": ["jean@exemple.fr"]}],
+         "accounts": [{"address": "jean@exemple.fr", "name": "Jean", "password_hash": HASH, "quota_mb": 100, "enabled": True}]}
+DIRECTORY = {"enabled": True, "servers": ["dc1.corp.exemple.fr"], "bind_dn": "lecture@corp.exemple.fr", "base_dn": "DC=corp,DC=exemple,DC=fr"}
+
+
+def settings(**changes):
+    return identity.validate({"directory": {**DIRECTORY, **changes}})
+
+
+def user(ident="guid:" + "a" * 32, **changes):
+    return {"name": "Marie", "aliases": [], "id": ident, "dn": "CN=Marie,DC=corp", "logins": ["marie"], "disabled": False, "stamp": "1" * 32, **changes}
+
+
+def source(users, owners=None, groups=None):
+    return {"synced_at": 1, "users": users, "groups": groups or {}, "owners": owners or {a: u["id"] for a, u in users.items()}}
+
+
+@pytest.fixture
+def tree(tmp_path, monkeypatch):
+    """Tout /etc et /var dans une arborescence ; commandes système factices."""
+    calls = []
+
+    def p(path):
+        return tmp_path / str(path).lstrip("/")
+    for module, names in ((identity, ("SETTINGS_PATH", "SECRETS_PATH", "SOURCE_PATH", "STATE_DIR")), (boxes, ("CONF_PATH", "DIRECTORY_PATH", "STATE_DIR"))):
+        for name in names:
+            monkeypatch.setattr(module, name, p(getattr(module, name)))
+    run = lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")      # noqa: E731
+    monkeypatch.setattr(identity.subprocess, "run", run)
+    monkeypatch.setattr(boxes, "_run", run)
+    real = boxes.write_atomic
+    monkeypatch.setattr(boxes, "write_atomic", lambda path, text, mode=0o644, group=None: real(path, text, mode, None))
+
+    class Applier(boxes.Applier):
+        def __init__(self):
+            super().__init__(None, run)
+
+        def p(self, path):
+            return path if str(path).startswith(str(tmp_path)) else p(path)
+
+        def _reload(self):
+            if tree.broken:
+                raise boxes.BoxesError("Dovecot refuse")
+    monkeypatch.setattr(boxes, "Applier", Applier)
+
+    class Tree:
+        broken = False
+    tree = Tree()
+    tree.p, tree.calls, tree.read = p, calls, lambda path: p(path).read_text()
+    p("/etc/postfix").mkdir(parents=True)
+    p("/etc/postfix/main.cf").write_text("")
+    monkeypatch.setattr(boxes.load_config, "__defaults__", (boxes.CONF_PATH,))
+    boxes.CONF_PATH.parent.mkdir(parents=True)
+    boxes.CONF_PATH.write_text(json.dumps(LOCAL))
+    return tree
+
+
+# ------------------------------------------------------------------ réglages et secrets
+
+def test_defaults_are_off_and_change_nothing():
+    cfg = boxes.validate(LOCAL)
+    off = identity.validate({})
+    assert not identity.active(off) and identity.effective(cfg, off, source({"marie@exemple.fr": user()}))[0] == cfg
+
+
+@pytest.mark.parametrize("change", [
+    {"security": "none"}, {"servers": []}, {"bind_dn": ""}, {"base_dn": ""}, {"user_filter": "(mail=*"}, {"private_ca": "pas un certificat"},
+    {"interval": 1}, {"quota_mb": 0}, {"quota_mb": True}, {"enabled": "oui"}, {"inconnu": 1}, {"servers": ["dc1 ; rm"]}, {"mail_attribute": "mail)(uid=*"}])
+def test_unsafe_settings_refused(change):
+    with pytest.raises(boxes.BoxesError):
+        settings(**change)
+
+
+def test_certificate_is_always_verified():
+    assert identity._query(settings(), "x")["verify"] is True
+    with pytest.raises(boxes.BoxesError):
+        identity.validate({"directory": {**DIRECTORY, "verify": False}})
+
+
+def test_stored_secret_is_never_sent_elsewhere():
+    before, stored = settings(), {"relay_secret": "f" * 64, "bind_password": "secret"}
+    assert identity.merge_secrets({}, {}, settings(interval=30), before, stored) == stored
+    for change in ({"servers": ["pirate.example"]}, {"security": "starttls"}, {"bind_dn": "autre"}, {"port": 1636}):
+        with pytest.raises(boxes.BoxesError, match="saisissez de nouveau"):
+            identity.merge_secrets({}, {}, settings(**change), before, stored)
+    assert identity.merge_secrets({}, {"bind_password": "neuf"}, settings(port=1636), before, stored)["bind_password"] == "neuf"
+    with pytest.raises(boxes.BoxesError):
+        identity.merge_secrets({}, {}, before, before, {})
+
+
+# ------------------------------------------------------------------ lecture d'une entrée
+
+def test_disabled_accounts():
+    assert identity.disabled({"userAccountControl": [b"514"]}) and not identity.disabled({"userAccountControl": [b"512"]})
+    assert identity.disabled({"accountExpires": [b"132000000000000000"]})
+    assert not identity.disabled({"accountExpires": [b"9223372036854775807"]}) and not identity.disabled({"accountExpires": [b"0"]})
+    assert identity.disabled({"pwdAccountLockedTime": [b"000001010000Z"]}) and not identity.disabled({"pwdAccountLockedTime": [b"20260101000000Z"]})
+    assert identity.disabled({"nsAccountLock": [b"TRUE"]}) and not identity.disabled({})
+
+
+def test_record_keeps_a_permanent_identifier():
+    raw = {"dn": "CN=X", "objectGUID": [bytes(range(16))], "sAMAccountName": [b"Marie"], "userPrincipalName": [b"Marie@Corp.exemple.fr"], "pwdLastSet": [b"1"]}
+    kept = identity.record({"name": 'Marie "<x>"', "aliases": [], "raw": raw})
+    assert kept["id"] == "guid:000102030405060708090a0b0c0d0e0f" and kept["logins"] == ["marie", "marie@corp.exemple.fr"] and kept["name"] == "Marie x"
+    changed = identity.record({"name": "", "aliases": [], "raw": {**raw, "pwdLastSet": [b"2"]}})
+    assert changed["stamp"] != kept["stamp"]
+    assert identity.record({"name": "", "aliases": [], "raw": {"dn": "UID=A", "entryUUID": ["x)(uid=*"]}})["id"] == "dn:uid=a"
+
+
+# ------------------------------------------------------------------ propriété des boîtes
+
+def test_reassigned_address_does_not_open_the_former_mailbox():
+    users, owners, notes = identity.accept_users({"marie@exemple.fr": user("guid:" + "b" * 32)}, {"marie@exemple.fr": "guid:" + "a" * 32})
+    assert users == {} and owners == {"marie@exemple.fr": "guid:" + "a" * 32} and "release" in notes[0]
+
+
+def test_new_address_keeps_the_mailbox():
+    users, owners, _ = identity.accept_users({"marie.curie@exemple.fr": user()}, {"marie@exemple.fr": user()["id"]})
+    assert list(users) == ["marie@exemple.fr"] and users["marie@exemple.fr"]["aliases"] == ["marie.curie@exemple.fr"]
+    assert owners == {"marie@exemple.fr": user()["id"]}
+
+
+# ------------------------------------------------------------------ comptes en service
+
+def test_directory_accounts_are_added_and_valid():
+    users = {"marie@exemple.fr": user(aliases=["m.curie@exemple.fr", "marie@ailleurs.fr", "contact@exemple.fr"]),
+             "zoe@exemple.fr": user("guid:" + "b" * 32, disabled=True), "x@ailleurs.fr": user("guid:" + "c" * 32),
+             "o'brien@exemple.fr": user("guid:" + "d" * 32)}
+    cfg, managed, notes = identity.effective(boxes.validate(LOCAL), settings(), source(users))
+    boxes.DIRECTORY_PATH, kept = Path("/nonexistent"), boxes.DIRECTORY_PATH
+    try:
+        assert boxes.validate(cfg) == cfg
+    finally:
+        boxes.DIRECTORY_PATH = kept
+    by = {a["address"]: a for a in cfg["accounts"]}
+    assert set(by) == {"jean@exemple.fr", "marie@exemple.fr", "zoe@exemple.fr"} and set(managed) == {"marie@exemple.fr", "zoe@exemple.fr"}
+    assert by["jean@exemple.fr"]["password_hash"] == HASH and by["zoe@exemple.fr"]["password_hash"] == boxes.LOCKED_HASH
+    assert by["marie@exemple.fr"]["password_hash"] not in (HASH, boxes.LOCKED_HASH)
+    assert {"address": "m.curie@exemple.fr", "targets": ["marie@exemple.fr"]} in cfg["aliases"]
+    assert [a["targets"] for a in cfg["aliases"] if a["address"] == "contact@exemple.fr"] == [["jean@exemple.fr"]]       # alias de la console
+    assert any("o'brien" in n for n in notes) and any("domaine" in n for n in notes)
+
+
+def test_local_account_wins_unless_adopted():
+    users = {"jean@exemple.fr": user()}
+    cfg, managed, notes = identity.effective(boxes.validate(LOCAL), settings(), source(users))
+    assert not managed and cfg["accounts"][0]["password_hash"] == HASH and "mot de passe local" in notes[0]
+    cfg, managed, _ = identity.effective(boxes.validate(LOCAL), settings(adopt_local=True), source(users))
+    assert list(managed) == ["jean@exemple.fr"] and cfg["accounts"][0]["password_hash"] != HASH and cfg["accounts"][0]["quota_mb"] == 100
+    users["jean@exemple.fr"]["disabled"] = True
+    assert identity.effective(boxes.validate(LOCAL), settings(adopt_local=True), source(users))[0]["accounts"][0]["enabled"] is False
+
+
+def test_password_change_changes_the_marker():
+    assert identity.marker("0" * 32) != identity.marker("1" + "0" * 31) and boxes.valid_hash(identity.marker("f" * 32))
+
+
+def test_departure_never_invalidates_the_configuration(monkeypatch, tmp_path):
+    known = tmp_path / "directory-accounts.json"
+    known.write_text(json.dumps(source({}, {"marie@exemple.fr": "x"})))
+    monkeypatch.setattr(boxes, "DIRECTORY_PATH", known)
+    raw = {**LOCAL, "aliases": [{"address": "ventes@exemple.fr", "targets": ["marie@exemple.fr", "jean@exemple.fr"]}, {"address": "seule@exemple.fr", "targets": ["marie@exemple.fr"]},
+                                {"address": "relais@exemple.fr", "targets": ["seule@exemple.fr"]}]}
+    cfg, _, notes = identity.effective(boxes.validate(raw), settings(), source({}))
+    assert cfg["aliases"] == [{"address": "ventes@exemple.fr", "targets": ["jean@exemple.fr"]}] and any("2 alias" in n for n in notes)
+    known.write_text("abîmé")
+    with pytest.raises(boxes.BoxesError):
+        boxes.validate(raw)
+
+
+def test_groups_become_aliases_only_on_request():
+    users = {"marie@exemple.fr": user(aliases=["m@exemple.fr"])}
+    groups = {"g": {"name": "G", "members": ["marie@exemple.fr", "m@exemple.fr", "parti@exemple.fr"], "addresses": ["equipe@exemple.fr"]}}
+    assert all(a["address"] != "equipe@exemple.fr" for a in identity.effective(boxes.validate(LOCAL), settings(), source(users, groups=groups))[0]["aliases"])
+    cfg, _, _ = identity.effective(boxes.validate(LOCAL), settings(group_aliases=True), source(users, groups=groups))
+    assert {"address": "equipe@exemple.fr", "targets": ["marie@exemple.fr"]} in cfg["aliases"]
+
+
+# ------------------------------------------------------------------ application et synchronisation
+
+def found(users, **more):
+    raw = {a: {"name": "Marie", "aliases": [], "raw": {"dn": f"CN={i}", "objectGUID": [bytes([i]) * 16], "userAccountControl": [b"514" if a in more.get("off", ()) else b"512"]}}
+           for i, a in enumerate(users, 1)}
+    return lambda cfg: ({"synced_at": 1, "users": raw, "groups": {}, "ignored": 0}, "dc1")
+
+
+def configure(tree, **changes):
+    return identity.cmd_apply({"settings": {"directory": {**DIRECTORY, **changes}}, "secrets": {"bind_password": "mot-de-passe-de-lecture"}})
+
+
+def test_apply_then_sync(tree):
+    assert configure(tree) == {"ok": True}
+    assert "mot-de-passe-de-lecture" not in identity.SETTINGS_PATH.read_text() and "bind_password" in json.loads(identity.SETTINGS_PATH.read_text())["stored"]
+    assert oct(identity.SECRETS_PATH.stat().st_mode & 0o777) == "0o600"
+    assert "auth_mechanisms = plain login xoauth2" in tree.read(identity.DOVECOT_CONF) and tree.p(identity.NGINX_CONF).is_file()
+    assert "SOGoAuthenticationType = openid" in tree.read(identity.SOGO_EXTRA)
+    # SOGo croirait l'en-tête Authorization de n'importe quel client, sans vérifier le mot de passe.
+    assert "TrustProxy" not in tree.read(identity.SOGO_EXTRA)
+    state = identity.cmd_sync(found(["marie@exemple.fr", "zoe@exemple.fr"], off=["zoe@exemple.fr"]))
+    assert state["ok"] and state["accounts"] == 2 and state["disabled"] == 1
+    known = json.loads(tree.read(identity.SSO_DIR / "comptes.json"))["accounts"]
+    assert known["marie@exemple.fr"]["directory"] and not known["zoe@exemple.fr"]["enabled"] and not known["jean@exemple.fr"]["directory"]
+    assert HASH not in tree.read(identity.SSO_DIR / "comptes.json")
+    users = tree.read(boxes.USERS_PATH)
+    assert f"zoe@exemple.fr:{boxes.LOCKED_HASH}:" in users and "marie@exemple.fr:" in users
+    hashes = identity.sogo_passwords()
+    assert set(hashes) == {"marie@exemple.fr"} and hashes["marie@exemple.fr"].startswith("{SSHA512.b64}")
+    sql = sogo.users_sql(identity.load_effective(), hashes)
+    assert hashes["marie@exemple.fr"] in sql and "zoe@exemple.fr" not in sql and HASH in sql
+
+
+def test_unchanged_directory_reloads_nothing(tree):
+    configure(tree)
+    identity.cmd_sync(found(["marie@exemple.fr"]))
+    tree.calls.clear()
+    assert identity.cmd_sync(found(["marie@exemple.fr"]))["ok"] and tree.calls == []
+
+
+def test_directory_down_or_emptied_keeps_accounts(tree):
+    configure(tree)
+    identity.cmd_sync(found([f"u{i}@exemple.fr" for i in range(10)]))
+    before = identity.SOURCE_PATH.read_text()
+
+    def down(cfg):
+        raise identity.IdentityError("dc1 : connexion impossible")
+    for reader, held in ((down, False), (found([]), False), (found(["u0@exemple.fr"]), True)):
+        state = identity.cmd_sync(reader)
+        assert not state["ok"] and state["held"] is held and "restent en place" in state["message"] and identity.SOURCE_PATH.read_text() == before
+    assert identity.cmd_accept()["accounts"] == 1
+
+
+def test_failed_apply_restores_everything(tree):
+    tree.broken = True
+    with pytest.raises(boxes.BoxesError, match="Dovecot refuse"):
+        configure(tree)
+    assert not identity.SETTINGS_PATH.exists() and not identity.SECRETS_PATH.exists() and not tree.p(identity.DOVECOT_CONF).exists()
+
+
+def test_disabling_asks_when_mail_would_be_refused(tree):
+    configure(tree)
+    identity.cmd_sync(found(["marie@exemple.fr"]))
+    with pytest.raises(boxes.BoxesError, match="confirmation"):
+        identity.cmd_apply({"settings": {"directory": {**DIRECTORY, "enabled": False}}})
+    assert identity.cmd_apply({"settings": {"directory": {**DIRECTORY, "enabled": False}}, "confirm": True}) == {"ok": True}
+    assert not tree.p(identity.NGINX_CONF).exists() and not tree.p(identity.SSO_DIR / "config.json").exists()
+
+
+def test_release(tree):
+    configure(tree)
+    identity.cmd_sync(found(["marie@exemple.fr"]))
+    def rebuilt(cfg):
+        data, host = found(["marie@exemple.fr"])(cfg)
+        data["users"]["marie@exemple.fr"]["raw"]["objectGUID"] = [b"\xff" * 16]
+        return data, host
+    # Annuaire reconstruit : mêmes adresses, autres entrées. Rien n'est retiré du service sans accord.
+    state = identity.cmd_sync(rebuilt)
+    assert not state["ok"] and state["held"] and "release --all" in state["message"] and "marie@exemple.fr" in tree.read(boxes.USERS_PATH)
+    with pytest.raises(boxes.BoxesError):
+        identity.cmd_release("autre@exemple.fr")
+    identity.cmd_release("", True)
+    assert boxes.directory_known() == {"marie@exemple.fr"}
+    assert identity.cmd_sync(rebuilt)["accounts"] == 1 and identity.load_source()["owners"] == {"marie@exemple.fr": "guid:" + "ff" * 16}
+
+
+def test_sogo_conf_with_and_without_the_service():
+    template = (ROOT / "appliance/boxes/sogo/sogo.conf").read_text(encoding="utf-8")
+    plain = sogo.render_conf(template, "a" * 64, "Europe/Paris")
+    assert plain.count("SOGoSMTPAuthenticationType = PLAIN;") == 1 and "openid" not in plain and "@" not in re.sub(r"sogo:a+@", "", plain)
+    with_sso = sogo.render_conf(template, "a" * 64, "Europe/Paris", "  SOGoAuthenticationType = openid;\n")
+    assert "PLAIN" not in with_sso and "sogo_openid" in with_sso and "@DB@" not in with_sso

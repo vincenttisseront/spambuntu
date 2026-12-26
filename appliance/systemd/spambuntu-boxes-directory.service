@@ -1,0 +1,10 @@
+[Unit]
+Description=Spambuntu - synchronisation des comptes avec l'annuaire (nœud Boîtes)
+Wants=network-online.target
+After=network-online.target postgresql.service
+ConditionPathExists=/etc/spambuntu/identity.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-boxes-identity sync
+TimeoutStartSec=10min

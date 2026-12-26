@@ -1,0 +1,84 @@
+# Nœud Boîtes : annuaire et connexion unique
+
+Page **Configuration, Annuaire** de la console du nœud Boîtes. Tout est désactivé à l'installation : tant que rien n'est réglé, le nœud
+fonctionne comme avant, avec les seuls comptes de la console.
+
+## Comptes d'Active Directory ou d'OpenLDAP
+
+1. Créez dans l'annuaire un compte ordinaire, sans droit particulier (« compte de lecture »).
+2. Indiquez les serveurs par le nom qui figure dans leur certificat. LDAPS ou StartTLS est obligatoire et le certificat est toujours
+   vérifié ; si votre autorité est privée, collez son certificat au format PEM.
+3. Choisissez un modèle de filtres, puis **Tester sans enregistrer**.
+4. Cochez **Utiliser les comptes de l'annuaire** et appliquez. La première synchronisation part aussitôt.
+
+Chaque personne retenue par le filtre, et dont l'adresse appartient à un domaine déclaré, a une boîte. Elle se connecte avec son **adresse** et
+son mot de passe d'annuaire : IMAP, envoi (465, 587), webmail, CalDAV, CardDAV. Outlook classique convient (IMAP et SMTP).
+
+| Dans l'annuaire | Sur le nœud |
+| --- | --- |
+| `mail` | adresse du compte |
+| `proxyAddresses` (AD), `mailAlternateAddress`, `mailLocalAddress` (OpenLDAP) | alias, si le domaine est déclaré |
+| groupe avec une adresse | liste de distribution, si l'option est cochée (1000 membres au plus) |
+| compte désactivé ou expiré | boîte qui reçoit toujours, sans aucune connexion possible |
+| entrée supprimée ou hors du filtre | la boîte n'existe plus : son courrier est refusé, ses messages restent sur le disque |
+
+- Un compte ou un alias **créé dans la console l'emporte** sur l'annuaire. « Rattacher les comptes de même adresse » lui donne le mot de passe de
+  l'annuaire en gardant son quota et ses messages : utile après une migration.
+- Une boîte appartient à la première entrée de l'annuaire qui a porté son adresse (`objectGUID`, `entryUUID`). Si l'adresse est réattribuée à
+  quelqu'un d'autre, elle ne lui ouvre pas le courrier du précédent : la page le signale, et `spambuntu-boxes-identity release ADRESSE` la
+  libère. Une personne qui change d'adresse garde sa boîte et son identifiant ; la nouvelle adresse y mène.
+- Si l'annuaire a été reconstruit, toutes les entrées changent : la synchronisation est retenue. `release --all` puis une synchronisation.
+
+## Quand l'annuaire ne répond pas
+
+- Le courrier continue d'arriver et les sessions ouvertes continuent. Les comptes connus restent en place.
+- Une nouvelle connexion d'un compte de l'annuaire échoue de façon **temporaire** (IMAP `UNAVAILABLE`, SMTP `454`, CalDAV 500, message clair dans le
+  webmail). Aucun mot de passe n'est gardé : il n'y a pas de connexion « hors ligne ». Les comptes locaux ne sont pas touchés. Prévoyez
+  deux serveurs d'annuaire, et au moins un compte local.
+- Une réponse vide, tronquée, ou qui perd plus de 30 % des comptes (réglable) attend votre accord.
+
+## Ce qui coupe les accès, et quand
+
+| Événement | Nouvelle connexion | Sessions ouvertes (IMAP, webmail) |
+| --- | --- | --- |
+| compte désactivé dans la console | refusée aussitôt | fermées aussitôt |
+| compte désactivé, expiré ou supprimé dans l'annuaire | refusée en 2 minutes au plus | fermées à la synchronisation suivante (15 minutes, réglable à partir de 5) |
+| mot de passe changé dans l'annuaire | l'ancien est refusé en 2 minutes au plus | fermées à la synchronisation suivante |
+
+Pour couper tout de suite : **Synchroniser maintenant**. Certains contrôleurs de domaine acceptent eux-mêmes l'ancien mot de passe pendant une heure après un
+changement (`OldPasswordAllowedPeriod` ; constaté avec Samba) : le nœud suit leur réponse.
+
+Un mauvais mot de passe n'est présenté qu'une fois à l'annuaire par tranche de 5 minutes, et 5 échecs suspendent les essais 10 minutes : un logiciel resté sur
+l'ancien mot de passe ne verrouille pas le compte dans Active Directory. Gardez un seuil de verrouillage supérieur à 5.
+
+## Service de connexion
+
+`spambuntu-boxes-sso.service` (127.0.0.1:11350, compte `spambuntu-sso`) tourne dès que l'annuaire ou la connexion unique sont activés. Il vérifie les mots de
+passe de l'annuaire et remplace la page de connexion de SOGo par la sienne (`/sso/`), y compris pour les comptes locaux (vérifiés par Dovecot).
+
+```
+IMAP, SMTP ─► Dovecot ─► fichier des comptes locaux, sinon ─► service de connexion ─► annuaire (LDAPS)
+CalDAV ─► nginx (auth_request) ─► service de connexion ─► annuaire ; puis SOGo, avec un mot de passe interne
+Webmail ─► /sso/ ─► service de connexion ─► POST /SOGo/connect avec un jeton opaque ─► SOGo ─► Dovecot, Postfix (XOAUTH2)
+```
+
+Choix de sécurité :
+- **Pas de `SOGoTrustProxyAuthentication`.** Une fois activé, SOGo 5.12.4 tire aussi l'identité de l'en-tête `Authorization` envoyé par le client, sans
+  vérifier le mot de passe (constaté sur banc : n'importe quel mot de passe ouvrait l'agenda). Aucune identité ne passe donc par un en-tête.
+- **SOGo n'est pas relié directement au fournisseur d'identité** : il ne vérifie ni son certificat, ni `state`, ni l'émetteur et le destinataire des jetons.
+- La session est ouverte par `/SOGo/connect`, comme avec la page d'origine : la protection anti-CSRF et la double authentification du webmail sont gardées. Le
+  retour OpenID de SOGo (`/SOGo/?code=…`) n'aboutit jamais.
+- Jetons opaques, dont seule l'empreinte est gardée, en mémoire (`/run`) : un redémarrage de la machine demande une nouvelle connexion.
+- L'identifiant saisi n'entre jamais dans une recherche LDAP : l'entrée est retrouvée par son identifiant permanent.
+- Port réservé à nginx, SOGo et Dovecot (`spambuntu-local`) ; nginx ne publie que `/sso/`.
+
+## Fichiers et commandes
+
+`/etc/spambuntu/identity.json` (réglages), `/etc/spambuntu/secrets/identity.json` (secrets, root), `/etc/spambuntu/directory-accounts.json` (dernière liste
+acceptée) : repris par la sauvegarde. `/etc/spambuntu-sso/`, `/etc/dovecot/spambuntu/identite.conf` et `/etc/nginx/spambuntu/sso.conf` sont regénérés par
+`spambuntu-boxes apply`. Un secret enregistré n'est jamais réaffiché, et n'est pas réutilisé si le serveur ou le compte change.
+
+```bash
+sudo spambuntu-boxes-identity status | sync | accept | release ADRESSE | release --all
+journalctl -u spambuntu-boxes-sso
+```

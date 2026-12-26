@@ -13,6 +13,8 @@ Flux : Internet -> passerelle -> Boîtes (port 25, réservé à la passerelle). 
 authentifié) -> relayhost = passerelle, qui signe avec la clé DKIM active du domaine (page Authentification) puis remet aux
 destinataires. Condition : l'IP du nœud Boîtes est dans les réseaux de confiance de la passerelle ; sans elle, ni relais ni signature.
 
+Comptes d'Active Directory ou d'OpenLDAP, connexion unique : [annuaire](boites-annuaire.md).
+
 Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md).
 
 ## Lots
@@ -116,7 +118,7 @@ Reprise d'un serveur grommunio existant : [migration](migration-grommunio.md).
 - `webui/boites.py` (blueprint `boites`, gabarits `boites_*.html`) n'est chargé que si le rôle vaut `boxes`, avec les pages communes de
   `BOXES_PAGES` (app.py) : Administrateurs (rôles, double authentification, règles d'accès), Journal d'audit, Mon compte, Mises à jour.
   Les autres pages de la passerelle n'y sont pas chargées. Une nouvelle page du nœud va dans ce blueprint, avec `kit.require`.
-- Connexion par annuaire LDAP, jetons d'API, supervision, alertes et export SIEM n'existent pas sur ce nœud.
+- Connexion **à la console** par annuaire LDAP, jetons d'API, supervision, alertes et export SIEM n'existent pas sur ce nœud.
 - Chaque modification est inscrite au journal d'audit : adresse du compte, de l'alias ou nom du domaine, jamais de mot de passe ni d'empreinte.
 - Toute modification passe par `change(edit)` : verrou, demande en attente ou configuration installée, validation, dépôt en
   0600, démarrage de l'unité. Une configuration illisible bloque les modifications (elle n'est jamais prise pour vide).

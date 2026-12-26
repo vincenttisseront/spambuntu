@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>Messagerie : connexion</title>
+<link rel="stylesheet" href="/sso/style.css">
+</head>
+<body>
+<main>
+  <h1>Messagerie</h1>
+  {% if signed_out %}<p class="note" role="status">Vous êtes déconnecté.</p>{% endif %}
+  {% if error %}<p class="erreur" role="alert">{{ error }}</p>{% endif %}
+  {% if ask_code %}
+  <form method="post" action="/sso/code">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="code">Code de vérification à 6 chiffres</label>
+    <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required autofocus>
+    <button type="submit">Valider</button>
+  </form>
+  <p class="ou"><a href="/sso/connexion">Revenir à la connexion</a></p>
+  {% else %}
+  <form method="post" action="/sso/connexion">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="adresse">Adresse électronique</label>
+    <input id="adresse" name="adresse" value="{{ name }}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required{% if not name %} autofocus{% endif %}>
+    <label for="motdepasse">Mot de passe</label>
+    <input id="motdepasse" name="motdepasse" type="password" autocomplete="current-password" maxlength="256" required{% if name %} autofocus{% endif %}>
+    <button type="submit">Se connecter</button>
+  </form>
+  {% endif %}
+</main>
+</body>
+</html>

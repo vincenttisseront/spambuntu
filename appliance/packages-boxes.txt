@@ -24,3 +24,7 @@ sogo
 postgresql
 nginx
 memcached
+# Annuaire LDAP et connexion unique (service spambuntu-boxes-sso)
+python3-ldap3
+python3-jwt
+python3-cryptography

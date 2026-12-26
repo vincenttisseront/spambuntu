@@ -16,4 +16,9 @@ Cmnd_Alias SPAMBUNTU_ACCOUNTS = \
     /usr/local/sbin/spambuntu-audit append, \
     /usr/local/sbin/spambuntu-audit list, \
     /usr/local/sbin/spambuntu-audit verify
-spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_UPDATE, SPAMBUNTU_BOXES, SPAMBUNTU_ACCOUNTS
+Cmnd_Alias SPAMBUNTU_IDENTITY = \
+    /usr/bin/systemctl start --no-block spambuntu-boxes-directory.service, \
+    /usr/local/sbin/spambuntu-boxes-identity apply, \
+    /usr/local/sbin/spambuntu-boxes-identity test, \
+    /usr/local/sbin/spambuntu-boxes-identity accept
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_UPDATE, SPAMBUNTU_BOXES, SPAMBUNTU_ACCOUNTS, SPAMBUNTU_IDENTITY

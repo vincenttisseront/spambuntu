@@ -75,7 +75,8 @@ if [ -f "$D/etc/sogo/sogo.conf" ] && ! grep -q 'Géré par Spambuntu' "$D/etc/so
 fi
 install -m 0644 "$HERE/sogo/sogo.service.conf" "$D/etc/systemd/system/sogo.service.d/spambuntu.conf"
 
-install -d -m 0755 "$D/etc/nginx/sites-available" "$D/etc/nginx/sites-enabled"
+install -d -m 0755 "$D/etc/nginx/sites-available" "$D/etc/nginx/sites-enabled" "$D/etc/nginx/spambuntu"
+install -m 0644 "$HERE/nginx/sogo-proxy.inc" "$D/etc/nginx/spambuntu/sogo-proxy.inc"
 if [ -n "$D" ] || [ -e /proc/net/if_inet6 ]; then
     install -m 0644 "$HERE/nginx/spambuntu-boxes.conf" "$D/etc/nginx/sites-available/spambuntu-boxes.conf"
 else                                                    # IPv6 désactivé dans le noyau : nginx refuserait de démarrer

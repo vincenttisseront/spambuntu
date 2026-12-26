@@ -196,10 +196,11 @@ def _search(conn, cfg: dict, filter_text: str, attributes: list, limit: int):
         raise DirectoryError(f"L'annuaire a interrompu la recherche ({(conn.result or {}).get('description', code)})")
 
 
-def read_directory(cfg: dict, conn) -> dict:
-    """Utilisateurs et groupes : {"synced_at", "users", "groups", "ignored"}."""
+def read_directory(cfg: dict, conn, extra: tuple = ()) -> dict:
+    """Utilisateurs et groupes : {"synced_at", "users", "groups", "ignored"}. `extra` : attributs supplémentaires à rendre bruts, avec le DN,
+    dans « raw » (nœud Boîtes : identifiant permanent, état du compte)."""
     users, by_dn, by_id, ignored = {}, {}, {}, 0
-    wanted = list(dict.fromkeys([cfg["name_attribute"], cfg["mail_attribute"], *cfg["alias_attributes"], *ATTRIBUTES_ID]))
+    wanted = list(dict.fromkeys([cfg["name_attribute"], cfg["mail_attribute"], *cfg["alias_attributes"], *ATTRIBUTES_ID, *extra]))
     for entry in _search(conn, cfg, cfg["user_filter"], wanted, MAX_ENTRIES):
         proxies = [v for attribute in cfg["alias_attributes"] for v in _values(entry, attribute)]
         primary = next((m for m in map(_mail, _values(entry, cfg["mail_attribute"])) if m), "")
@@ -209,7 +210,11 @@ def read_directory(cfg: dict, conn) -> dict:
             continue
         aliases = sorted({m for m in map(_mail, [*proxies, *_values(entry, cfg["mail_attribute"])]) if m and m != primary})
         name = re.sub(r"[\x00-\x1f\x7f]+", " ", (_values(entry, cfg["name_attribute"]) or [""])[0]).strip()[:120]
-        users.setdefault(primary, {"name": name, "aliases": aliases[:200]})
+        info = {"name": name, "aliases": aliases[:200]}
+        if extra:
+            raw = {k.lower(): v if isinstance(v, list) else [v] for k, v in (entry.get("raw_attributes") or {}).items()}
+            info["raw"] = {"dn": entry["dn"], **{a: raw.get(a.lower(), []) for a in (*ATTRIBUTES_ID, *extra)}}
+        users.setdefault(primary, info)
         by_dn[entry["dn"].lower()] = primary
         for attribute in ATTRIBUTES_ID:
             for value in _values(entry, attribute):
@@ -245,14 +250,14 @@ def read_directory(cfg: dict, conn) -> dict:
     return {"synced_at": int(time.time()), "users": users, "groups": groups, "ignored": ignored}
 
 
-def fetch(cfg: dict, connect=_connect) -> tuple:
+def fetch(cfg: dict, connect=_connect, extra: tuple = ()) -> tuple:
     """(contenu, serveur utilisé) ; essaie les serveurs dans l'ordre."""
     errors = []
     for host in cfg["servers"]:
         conn = None
         try:
             conn = connect(cfg, host)
-            return read_directory(cfg, conn), host
+            return read_directory(cfg, conn, extra), host
         except DirectoryError:
             raise
         except ImportError:

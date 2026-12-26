@@ -27,9 +27,9 @@
     <tbody>
     {% for a in aliases %}
       <tr>
-        <td class="addr"><a href="{{ url_for('boites.alias_edit', address=a.address) }}">{{ a.address }}</a></td>
+        <td class="addr">{% if a.editable %}<a href="{{ url_for('boites.alias_edit', address=a.address) }}">{{ a.address }}</a>{% else %}{{ a.address }} <span class="pill">Annuaire</span>{% endif %}</td>
         <td class="addr">{{ a.targets[:3]|join(', ') }}{% if a.targets|length > 3 %} <span class="muted">et {{ a.targets|length - 3 }} de plus</span>{% endif %}</td>
-        <td class="act"><a class="btn icon-btn" href="{{ url_for('boites.alias_edit', address=a.address) }}" title="Modifier" aria-label="Modifier {{ a.address }}">{{ icon('pencil') }}</a></td>
+        <td class="act">{% if a.editable %}<a class="btn icon-btn" href="{{ url_for('boites.alias_edit', address=a.address) }}" title="Modifier" aria-label="Modifier {{ a.address }}">{{ icon('pencil') }}</a>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
