@@ -42,7 +42,7 @@ def dans(racine, *cmd):
     code = ('root="$1"; shift; mount --make-rprivate /; mount -t proc proc "$root/proc"; mount -t sysfs -o ro sysfs "$root/sys"; mount --rbind /dev "$root/dev"; '
             'mount -t tmpfs tmpfs "$root/run"; exec chroot "$root" env -i "$@"')
     subprocess.run(["unshare", "--mount", "--pid", "--fork", "bash", "-c", code, "dans", str(racine), "PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "LANG=C.UTF-8", *cmd],
-                   check=True, stderr=subprocess.DEVNULL)
+                   check=True)
 
 
 def disque(role, w):
@@ -354,8 +354,9 @@ def main():
         os.execvpe("unshare", ["unshare", "--net", "--mount", "--pid", "--fork", "--kill-child", "--mount-proc", sys.executable, os.path.abspath(__file__), *sys.argv[1:]], {**os.environ, "BANC_RESEAU": "dedans"})
     w = BASE / "vm" / f"reseau-{a.role}"
     print("== Installation (comme l'ISO)", flush=True)
+    sh("ip", "link", "set", "lo", "up")                            # Postfix, à l'installation, exige une interface active
     modele, mdp = disque(a.role, w)
-    for cmd in ("link set lo up", "link add pont type bridge", "tuntap add tap0 mode tap", "tuntap add tap1 mode tap", "link set tap0 master pont", "link set tap1 master pont",
+    for cmd in ("link add pont type bridge", "tuntap add tap0 mode tap", "tuntap add tap1 mode tap", "link set tap0 master pont", "link set tap1 master pont",
                 "addr add 10.50.0.1/24 dev pont", "addr add 10.50.1.1/24 dev pont", "link set tap0 up", "link set tap1 up", "link set pont up"):
         sh("ip", *cmd.split())
     v6 = subprocess.run("ip addr add 2001:db8:50::1/64 dev pont nodad".split(), stderr=subprocess.DEVNULL, check=False).returncode == 0       # noyau de l'hôte sans IPv6 : sans voisin IPv6

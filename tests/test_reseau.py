@@ -478,6 +478,33 @@ def test_page_et_accord_en_deux_temps(page):
     assert page.calls[-1][0] == "try" and page.calls[-1][1]["replace"] is True and page.calls[-1][1]["mark"] == "f" * 64
 
 
+def test_tableau_et_recapitulatif_viennent_de_la_meme_saisie(page, host):
+    """Page et vrai programme root ensemble : « Après » dit exactement ce que les champs renvoyés contiennent, et ce qui sera écrit."""
+    real = {"state": lambda p: {**net.cmd_state(host)}, "check": lambda p: net.view(host.prepare(p)), "try": lambda p: net.cmd_try(host, p, "admin", "")}
+
+    def runner(program, args, timeout=0, stdin=None):
+        try:
+            return real[args[0]](json.loads(stdin) if stdin else {})
+        except net.NetworkError as exc:
+            return {"ok": False, "error": str(exc)}
+    page.app.config["TOOL_RUNNER"] = runner
+
+    def shown(data):
+        html = page.send("/reseau/ens18", data).get_data(as_text=True)
+        after = dict(re.findall(r"<tr><td>([^<]+)</td><td>[^<]*</td><td><strong>([^<]*)</strong></td></tr>", html))
+        fields = re.search(r'<textarea id="f-servers"[^>]*>([^<]*)</textarea>', html).group(1).split()
+        return after, fields, re.search(r'name="mark" value="(\w+)"', html).group(1)
+    first = {**FORM, "servers": "198.51.100.53\n198.51.100.54", "search": "lan"}
+    after, fields, mark = shown(first)
+    assert after["Serveurs DNS"] == ", ".join(fields) == "198.51.100.53, 198.51.100.54" and after["Domaines de recherche"] == "lan" and after["IPv4"].startswith("192.0.2.20/24")
+    # Saisie changée après la vérification : l'accord donné pour la première ne vaut pas, et le tableau suit.
+    after, fields, new = shown({**first, "servers": "198.51.100.55", "confirm": "on", "mark": mark})
+    assert host.trial() is None and new != mark and after["Serveurs DNS"] == ", ".join(fields) == "198.51.100.55"
+    assert page.send("/reseau/ens18", {**first, "servers": "198.51.100.55", "confirm": "on", "mark": new}).status_code == 302
+    import base64
+    assert yaml.safe_load(base64.b64decode(host.trial()["after"]))["network"]["ethernets"]["ens18"]["nameservers"]["addresses"] == ["198.51.100.55"]
+
+
 def test_page_refus_et_programme_muet(page):
     page.answers["check"] = {"ok": False, "error": "Passerelle IPv4 : <x> n'est pas joignable"}
     r = page.send("/reseau/ens18", FORM)

@@ -22,3 +22,19 @@
   };
   setTimeout(ask, 3000);
 })();
+
+// Étape « Vérifier » : le tableau vient du serveur, pour la saisie qu'il a reçue. Dès qu'elle change, il ne vaut plus rien : on le retire, avec l'accord donné.
+(() => {
+  const plan = document.querySelector('[data-network-plan]');
+  if (!plan) return;
+  const form = plan.closest('form');
+  const changed = (event) => {
+    if (plan.hidden || plan.contains(event.target)) return;
+    plan.hidden = true;
+    plan.querySelectorAll('input').forEach((field) => { field.disabled = true; });
+    form.querySelector('[data-network-stale]').hidden = false;
+    form.querySelector('button.primary[type=submit]').textContent = 'Vérifier ce réglage';
+  };
+  form.addEventListener('input', changed);
+  form.addEventListener('change', changed);
+})();

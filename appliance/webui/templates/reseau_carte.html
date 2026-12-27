@@ -2,6 +2,7 @@
 {% import "_forms.html" as f with context %}
 {% from "_icons.html" import icon %}
 {% block title %}Réseau, {{ card.name }} · Spambuntu{% endblock %}
+{% block head %}<script src="{{ url_for('static', filename='network.js') }}" defer></script>{% endblock %}
 {% block content %}
 <p class="small"><a href="{{ url_for('network_page') }}">{{ icon('arrow-left') }}Réseau</a></p>
 <h1>Carte {{ card.name }}</h1>
@@ -31,6 +32,8 @@
   {% endcall %}
   {% if plan %}
   <fieldset data-step="Vérifier" data-review-step data-open><legend>Avant de mettre à l'essai</legend>
+    <p class="banner warning" role="status" data-network-stale hidden>Vous avez modifié la saisie : vérifiez-la de nouveau pour voir ce qui va changer.</p>
+    <div data-network-plan>
     <input type="hidden" name="mark" value="{{ plan.mark }}">
     <div class="scroll"><table class="list nt-changes" data-review="off"><thead><tr><th></th><th>Avant</th><th>Après</th></tr></thead><tbody>
       {% for s in plan.summary %}<tr><td>{{ s.label }}</td><td>{{ s.before }}</td><td><strong>{{ s.after }}</strong></td></tr>{% endfor %}
@@ -50,6 +53,7 @@
     <label class="check"><input type="checkbox" name="replace" required data-review="off"> J'accepte de perdre ces réglages</label>{% endif %}
     {% if plan.files|length > 1 or (plan.files and plan.files[0] != '/etc/netplan/90-spambuntu.yaml') %}<p class="muted small">La configuration sera réunie dans /etc/netplan/90-spambuntu.yaml. Les fichiers d'avant ({{ plan.files|join(', ') }}) sont gardés dans /var/lib/spambuntu/reseau/historique.</p>{% endif %}
     <label class="check"><input type="checkbox" name="confirm" required data-review="off"> J'ai lu ce qui va changer{% if plan.gone %} et je sais où me reconnecter{% endif %}</label>
+    </div>
   </fieldset>
   {% endif %}
   {{ f.save('Mettre à l\'essai' if plan else 'Vérifier ce réglage') }}
