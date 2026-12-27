@@ -57,6 +57,7 @@
     <main id="contenu" class="{{ 'page' if (user or portal) else 'plain-main' }}">
       {% if flash %}<div class="banner {{ flash.kind }}" role="{{ 'alert' if flash.kind == 'error' else 'status' }}">{{ flash.text }}</div>{% endif %}
       {% if user and backup_of is defined and backup_of() %}<div class="banner info" role="status">Passerelle de secours de <strong>{{ backup_of() }}</strong> : les réglages de filtrage viennent de la principale et ne se modifient que là-bas. <a href="{{ url_for('secours_page') }}">Voir l'état</a></div>{% endif %}
+      {% if user and active != 'network' and network_trial is defined %}{% set trial = network_trial() %}{% if trial %}<div class="banner warning" role="status"><strong>Réglage du réseau à l'essai.</strong> Il reste {{ trial.remaining|duration }} pour le garder ; sinon, l'ancien revient. <a href="{{ url_for('network_page') }}">Ouvrir la page Réseau</a></div>{% endif %}{% endif %}
       {% if noeud is defined and noeud.remote and noeud.all|length > 1 %}{% include "_boites_noeuds.html" %}{% endif %}
       {% block content %}{% endblock %}
     </main>

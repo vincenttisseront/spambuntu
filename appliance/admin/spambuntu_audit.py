@@ -58,6 +58,7 @@ LABELS = {
     "queue.release": "Messages en attente relâchés", "queue.delete": "Messages en attente supprimés",
     "system.reboot": "Redémarrage de la machine", "system.poweroff": "Arrêt de la machine", "system.diagnostic": "Diagnostic créé",
     "system.update": "Mise à jour lancée", "system.update_source": "Source des mises à jour modifiée", "system.rollback": "Retour à la version précédente lancé",
+    "network.try": "Réglage du réseau mis à l'essai", "network.confirm": "Réglage du réseau gardé", "network.abandon": "Retour à l'ancien réseau demandé", "network.revert": "Ancien réglage du réseau remis",
     "backup.create": "Sauvegarde créée", "backup.download": "Sauvegarde téléchargée", "backup.open": "Sauvegarde ouverte",
     "backup.open_fail": "Sauvegarde illisible", "backup.restore": "Sauvegarde restaurée", "backup.delete": "Sauvegarde supprimée",
     "node.code": "Code d'appairage créé (nœud Boîtes)", "node.paired": "Nœud Boîtes appairé", "node.refused": "Appairage d'un nœud Boîtes refusé",

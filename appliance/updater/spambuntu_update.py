@@ -911,6 +911,9 @@ def prune_releases(cfg: Config, p: Progress) -> None:
 
 def acquire_lock(cfg: Config):
     cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    # Un réglage réseau à l'essai (admin/spambuntu_reseau.py) peut rendre l'ancienne adresse à tout moment, avec un programme que la mise à jour remplace.
+    if (cfg.state_dir.parent / "reseau" / "essai.json").exists():
+        raise UpdateError("Un réglage du réseau est à l'essai : confirmez-le ou attendez le retour de l'ancien, puis recommencez")
     fh = open(cfg.state_dir / "apply.lock", "a+")
     os.fchmod(fh.fileno(), 0o600)               # flock accepte un fichier ouvert en lecture : la console pourrait garder le verrou
     try:

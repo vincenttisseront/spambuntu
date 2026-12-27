@@ -1,0 +1,9 @@
+# Installé par install.sh dans /etc/sudoers.d/spambuntu-reseau
+# Page Réseau. Aucun argument libre : le programme valide la demande reçue sur l'entrée standard, qui porte le ticket d'un administrateur.
+Cmnd_Alias SPAMBUNTU_RESEAU = \
+    /usr/local/sbin/spambuntu-reseau state, \
+    /usr/local/sbin/spambuntu-reseau check, \
+    /usr/local/sbin/spambuntu-reseau try, \
+    /usr/local/sbin/spambuntu-reseau confirm, \
+    /usr/local/sbin/spambuntu-reseau abandon
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_RESEAU

@@ -44,4 +44,10 @@ Cmnd_Alias SPAMBUNTU_ACCESS = \
 Cmnd_Alias SPAMBUNTU_SHARING = \
     /usr/local/sbin/spambuntu-boxes-sharing show, \
     /usr/local/sbin/spambuntu-boxes-sharing change
-spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_UPDATE, SPAMBUNTU_BOXES, SPAMBUNTU_ACCOUNTS, SPAMBUNTU_LINK, SPAMBUNTU_IDENTITY, SPAMBUNTU_COURRIER, SPAMBUNTU_DATA, SPAMBUNTU_ACCESS, SPAMBUNTU_SHARING
+Cmnd_Alias SPAMBUNTU_RESEAU = \
+    /usr/local/sbin/spambuntu-reseau state, \
+    /usr/local/sbin/spambuntu-reseau check, \
+    /usr/local/sbin/spambuntu-reseau try, \
+    /usr/local/sbin/spambuntu-reseau confirm, \
+    /usr/local/sbin/spambuntu-reseau abandon
+spambuntu ALL=(root) NOPASSWD: SPAMBUNTU_UPDATE, SPAMBUNTU_BOXES, SPAMBUNTU_ACCOUNTS, SPAMBUNTU_LINK, SPAMBUNTU_IDENTITY, SPAMBUNTU_COURRIER, SPAMBUNTU_DATA, SPAMBUNTU_ACCESS, SPAMBUNTU_SHARING, SPAMBUNTU_RESEAU

@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Réseau, {{ card.name }} · Spambuntu{% endblock %}
+{% block content %}
+<p class="small"><a href="{{ url_for('network_page') }}">{{ icon('arrow-left') }}Réseau</a></p>
+<h1>Carte {{ card.name }}</h1>
+{{ f.form_error(error) }}
+<p class="muted">Adresse en service : {% for a in card.addresses if a.global %}{{ a.address }}/{{ a.prefix }}{% if not loop.last %}, {% endif %}{% else %}aucune{% endfor %}. Vous êtes connecté par {{ host }}.</p>
+{% if card.lost and not plan %}<div class="banner warning" role="status"><strong>Configuration écrite à la main.</strong> Ces réglages seraient retirés : {{ card.lost|join(' ; ') }}.</div>{% endif %}
+<form method="post" action="{{ url_for('network_save', name=card.name) }}" class="card form" data-wizard="edit">{{ f.csrf() }}
+  {% call f.step('IPv4', 'Adresse IPv4', 'Une passerelle de messagerie a besoin d\'une adresse qui ne change pas : fixe, ou réservée dans votre serveur DHCP.') %}
+  {{ f.select('mode4', 'Réglage IPv4', [('dhcp', 'Automatique (DHCP)'), ('static', 'Adresse fixe'), ('off', 'Aucune adresse IPv4')], v.ipv4.mode) }}
+  <div data-show-if="mode4=static">
+    {{ f.text('address4', 'Adresse IPv4', v.ipv4.address, placeholder='192.0.2.10', mono=True, needed='*') }}
+    {{ f.text('prefix4', 'Longueur du préfixe IPv4', v.ipv4.prefix or 24, 'Taille du réseau, de 8 à 31. Le masque 255.255.255.0 s\'écrit 24.', mono=True, needed='*') }}
+    {{ f.text('gateway4', 'Passerelle IPv4', v.ipv4.gateway, 'Votre routeur, dans le même réseau. Laissez vide si cette carte ne mène pas à Internet.', placeholder='192.0.2.1', mono=True) }}
+  </div>
+  {% endcall %}
+  {% call f.step('IPv6', 'Adresse IPv6') %}
+  {{ f.select('mode6', 'Réglage IPv6', [('auto', 'Automatique (annoncé par le routeur)'), ('static', 'Adresse fixe'), ('off', 'Désactivé')], v.ipv6.mode, 'Automatique ne gêne pas un réseau sans IPv6.') }}
+  <div data-show-if="mode6=static">
+    {{ f.text('address6', 'Adresse IPv6', v.ipv6.address, placeholder='2001:db8::10', mono=True, needed='*') }}
+    {{ f.text('prefix6', 'Longueur du préfixe IPv6', v.ipv6.prefix or 64, 'Le plus souvent 64.', mono=True, needed='*') }}
+    {{ f.text('gateway6', 'Passerelle IPv6', v.ipv6.gateway, 'Dans le même réseau, ou une adresse locale fe80::…', placeholder='2001:db8::1', mono=True) }}
+  </div>
+  {% endcall %}
+  {% call f.step('DNS', 'Serveurs DNS', 'Sans DNS, le courrier ne part plus. Avec le DHCP, laissez vide pour prendre les serveurs du réseau ; ceux que vous saisissez les remplacent.') %}
+  {{ f.lines('servers', 'Serveurs DNS', v.dns.servers|join('\n'), 'Adresses IP, par ordre de préférence. Six au plus.', 3, '192.0.2.53', list='network', raw='Une adresse par ligne.') }}
+  {{ f.lines('search', 'Domaines de recherche', v.dns.search|join('\n'), 'Facultatif : complètent les noms courts, comme « serveur1 ».', 2, 'exemple.fr', list='host', raw='Un domaine par ligne.') }}
+  {% endcall %}
+  {% if plan %}
+  <fieldset data-step="Vérifier" data-review-step data-open><legend>Avant de mettre à l'essai</legend>
+    <input type="hidden" name="mark" value="{{ plan.mark }}">
+    <div class="scroll"><table class="list nt-changes" data-review="off"><thead><tr><th></th><th>Avant</th><th>Après</th></tr></thead><tbody>
+      {% for s in plan.summary %}<tr><td>{{ s.label }}</td><td>{{ s.before }}</td><td><strong>{{ s.after }}</strong></td></tr>{% endfor %}
+    </tbody></table></div>
+    {% if plan.gone %}
+    <div class="banner warning" role="status"><strong>{{ plan.gone|join(', ') }} ne répondra plus.</strong>
+      {% if plan.urls %}Vous vous reconnecterez à {% for u in plan.urls %}<span class="nt-mono">{{ u }}</span>{% if not loop.last %} ou {% endif %}{% endfor %}.
+      {% elif plan.proxied %}La console est derrière un relais web : vous y changerez l'adresse de cette machine.
+      {% elif plan.automatic %}La nouvelle adresse viendra du DHCP : préparez l'accès à votre serveur DHCP ou à l'écran de la machine pour la lire.
+      {% else %}La console ne sera joignable que par les autres adresses de la machine.{% endif %}
+      Notez-le : vous aurez {{ plan.delay // 60 }} minutes pour vous reconnecter et confirmer. Sans confirmation, ou si la machine s'arrête, l'ancien réglage revient tout seul.</div>
+    {% else %}<p>L'adresse ne change pas. Vous aurez {{ plan.delay // 60 }} minutes pour confirmer ; sinon, l'ancien réglage revient tout seul.</p>{% endif %}
+    {% if plan.impacts %}<h3>Ce qui dépend de cette adresse</h3>
+    <ul class="nt-todo">{% for i in plan.impacts %}<li><strong>{{ i.title }}.</strong> {{ i.text }}</li>{% endfor %}</ul>{% endif %}
+    {% if plan.lost %}
+    <div class="banner warning" role="status"><strong>Réglages écrits à la main qui seront retirés :</strong> {{ plan.lost|join(' ; ') }}.</div>
+    <label class="check"><input type="checkbox" name="replace" required data-review="off"> J'accepte de perdre ces réglages</label>{% endif %}
+    {% if plan.files|length > 1 or (plan.files and plan.files[0] != '/etc/netplan/90-spambuntu.yaml') %}<p class="muted small">La configuration sera réunie dans /etc/netplan/90-spambuntu.yaml. Les fichiers d'avant ({{ plan.files|join(', ') }}) sont gardés dans /var/lib/spambuntu/reseau/historique.</p>{% endif %}
+    <label class="check"><input type="checkbox" name="confirm" required data-review="off"> J'ai lu ce qui va changer{% if plan.gone %} et je sais où me reconnecter{% endif %}</label>
+  </fieldset>
+  {% endif %}
+  {{ f.save('Mettre à l\'essai' if plan else 'Vérifier ce réglage') }}
+</form>
+{% endblock %}

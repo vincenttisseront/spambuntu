@@ -1,0 +1,11 @@
+[Unit]
+Description=Spambuntu - remet l'ancien réseau, faute de confirmation
+Documentation=file:///opt/spambuntu/current/admin/spambuntu_reseau.py
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-reseau expire
+TimeoutStartSec=400
+Restart=on-failure
+RestartSec=10

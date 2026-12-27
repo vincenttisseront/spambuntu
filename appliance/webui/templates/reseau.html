@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% import "_forms.html" as f with context %}
+{% from "_icons.html" import icon %}
+{% block title %}Réseau · Spambuntu{% endblock %}
+{% block head %}<script src="{{ url_for('static', filename='network.js') }}" defer></script>{% endblock %}
+
+{% macro todo(items) -%}
+{% if items %}<ul class="nt-todo">{% for i in items %}<li><strong>{{ i.title }}.</strong> {{ i.text }}</li>{% endfor %}</ul>{% endif %}
+{%- endmacro %}
+
+{% macro changes(items) -%}
+<div class="scroll"><table class="list nt-changes"><thead><tr><th></th><th>Avant</th><th>Après</th></tr></thead><tbody>
+  {% for s in items %}<tr><td>{{ s.label }}</td><td>{{ s.before }}</td><td><strong>{{ s.after }}</strong></td></tr>{% endfor %}
+</tbody></table></div>
+{%- endmacro %}
+
+{% block content %}
+<h1>Réseau</h1>
+<p class="muted">Adresses, passerelle et DNS de cette machine. Un changement est toujours mis à l'essai : si vous ne le confirmez pas dans les {{ (data.delay or 300) // 60 }} minutes, l'ancien réglage revient.</p>
+{% if not data.ok %}<div class="banner error" role="alert">{{ data.error or 'Le programme du réseau ne répond pas.' }}</div>
+{% elif data.obstacle %}<div class="banner warning" role="status"><strong>Le réseau ne peut pas être réglé ici</strong> : {{ data.obstacle }}. Cette page montre seulement son état.</div>
+{% elif data.error %}<div class="banner error" role="alert">{{ data.error }} Corrigez le fichier sur la machine ; en attendant, rien ne peut être réglé ici.</div>{% endif %}
+
+{% if data.trial %}{% set t = data.trial %}
+<section class="card" data-network-trial data-remaining="{{ t.remaining }}" data-state="{{ t.state }}">
+  <h2>Réglage à l'essai sur {{ t.interface }} <span class="pill warn" data-network-left>{{ (t.remaining + 59) // 60 }} min restantes</span></h2>
+  {% if t.state == 'active' %}<p>Le nouveau réglage est en place, et vous lisez cette page : la console reste joignable. <strong>Gardez-le</strong>, sinon l'ancien revient à la fin du délai.</p>
+  {% else %}<p role="status">Le nouveau réglage s'installe. La page peut cesser de répondre : c'est normal si l'adresse change.</p>{% endif %}
+  {% if t.gone %}
+  {% if t.urls %}<p>Si cette page ne répond plus, reconnectez-vous à l'adresse suivante, avec votre mot de passe, avant la fin du délai :</p>
+  <p class="nt-url">{% for u in t.urls %}<a href="{{ u }}">{{ u }}</a>{% endfor %}</p>
+  <p class="muted small">Votre navigateur affichera de nouveau un avertissement si le certificat n'est pas reconnu. L'adresse {{ t.gone|join(', ') }} ne répond plus pendant l'essai.</p>
+  {% elif t.proxied %}<p>La console est derrière un relais web : changez l'adresse de cette machine dans ce relais, puis rouvrez la page.</p>
+  {% else %}<p>L'adresse {{ t.gone|join(', ') }} disparaît. {% if t.automatic %}La nouvelle vient du DHCP : lisez-la dans votre serveur DHCP ou sur l'écran de la machine, puis ouvrez{% else %}Ouvrez{% endif %} <strong>https://&lt;adresse&gt;:{{ t.port }}/reseau</strong>.</p>{% endif %}
+  {% else %}<p>L'adresse de la machine ne change pas : cette page reste au même endroit.</p>{% endif %}
+  {% for c in t.checks or [] %}{{ f.status_row('ok' if c.ok else 'error', c.text) }}{% endfor %}
+  {{ changes(t.summary) }}
+  <div class="actions">
+    {% if can('system.write') %}
+    {% if t.state == 'active' %}<form method="post" action="{{ url_for('network_decide', action='garder') }}">{{ f.csrf() }}<input type="hidden" name="id" value="{{ t.id }}"><button type="submit" class="primary">{{ icon('check') }}Garder ce réglage</button></form>{% endif %}
+    <form method="post" action="{{ url_for('network_decide', action='revenir') }}">{{ f.csrf() }}<input type="hidden" name="id" value="{{ t.id }}"><button type="submit">{{ icon('history') }}Revenir à l'ancien</button></form>
+    {% endif %}
+  </div>
+</section>
+{% elif last %}
+<section class="card">
+  <h2>Dernier changement <span class="pill {{ 'ok' if last.outcome == 'kept' else 'warn' }}">{{ 'Gardé' if last.outcome == 'kept' else 'Annulé' }}</span></h2>
+  <p>{{ last.interface }}, le {{ last.at|timestamp }}{% if last.actor %}, par {{ last.actor }}{% endif %}. {{ last.message }}</p>
+  {% if last.outcome == 'kept' and last.impacts %}<h3>Ce qu'il reste à faire</h3>{{ todo(last.impacts) }}{% endif %}
+</section>
+{% endif %}
+
+{% for c in data.interfaces %}
+<section class="card">
+  <h2>{{ c.name }} {% if c.carrier %}<span class="pill ok">Branchée{% if c.speed %}, {{ c.speed }} Mbit/s{% endif %}</span>{% else %}<span class="pill warn">Pas de câble</span>{% endif %}</h2>
+  <dl class="facts">
+    <dt>Adresses en service</dt><dd>{% for a in c.addresses if a.global %}{{ a.address }}/{{ a.prefix }}{% if a.dynamic %} (automatique){% endif %}{% if not loop.last %}<br>{% endif %}{% else %}aucune{% endfor %}</dd>
+    {% for label, value in c.shown.items() %}<dt>{{ 'Réglage ' ~ label if label in ('IPv4', 'IPv6') else label }}</dt><dd>{{ value }}</dd>{% endfor %}
+    <dt>Adresse matérielle</dt><dd>{{ c.mac }}</dd>
+  </dl>
+  {% if c.member %}<p class="muted small">Cette carte fait partie d'un ensemble ({{ c.member }}), qui porte l'adresse. Il se règle dans les fichiers de netplan.</p>
+  {% elif c.lost %}<div class="banner warning" role="status"><strong>Configuration écrite à la main.</strong> Cette page ne sait pas représenter : {{ c.lost|join(' ; ') }}. Modifier cette carte ici retirerait ces réglages, et votre accord sera demandé avant.</div>{% endif %}
+  {% if c.model and not c.member and not data.trial and not data.obstacle and can('system.write') %}<div class="actions"><a class="btn" href="{{ url_for('network_card', name=c.name) }}">{{ icon('pencil') }}Modifier</a></div>{% endif %}
+</section>
+{% else %}{% if data.ok %}<section class="card empty"><p>Aucune carte réseau Ethernet trouvée.</p></section>{% endif %}
+{% endfor %}
+
+{% if data.ok %}
+<section class="card">
+  <h2>En service sur la machine</h2>
+  <dl class="facts">
+    <dt>Serveurs DNS</dt><dd>{{ data.dns.servers|join(', ') or 'aucun' }}</dd>
+    <dt>Domaines de recherche</dt><dd>{{ data.dns.search|join(', ') or 'aucun' }}</dd>
+    {% for o in data.others %}<dt>{{ o.name }}</dt><dd>{% for a in o.addresses %}{{ a.address }}/{{ a.prefix }}{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endfor %}
+  </dl>
+  {% if data.routes %}<div class="scroll"><table class="list"><thead><tr><th>Route vers</th><th>Passerelle</th><th>Interface</th></tr></thead><tbody>
+    {% for r in data.routes %}<tr><td>{{ r.to }}</td><td>{{ r.via or 'directe' }}</td><td>{{ r.dev }}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="muted">Aucune route.</p>{% endif %}
+</section>
+{% if data.raw %}
+<details class="card add-card"><summary>{{ icon('file-search') }}Configuration de netplan</summary>
+  <p class="muted small">Lue dans {{ data.files|join(', ') or 'aucun fichier' }}. Clés et mots de passe sont masqués.</p>
+  <pre class="preview">{{ data.raw }}</pre>
+</details>
+{% endif %}
+{% endif %}
+{% endblock %}

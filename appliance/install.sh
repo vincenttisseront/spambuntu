@@ -214,7 +214,7 @@ install_units() {
             spambuntu-sandbox-gw.service) [ "$ROLE" = gateway ] || continue ;;    # service des workers, côté passerelle
             spambuntu-sandbox-*) [ "$ROLE" = sandbox ] || continue ;;   # unités du worker
             spambuntu-boxes-*) [ "$ROLE" = boxes ] || continue ;;       # unités du nœud Boîtes
-            spambuntu-webui.* | spambuntu-update-* | spambuntu-local.*)   # console, mises à jour, cloisonnement : communs
+            spambuntu-webui.* | spambuntu-update-* | spambuntu-local.* | spambuntu-reseau*)   # console, mises à jour, cloisonnement, réseau : communs
                 [ "$ROLE" != sandbox ] || continue ;;
             *) [ "$ROLE" = gateway ] || continue ;;                      # unités de la passerelle
         esac

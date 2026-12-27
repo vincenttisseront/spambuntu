@@ -1,0 +1,21 @@
+[Unit]
+Description=Spambuntu - remet l'ancien réseau si la machine s'est arrêtée pendant un essai
+Documentation=file:///opt/spambuntu/current/admin/spambuntu_reseau.py
+ConditionPathExists=/var/lib/spambuntu/reseau/essai.json
+# Avant tout ce qui lit la configuration du réseau. Sans dépendances par défaut, pour la même raison que le pare-feu du nœud Boîtes :
+# cloud-init place le réseau avant sysinit.target.
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target cloud-init-local.service cloud-init-main.service netplan-configure.service systemd-networkd.service shutdown.target
+Conflicts=shutdown.target
+After=local-fs.target systemd-remount-fs.service
+# Remise impossible ici : on recommence une fois la machine démarrée, jusqu'à y arriver.
+OnFailure=spambuntu-reseau-retour.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spambuntu-reseau boot
+TimeoutStartSec=90
+
+[Install]
+WantedBy=sysinit.target

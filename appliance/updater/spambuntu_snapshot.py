@@ -20,6 +20,8 @@ import tarfile
 import time
 from pathlib import Path
 
+# Volontairement absents : /etc/netplan et /etc/cloud. Le réseau réglé dans la console se lit sans Spambuntu ; revenir à une version ne change pas
+# l'adresse de la machine.
 SYSTEM = (   # remis à l'identique : un fichier de ces motifs absent de l'archive est supprimé
     "etc/rspamd/rspamd.local.lua", "etc/rspamd/local.d", "etc/rspamd/override.d", "etc/rspamd/spambuntu",
     "etc/postfix/main.cf", "etc/postfix/master.cf", "etc/postfix/spambuntu",

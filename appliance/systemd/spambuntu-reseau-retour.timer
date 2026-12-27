@@ -1,0 +1,10 @@
+[Unit]
+Description=Spambuntu - délai de confirmation d'un réglage réseau
+# Armée par « spambuntu-reseau try » avant tout changement, arrêtée par la confirmation. Elle appartient à systemd : l'arrêt de la console ou du
+# programme ne l'empêche pas de sonner.
+
+[Timer]
+# Même durée que DELAY dans admin/spambuntu_reseau.py
+OnActiveSec=300
+AccuracySec=1s
+RemainAfterElapse=no

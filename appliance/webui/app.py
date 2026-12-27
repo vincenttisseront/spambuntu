@@ -46,7 +46,7 @@ except OSError:
 DEFAULT_CONF = "/etc/spambuntu/webui.json"
 ROLE_FILE = "/etc/spambuntu/role"
 # Nœud Boîtes : les seules pages communes. Celles de la passerelle n'y sont pas chargées, donc n'y existent pas.
-BOXES_PAGES = ("administrateurs", "audit", "compte", "misesajour")
+BOXES_PAGES = ("administrateurs", "audit", "compte", "misesajour", "reseau")
 CONSOLE_STATE = Path("/var/lib/spambuntu/console")         # sessions et blocages : seul répertoire propre à la console
 ANONYMOUS_MAX = 64 * 1024                                   # taille d'une requête sans session
 LOGIN_MAX_FAILURES = 8                                      # échecs d'une même adresse avant blocage (access.py)

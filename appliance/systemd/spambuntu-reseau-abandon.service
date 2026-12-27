@@ -1,0 +1,9 @@
+[Unit]
+Description=Spambuntu - remet l'ancien réseau à la demande de l'administrateur
+Documentation=file:///opt/spambuntu/current/admin/spambuntu_reseau.py
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sleep 3
+ExecStart=/usr/local/sbin/spambuntu-reseau revert
+TimeoutStartSec=400

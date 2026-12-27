@@ -1,0 +1,10 @@
+[Unit]
+Description=Spambuntu - met un réglage réseau à l'essai
+Documentation=file:///opt/spambuntu/current/admin/spambuntu_reseau.py
+
+[Service]
+Type=oneshot
+# Le temps que la console affiche l'adresse où se reconnecter.
+ExecStartPre=/bin/sleep 5
+ExecStart=/usr/local/sbin/spambuntu-reseau apply
+TimeoutStartSec=200
