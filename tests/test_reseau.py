@@ -72,6 +72,10 @@ class Host(net.Machine):
             target = Path(cmd[3])
             (target / "run/systemd/network").mkdir(parents=True)
             network = self.merged(target).get("network") or {}
+            for name, d in (network.get("wifis") or {}).items():               # comme netplan 1.1 : WPA3 écrit par « netplan get » redevient WPA2
+                (target / "run/netplan").mkdir(exist_ok=True)
+                weak = "Spambuntu" in next((target / "etc/netplan").glob("*.yaml")).read_text() and "sae" in json.dumps(d)
+                (target / f"run/netplan/wpa-{name}.conf").write_text("WPA-PSK" if weak else json.dumps(d, sort_keys=True))
             for kind in ("ethernets", "vlans"):
                 for name, d in (network.get(kind) or {}).items():
                     (target / f"run/systemd/network/10-netplan-{name}.network").write_text(json.dumps(d, sort_keys=True))
@@ -258,9 +262,56 @@ def test_carte_designee_par_son_autre_nom(tmp_path):
     assert plan["summary"][0]["before"].startswith("192.0.2.10/24") and set(yaml.safe_load(plan["text"])["network"]["ethernets"]) == {"enp6s18"}
 
 
+def test_nom_qui_ressemble_a_un_nombre(host, monkeypatch):
+    """« 10.10 » n'est pas 10.1 : le VLAN serait renommé. De même « 0x1f », « 1e3 », « 010 » et une date."""
+    text = INSTALLER + "  vlans:\n" + "".join(f"    {n}: {{id: {i}, link: ens18, addresses: [10.{i}.0.1/24]}}\n" for i, n in enumerate(("10.10", "0x1f", "1e3", "010", "7", "2026-01-01"), 2)) + "    v9: {id: 9, link: 10.10}\n"
+    run = host.run
+    monkeypatch.setattr(host, "run", lambda cmd, timeout=0: subprocess.CompletedProcess(cmd, 0, text, "") if cmd[:2] == ["netplan", "get"] else run(cmd, timeout))
+    monkeypatch.setattr(host, "generated", lambda files: {})
+    written = yaml.load(host.prepare(REQUEST)["text"], yaml.BaseLoader)["network"]["vlans"]         # BaseLoader : tout est texte, comme pour netplan
+    assert list(written) == ["10.10", "0x1f", "1e3", "010", "7", "2026-01-01", "v9"] and written["v9"]["link"] == "10.10" and written["10.10"]["id"] == "2"
+    assert net.yaml_text("{a: yes, b: no, c: 24, d: ~, e: 52:54:00:12:34:56}") == {"a": True, "b": False, "c": 24, "d": None, "e": "52:54:00:12:34:56"}
+
+
+def test_wifi_jamais_affaibli(host):
+    wifi = host.root / "etc/netplan/99-wifi.yaml"
+    wifi.write_text("network:\n  wifis:\n    w0: {access-points: {maison: {auth: {key-management: sae, password: tres-secret}}}}\n")
+    before = host.tree()
+    for more in ({}, {"replace": True}):
+        with pytest.raises(net.NetworkError, match="sécurité ou les clés de w0") as refused:
+            net.cmd_try(host, {**REQUEST, **more, "mark": "x"}, "admin", "")
+        assert "tres-secret" not in str(refused.value)
+    assert host.tree() == before and host.trial() is None
+    wifi.write_text("network:\n  wifis:\n    w0: {access-points: {maison: {password: tres-secret}}}\n")
+    assert host.prepare(REQUEST)["lost"] == []
+
+
+def test_erreur_de_netplan_sans_la_ligne_fautive(host, monkeypatch, capsys):
+    said = "/etc/netplan/50-wifi.yaml:7:11: Error in network definition: unknown key 'passwordx'\n          passwordx: tres-secret\n          ^\n"
+    before, run = host.tree(), host.run
+
+    def failing(*first):
+        monkeypatch.setattr(host, "run", lambda cmd, timeout=0: subprocess.CompletedProcess(cmd, 1, "", said) if cmd[:len(first)] == list(first) else run(cmd, timeout))
+    failing("netplan", "get")
+    state = net.cmd_state(host)
+    assert "/etc/netplan/50-wifi.yaml, ligne 7" in state["error"] and "tres-secret" not in json.dumps(state) and "passwordx" not in json.dumps(state)
+    failing("netplan", "generate")
+    with pytest.raises(net.NetworkError) as refused:
+        host.prepare(REQUEST)
+    assert "tres-secret" not in str(refused.value)
+    monkeypatch.setattr(host, "run", run)
+    start(host)
+    failing("netplan", "apply")
+    assert net.cmd_apply(host) == 1 and host.tree() == before
+    out = capsys.readouterr()
+    assert "tres-secret" not in out.out + out.err + json.dumps(net.cmd_state(host)) + str(host.log)
+
+
 def test_secrets_masques(host):
     host.root.joinpath("etc/netplan/99-wifi.yaml").write_text("network:\n  wifis:\n    w0: {access-points: {maison: {password: tres-secret, auth: {client-key-password: autre-secret}}}}\n")
+    host.root.joinpath("etc/netplan/98-tunnels.yaml").write_text("network:\n  tunnels:\n    gre1: {mode: gre, keys: {input: secret-1, output: secret-2}}\n    gre2: {mode: gre, key: secret-3}\n")
     state = net.cmd_state(host)
+    assert "gre1" in state["raw"]
     assert "secret" not in json.dumps(state) and "(masqué)" in state["raw"] and "maison" in state["raw"]
 
 
@@ -305,6 +356,37 @@ def test_retour_exact_a_chaque_etape(host, stage):
         host.write(host.root / net.OURS, b"network: {}\n")
     assert net.cmd_back(host, "délai dépassé") == 0
     assert host.tree() == before and host.trial() is None and host.log[-1][0] == "network.revert"
+
+
+@pytest.mark.parametrize("full", [False, True])
+@pytest.mark.parametrize("way", ["back", "boot"])
+def test_fichier_ecrit_a_la_main_pendant_l_essai(host, monkeypatch, way, full):
+    """Le retour l'enlève, sinon netplan l'additionnerait ; mais il n'est jamais perdu, même disque plein."""
+    before, written = host.tree(), host.write
+    applied(host)
+    netplan = host.root / "etc/netplan"
+    (netplan / "99-main.yaml").write_text("# travail de l'administrateur\n")
+    (netplan / "90-spambuntu.yaml").write_text("# retouché\n")
+    if full:
+        def write(path, *args, **kw):
+            if "historique" in str(path):
+                raise OSError(28, "No space left on device")
+            written(path, *args, **kw)
+        monkeypatch.setattr(host, "write", write)
+    if way == "boot":
+        host.fake_boot("b")
+    assert (net.cmd_boot(host) if way == "boot" else net.cmd_back(host, "Délai dépassé.")) == 0
+    assert host.tree() == before and host.trial() is None
+    kept = sorted(p.read_text() for p in (netplan.glob("*.ecarte") if full else (host.dir / "historique").rglob("*.yaml")))
+    assert kept == ["# retouché\n", "# travail de l'administrateur\n"]
+    assert "/etc/netplan/99-main.yaml" in net.cmd_state(host)["last"]["message"]
+
+
+def test_fichier_ecrit_entre_la_demande_et_l_application(host):
+    start(host)
+    (host.root / "etc/netplan/99-main.yaml").write_text("# vite\n")
+    assert net.cmd_apply(host) == 0 and host.names() == [net.CLOUD, net.OURS]
+    assert [p.read_text() for p in (host.dir / "historique").rglob("99-main.yaml")] == ["# vite\n"]
 
 
 def test_retour_au_demarrage(host):

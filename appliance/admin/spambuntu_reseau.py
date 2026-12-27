@@ -57,14 +57,18 @@ APPLY_UNIT, TIMER = "spambuntu-reseau-essai.service", "spambuntu-reseau-retour.t
 IFACE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}")
 LABEL_RE = re.compile(r"[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?")
 ID_RE = re.compile(r"[0-9a-f]{16}")
-SECRET_RE = re.compile(r"passw|secret|private|shared|psk|^key$|^auth$", re.I)
+SECRET_RE = re.compile(r"passw|secret|private|shared|psk|^auth$|^keys?$|key[0-9]*$", re.I)       # « keys » : tunnels (input, output)
 DEFAULTS = {4: ("default", "0.0.0.0/0", "0.0.0.0/0.0.0.0"), 6: ("default", "::/0")}
 KEPT_HISTORY, MAX_DNS, MAX_SEARCH = 10, 6, 6
 RESERVE = 1 << 20                                       # place gardée pendant l'essai : un disque qui se remplit n'empêche pas le retour
 
 
 class NetworkError(Exception):
-    """Demande refusée ou opération impossible (message destiné à l'administrateur)."""
+    """Demande refusée ou opération impossible (message destiné à l'administrateur). `raw` : sortie du programme, jamais affichée ni inscrite."""
+
+    def __init__(self, message: str, raw: str = ""):
+        super().__init__(message)
+        self.raw = raw
 
 
 def run(cmd: list, timeout: int = 60) -> subprocess.CompletedProcess:
@@ -77,6 +81,32 @@ def run(cmd: list, timeout: int = 60) -> subprocess.CompletedProcess:
 
 def said(done) -> str:
     return " ".join((done.stderr or done.stdout or "").split())[-400:] or f"code {done.returncode}"
+
+
+def netplan_error(done) -> str:
+    """Où netplan a buté, sans sa phrase : il cite la ligne fautive, qui peut être un mot de passe Wi-Fi, et ce message arrive aux comptes en lecture seule
+    et dans les journaux."""
+    found = re.search(r"/etc/netplan/([A-Za-z0-9_.-]{1,100}\.yaml):([0-9]{1,6}):[0-9]+", f"{done.stderr}\n{done.stdout}")
+    where = f"erreur dans /etc/netplan/{found.group(1)}, ligne {found.group(2)}" if found else f"code {done.returncode}"
+    return f"{where} (détail sur la machine : sudo netplan generate)"
+
+
+def yaml_text(text: str):
+    """YAML où un nom reste ce qui est écrit : l'interface « 10.10 » lue comme un nombre deviendrait « 10.1 ». Seuls oui/non, vide et entiers simples sont convertis."""
+    import yaml
+
+    class Loader(yaml.SafeLoader):
+        yaml_implicit_resolvers = {}
+
+        def construct_mapping(self, node, deep=False):
+            if not isinstance(node, yaml.MappingNode) or not all(isinstance(k, yaml.ScalarNode) for k, _ in node.value):
+                raise yaml.constructor.ConstructorError(None, None, "clé inattendue")
+            return {k.value: self.construct_object(v, deep=True) for k, v in node.value}
+    Loader.add_implicit_resolver("tag:yaml.org,2002:bool", re.compile(r"^(?:true|false|yes|no|on|off)$", re.I), list("tTfFyYnNoO"))
+    Loader.add_implicit_resolver("tag:yaml.org,2002:null", re.compile(r"^(?:~|null|)$"), ["~", "n", ""])
+    Loader.add_implicit_resolver("tag:yaml.org,2002:int", re.compile(r"^(?:0|[1-9][0-9]*)$"), list("0123456789"))
+    Loader.add_constructor("tag:yaml.org,2002:map", lambda loader, node: loader.construct_mapping(node))
+    return yaml.load(text, Loader)  # noqa: S506 (dérivé de SafeLoader)
 
 
 # --------------------------------------------------------------------------- lecture stricte d'une demande
@@ -376,6 +406,40 @@ class Machine:
         for directory in {(self.root / n).parent for n in names}:
             self.settle(directory)
 
+    def keep(self, files: list) -> str:
+        """Range ces fichiers [(chemin relatif, contenu)] dans l'historique, les plus anciens dossiers s'en vont. Rend le dossier."""
+        base = self.dir / "historique"
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        folder = next(f for n in range(1000) if not (f := base / (f"{stamp}-{n}" if n else stamp)).exists())
+        for name, data in files:
+            self.write(folder / name, data)
+        for stale in sorted(base.glob("*"))[:-KEPT_HISTORY]:
+            shutil.rmtree(stale, ignore_errors=True)
+        return "/" + str(folder.relative_to(self.root))
+
+    def rescue(self, trial: dict) -> str:
+        """Avant d'effacer : garde ce que quelqu'un a écrit à la main depuis le début de l'essai. Ne lève jamais : le retour du réseau passe d'abord."""
+        known = {f["path"]: base64.b64decode(f["data"]) for f in trial["before"] if "data" in f}
+        links = {f["path"] for f in trial["before"] if "link" in f}
+        ours = {OURS: base64.b64decode(trial["after"]), CLOUD: CLOUD_TEXT.encode()}
+        found = []
+        for name in self.names():
+            with contextlib.suppress(OSError):
+                data = (self.root / name).read_bytes()
+                if data not in (known.get(name), ours.get(name)) and not (name in links and (self.root / name).is_symlink()):
+                    found.append((name, data))
+        if not found:
+            return ""
+        try:
+            where = self.keep(found)
+        except OSError as exc:                           # disque plein : renommer sur place ne demande rien, et netplan ne lit pas ce nom
+            print(f"AVERTISSEMENT : fichiers modifiés pendant l'essai non rangés ({exc})", file=sys.stderr)
+            for name, _ in found:
+                with contextlib.suppress(OSError):
+                    os.replace(self.root / name, self.root / f"{name}.ecarte")
+            where = "leur dossier, renommés en « .ecarte »"
+        return f" Fichiers modifiés à la main pendant l'essai ({', '.join('/' + n for n, _ in found)}) : gardés dans {where}."
+
     @contextlib.contextmanager
     def lock(self, wait: float = 20):
         self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -500,9 +564,9 @@ class Machine:
         import yaml
         done = self.run(["netplan", "get", "all"], 30)
         if done.returncode:
-            raise NetworkError(f"La configuration de netplan est refusée : {said(done)}")
+            raise NetworkError(f"La configuration de netplan est refusée : {netplan_error(done)}.")
         try:
-            data = yaml.safe_load(done.stdout) or {}
+            data = yaml_text(done.stdout) or {}
             network = data.get("network") or {}
         except (yaml.YAMLError, AttributeError):
             raise NetworkError("La configuration de netplan est illisible") from None
@@ -533,7 +597,7 @@ class Machine:
                 card["model"], card["lost"] = read_definition(d)
                 card.update(key=str(key), defined=True)
             users = [f"{kind[:-1]} {k}" for kind in ("bonds", "bridges", "vlans", "vrfs") for k, v in (network.get(kind) or {}).items()
-                     if isinstance(v, dict) and (v.get("link") == card["key"] or card["key"] in (v.get("interfaces") or []))]
+                     if isinstance(v, dict) and (str(v.get("link")) == card["key"] or card["key"] in map(str, v.get("interfaces") or []))]
             card["member"] = next((u for u in users if not u.startswith("vlan ")), "")
         for name, card in cards.items():
             card["shared"] = [n for n, c in cards.items() if n != name and c["defined"] and c["key"] == card["key"]]
@@ -558,8 +622,10 @@ class Machine:
                     fh.write(data)
             done = self.run(["netplan", "generate", "--root-dir", tmp], 30)
             if done.returncode:
-                raise NetworkError(f"netplan refuse cette configuration : {said(done).replace(tmp, '')}")
-            return {p.name: p.read_bytes() for p in (Path(tmp) / "run/systemd/network").glob("*") if p.is_file()}
+                raise NetworkError(f"netplan refuse cette configuration : {netplan_error(done)}", raw=f"{done.stderr}{done.stdout}")
+            run = Path(tmp) / "run"                                      # « netplan/ » : Wi-Fi et 802.1X (wpa_supplicant)
+            return {**{p.name: p.read_bytes() for p in (run / "systemd/network").glob("*") if p.is_file()},
+                    **{f"netplan/{p.name}": p.read_bytes() for p in (run / "netplan").glob("*") if p.is_file()}}
 
     def compose(self, now: dict, name: str, model: dict) -> tuple:
         """(contenu de 90-spambuntu.yaml, ce qui serait perdu ailleurs que sur cette carte)."""
@@ -582,11 +648,14 @@ class Machine:
         try:
             after = self.generated({Path(OURS).name: text(network)})
         except NetworkError as exc:
-            if "ra-overrides" not in str(exc):                           # netplan 1.0 (24.04 jamais mis à jour) ne connaît pas ce réglage
+            if "ra-overrides" not in exc.raw:                           # netplan 1.0 (24.04 jamais mis à jour) ne connaît pas ce réglage
                 raise
             ethernets[key].pop("ra-overrides", None)
             after = self.generated({Path(OURS).name: text(network)})
         # Le reste est repris tel quel : netplan doit en tirer les mêmes fichiers. Sinon, on le dit.
+        radio = sorted(n.removeprefix("netplan/wpa-").removesuffix(".conf") for n in before.keys() | after.keys() if n.startswith("netplan/") and before.get(n) != after.get(n))
+        if radio:                                                        # netplan 1.1 relit WPA3 (« sae ») en WPA2 : jamais d'affaiblissement, même avec un accord
+            raise NetworkError(f"Réunir les fichiers de netplan changerait la sécurité ou les clés de {', '.join(radio)} (Wi-Fi ou 802.1X) : cette page ne le fait pas. Réglez cette machine dans ses fichiers.")
         mine = {f"10-netplan-{k}" for k in (card["key"], key, *card["shared"])}
         changed = sorted({n.rsplit(".", 1)[0] for n in before.keys() | after.keys() if before.get(n) != after.get(n)} - mine)
         return text(network), [f"réglage de {n.removeprefix('10-netplan-')}" for n in changed]
@@ -910,7 +979,7 @@ def activate(m: Machine) -> None:
     """Applique les fichiers en place, puis fait relire ses adresses à Postfix."""
     done = m.run(["netplan", "apply"], 60)
     if done.returncode:
-        raise NetworkError(f"netplan apply : {said(done)}")
+        raise NetworkError(f"netplan apply : {netplan_error(done)}")
     m.run(["systemctl", "try-reload-or-restart", "postfix.service"], 60)
 
 
@@ -923,6 +992,9 @@ def cmd_apply(m: Machine) -> int:
         m.write_json(m.trial_path, trial)
         m.publish(trial)
         try:
+            aside = m.rescue(trial)                      # écrits dans les quelques secondes entre la demande et maintenant
+            if aside:
+                print(aside.strip())
             m.write(m.root / OURS, base64.b64decode(trial["after"]))
             if (m.root / CLOUD).parent.is_dir():
                 m.write(m.root / CLOUD, CLOUD_TEXT.encode(), 0o644)
@@ -955,6 +1027,7 @@ def cmd_apply(m: Machine) -> int:
 def undo(m: Machine, trial: dict, outcome: str, message: str, live: bool = True, actor: str = "") -> None:
     """Remet les fichiers d'avant. L'essai n'est effacé qu'une fois le réseau revenu : en cas d'échec, l'unité recommence."""
     m.free()
+    message += m.rescue(trial)
     m.restore(trial["before"])
     if live:
         try:
@@ -966,7 +1039,7 @@ def undo(m: Machine, trial: dict, outcome: str, message: str, live: bool = True,
     else:                                                # au démarrage, avant systemd-networkd : il suffit qu'il lise les bons fichiers
         done = m.run(["netplan", "generate"], 60)
         if done.returncode:
-            print(f"AVERTISSEMENT : netplan generate : {said(done)}", file=sys.stderr)
+            print(f"AVERTISSEMENT : netplan generate : {netplan_error(done)}", file=sys.stderr)
     m.finish(trial, outcome, message)
     if live:
         m.run(["systemctl", "stop", TIMER], 20)
@@ -981,14 +1054,9 @@ def cmd_confirm(m: Machine, raw: dict, actor: str, ip: str) -> dict:
             raise NetworkError("Le nouveau réglage n'est pas encore en place : patientez quelques secondes")
         if not m.remaining(trial):
             raise NetworkError("Le délai est dépassé : l'ancien réglage revient")
-        folder = m.dir / "historique" / time.strftime("%Y%m%d-%H%M%S")
-        for f in trial["before"]:
-            if "data" in f:
-                m.write(folder / f["path"], base64.b64decode(f["data"]))
-        for stale in sorted((m.dir / "historique").glob("*"))[:-KEPT_HISTORY]:
-            shutil.rmtree(stale, ignore_errors=True)
+        folder = m.keep([(f["path"], base64.b64decode(f["data"])) for f in trial["before"] if "data" in f])
         os.sync()
-        m.finish({**trial, "actor": actor}, "kept", f"Réglage gardé. Les fichiers d'avant sont dans /{folder.relative_to(m.root)}.")
+        m.finish({**trial, "actor": actor}, "kept", f"Réglage gardé. Les fichiers d'avant sont dans {folder}.")
         m.run(["systemctl", "stop", TIMER], 20)
         audit("network.confirm", actor, ip, interface=trial["interface"], changes=compact(trial["summary"]))
     return {"ok": True}

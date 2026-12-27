@@ -20,7 +20,7 @@ console web de l'appliance au moment de proposer la mise à jour.
 
 ### Réseau
 - **Adresses, passerelle et DNS réglés dans la console** : page « Réseau » de la passerelle et de chaque nœud Boîtes, pour leur propre machine. IPv4 par DHCP ou fixe, IPv6 automatique, fixe ou désactivé.
-- **Impossible de s'enfermer dehors** : un changement est à l'essai pendant 5 minutes. Sans confirmation depuis la nouvelle adresse, l'ancien réglage revient, même si la console ou la machine s'arrête.
+- **Retour automatique** : un changement est à l'essai pendant 5 minutes. Sans confirmation dans la console, l'ancien réglage revient, même si la console ou la machine s'arrête.
 - Avant d'appliquer, la page dit ce qui dépend de l'adresse (nœuds appairés, sandbox, passerelle de secours, réseaux de confiance, DNS, certificats) et quoi refaire. Une configuration écrite à la main n'est
   remplacée qu'avec votre accord. Voir `docs/reseau.md`.
 

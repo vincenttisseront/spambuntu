@@ -288,11 +288,12 @@ def scenario(vm, mdp, jusqua, v6):
     vm.attendre("grep -q '\"active\"' /run/spambuntu-reseau.json", 200, "essai actif")
     recue = vm.adresses(); assert recue and recue != ["10.50.0.20/24"], recue
     print("   adresse reçue du DHCP :", recue)
-    vm.sh("systemctl stop spambuntu-webui.service")
+    vm.sh("systemctl stop spambuntu-webui.service; echo '# travail en cours' > /etc/netplan/99-pendant.yaml")
     t = time.time(); revenu(["10.50.0.20/24"], garde)
     vm.sh("systemctl start spambuntu-webui.service")
     print(vm.lire("journalctl -b --no-pager -u 'spambuntu-reseau*' -o short-monotonic | tail -12"))
-    ok(f"ancien réglage revenu par la minuterie, console arrêtée ({time.time() - t:.0f} s d'attente)")
+    assert vm.sh("grep -rq 'travail en cours' /var/lib/spambuntu/reseau/historique/*/etc/netplan/99-pendant.yaml")[0] == 0
+    ok(f"ancien réglage revenu par la minuterie, console arrêtée, fichier écrit à la main pendant l'essai gardé ({time.time() - t:.0f} s d'attente)")
 
     titre("programme tué pendant l'application")
     n = Console("10.50.0.20", mdp).entrer(); n.essayer(address4="10.50.0.50")
@@ -313,7 +314,7 @@ def scenario(vm, mdp, jusqua, v6):
 
     titre("configuration écrite à la main")
     vm.sh("cat > /etc/netplan/95-main.yaml <<'X'\n# à la main\nnetwork:\n  version: 2\n  ethernets:\n    ens4:\n      addresses: [10.51.0.5/24, 10.51.0.6/24]\n      routes: [{to: 10.99.0.0/16, via: 10.51.0.1}]\n"
-          "  vlans:\n    v7: {id: 7, link: ens4, addresses: [10.57.0.5/24]}\nX\nchmod 600 /etc/netplan/95-main.yaml; netplan apply; sleep 5")
+          "  vlans:\n    10.10: {id: 7, link: ens4, addresses: [10.57.0.5/24]}\nX\nchmod 600 /etc/netplan/95-main.yaml; netplan apply; sleep 5")
     main = vm.fichiers()
     n = Console("10.50.0.20", mdp).entrer()
     page = n.aller("/reseau")[1]
@@ -326,11 +327,22 @@ def scenario(vm, mdp, jusqua, v6):
     ok("affichée, signalée, et rien n'est remplacé sans l'accord")
     n.essayer("ens4", {"replace": "on"}, **{**saisie, "prefix6": "", "address6": "", "gateway6": ""})
     n.garder()
-    assert vm.adresses("ens4") == ["10.51.0.5/24"] and vm.adresses("v7") == ["10.57.0.5/24"] and vm.adresses() == ["10.50.0.20/24"], (vm.adresses("ens4"), vm.adresses("v7"))
+    assert vm.adresses("ens4") == ["10.51.0.5/24"] and vm.adresses("10.10") == ["10.57.0.5/24"] and vm.adresses() == ["10.50.0.20/24"], (vm.adresses("ens4"), vm.adresses("10.10"))
     assert "10.99.0.0" not in vm.lire("ip route") and "fe80" not in vm.lire("ip -6 a show ens4")
     assert vm.sh("grep -rq 'à la main' /var/lib/spambuntu/reseau/historique")[0] == 0
     print(vm.lire("cat /etc/netplan/*.yaml"))
     ok("avec l'accord : adresse seule, VLAN voisin intact, original gardé")
+
+    titre("Wi-Fi WPA3 et erreur de netplan")
+    vm.sh("cat > /etc/netplan/96-wifi.yaml <<'X'\nnetwork:\n  version: 2\n  wifis:\n    w0: {access-points: {maison: {auth: {key-management: sae, password: tres-secret-1}}}}\nX\nchmod 600 /etc/netplan/96-wifi.yaml")
+    code, page = n.aller("/reseau/ens3", {"mode4": "static", "address4": "10.50.0.77", "prefix4": "24", "gateway4": "10.50.0.1", "mode6": "auto", "servers": "10.50.0.1", "search": ""})
+    assert (code == 422 and "la sécurité ou les clés de w0" in page) or (code == 200 and "tres-secret-1" not in page), (code, re.sub(r"<[^>]+>|\s+", " ", page)[-900:])
+    print("   ", "refusé" if code == 422 else "accepté : ce netplan garde WPA3")
+    vm.sh("sed -i 's/password:/passwordx:/' /etc/netplan/96-wifi.yaml")
+    code, page = n.aller("/reseau")
+    assert "96-wifi.yaml, ligne" in page and "tres-secret-1" not in page and "passwordx" not in page, re.sub(r"<[^>]+>|\s+", " ", page)[-900:]
+    vm.sh("rm /etc/netplan/96-wifi.yaml")
+    ok("sécurité du Wi-Fi jamais changée en silence ; erreur située sans citer la ligne")
 
     titre("IPv6 fixe")
     n.essayer(address4="10.50.0.20", mode6="static", address6="2001:db8:50::20", prefix6="64", gateway6="2001:db8:50::1", servers="2001:db8:50::1\n10.50.0.1")
