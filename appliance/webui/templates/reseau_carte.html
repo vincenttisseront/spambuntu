@@ -26,8 +26,8 @@
   </div>
   {% endcall %}
   {% call f.step('DNS', 'Serveurs DNS', 'Sans DNS, le courrier ne part plus. Avec le DHCP, laissez vide pour prendre les serveurs du réseau ; ceux que vous saisissez les remplacent.') %}
-  {{ f.lines('servers', 'Serveurs DNS', v.dns.servers|join('\n'), 'Adresses IP, par ordre de préférence. Six au plus.', 3, '192.0.2.53', list='network', raw='Une adresse par ligne.') }}
-  {{ f.lines('search', 'Domaines de recherche', v.dns.search|join('\n'), 'Facultatif : complètent les noms courts, comme « serveur1 ».', 2, 'exemple.fr', list='host', raw='Un domaine par ligne.') }}
+  {{ f.lines('servers', 'Serveurs DNS', v.dns.servers|join('\n'), 'Adresses IP, par ordre de préférence. Six au plus.', 3, '192.0.2.53', list='nameserver', raw='Une adresse par ligne.') }}
+  {{ f.lines('search', 'Domaines de recherche', v.dns.search|join('\n'), 'Facultatif : complètent les noms courts, comme « serveur1 ».', 2, 'exemple.fr', list='suffix', raw='Un domaine par ligne.') }}
   {% endcall %}
   {% if plan %}
   <fieldset data-step="Vérifier" data-review-step data-open><legend>Avant de mettre à l'essai</legend>

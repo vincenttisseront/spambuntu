@@ -162,7 +162,7 @@ def register(app, kit):
   saisie, étape par étape ; `edit` : réglage existant, on va droit à l'étape voulue. Les noms des champs ne changent pas et la page
   reste utilisable sans JavaScript. Une liste (une ligne par élément dans une zone de texte) se déclare `list='route|person|domain|network'`
   (ou un nouveau genre dans `wizard.js`). Genres : `route`, `person`, `people`, `domain`, `network` (adresse IP ou réseau), `email`,
-  `party` (adresse ou domaine), `exempt` et `origin` (adresse, domaine ou réseau), `target` (avec les groupes), `host`, `server`, `resolver`, `zone`,
+  `party` (adresse ou domaine), `exempt` et `origin` (adresse, domaine ou réseau), `target` (avec les groupes), `host`, `server`, `resolver`, `nameserver` (adresse IP seule), `suffix` (domaine de recherche), `zone`,
   `entry` (valeur et commentaire), `extension`, `filename`, `hash`, `url`, `word`, `header`, `value`, `redirect`, `language`, `member` (adresse ou groupe de l'annuaire), `folder`, `source` (compte à reprendre) ; au-delà de
   300 lignes, la zone de texte reste, avec sa syntaxe `raw='…'`. Contrôles : `required`, `needed='case'` (obligatoire quand la case est cochée),
   `check='domain|email|host|local|network'`, `above='champ'`, `data-same`, `data-either`, `data-one="message"` (au moins une case). Champs répétés :

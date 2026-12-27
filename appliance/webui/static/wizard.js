@@ -69,6 +69,8 @@
     },
     domain: single('Ajouter un domaine', 'Domaine', 'exemple.fr', domain),
     network: single('Ajouter une adresse ou un réseau', 'Adresse IP ou réseau', '203.0.113.0/24', network),
+    nameserver: single('Ajouter un serveur', 'Adresse IP du serveur', '192.0.2.53', (v) => v.includes('/') || network(v) ? 'Adresse IP attendue, par exemple 192.0.2.53' : ''),
+    suffix: single('Ajouter un domaine', 'Domaine', 'exemple.fr', (v) => /^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/i.test(v) ? '' : 'Nom de domaine attendu, par exemple exemple.fr'),
     email: single('Ajouter une adresse', 'Adresse', 'admin@exemple.fr', email, { type: 'email' }),
     party: { ...single('Ajouter une ligne', 'Adresse ou domaine', 'partenaire.fr', party), split: /[\n\r,;\t]+/,
       parse: (line) => ({ value: line.match(/<\s*([^<>\s]+@[^<>\s]+)\s*>/)?.[1] || line.replace(/^["' @]+|["' ]+$/g, '') }), format: (v) => v.value.replace(/^@/, '') },
