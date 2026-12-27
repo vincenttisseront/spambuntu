@@ -26,13 +26,13 @@
   <h2>Réglage à l'essai sur {{ t.interface }} <span class="pill warn" data-network-left>{{ (t.remaining + 59) // 60 }} min restantes</span></h2>
   {% if t.state == 'active' %}<p>Le nouveau réglage est en place, et vous lisez cette page : la console reste joignable. <strong>Gardez-le</strong>, sinon l'ancien revient à la fin du délai.</p>
   {% else %}<p role="status">Le nouveau réglage s'installe. La page peut cesser de répondre : c'est normal si l'adresse change.</p>{% endif %}
-  {% if t.gone %}
+  {% if t.gone and (t.state != 'active' or host in t.gone) %}
   {% if t.urls %}<p>Si cette page ne répond plus, reconnectez-vous à l'adresse suivante, avec votre mot de passe, avant la fin du délai :</p>
   <p class="nt-url">{% for u in t.urls %}<a href="{{ u }}">{{ u }}</a>{% endfor %}</p>
   <p class="muted small">Votre navigateur affichera de nouveau un avertissement si le certificat n'est pas reconnu. L'adresse {{ t.gone|join(', ') }} ne répond plus pendant l'essai.</p>
   {% elif t.proxied %}<p>La console est derrière un relais web : changez l'adresse de cette machine dans ce relais, puis rouvrez la page.</p>
   {% else %}<p>L'adresse {{ t.gone|join(', ') }} disparaît. {% if t.automatic %}La nouvelle vient du DHCP : lisez-la dans votre serveur DHCP ou sur l'écran de la machine, puis ouvrez{% else %}Ouvrez{% endif %} <strong>https://&lt;adresse&gt;:{{ t.port }}/reseau</strong>.</p>{% endif %}
-  {% else %}<p>L'adresse de la machine ne change pas : cette page reste au même endroit.</p>{% endif %}
+  {% elif not t.gone %}<p>L'adresse de la machine ne change pas : cette page reste au même endroit.</p>{% endif %}
   {% for c in t.checks or [] %}{{ f.status_row('ok' if c.ok else 'error', c.text) }}{% endfor %}
   {{ changes(t.summary) }}
   <div class="actions">

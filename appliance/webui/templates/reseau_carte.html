@@ -6,7 +6,7 @@
 <p class="small"><a href="{{ url_for('network_page') }}">{{ icon('arrow-left') }}Réseau</a></p>
 <h1>Carte {{ card.name }}</h1>
 {{ f.form_error(error) }}
-<p class="muted">Adresse en service : {% for a in card.addresses if a.global %}{{ a.address }}/{{ a.prefix }}{% if not loop.last %}, {% endif %}{% else %}aucune{% endfor %}. Vous êtes connecté par {{ host }}.</p>
+<p class="muted"><strong>Carte {{ card.name }}.</strong> Adresse en service : {% for a in card.addresses if a.global %}{{ a.address }}/{{ a.prefix }}{% if not loop.last %}, {% endif %}{% else %}aucune{% endfor %}. Vous êtes connecté par {{ host }}.</p>
 {% if card.lost and not plan %}<div class="banner warning" role="status"><strong>Configuration écrite à la main.</strong> Ces réglages seraient retirés : {{ card.lost|join(' ; ') }}.</div>{% endif %}
 <form method="post" action="{{ url_for('network_save', name=card.name) }}" class="card form" data-wizard="edit">{{ f.csrf() }}
   {% call f.step('IPv4', 'Adresse IPv4', 'Une passerelle de messagerie a besoin d\'une adresse qui ne change pas : fixe, ou réservée dans votre serveur DHCP.') %}

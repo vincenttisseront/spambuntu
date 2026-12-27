@@ -79,6 +79,8 @@ class Host(net.Machine):
             out = "active" if "networkd" in cmd[2] else "inactive"
         elif cmd[:2] == ["ip", "-j"] and cmd[2] == "address":
             out = json.dumps([{"ifname": n, "addr_info": [{"local": a.split("/")[0], "prefixlen": int(a.split("/")[1]), "scope": "global"} for a in v]} for n, v in self.live.items()])
+        elif cmd[:3] == ["ip", "-j", "link"]:
+            out = json.dumps([{"ifname": "ens18", "altnames": ["enp6s18"]}, {"ifname": "ens19"}])
         elif cmd[0] == "ip":
             out = "[]"
         return subprocess.CompletedProcess(cmd, code, out, "")
@@ -248,6 +250,12 @@ def test_carte_renommee_par_son_adresse_materielle(tmp_path):
     h = Host(tmp_path, "network:\n  version: 2\n  ethernets:\n    id0: {match: {macaddress: '52:54:00:00:00:00'}, set-name: ens18, dhcp4: true}\n")
     e = yaml.safe_load(h.prepare(REQUEST)["text"])["network"]["ethernets"]
     assert e["id0"]["match"] == {"macaddress": "52:54:00:00:00:00"} and e["id0"]["set-name"] == "ens18" and h.prepare(REQUEST)["lost"] == []
+
+
+def test_carte_designee_par_son_autre_nom(tmp_path):
+    h = Host(tmp_path, INSTALLER.replace("ens18", "enp6s18"))
+    plan = h.prepare(REQUEST)
+    assert plan["summary"][0]["before"].startswith("192.0.2.10/24") and set(yaml.safe_load(plan["text"])["network"]["ethernets"]) == {"enp6s18"}
 
 
 def test_secrets_masques(host):
@@ -457,13 +465,15 @@ def test_page_et_accord_en_deux_temps(page):
     r = page.send("/reseau/ens18", FORM)
     html = r.get_data(as_text=True)
     assert r.status_code == 200 and "192.0.2.10 ne répondra plus" in html and "https://192.0.2.20:8443/reseau" in html and "&lt;b&gt;à refaire" in html and 'value="192.0.2.20"' in html
-    assert [c[0] for c in page.calls].count("try") == 0
+    assert "try" not in [c[0] for c in page.calls]
     assert page.calls[-2][1]["dns"]["servers"] == ["192.0.2.53", "192.0.2.54"] and page.calls[-2][1]["ticket"]
-    page.send("/reseau/ens18", {**FORM, "confirm": "on", "mark": "0" * 64})                # accord donné sur autre chose
-    assert [c[0] for c in page.calls].count("try") == 0
+    page.answers["try"] = {"ok": False, "error": "La configuration a changé"}               # accord donné sur autre chose : root refuse, la page se remontre
     page.answers["check"] = {**PLAN, "lost": ["route vers 10.0.0.0/8"]}
-    html = page.send("/reseau/ens18", {**FORM, "confirm": "on", "mark": "f" * 64}).get_data(as_text=True)
-    assert 'name="replace"' in html and [c[0] for c in page.calls].count("try") == 0
+    r = page.send("/reseau/ens18", {**FORM, "confirm": "on", "mark": "0" * 64})
+    assert r.status_code == 422 and "La configuration a changé" in r.get_data(as_text=True) and 'name="replace"' in r.get_data(as_text=True) and f'value="{"f" * 64}"' in r.get_data(as_text=True)
+    sent = [c[1] for c in page.calls if c[0] == "try"][-1]
+    assert sent["mark"] == "0" * 64 and sent["replace"] is False
+    page.answers["try"] = {"ok": True}
     assert page.send("/reseau/ens18", {**FORM, "confirm": "on", "replace": "on", "mark": "f" * 64}).status_code == 302
     assert page.calls[-1][0] == "try" and page.calls[-1][1]["replace"] is True and page.calls[-1][1]["mark"] == "f" * 64
 

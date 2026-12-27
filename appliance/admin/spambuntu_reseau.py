@@ -506,13 +506,14 @@ class Machine:
         """{"network", "cards": {nom: {"model", "lost", "key", …}}, "other"} : tout ce qu'il faut pour afficher ou préparer une demande."""
         network, cards = self.netplan(), self.interfaces()
         definitions = network.get("ethernets") or {}
+        aliases = {str(link.get("ifname")): link.get("altnames") or [] for link in self._ip("link", "show")}          # « enp0s3 » pour ens3 : networkd les accepte aussi
         for name, card in cards.items():
             card.update(model=json.loads(json.dumps(BLANK)), lost=[], key=name, defined=False, shared=[])
             for key, d in definitions.items():
                 d = d if isinstance(d, dict) else {}
                 match = d.get("match") if isinstance(d.get("match"), dict) else None
                 if match is None:
-                    hit = key == name
+                    hit = key == name or key in aliases.get(name, [])
                 else:
                     hit = (d.get("set-name") == name or not match.get("macaddress") or str(match["macaddress"]).lower() == card["mac"]) and \
                         (not match.get("name") or fnmatch.fnmatchcase(name, str(match["name"]))) and bool(match)

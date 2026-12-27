@@ -174,7 +174,7 @@ def register(app, kit):
   s'y ajoute avec sa raison.
 * CSP stricte : aucun script ni style en ligne (`style=`, `onclick=` interdits). Graphiques : SVG générés côté serveur.
   Affichage conditionnel : `data-show-if="champ=valeur"`.
-* Classes CSS propres à une page : préfixe de deux lettres (`mn-`, `rg-`, `li-`, `dg-`, `sm-`, `ad-`, `pj-`, `sb-`, `au-`, `nd-`). Une classe sans
+* Classes CSS propres à une page : préfixe de deux lettres (`mn-`, `rg-`, `li-`, `dg-`, `sm-`, `ad-`, `pj-`, `sb-`, `au-`, `nd-`, `nt-`). Une classe sans
   préfixe est partagée par toute la console.
 * Couleurs : jetons de `style.css` seulement, thème clair et sombre. Icônes : `_icons.html`.
 * Textes : français, voix active, ce que l'utilisateur obtient ; une action garde le même nom de bout en bout ; une erreur
@@ -251,6 +251,8 @@ heure sans KVM. Deux passerelles reliées : `tools/bench/secours.sh net`, `serve
 
 Deux machines : `tools/bench/scenario_noeuds.sh PASSERELLE BOITES` installe une passerelle et un nœud Boîtes (Ubuntu 26.04, `bench.sh base boxes` une fois), les relie et les appaire.
 `tools/bench/scenario_ordres.py PASSERELLE BOITES --durci` y joue ensuite les ordres de la console unique : compte créé puis connecté en IMAP, rejeu, refus, console locale, profil par le port 443, nœud arrêté.
+
+Réseau : `tools/bench/vm_reseau.py gateway|boxes` change l'adresse d'une vraie machine virtuelle par sa console, coupe le courant pendant l'essai et contrôle le retour (après `vm.sh gateway|boxes --modele`).
 
 Mises à jour : `tools/bench/github.py monbanc --branche feat/x` donne au banc un GitHub simulé rempli depuis le dépôt local, puis
 `scenario_maj.py suivre installer` change la source et installe par la console. `panne` attend un commit qui empêche la console de démarrer, et

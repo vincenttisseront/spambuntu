@@ -18,6 +18,12 @@ console web de l'appliance au moment de proposer la mise à jour.
 - **Réglages en assistant** : les formulaires se remplissent étape par étape, avec une case par information, une vérification à chaque étape
   et un récapitulatif avant l'enregistrement. Les domaines, les personnes à protéger et les réseaux s'ajoutent ligne par ligne.
 
+### Réseau
+- **Adresses, passerelle et DNS réglés dans la console** : page « Réseau » de la passerelle et de chaque nœud Boîtes, pour leur propre machine. IPv4 par DHCP ou fixe, IPv6 automatique, fixe ou désactivé.
+- **Impossible de s'enfermer dehors** : un changement est à l'essai pendant 5 minutes. Sans confirmation depuis la nouvelle adresse, l'ancien réglage revient, même si la console ou la machine s'arrête.
+- Avant d'appliquer, la page dit ce qui dépend de l'adresse (nœuds appairés, sandbox, passerelle de secours, réseaux de confiance, DNS, certificats) et quoi refaire. Une configuration écrite à la main n'est
+  remplacée qu'avec votre accord. Voir `docs/reseau.md`.
+
 ### Protection du courrier d'un nœud Boîtes
 - **Courrier interne filtré** : les messages entre deux boîtes du nœud passent par la passerelle appairée, qui arrête programmes malveillants et hameçonnage
   envoyés par un compte piraté. Des règles propres au courrier interne évitent de le traiter comme un message d'Internet. Passerelle arrêtée : il attend, rien n'est

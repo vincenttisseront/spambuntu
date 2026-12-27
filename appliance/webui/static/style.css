@@ -1504,4 +1504,4 @@ table.list td.addr a:hover { text-decoration: underline; }
 /* Réseau (nt-) */
 .nt-todo { margin: .4rem 0 1rem; padding-left: 1.1rem; } .nt-todo li { margin: .45rem 0; overflow-wrap: anywhere; }
 .nt-url a, .nt-mono { font-family: var(--font-mono); overflow-wrap: anywhere; } .nt-url a { display: block; font-size: 1.05rem; }
-.nt-changes { margin-bottom: 1rem; } table.nt-changes td { overflow-wrap: anywhere; vertical-align: top; }
+.nt-changes { margin: .6rem 0 1rem; } table.nt-changes td:first-child { overflow-wrap: normal; } table.nt-changes td { vertical-align: top; } table.nt-changes td + td { overflow-wrap: anywhere; }

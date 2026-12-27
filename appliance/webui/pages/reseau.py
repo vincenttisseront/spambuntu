@@ -81,20 +81,20 @@ def register(app, kit):
         typed = {f"ipv{n}": {"mode": sent.get(f"mode{n}", ""), **{k: form_text(sent, f"{k}{n}")[:100] for k in ("address", "prefix", "gateway")}} for n in (4, 6)}
         typed["dns"] = {"servers": form_lines(sent, "servers")[:50], "search": form_lines(sent, "search")[:50]}
         wanted = {"interface": name, **typed}
+        refused = None
+        if form_bool(sent, "confirm"):
+            # L'accord porte sur ce que la page a montré : root refuse si l'empreinte a changé, avec la saisie ou les fichiers de la machine.
+            result = run("try", {**wanted, "mark": form_text(sent, "mark")[:64], "replace": form_bool(sent, "replace")})
+            if result.get("ok"):
+                return redirect(url_for("network_page"))
+            refused = result.get("error") or "L'essai n'a pas pu commencer."
         plan = run("check", wanted)
         if not plan.get("ok"):
-            return form(name, typed, plan.get("error") or "Le réglage n'a pas pu être contrôlé.", status=422)
+            return form(name, typed, refused or plan.get("error") or "Le réglage n'a pas pu être contrôlé.", status=422)
         if plan["same"]:
             kit.flash("info", "Ce sont déjà les réglages en place : rien n'a changé.")
             return redirect(url_for("network_page"))
-        # L'accord porte sur ce que la page a montré : l'empreinte change si la saisie ou les fichiers de la machine ont changé depuis.
-        agreed = form_bool(sent, "confirm") and sent.get("mark") == plan["mark"] and (not plan["lost"] or form_bool(sent, "replace"))
-        if not agreed:
-            return form(name, typed, plan=plan)
-        result = run("try", {**wanted, "mark": plan["mark"], "replace": form_bool(sent, "replace")})
-        if not result.get("ok"):
-            return form(name, typed, result.get("error") or "L'essai n'a pas pu commencer.", status=422)
-        return redirect(url_for("network_page"))
+        return form(name, typed, refused, plan, 422 if refused else 200)
 
     @app.post("/reseau/essai/<action>")
     @kit.require(WRITE)

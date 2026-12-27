@@ -30,6 +30,7 @@ Internet ───► Postfix ───► Rspamd + moteurs Spambuntu ───�
 | Digest et portail | résumé envoyé aux destinataires, listes personnelles, préférences | [digest](docs/digest-et-portail.md) |
 | Archivage, Archive | copie chiffrée et chaînée du courrier, conservation, gels, export vérifiable (désactivé par défaut) | [archivage](docs/archivage.md) |
 | Sensibilisation | exercices d'hameçonnage pour vos propres utilisateurs, résultats en totaux | [sensibilisation](docs/sensibilisation.md) |
+| Réseau | adresses, passerelle et DNS de la machine, à l'essai avec retour automatique | [réseau](docs/reseau.md) |
 | Passerelle de secours | second MX qui recopie les réglages, filtre et garde le courrier pendant une panne | [passerelle de secours](docs/passerelle-de-secours.md) |
 | Connexion SMTP, Annuaire | limites, routage, TLS, MTA-STS, certificats, LDAP et Active Directory | [connexion](docs/connexion-smtp.md), [annuaire](docs/annuaire.md) |
 | Administrateurs, Audit, Supervision, Alertes, Sauvegarde | rôles, double authentification, journal d'audit chaîné, SIEM | [administration](docs/administration.md) |

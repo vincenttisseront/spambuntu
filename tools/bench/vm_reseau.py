@@ -57,14 +57,13 @@ def disque(role, w):
     (r / "etc/machine-id").write_text("")
     # Ce que laisse l'installateur d'Ubuntu : le réseau est confié à cloud-init, qui écrit lui-même /etc/netplan/50-cloud-init.yaml au premier démarrage.
     c = r / "etc/cloud/cloud.cfg.d"
-    (c / "90-installer-network.cfg").write_text("network:\n  ethernets:\n    enp0s3:\n      addresses: [10.50.0.10/24]\n      nameservers: {addresses: [10.50.0.1], search: [exemple.test]}\n"
+    (c / "90-installer-network.cfg").write_text("network:\n  ethernets:\n    ens3:\n      addresses: [10.50.0.10/24]\n      nameservers: {addresses: [10.50.0.1], search: [exemple.test]}\n"
                                                 "      routes: [{to: default, via: 10.50.0.1}]\n  version: 2\n")
     (c / "99-installer.cfg").write_text("datasource_list: [None]\ndatasource: {None: {metadata: {instance-id: iid-banc}}}\npackage_update: false\n")
     src = r / "root/spambuntu-install"; shutil.copytree(REPO / "appliance", src, ignore=shutil.ignore_patterns("__pycache__")); shutil.copy(REPO / "VERSION", src / "VERSION")
     dans(r, "SKIP_PACKAGES=1", "SPAMBUNTU_PASSWORD_FILE=/root/mdp.txt", "bash", "/root/spambuntu-install/install.sh", "--no-start", "--role", role)
     shutil.rmtree(src)
-    mdp = re.search(r"\S+\s*$", (r / "root/mdp.txt").read_text()).group().strip()
-    (w / "mdp").write_text((r / "root/mdp.txt").read_text())
+    mdp = re.search(r"Mot de passe : (\S+)", (r / "root/mdp.txt").read_text()).group(1)
     (r / "root/agent.py").write_text(AGENT)
     (r / "etc/systemd/system/banc-agent.service").write_text("[Unit]\nDefaultDependencies=no\nAfter=local-fs.target\n[Service]\nExecStart=/usr/bin/python3 /root/agent.py\nRestart=always\n[Install]\nWantedBy=sysinit.target\n")
     dans(r, "systemctl", "enable", "banc-agent.service")
@@ -131,7 +130,7 @@ class VM:
     def redemarrer(self):
         self.sh("systemctl reboot --no-block"); self.p.wait(600); self.s.close(); self.allumer()
 
-    def adresses(self, carte="enp0s3"):
+    def adresses(self, carte="ens3"):
         return sorted(f"{a['local']}/{a['prefixlen']}" for l in json.loads(self.lire(f"ip -j a show {carte}") or "[]") for a in l.get("addr_info", []) if a["scope"] == "global")
 
     def fichiers(self):
@@ -148,7 +147,7 @@ class Console:
         self.o = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
         self.jeton = ""
 
-    def aller(self, chemin, champs=None, delai=90):
+    def aller(self, chemin, champs=None, delai=400):
         corps = urllib.parse.urlencode({**champs, "csrf_token": self.jeton}, doseq=True).encode() if champs is not None else None
         try:
             r = self.o.open(self.base + chemin, corps, timeout=delai)
@@ -173,7 +172,7 @@ class Console:
         assert "Déconnexion" in page, "connexion refusée"
         return self
 
-    def essayer(self, carte="enp0s3", accord=None, **champs):
+    def essayer(self, carte="ens3", accord=None, **champs):
         """Demande, relit la page de vérification, donne son accord. Rend la page de vérification."""
         saisie = {"mode4": "static", "address4": "", "prefix4": "24", "gateway4": "10.50.0.1", "mode6": "auto", "address6": "", "prefix6": "", "gateway6": "", "servers": "10.50.0.1", "search": "exemple.test", **champs}
         code, page = self.aller(f"/reseau/{carte}", saisie)
@@ -227,7 +226,7 @@ def scenario(vm, mdp, jusqua, v6):
     assert vm.adresses() == ["10.50.0.10/24"], vm.adresses()
     c = Console("10.50.0.10", mdp).entrer()
     code, page = c.aller("/reseau")
-    assert code == 200 and "10.50.0.10/24" in page and "Configuration écrite à la main" not in page and "enp0s4" in page, re.sub(r"<[^>]+>|\s+", " ", page)
+    assert code == 200 and "10.50.0.10/24" in page and "Configuration écrite à la main" not in page and "ens4" in page, re.sub(r"<[^>]+>|\s+", " ", page)
     ok("la page lit la configuration de l'installateur sans la croire écrite à la main")
     depart = vm.fichiers()
 
@@ -236,10 +235,10 @@ def scenario(vm, mdp, jusqua, v6):
                             ({"address4": "10.50.0.20; reboot"}, "pas une adresse IPv4"), ({"address4": "10.50.0.20", "search": "x$(id)"}, "pas un nom de domaine"), ({"address4": "10.50.0.20", "servers": ""}, "au moins un serveur DNS"),
                             ({"address4": "10.50.0.1", "gateway4": ""}, "déjà utilisée"), ({"mode4": "off", "mode6": "off"}, "plus aucune adresse")):
         saisie = {"mode4": "static", "prefix4": "24", "gateway4": "10.50.0.1", "mode6": "auto", "servers": "10.50.0.1", "search": "", **champs}
-        code, page = c.aller("/reseau/enp0s3", saisie)
+        code, page = c.aller("/reseau/ens3", saisie)
         assert code == 422 and attendu in page, (champs, code, re.sub(r"<[^>]+>|\s+", " ", page)[-900:])
     assert c.aller("/reseau/lo")[0] == 404 and vm.fichiers() == depart and vm.adresses() == ["10.50.0.10/24"]
-    code, brut = vm.sh("runuser -u spambuntu -- sudo -n /usr/local/sbin/spambuntu-reseau try <<< '{\"interface\":\"enp0s3\"}'; runuser -u spambuntu -- sudo -n /usr/local/sbin/spambuntu-reseau apply")
+    code, brut = vm.sh("runuser -u spambuntu -- sudo -n /usr/local/sbin/spambuntu-reseau try <<< '{\"interface\":\"ens3\"}'; runuser -u spambuntu -- sudo -n /usr/local/sbin/spambuntu-reseau apply")
     assert "reconnectez-vous" in brut and "password is required" in brut, brut
     ok("huit saisies fausses, une carte inconnue, un appel sans ticket et une sous-commande interdite : refusés, rien n'a bougé")
 
@@ -313,22 +312,22 @@ def scenario(vm, mdp, jusqua, v6):
     ok("ancien réglage revenu tout de suite")
 
     titre("configuration écrite à la main")
-    vm.sh("cat > /etc/netplan/95-main.yaml <<'X'\n# à la main\nnetwork:\n  version: 2\n  ethernets:\n    enp0s4:\n      addresses: [10.51.0.5/24, 10.51.0.6/24]\n      routes: [{to: 10.99.0.0/16, via: 10.51.0.1}]\n"
-          "  vlans:\n    v7: {id: 7, link: enp0s4, addresses: [10.57.0.5/24]}\nX\nchmod 600 /etc/netplan/95-main.yaml; netplan apply; sleep 5")
+    vm.sh("cat > /etc/netplan/95-main.yaml <<'X'\n# à la main\nnetwork:\n  version: 2\n  ethernets:\n    ens4:\n      addresses: [10.51.0.5/24, 10.51.0.6/24]\n      routes: [{to: 10.99.0.0/16, via: 10.51.0.1}]\n"
+          "  vlans:\n    v7: {id: 7, link: ens4, addresses: [10.57.0.5/24]}\nX\nchmod 600 /etc/netplan/95-main.yaml; netplan apply; sleep 5")
     main = vm.fichiers()
     n = Console("10.50.0.20", mdp).entrer()
     page = n.aller("/reseau")[1]
     assert "Configuration écrite à la main" in page and "plusieurs adresses IPv4" in page and "route vers 10.99.0.0/16" in page
     saisie = {"mode4": "static", "address4": "10.51.0.5", "prefix4": "24", "gateway4": "", "mode6": "off", "servers": "", "search": ""}
-    page = n.aller("/reseau/enp0s4", saisie)[1]
+    page = n.aller("/reseau/ens4", saisie)[1]
     marque = re.search(r'name="mark" value="([0-9a-f]{64})"', page).group(1)
-    page = n.aller("/reseau/enp0s4", {**saisie, "confirm": "on", "mark": marque})[1]             # sans accepter la perte
+    page = n.aller("/reseau/ens4", {**saisie, "confirm": "on", "mark": marque})[1]             # sans accepter la perte
     assert "Réglage à l'essai" not in page and "accepte de perdre" in page and vm.fichiers() == main
     ok("affichée, signalée, et rien n'est remplacé sans l'accord")
-    n.essayer("enp0s4", {"replace": "on"}, **{**saisie, "prefix6": "", "address6": "", "gateway6": ""})
+    n.essayer("ens4", {"replace": "on"}, **{**saisie, "prefix6": "", "address6": "", "gateway6": ""})
     n.garder()
-    assert vm.adresses("enp0s4") == ["10.51.0.5/24"] and vm.adresses("v7") == ["10.57.0.5/24"] and vm.adresses() == ["10.50.0.20/24"], (vm.adresses("enp0s4"), vm.adresses("v7"))
-    assert "10.99.0.0" not in vm.lire("ip route") and "fe80" not in vm.lire("ip -6 a show enp0s4")
+    assert vm.adresses("ens4") == ["10.51.0.5/24"] and vm.adresses("v7") == ["10.57.0.5/24"] and vm.adresses() == ["10.50.0.20/24"], (vm.adresses("ens4"), vm.adresses("v7"))
+    assert "10.99.0.0" not in vm.lire("ip route") and "fe80" not in vm.lire("ip -6 a show ens4")
     assert vm.sh("grep -rq 'à la main' /var/lib/spambuntu/reseau/historique")[0] == 0
     print(vm.lire("cat /etc/netplan/*.yaml"))
     ok("avec l'accord : adresse seule, VLAN voisin intact, original gardé")
