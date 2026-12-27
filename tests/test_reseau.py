@@ -371,6 +371,52 @@ def test_pas_de_mise_a_jour_pendant_un_essai(env):
     upd.acquire_lock(env.cfg()).close()
 
 
+def test_mise_a_jour_qui_commence_pendant_le_controle(host):
+    """Le contrôle dure plusieurs secondes : un retour à une version sans cette page y effacerait la minuterie et l'unité de démarrage."""
+    import types
+
+    import spambuntu_update as upd
+    cfg = types.SimpleNamespace(state_dir=host.root / "var/lib/spambuntu/update")
+    plan, prepare, taken, before = host.prepare(REQUEST), host.prepare, [], host.tree()
+    host.prepare = lambda raw: (taken.append(upd.acquire_lock(cfg)), prepare(raw))[1]
+    with pytest.raises(net.NetworkError, match="mise à jour"):
+        net.cmd_try(host, {**REQUEST, "mark": plan["mark"]}, "admin", "")
+    assert taken and host.trial() is None and not host.reserve.exists() and host.tree() == before and ["systemctl", "restart", net.TIMER] not in host.calls
+    taken[0].close()
+    host.prepare = prepare
+    start(host)
+    with pytest.raises(upd.UpdateError, match="à l'essai"):
+        upd.acquire_lock(cfg)
+    net.cmd_back(host, "x")
+    upd.acquire_lock(cfg).close()                            # refusée, elle n'a pas gardé le verrou
+
+
+def test_redemarrage_sans_changer_de_noyau(host):
+    """« systemctl soft-reboot » : même boot_id, mais plus de minuterie."""
+    applied(host)
+    host.calls.clear()
+    assert net.cmd_boot(host) == 0 and ["systemctl", "start", "--no-block", net.TIMER] in host.calls
+    host.fail.add(("systemctl", "start"))
+    assert net.cmd_boot(host) == 1, "l'échec déclenche le retour immédiat (OnFailure)"
+
+
+def test_disque_plein_pendant_l_essai(host, monkeypatch):
+    """La place gardée est rendue avant la première écriture du retour, et ne reste jamais après l'essai."""
+    before, write = host.tree(), host.write
+    applied(host)
+    assert host.reserve.stat().st_size >= net.RESERVE
+
+    def full(*args, **kw):
+        if host.reserve.exists():
+            raise OSError(28, "No space left on device")
+        write(*args, **kw)
+    monkeypatch.setattr(host, "write", full)
+    assert net.cmd_back(host, "x") == 0 and host.tree() == before and host.trial() is None and not host.reserve.exists()
+    monkeypatch.setattr(host, "write", write)
+    ident = applied(host)
+    assert net.cmd_confirm(host, {"id": ident}, "admin", "") and not host.reserve.exists()
+
+
 def test_delai_identique_partout():
     from pages import reseau
     timer = (APPLIANCE / "systemd" / net.TIMER).read_text()

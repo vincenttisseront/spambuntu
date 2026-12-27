@@ -12,6 +12,7 @@ les domaines de recherche.
 3. Reconnectez-vous à la nouvelle adresse (`https://…:8443/reseau`, avec votre mot de passe) et choisissez **Garder ce réglage**.
 
 Sans confirmation, l'ancien réglage revient, même si la console est arrêtée ou plantée. Si la machine s'arrête pendant l'essai, il revient au démarrage, avant le réseau. Les fichiers sont remis à l'identique.
+Une place d'un mégaoctet (`reserve`, à côté de `essai.json`) est gardée pendant l'essai et rendue au moment du retour : un disque qui se remplit entre-temps ne l'empêche pas.
 Au clavier de la machine, `sudo spambuntu-reseau revert` y revient tout de suite.
 
 Pendant l'essai, la page dit si la passerelle et les serveurs DNS répondent. Pouvoir ouvrir la console ne prouve pas que le courrier passe : regardez ces lignes avant de confirmer.

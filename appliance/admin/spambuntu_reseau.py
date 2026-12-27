@@ -60,6 +60,7 @@ ID_RE = re.compile(r"[0-9a-f]{16}")
 SECRET_RE = re.compile(r"passw|secret|private|shared|psk|^key$|^auth$", re.I)
 DEFAULTS = {4: ("default", "0.0.0.0/0", "0.0.0.0/0.0.0.0"), 6: ("default", "::/0")}
 KEPT_HISTORY, MAX_DNS, MAX_SEARCH = 10, 6, 6
+RESERVE = 1 << 20                                       # place gardée pendant l'essai : un disque qui se remplit n'empêche pas le retour
 
 
 class NetworkError(Exception):
@@ -295,7 +296,7 @@ class Machine:
     def __init__(self, root: Path = Path("/"), runner=run):
         self.root, self.run = Path(root), runner
         self.dir = self.root / STATE
-        self.trial_path, self.last_path = self.dir / "essai.json", self.dir / "dernier.json"
+        self.trial_path, self.last_path, self.reserve = self.dir / "essai.json", self.dir / "dernier.json", self.dir / "reserve"
 
     # ------------------------------------------------------------------ fichiers
 
@@ -418,8 +419,15 @@ class Machine:
         else:
             self.write_json(path, {k: trial[k] for k in ("id", "start", "state", "interface")}, 0o644)
 
+    def free(self) -> None:
+        """Rend la place gardée. Le répertoire est synchronisé : ext4 ne la redonne qu'ensuite."""
+        if self.reserve.exists():
+            self.reserve.unlink()
+            self.settle(self.dir)
+
     def finish(self, trial: dict, outcome: str, message: str) -> None:
         """L'essai est terminé (gardé, ou fichiers déjà remis) : bilan, puis effacement de essai.json, dans cet ordre."""
+        self.free()
         self.write_json(self.last_path, {**{k: trial.get(k) for k in ("id", "actor", "interface", "summary", "impacts")}, "outcome": outcome, "message": message, "at": int(time.time())})
         self.trial_path.unlink(missing_ok=True)
         self.settle(self.dir)
@@ -881,7 +889,12 @@ def cmd_try(m: Machine, raw: dict, actor: str, ip: str) -> dict:
                  "before": m.capture(), "after": base64.b64encode(plan["text"]).decode()}
         audit("network.try", actor, ip, interface=plan["interface"], changes=compact(plan["summary"]), lost=plan["lost"])
         # L'ordre fait la sûreté : l'ancien état sur le disque, la minuterie armée, et seulement ensuite le changement.
+        m.write(m.reserve, bytes(max(RESERVE, 4 * sum(len(f.get("data", "")) for f in trial["before"]))))
         m.write_json(m.trial_path, trial)
+        if updating(m):                                  # commencée pendant le contrôle ; la mise à jour, elle, prend son verrou puis cherche essai.json
+            m.trial_path.unlink()
+            m.free()
+            raise NetworkError("Une mise à jour est en cours : attendez sa fin")
         m.publish(trial)
         done = m.run(["systemctl", "restart", TIMER], 20)
         if done.returncode == 0:
@@ -941,6 +954,7 @@ def cmd_apply(m: Machine) -> int:
 
 def undo(m: Machine, trial: dict, outcome: str, message: str, live: bool = True, actor: str = "") -> None:
     """Remet les fichiers d'avant. L'essai n'est effacé qu'une fois le réseau revenu : en cas d'échec, l'unité recommence."""
+    m.free()
     m.restore(trial["before"])
     if live:
         try:
@@ -1015,6 +1029,9 @@ def cmd_boot(m: Machine) -> int:
             return 1
         if trial and trial["boot"] != m.boot():
             undo(m, trial, "reverted", "La machine s'est arrêtée pendant l'essai : l'ancien réglage est revenu au démarrage.", live=False)
+        elif trial and m.run(["systemctl", "start", "--no-block", TIMER], 20).returncode:
+            # Même noyau (« systemctl soft-reboot ») : la minuterie a disparu avec les autres unités. Déjà armée, cet ordre n'y change rien.
+            return 1                                     # OnFailure : retour immédiat
     return 0
 
 
