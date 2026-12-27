@@ -3,7 +3,7 @@
 Le contenu de la section d'une version est publié comme notes de release et affiché dans la
 console web de l'appliance au moment de proposer la mise à jour.
 
-## [Non publié]
+## [0.6.0] - 2026-12-27
 
 ### Passerelle de secours
 - **Second MX** : une seconde passerelle, appairée avec un code (page « Passerelle de secours »), recopie domaines, règles, listes et réglages de la principale, filtre de la
