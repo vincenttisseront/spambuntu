@@ -3,6 +3,14 @@
 Le contenu de la section d'une version est publié comme notes de release et affiché dans la
 console web de l'appliance au moment de proposer la mise à jour.
 
+## [Non publié]
+
+### Réseau
+- **Adresses, passerelle et DNS réglés dans la console** : page « Réseau » de la passerelle et de chaque nœud Boîtes, pour leur propre machine. IPv4 par DHCP ou fixe, IPv6 automatique, fixe ou désactivé.
+- **Retour automatique** : un changement est à l'essai pendant 5 minutes. Sans confirmation dans la console, l'ancien réglage revient, même si la console ou la machine s'arrête.
+- Avant d'appliquer, la page dit ce qui dépend de l'adresse (nœuds appairés, sandbox, passerelle de secours, réseaux de confiance, DNS, certificats) et quoi refaire. Une configuration écrite à la main n'est
+  remplacée qu'avec votre accord. Voir `docs/reseau.md`.
+
 ## [0.6.0] - 2026-12-27
 
 ### Passerelle de secours
@@ -17,12 +25,6 @@ console web de l'appliance au moment de proposer la mise à jour.
 - **Texte plus compact** : toute la console est 17 % plus petite, et suit toujours la taille de police réglée dans votre navigateur.
 - **Réglages en assistant** : les formulaires se remplissent étape par étape, avec une case par information, une vérification à chaque étape
   et un récapitulatif avant l'enregistrement. Les domaines, les personnes à protéger et les réseaux s'ajoutent ligne par ligne.
-
-### Réseau
-- **Adresses, passerelle et DNS réglés dans la console** : page « Réseau » de la passerelle et de chaque nœud Boîtes, pour leur propre machine. IPv4 par DHCP ou fixe, IPv6 automatique, fixe ou désactivé.
-- **Retour automatique** : un changement est à l'essai pendant 5 minutes. Sans confirmation dans la console, l'ancien réglage revient, même si la console ou la machine s'arrête.
-- Avant d'appliquer, la page dit ce qui dépend de l'adresse (nœuds appairés, sandbox, passerelle de secours, réseaux de confiance, DNS, certificats) et quoi refaire. Une configuration écrite à la main n'est
-  remplacée qu'avec votre accord. Voir `docs/reseau.md`.
 
 ### Protection du courrier d'un nœud Boîtes
 - **Courrier interne filtré** : les messages entre deux boîtes du nœud passent par la passerelle appairée, qui arrête programmes malveillants et hameçonnage
