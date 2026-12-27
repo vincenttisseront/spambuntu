@@ -95,7 +95,7 @@ def test_gateway_console_without_node_shows_no_mailbox_page(web):  # noqa: F811
 def test_boxes_console_only_has_its_pages(admin):
     html = admin.get("/")
     assert re.findall(r'</svg>([^<]+)</a>', html.split("<nav")[1].split("</nav>")[0]) == [
-        "Tableau de bord", "Comptes", "Alias", "Partage et listes", "Domaines", "Protection", "Réglages", "Annuaire", "Connexion unique", "Protection des accès", "Outlook", "Migration", "Administrateurs", "Journal d&#39;audit", "Sauvegardes", "Mises à jour"]
+        "Tableau de bord", "Comptes", "Alias", "Partage et listes", "Domaines", "Protection", "Réglages", "Réseau", "Annuaire", "Connexion unique", "Protection des accès", "Outlook", "Migration", "Administrateurs", "Journal d&#39;audit", "Sauvegardes", "Mises à jour"]
     for path in ("/quarantaine", "/journal", "/regles", "/ia", "/messagerie", "/authentification", "/connexion-smtp", "/supervision", "/sauvegarde", "/administrateurs/annuaire", "/administrateurs/jetons",
                  "/digest/x", "/mes-messages/x"):
         assert admin.client.get(path).status_code == 404, path

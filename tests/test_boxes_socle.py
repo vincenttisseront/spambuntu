@@ -68,14 +68,15 @@ def test_boxes_role_installs_only_its_parts(boxes):
                      "spambuntu-boxes-imap-forget.service", "spambuntu-boxes-imap-forget.timer",
                      "spambuntu-boxes-policy.service", "spambuntu-boxes-policy.socket", "spambuntu-boxes-revoke.service", "spambuntu-boxes-revoke.socket",
                      "spambuntu-boxes-update.service", "spambuntu-boxes-update-poll.service", "spambuntu-boxes-update.timer", "spambuntu-boxes-agent.service",
-                     "spambuntu-boxes-settle.service", "spambuntu-boxes-repair.service"}
+                     "spambuntu-boxes-settle.service", "spambuntu-boxes-repair.service",
+                     "spambuntu-reseau.service", "spambuntu-reseau-essai.service", "spambuntu-reseau-retour.service", "spambuntu-reseau-retour.timer", "spambuntu-reseau-abandon.service"}
 
     wrappers = {p.name for p in (dest / "usr/local/sbin").iterdir()}
     assert wrappers == {"spambuntu-update", "spambuntu-passwd", "spambuntu-boxes", "spambuntu-boxes-firewall",
                         "spambuntu-boxes-backup", "spambuntu-boxes-migrate", "spambuntu-boxes-imap", "spambuntu-boxes-holder", "spambuntu-boxes-link", "spambuntu-boxes-clients",
                         "spambuntu-boxes-identity", "spambuntu-boxes-flow", "spambuntu-boxes-recall", "spambuntu-boxes-watch", "spambuntu-boxes-access",
                         "spambuntu-boxes-sharing", "spambuntu-list", "spambuntu-sieve-send",
-                        "spambuntu-accounts", "spambuntu-audit", "spambuntu-local"}
+                        "spambuntu-accounts", "spambuntu-audit", "spambuntu-local", "spambuntu-reseau"}
     assert (dest / "etc/spambuntu/webui.json").is_file()
     assert _mode(dest / "var/vmail") == "0o750"
     assert (dest / "var/lib/spambuntu/boxes/user").is_dir()
@@ -98,8 +99,9 @@ def test_boxes_sudoers_only_start_known_units(boxes):
         "boxes-link pair", "boxes-link unpair", "boxes-identity apply", "boxes-identity test", "boxes-identity accept",
         "boxes-flow set", "boxes-recall list", "boxes-recall restore", "boxes-watch list", "boxes-watch decide",
         "boxes-backup console", "boxes-imap console", "boxes-holder decide",
-        "boxes-access apply", "boxes-access read", "boxes-access act", "boxes-sharing show", "boxes-sharing change")]
-    assert len(re.findall(r"^\s+/", text, re.M)) == 33 and "*" not in text
+        "boxes-access apply", "boxes-access read", "boxes-access act", "boxes-sharing show", "boxes-sharing change",
+        "reseau state", "reseau check", "reseau try", "reseau confirm", "reseau abandon")]
+    assert len(re.findall(r"^\s+/", text, re.M)) == 38 and "*" not in text
     if shutil.which("visudo"):
         run(["visudo", "-cf", str(ROOT / "appliance/sudoers/spambuntu-boxes")])
 
