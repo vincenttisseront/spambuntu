@@ -654,7 +654,7 @@ class Machine:
             after = self.generated({Path(OURS).name: text(network)})
         # Le reste est repris tel quel : netplan doit en tirer les mêmes fichiers. Sinon, on le dit.
         radio = sorted(n.removeprefix("netplan/wpa-").removesuffix(".conf") for n in before.keys() | after.keys() if n.startswith("netplan/") and before.get(n) != after.get(n))
-        if radio:                                                        # netplan 1.1 relit WPA3 (« sae ») en WPA2 : jamais d'affaiblissement, même avec un accord
+        if radio:                                                        # « password: » seul vaut WPA2 et WPA3 ; « netplan get » le rend en WPA2 seul. Jamais d'affaiblissement, même avec un accord
             raise NetworkError(f"Réunir les fichiers de netplan changerait la sécurité ou les clés de {', '.join(radio)} (Wi-Fi ou 802.1X) : cette page ne le fait pas. Réglez cette machine dans ses fichiers.")
         mine = {f"10-netplan-{k}" for k in (card["key"], key, *card["shared"])}
         changed = sorted({n.rsplit(".", 1)[0] for n in before.keys() | after.keys() if before.get(n) != after.get(n)} - mine)

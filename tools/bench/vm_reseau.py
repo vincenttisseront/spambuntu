@@ -334,10 +334,9 @@ def scenario(vm, mdp, jusqua, v6):
     ok("avec l'accord : adresse seule, VLAN voisin intact, original gardé")
 
     titre("Wi-Fi WPA3 et erreur de netplan")
-    vm.sh("cat > /etc/netplan/96-wifi.yaml <<'X'\nnetwork:\n  version: 2\n  wifis:\n    w0: {access-points: {maison: {auth: {key-management: sae, password: tres-secret-1}}}}\nX\nchmod 600 /etc/netplan/96-wifi.yaml")
+    vm.sh("cat > /etc/netplan/96-wifi.yaml <<'X'\nnetwork:\n  version: 2\n  wifis:\n    w0: {access-points: {maison: {password: tres-secret-1}}}\nX\nchmod 600 /etc/netplan/96-wifi.yaml")
     code, page = n.aller("/reseau/ens3", {"mode4": "static", "address4": "10.50.0.77", "prefix4": "24", "gateway4": "10.50.0.1", "mode6": "auto", "servers": "10.50.0.1", "search": ""})
-    assert (code == 422 and "la sécurité ou les clés de w0" in page) or (code == 200 and "tres-secret-1" not in page), (code, re.sub(r"<[^>]+>|\s+", " ", page)[-900:])
-    print("   ", "refusé" if code == 422 else "accepté : ce netplan garde WPA3")
+    assert code == 422 and "la sécurité ou les clés de w0" in page and "tres-secret-1" not in page, (code, re.sub(r"<[^>]+>|\s+", " ", page)[-900:])
     vm.sh("sed -i 's/password:/passwordx:/' /etc/netplan/96-wifi.yaml")
     code, page = n.aller("/reseau")
     assert "96-wifi.yaml, ligne" in page and "tres-secret-1" not in page and "passwordx" not in page, re.sub(r"<[^>]+>|\s+", " ", page)[-900:]

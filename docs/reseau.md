@@ -35,7 +35,7 @@ La page le dit avant d'appliquer, d'après vos réglages, et le rappelle après 
 ## Configuration écrite à la main
 Une carte qui a des réglages que la page ne connaît pas (plusieurs adresses, routes particulières, options du DHCP…) est signalée ; ils ne sont retirés qu'avec votre accord. Les autres cartes et les VLAN sont repris
 tels quels. Une carte membre d'un agrégat ou d'un pont ne se règle pas ici. Si NetworkManager gère la machine, la page montre seulement l'état. Si réunir les fichiers changeait
-la sécurité d'un Wi-Fi (netplan relit WPA3 en WPA2), la page refuse, sans accord possible.
+la sécurité d'un Wi-Fi, la page refuse, sans accord possible : un `password:` seul accepte WPA2 et WPA3, mais netplan le rend en WPA2 seul. Écrit avec `auth: {key-management: sae…}`, il est repris tel quel.
 
 Après un changement, il ne reste que `/etc/netplan/90-spambuntu.yaml` : netplan additionne ses fichiers, en garder deux donnerait deux adresses. cloud-init ne s'occupe plus du réseau
 (`/etc/cloud/cloud.cfg.d/99-spambuntu-reseau.cfg`). Les fichiers remplacés sont dans `/var/lib/spambuntu/reseau/historique`. Un fichier écrit à la main pendant un essai y est rangé avant le retour. Vous pouvez encore modifier `90-spambuntu.yaml` à la main : la page le relit.

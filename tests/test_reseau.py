@@ -72,9 +72,9 @@ class Host(net.Machine):
             target = Path(cmd[3])
             (target / "run/systemd/network").mkdir(parents=True)
             network = self.merged(target).get("network") or {}
-            for name, d in (network.get("wifis") or {}).items():               # comme netplan 1.1 : WPA3 écrit par « netplan get » redevient WPA2
+            for name, d in (network.get("wifis") or {}).items():               # comme netplan 1.1 : « password: » seul, réuni, perd WPA3
                 (target / "run/netplan").mkdir(exist_ok=True)
-                weak = "Spambuntu" in next((target / "etc/netplan").glob("*.yaml")).read_text() and "sae" in json.dumps(d)
+                weak = "Spambuntu" in next((target / "etc/netplan").glob("*.yaml")).read_text() and "key-management" not in json.dumps(d)
                 (target / f"run/netplan/wpa-{name}.conf").write_text("WPA-PSK" if weak else json.dumps(d, sort_keys=True))
             for kind in ("ethernets", "vlans"):
                 for name, d in (network.get(kind) or {}).items():
@@ -275,14 +275,14 @@ def test_nom_qui_ressemble_a_un_nombre(host, monkeypatch):
 
 def test_wifi_jamais_affaibli(host):
     wifi = host.root / "etc/netplan/99-wifi.yaml"
-    wifi.write_text("network:\n  wifis:\n    w0: {access-points: {maison: {auth: {key-management: sae, password: tres-secret}}}}\n")
+    wifi.write_text("network:\n  wifis:\n    w0: {access-points: {maison: {password: tres-secret}}}\n")
     before = host.tree()
     for more in ({}, {"replace": True}):
         with pytest.raises(net.NetworkError, match="sécurité ou les clés de w0") as refused:
             net.cmd_try(host, {**REQUEST, **more, "mark": "x"}, "admin", "")
         assert "tres-secret" not in str(refused.value)
     assert host.tree() == before and host.trial() is None
-    wifi.write_text("network:\n  wifis:\n    w0: {access-points: {maison: {password: tres-secret}}}\n")
+    wifi.write_text("network:\n  wifis:\n    w0: {access-points: {maison: {auth: {key-management: sae, password: tres-secret}}}}\n")
     assert host.prepare(REQUEST)["lost"] == []
 
 
