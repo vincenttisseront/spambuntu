@@ -89,6 +89,7 @@ LABELS = {
     "spambuntu-clamav.timer": ("Choix de l'antivirus, suivi", "Selon la mémoire et les réglages"),
     "spambuntu-groups.path": ("Groupes des règles", "Réagit à une synchronisation de l'annuaire"),
     "spambuntu-links-groups.path": ("Groupes des bannières", "Réagit à une synchronisation de l'annuaire"),
+    "spambuntu-reseau.service": ("Réseau", "Remet l'ancien réglage si la machine s'arrête pendant un essai"),
     "spambuntu-local.service": ("Cloisonnement local", "Réserve chaque service interne aux comptes qui en ont besoin"),
     "spambuntu-archive.service": ("Archivage", "Ajoute à l'archive les messages acceptés"), "spambuntu-archive-tick.timer": ("Archivage, suivi", "Trous, ancrage et effacement à échéance"),
     "spambuntu-awareness.timer": ("Exercices de sensibilisation", "Envois prévus et fin des campagnes"),

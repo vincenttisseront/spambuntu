@@ -89,7 +89,8 @@ def test_the_unit_comes_first_and_leaves_without_the_release():
     before = {u for line in re.findall(r"^Before=(.+)$", unit, re.M) for u in line.split()}
     enabled = health.manifest_units(APPLIANCE)
     assert enabled[0] == local.UNIT                                                     # premier démarré par install.sh --services
-    listed = {u for u in enabled if u.endswith(".service")} - {local.UNIT, "spambuntu-postfix-dns.service", "spambuntu-clamav.service"}
+    # spambuntu-reseau.service passe avant le réseau, donc avant ces règles, et n'ouvre aucun service : l'ordonner après elles ferait un cycle au démarrage.
+    listed = {u for u in enabled if u.endswith(".service")} - {local.UNIT, "spambuntu-postfix-dns.service", "spambuntu-clamav.service", "spambuntu-reseau.service"}
     assert listed <= before, listed - before
     stop = re.search(r"^ExecStop=(.+)$", unit, re.M).group(1)
     assert stop == f"-/usr/sbin/nft delete table inet {local.TABLE}"                      # retour arrière : le programme n'existe plus
